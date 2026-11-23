@@ -709,12 +709,21 @@ impl Storage for Native {
         cfg_store::bump_listen_count(&self.pool(), source, track_key).await
     }
 
+    async fn local_play_counts(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, i64>, DbError> {
+        server_stats::local_counts(&self.pool(), source).await
+    }
+
     async fn replace_server_track_stats(
         &self,
         source: &crate::Source,
         stats: &[crate::ServerTrackStats],
+        fetched_at: i64,
+        local_plays: &std::collections::HashMap<String, i64>,
     ) -> Result<(), DbError> {
-        server_stats::replace(&self.pool(), source, stats).await
+        server_stats::replace(&self.pool(), source, stats, fetched_at, local_plays).await
     }
 
     async fn set_server_rating(
