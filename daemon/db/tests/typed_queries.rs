@@ -400,3 +400,42 @@ async fn album_and_genre_listings_honour_the_sort() {
     );
     assert_eq!(db.tracks_count(&newest).await.unwrap(), 2);
 }
+
+#[tokio::test]
+async fn top_genre_ignores_a_server_that_reports_zero_plays() {
+    let path = unique_db();
+    let database = db::init(&path).await.unwrap();
+    let mut conn = SqliteConnectOptions::new()
+        .filename(&path)
+        .connect()
+        .await
+        .unwrap();
+    conn.execute(
+        "INSERT INTO tracks (rowid_pk, source, track_key, source_album_id, title, artist, album) \
+         VALUES (1, 'srv-0', 'vid0', 'al-0', 'Unplayed', 'Ann', 'Zero Album');\n\
+         INSERT INTO albums (source, source_album_id, title, artist, genre) \
+         VALUES ('srv-0', 'al-0', 'Zero Album', 'Ann', 'Pop');",
+    )
+    .await
+    .unwrap();
+
+    let source = Source::Server("srv-0".into());
+    database
+        .replace_server_track_stats(
+            &source,
+            &[db::ServerTrackStats {
+                track_key: "vid0".into(),
+                play_count: Some(0),
+                last_played_at: None,
+                rating: None,
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        database.top_genre(&source).await.unwrap(),
+        None,
+        "no counted play, no top genre"
+    );
+}
