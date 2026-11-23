@@ -172,11 +172,16 @@ pub struct FieldMapping {
     pub artist_array_field: Option<String>,
 }
 
+/// Source station ids start with this, so none can be a registry's or the directory's.
+pub const SOURCE_STATION_PREFIX: &str = "server-";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
     #[error("Unsupported schema version: {0}")]
     UnsupportedSchemaVersion(String),
-    #[error("Manifest ID must contain only alphanumeric characters, underscores, and dashes")]
+    #[error(
+        "Manifest ID must contain only alphanumeric characters, underscores, and dashes, and not start with \"server-\""
+    )]
     InvalidId,
     #[error("Manifest name cannot be empty")]
     EmptyName,
@@ -207,6 +212,7 @@ impl StationManifest {
         }
 
         if self.id.trim().is_empty()
+            || self.id.starts_with(SOURCE_STATION_PREFIX)
             || !self
                 .id
                 .chars()
@@ -664,5 +670,19 @@ mod tests {
             manifest.validate(),
             Err(ManifestError::InsecureStaticCoverUrl(_))
         ));
+    }
+
+    #[test]
+    fn a_manifest_cannot_use_the_source_station_prefix() {
+        let json = r#"{
+            "schema_version": "1.0",
+            "id": "server-r-1",
+            "name": "Test",
+            "description": "d",
+            "streams": [{ "id": "main", "name": "Main", "url": "https://example.com/s" }]
+        }"#;
+        let manifest: StationManifest = serde_json::from_str(json).unwrap();
+
+        assert!(matches!(manifest.validate(), Err(ManifestError::InvalidId)));
     }
 }

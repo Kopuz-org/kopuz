@@ -11,9 +11,9 @@ use std::collections::HashSet;
 
 use client::{SubsonicClient, SubsonicPlaylist, SubsonicSong};
 use kopuz_plugin_sdk::{
-    Album, ArtistCredit, ArtistListing, AuthOutcome, AuthSession, Connection, LibrarySnapshot,
-    PlaylistEntry, PlaylistMeta, RemotePlayQueue, Result, Source, SourceError, StreamInfo,
-    StreamQuality, Track, TrackPage, cover,
+    Album, ArtistCredit, ArtistInfo, ArtistListing, AuthOutcome, AuthSession, Connection,
+    LibrarySnapshot, PlaylistEntry, PlaylistMeta, RadioStation, RemotePlayQueue, Result, Source,
+    SourceError, StreamInfo, StreamQuality, Track, TrackPage, cover,
 };
 
 /// How many neighbours a radio start asks for.
@@ -166,6 +166,62 @@ fn blend(
     }
     blended.truncate(limit);
     blended
+}
+
+/// Host of the "Read more" link a Last.fm biography ends with.
+const READ_MORE_HOST: &str = "last.fm";
+
+/// Tags that end a line or paragraph, so their text must not run into the next.
+const LINE_BREAK_TAGS: [&str; 6] = ["p", "br", "div", "li", "ul", "ol"];
+
+/// Whether a tag's inside, such as `/p` or `br /`, is one of [`LINE_BREAK_TAGS`].
+fn breaks_line(tag: &str) -> bool {
+    let name: String = tag
+        .trim_start_matches('/')
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect();
+    LINE_BREAK_TAGS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// Plain text of a Last.fm biography: its "Read more" anchor goes with its label, other tags only lose their markup.
+fn plain_biography(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            // Not a tag: a lone `<` in the text.
+            text.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let tag = &rest[open + 1..open + close];
+        rest = &rest[open + close + 1..];
+        if breaks_line(tag) && !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if !tag.starts_with(['a', 'A'])
+            || tag.len() > 1 && !tag[1..].starts_with(char::is_whitespace)
+            || !tag.to_ascii_lowercase().contains(READ_MORE_HOST)
+        {
+            continue;
+        }
+        // Skip the anchor's label up to its closing tag.
+        let lower = rest.to_ascii_lowercase();
+        rest = lower
+            .find("</a>")
+            .map_or("", |end| &rest[end + "</a>".len()..]);
+    }
+    text.push_str(rest);
+
+    text.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string()
 }
 
 impl Subsonic {
@@ -362,6 +418,49 @@ impl Source for Subsonic {
         self.client.set_rating(item_id, stars)
     }
 
+    fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>> {
+        let Some(info) = self.client.get_artist_info(artist_id)? else {
+            return Ok(None);
+        };
+        let biography = info
+            .biography
+            .as_deref()
+            .map(plain_biography)
+            .filter(|text| !text.is_empty());
+        if biography.is_none() {
+            return Ok(None);
+        }
+
+        let image = [info.large_image_url, info.medium_image_url]
+            .into_iter()
+            .flatten()
+            .find(|url| !url.is_empty());
+        Ok(Some(ArtistInfo {
+            biography,
+            image: image.as_deref().map(cover::url),
+            similar: info
+                .similar_artist
+                .into_iter()
+                .map(|artist| ArtistCredit::linked(artist.name, artist.id))
+                .collect(),
+            link: info.last_fm_url.filter(|url| !url.is_empty()),
+        }))
+    }
+
+    fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>> {
+        Ok(self
+            .client
+            .get_radio_stations()?
+            .into_iter()
+            .map(|station| RadioStation {
+                id: station.id,
+                name: station.name,
+                stream_url: station.stream_url,
+                homepage: station.home_page_url.filter(|url| !url.is_empty()),
+            })
+            .collect())
+    }
+
     fn resolve_stream(&self, item_id: &str, _: StreamQuality) -> Result<StreamInfo> {
         Ok(StreamInfo::url(self.client.stream_url(item_id)?))
     }
@@ -489,6 +588,30 @@ mod tests {
             "coverArt": "al-1_5f3a",
         }))
         .expect("valid Subsonic song")
+    }
+
+    #[test]
+    fn a_biography_loses_its_markup_and_read_more_anchor() {
+        let html = "Ada &amp; Co play <b>jazz</b>. <a target=\"_blank\" href=\"https://www.last.fm/music/Ada\" rel=\"nofollow\">Read more on Last.fm</a>";
+        assert_eq!(plain_biography(html), "Ada & Co play jazz.");
+        assert_eq!(plain_biography("<abbr>x</abbr> 1 < 2"), "x 1 < 2");
+    }
+
+    #[test]
+    fn a_biography_keeps_block_and_line_breaks_apart() {
+        assert_eq!(
+            plain_biography("<p>First.</p><p>Second.</p>"),
+            "First.\nSecond."
+        );
+        assert_eq!(plain_biography("a<br>b<br/>c"), "a\nb\nc");
+        assert_eq!(plain_biography("<p>One</p><br><p>Two</p>"), "One\nTwo");
+        assert_eq!(plain_biography("<b>bo</b>ld"), "bold");
+    }
+
+    #[test]
+    fn a_biography_keeps_the_label_of_other_links() {
+        let html = "Formed in <a href=\"/places/Paris\">Paris</a>.";
+        assert_eq!(plain_biography(html), "Formed in Paris.");
     }
 
     #[test]
