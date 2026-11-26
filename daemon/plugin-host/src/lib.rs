@@ -18,7 +18,7 @@ pub mod transition;
 
 pub use bridge::{Answer, Bridge, MAX_EXCERPT_SECONDS, MAX_PAGE};
 pub use host::{Decryption, Opener};
-pub use integration::Integration;
+pub use integration::{Integration, Setpoint};
 pub use plugin::{Code, Origin, Plugin};
 pub use registry::{
     AUDIO_GRANT, Bundled, COMPONENT_FILE, LIBRARY_GRANT, MANIFEST_FILE, PLAYBACK_GRANT, Pending,
@@ -55,8 +55,9 @@ mod integration_bindings {
 pub mod wit {
     pub use crate::bindings::kopuz::plugin::types::*;
     pub use crate::integration_bindings::exports::kopuz::plugin::integration::{
-        ActionTarget, AudioFrame, Block, FoundLyrics, NowPlaying, PanelAction, PanelTarget,
-        PlaybackEvent, Setting, Song, Started,
+        ActionTarget, AudioFrame, Block, ChoiceOption, Control, ControlKind, FoundLyrics,
+        NowPlaying, PanelAction, PanelTarget, PlaybackEvent, Section, Setting, Slider, Song,
+        Started,
     };
     pub use crate::integration_bindings::kopuz::plugin::transitions::{
         Bands, DeckCurves, TransitionAnswer, TransitionPlan,
