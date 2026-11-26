@@ -1315,3 +1315,4 @@ mix_from_queue = Mix dari antrean
 sonic_path_start = Mulai jalur sonik dari sini
 sonic_path_end = Jalur sonik ke sini
 sonic_path_marked = Jalur sonik dimulai dari sini. Pilih "Jalur sonik ke sini" pada lagu lain.
+integration_controls = Plugin controls

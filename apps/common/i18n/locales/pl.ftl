@@ -1372,3 +1372,4 @@ mix_from_queue = Miks z kolejki
 sonic_path_start = Zacznij ścieżkę brzmieniową od tego utworu
 sonic_path_end = Ścieżka brzmieniowa do tego utworu
 sonic_path_marked = Ścieżka brzmieniowa zaczyna się tutaj. W innym utworze wybierz „Ścieżka brzmieniowa do tego utworu”.
+integration_controls = Plugin controls

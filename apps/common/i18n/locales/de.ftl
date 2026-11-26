@@ -1323,3 +1323,4 @@ mix_from_queue = Mix aus Warteschlange
 sonic_path_start = Klangpfad hier starten
 sonic_path_end = Klangpfad bis hierher
 sonic_path_marked = Der Klangpfad beginnt hier. Wähle bei einem anderen Song „Klangpfad bis hierher“.
+integration_controls = Plugin-Steuerung

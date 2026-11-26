@@ -1372,3 +1372,4 @@ mix_from_queue = Мікс із черги
 sonic_path_start = Почати звуковий шлях звідси
 sonic_path_end = Звуковий шлях до цієї пісні
 sonic_path_marked = Звуковий шлях починається тут. Виберіть «Звуковий шлях до цієї пісні» в іншої пісні.
+integration_controls = Plugin controls

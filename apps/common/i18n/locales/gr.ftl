@@ -1354,3 +1354,4 @@ mix_from_queue = Μίγμα από την ουρά
 sonic_path_start = Έναρξη ηχητικής διαδρομής εδώ
 sonic_path_end = Ηχητική διαδρομή μέχρι εδώ
 sonic_path_marked = Η ηχητική διαδρομή ξεκινά εδώ. Επιλέξτε «Ηχητική διαδρομή μέχρι εδώ» σε άλλο τραγούδι.
+integration_controls = Plugin controls

@@ -1321,3 +1321,4 @@ mix_from_queue = 대기열에서 믹스
 sonic_path_start = 여기서 소닉 패스 시작
 sonic_path_end = 여기까지 소닉 패스
 sonic_path_marked = 소닉 패스가 여기서 시작됩니다. 다른 곡에서 "여기까지 소닉 패스"를 선택하세요.
+integration_controls = Plugin controls

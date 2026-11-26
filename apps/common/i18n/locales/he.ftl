@@ -1355,3 +1355,4 @@ mix_from_queue = מיקס מהתור
 sonic_path_start = התחלת מסלול צליל מכאן
 sonic_path_end = מסלול צליל עד כאן
 sonic_path_marked = מסלול הצליל מתחיל כאן. בחרו ב״מסלול צליל עד כאן״ בשיר אחר.
+integration_controls = Plugin controls

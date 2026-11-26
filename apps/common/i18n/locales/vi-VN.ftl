@@ -1315,3 +1315,4 @@ mix_from_queue = Mix từ hàng đợi
 sonic_path_start = Bắt đầu lộ trình âm thanh từ đây
 sonic_path_end = Lộ trình âm thanh đến đây
 sonic_path_marked = Lộ trình âm thanh bắt đầu từ đây. Hãy chọn "Lộ trình âm thanh đến đây" ở một bài hát khác.
+integration_controls = Plugin controls

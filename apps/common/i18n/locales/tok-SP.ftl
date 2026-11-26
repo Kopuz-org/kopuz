@@ -1334,3 +1334,4 @@ mix_from_queue = kalama kulupu tan nasin kalama
 sonic_path_start = o open e nasin kalama sama tan ni
 sonic_path_end = nasin kalama sama tawa ni
 sonic_path_marked = nasin kalama sama li open tan ni. kalama ante la, o open e "nasin kalama sama tawa ni".
+integration_controls = Plugin controls

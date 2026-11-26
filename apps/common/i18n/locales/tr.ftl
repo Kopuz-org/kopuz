@@ -1311,3 +1311,4 @@ mix_from_queue = Sıradan karışım
 sonic_path_start = Ses yolunu buradan başlat
 sonic_path_end = Buraya ses yolu
 sonic_path_marked = Ses yolu burada başlıyor. Başka bir şarkıda “Buraya ses yolu” seçeneğini seçin.
+integration_controls = Plugin controls
