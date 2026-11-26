@@ -20,6 +20,16 @@ use super::filter::MAX_GAIN_DB;
 /// Fader range, linear amplitude: silence up to about +12 dB.
 const MAX_VOLUME: f32 = 4.0;
 
+/// Playback rates a deck renders: past them a packet's output grows without
+/// bound (slow) or its read position runs off the input (fast).
+const MIN_SPEED: f32 = 0.5;
+const MAX_SPEED: f32 = 2.0;
+
+/// High-pass corners a plan may hold, in Hz either side of zero (off): the
+/// filter clamps under Nyquist anyway, and a wider span between two points
+/// overflows when interpolated.
+const MAX_HIGHPASS_HZ: f32 = 192_000.0;
+
 /// Per-point values of one deck, all of equal length.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixCurves {
@@ -70,7 +80,7 @@ pub enum MixError {
     Uneven,
     /// `step` or `length` is zero.
     Span,
-    /// A value is not finite or out of range (volume 0 to 4, bands within 60 dB), a speed not positive, or a filter not audible.
+    /// A value is not finite or out of range (speed 0.5 to 2, volume 0 to 4, bands within 60 dB), or a filter not audible.
     Value,
 }
 
@@ -189,7 +199,11 @@ fn check_curves(curves: &MixCurves) -> Result<(), MixError> {
     {
         return Err(MixError::Value);
     }
-    if curves.speed.iter().any(|speed| *speed <= 0.0) {
+    if curves
+        .speed
+        .iter()
+        .any(|speed| !(MIN_SPEED..=MAX_SPEED).contains(speed))
+    {
         return Err(MixError::Value);
     }
 
@@ -202,7 +216,12 @@ fn check_curves(curves: &MixCurves) -> Result<(), MixError> {
         .volume
         .iter()
         .all(|volume| (0.0..=MAX_VOLUME).contains(volume));
-    if !in_gain_range || !in_volume_range {
+    let in_highpass_range = curves
+        .highpass_hz
+        .iter()
+        .flatten()
+        .all(|hz| (-MAX_HIGHPASS_HZ..=MAX_HIGHPASS_HZ).contains(hz));
+    if !in_gain_range || !in_volume_range || !in_highpass_range {
         return Err(MixError::Value);
     }
     Ok(())
@@ -223,19 +242,22 @@ fn check_filters(filters: &MixFilters) -> Result<(), MixError> {
 }
 
 /// The ring index (interleaved samples, `played` scale) where the outgoing
-/// deck's mix begins, shared by its worker (writes once), the callback (holds
-/// the incoming deck until A's `played` reaches it) and the actor (reports a
-/// refusal).
+/// deck's mix begins, shared by its worker (arms, then writes the index or
+/// refuses), the callback (holds the incoming deck until A's `played` reaches
+/// it) and the actor (mixes only into an armed plan, reports a refusal).
 #[derive(Clone, Debug)]
 pub(crate) struct MixStart(Arc<AtomicU64>);
 
 const MIX_PENDING: u64 = u64::MAX;
 const MIX_REFUSED: u64 = u64::MAX - 1;
+const MIX_ARMED: u64 = u64::MAX - 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MixMark {
-    /// The worker has not reached `at` yet.
+    /// The worker has not answered the plan yet.
     Pending,
+    /// The worker took the plan and has not reached `at` yet.
+    Armed,
     /// The worker had already decoded past `at`.
     Refused,
     At(u64),
@@ -246,6 +268,10 @@ impl MixStart {
         Self(Arc::new(AtomicU64::new(MIX_PENDING)))
     }
 
+    pub(crate) fn arm(&self) {
+        self.0.store(MIX_ARMED, Ordering::Release);
+    }
+
     pub(crate) fn refuse(&self) {
         self.0.store(MIX_REFUSED, Ordering::Release);
     }
@@ -253,23 +279,24 @@ impl MixStart {
     /// Stored before the first mixed sample enters the ring, so the callback
     /// sees it by the time it plays that far.
     pub(crate) fn set(&self, index: u64) {
-        self.0.store(index.min(MIX_REFUSED - 1), Ordering::Release);
+        self.0.store(index.min(MIX_ARMED - 1), Ordering::Release);
     }
 
     pub(crate) fn mark(&self) -> MixMark {
         match self.0.load(Ordering::Acquire) {
             MIX_PENDING => MixMark::Pending,
             MIX_REFUSED => MixMark::Refused,
+            MIX_ARMED => MixMark::Armed,
             index => MixMark::At(index),
         }
     }
 
     /// The `played` count to hold the incoming deck until; never reached
-    /// while pending or refused.
+    /// before the worker writes it.
     pub(crate) fn target(&self) -> u64 {
         match self.mark() {
             MixMark::At(index) => index,
-            MixMark::Pending | MixMark::Refused => u64::MAX,
+            MixMark::Pending | MixMark::Armed | MixMark::Refused => u64::MAX,
         }
     }
 }
@@ -368,6 +395,23 @@ mod tests {
     }
 
     #[test]
+    fn speeds_outside_the_renderable_range_are_rejected() {
+        for speed in [f32::MAX, 1e-30] {
+            let mut curves = flat_curves(3);
+            curves.speed[1] = speed;
+            assert_eq!(
+                DeckMix::new(curves, TEST_FILTERS, STEP, LENGTH),
+                Err(MixError::Value),
+                "{speed}"
+            );
+        }
+
+        let mut nudged = flat_curves(3);
+        nudged.speed = vec![1.0, 1.02, 0.98];
+        assert!(DeckMix::new(nudged, TEST_FILTERS, STEP, LENGTH).is_ok());
+    }
+
+    #[test]
     fn gains_and_volumes_outside_their_range_are_rejected() {
         let new = |curves| DeckMix::new(curves, TEST_FILTERS, STEP, LENGTH);
 
@@ -390,9 +434,29 @@ mod tests {
     }
 
     #[test]
+    fn extreme_high_pass_corners_are_rejected() {
+        let new = |points| {
+            let mut curves = flat_curves(2);
+            curves.highpass_hz = Some(points);
+            DeckMix::new(curves, TEST_FILTERS, STEP, LENGTH)
+        };
+
+        // The span between the points overflows f32 and interpolates to NaN.
+        assert_eq!(new(vec![-f32::MAX, f32::MAX]), Err(MixError::Value));
+        assert_eq!(new(vec![0.0, f32::MAX]), Err(MixError::Value));
+
+        // Off (zero or below) and ordinary corners stay valid.
+        assert!(new(vec![-100.0, 8_000.0]).is_ok());
+    }
+
+    #[test]
     fn a_mix_start_reports_what_the_worker_decided() {
         let start = MixStart::pending();
         assert_eq!(start.mark(), MixMark::Pending);
+        assert_eq!(start.target(), u64::MAX);
+
+        start.arm();
+        assert_eq!(start.mark(), MixMark::Armed);
         assert_eq!(start.target(), u64::MAX);
 
         start.set(88_200);
