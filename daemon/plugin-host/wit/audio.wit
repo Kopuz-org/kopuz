@@ -1,0 +1,27 @@
+/// Decoded audio of library tracks, read by an integration whose manifest asks
+/// for `audio = "read"`. Any other plugin is refused every call. The host
+/// decodes from a local file, an offline copy, or the copy it fetches ahead of
+/// a track when a transition plugin reads audio; a track it holds none of is
+/// refused rather than downloaded on the call.
+interface audio {
+    /// Which end of the track an excerpt is taken from.
+    enum end {
+        head,
+        tail,
+    }
+
+    record clip {
+        /// Samples per second, about 11 kHz.
+        rate: u32,
+        /// One channel, the track's channels averaged, from -1 to 1.
+        samples: list<f32>,
+        /// Seconds into the track of the first sample.
+        offset: f64,
+        /// Seconds the whole track lasts.
+        duration: f64,
+    }
+
+    /// Up to `seconds` (at most 120) from the start or the end of the track
+    /// with this library key, silence included.
+    excerpt: func(key: string, end: end, seconds: f32) -> result<clip, string>;
+}

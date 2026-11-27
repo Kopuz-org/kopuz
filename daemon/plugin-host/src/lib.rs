@@ -16,13 +16,13 @@ mod registry;
 mod session;
 pub mod transition;
 
-pub use bridge::{Answer, Bridge, MAX_PAGE};
+pub use bridge::{Answer, Bridge, MAX_EXCERPT_SECONDS, MAX_PAGE};
 pub use host::{Decryption, Opener};
 pub use integration::Integration;
 pub use plugin::{Code, Origin, Plugin};
 pub use registry::{
-    Bundled, COMPONENT_FILE, LIBRARY_GRANT, MANIFEST_FILE, PLAYBACK_GRANT, Pending, Registry,
-    grants, host_set, plugin_dirs,
+    AUDIO_GRANT, Bundled, COMPONENT_FILE, LIBRARY_GRANT, MANIFEST_FILE, PLAYBACK_GRANT, Pending,
+    Registry, STORAGE_GRANT, grants, host_set, plugin_dirs,
 };
 pub use session::Session;
 
@@ -61,6 +61,10 @@ pub mod wit {
 
     pub mod playback {
         pub use crate::integration_bindings::kopuz::plugin::playback::{Command, QueueMode};
+    }
+
+    pub mod audio {
+        pub use crate::integration_bindings::kopuz::plugin::audio::{Clip, End};
     }
 
     pub mod library {

@@ -24,6 +24,10 @@ type Approved = BTreeMap<String, BTreeSet<String>>;
 pub const PLAYBACK_GRANT: &str = "$playback:control";
 /// The same for reading the library.
 pub const LIBRARY_GRANT: &str = "$library:read";
+/// The same for reading decoded audio.
+pub const AUDIO_GRANT: &str = "$audio:read";
+/// The same for keeping a store of its own.
+pub const STORAGE_GRANT: &str = "$storage:own";
 
 /// Everything installing `manifest` agrees to: the hosts it reaches, and the
 /// grants beyond them it asks for.
@@ -34,6 +38,12 @@ pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
     }
     if manifest.permissions.library == crate::manifest::LibraryAccess::Read {
         agreed.insert(LIBRARY_GRANT.to_string());
+    }
+    if manifest.permissions.reads_audio() {
+        agreed.insert(AUDIO_GRANT.to_string());
+    }
+    if manifest.permissions.keeps_storage() {
+        agreed.insert(STORAGE_GRANT.to_string());
     }
     agreed
 }

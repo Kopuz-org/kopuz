@@ -40,4 +40,8 @@ interface library {
     playlists: func() -> result<list<playlist>, string>;
     /// The keys of the tracks marked favorite.
     favorites: func() -> result<list<string>, string>;
+    /// The tempo each track's metadata states, in the order of `keys`; a
+    /// key nothing has, or a track with no tempo, is `none`. A new function
+    /// rather than a `track` field, so plugins built before it still load.
+    tempos: func(keys: list<string>) -> result<list<option<f32>>, string>;
 }

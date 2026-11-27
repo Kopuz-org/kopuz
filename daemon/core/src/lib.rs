@@ -35,6 +35,7 @@ pub mod playlist_import;
 pub mod playlists;
 pub mod plugin_audio;
 pub mod plugin_bridge;
+mod plugin_excerpt;
 pub mod plugin_integrations;
 pub mod plugin_listeners;
 pub mod plugin_ticks;

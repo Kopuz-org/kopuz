@@ -223,6 +223,12 @@ pub struct ArtistRow {
     pub albums: u32,
 }
 
+/// The most one plugin-stored value may hold.
+pub const MAX_PLUGIN_VALUE_BYTES: usize = 64 * 1024;
+
+/// The most one plugin's store may hold, keys and values.
+pub const MAX_PLUGIN_STORE_BYTES: usize = 16 * 1024 * 1024;
+
 /// One track kept from its own stream for offline listening; a download is an `offline_tracks` row instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedTrackRow {
@@ -794,6 +800,27 @@ pub trait Storage: ReadStore {
 
     /// Forget these cached copies; their files are the caller's.
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError>;
+
+    /// What `plugin_id` kept under `key`; reading it counts as a use.
+    async fn plugin_store_get(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, DbError>;
+
+    /// Keep `value` for `plugin_id`, refused past [`MAX_PLUGIN_VALUE_BYTES`], and drop its
+    /// least recently used entries past [`MAX_PLUGIN_STORE_BYTES`].
+    async fn plugin_store_put(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value: &[u8],
+    ) -> Result<(), DbError>;
+
+    async fn plugin_store_remove(&self, plugin_id: &str, key: &str) -> Result<(), DbError>;
+
+    /// Drop `plugin_id`'s least recently used entries until `keep` are left.
+    async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError>;
 
     /// Replace `source`'s stored queue, rows and all.
     async fn save_queue(&self, source: &Source, snap: &QueueSnapshot) -> Result<(), DbError>;

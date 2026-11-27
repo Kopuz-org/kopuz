@@ -32,6 +32,7 @@ plugin-host = { workspace = true }
 radio = { workspace = true }
 reader = { workspace = true }
 server = { workspace = true }
+symphonia = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process"] }
 tracing = { workspace = true }
 rand = { workspace = true }

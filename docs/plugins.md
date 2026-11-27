@@ -460,8 +460,44 @@ Its listing says so with `"library": "read"`, and the Plugins page warns
 before it is installed. `kopuz_plugin_sdk::integration::library` then has
 `search(query, limit)`, `tracks(&keys)`, `album_tracks(id)`, `artist_tracks(key)`,
 `tracks_page(offset, limit)` to walk every track, `playlists()` with each
-one's track keys, and `favorites()`. A call hands back at most 500 tracks.
+one's track keys, `favorites()`, and `tempos(&keys)`, the tempo each track's
+metadata states, `None` where it has none. A call hands back at most 500 tracks.
 Without the permission every call is refused, and a source may not ask for it.
+
+### Reading audio
+
+An integration that asks for it may read decoded audio of library tracks:
+
+```toml
+[permissions]
+audio = "read"
+```
+
+Its listing says so with `"audio": "read"`. `kopuz_plugin_sdk::integration::audio`
+then has `excerpt(key, End::Head, seconds)` and `excerpt(key, End::Tail, seconds)`:
+up to 120 seconds from the start or the end of the track, as one channel of
+samples from -1 to 1 at about 11 kHz, with the `offset` of the first sample and
+the track's `duration` in seconds. Only a track kopuz holds a file of is
+decoded (a local file, a download or a cached copy); any other is refused with
+"no copy of this track on disk", and nothing is fetched for the call. Without
+the permission every call is refused, and a source may not ask for it.
+
+### Keeping a store
+
+An integration that asks for it may keep a small store of its own, which
+survives restarts and which no other plugin sees:
+
+```toml
+[permissions]
+storage = "own"
+```
+
+Its listing says so with `"storage": "own"`. `kopuz_plugin_sdk::integration::storage`
+then has `get(key)`, `put(key, &bytes)`, `remove(key)` and `trim(keep)`. The
+plugin encodes its values itself. A value is at most 64 KiB, and past 16 MiB the
+store drops its least recently used entries; `get` and `put` count as a use,
+and `trim(keep)` drops the least recently used until `keep` are left. Without
+the permission every call is refused, and a source may not ask for it.
 
 [`daemon/plugins/examples/remote`](../daemon/plugins/examples/remote) asks an
 address for commands on each tick and carries them out, so a phone shortcut or

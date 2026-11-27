@@ -17,6 +17,8 @@ world integration-plugin {
     import tcp;
     import playback;
     import library;
+    import audio;
+    import storage;
 
     export integration;
 }

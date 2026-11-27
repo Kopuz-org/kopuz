@@ -8,17 +8,21 @@ use api::{
     LibraryApi, Page, PlayerApi, PlayerCommand, PlaylistApi, QueueContext, QueueMode,
     SetQueueRequest, TrackFilter, TrackInfo,
 };
-use plugin_host::wit::{library, playback};
+use plugin_host::wit::{audio, library, playback};
 use plugin_host::{Answer, Bridge};
 
 /// Weak, since the API holds the integrations that hold this.
 pub struct ApiBridge<A> {
     api: Weak<A>,
+    /// Tempos and the files audio is decoded from.
+    library: Arc<crate::LibraryService>,
+    /// Where a plugin's own store lives.
+    db: db::Db,
 }
 
 impl<A> ApiBridge<A> {
-    pub fn new(api: Weak<A>) -> Self {
-        Self { api }
+    pub fn new(api: Weak<A>, library: Arc<crate::LibraryService>, db: db::Db) -> Self {
+        Self { api, library, db }
     }
 }
 
@@ -211,6 +215,62 @@ where
     fn favorites(&self) -> Answer<Vec<String>> {
         let api = self.api();
         Box::pin(async move { Ok(api?.favorites().await.map_err(|error| error.message)?.refs) })
+    }
+
+    fn tempos(&self, keys: Vec<String>) -> Answer<Vec<Option<f32>>> {
+        let library = Arc::clone(&self.library);
+        Box::pin(async move { library.tempos(&keys).await.map_err(|error| error.message) })
+    }
+
+    fn excerpt(&self, key: String, end: audio::End, seconds: f32) -> Answer<audio::Clip> {
+        let library = Arc::clone(&self.library);
+        Box::pin(async move {
+            let path = library
+                .audio_file(&key)
+                .await
+                .map_err(|error| error.message)?
+                .ok_or_else(|| "no copy of this track on disk".to_string())?;
+            // Decoding a file is minutes of CPU at worst, which would stall the runtime.
+            tokio::task::spawn_blocking(move || crate::plugin_excerpt::excerpt(&path, end, seconds))
+                .await
+                .map_err(|error| error.to_string())?
+        })
+    }
+
+    fn store_get(&self, plugin_id: String, key: String) -> Answer<Option<Vec<u8>>> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.plugin_store_get(&plugin_id, &key)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    fn store_put(&self, plugin_id: String, key: String, value: Vec<u8>) -> Answer<()> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.plugin_store_put(&plugin_id, &key, &value)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    fn store_remove(&self, plugin_id: String, key: String) -> Answer<()> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.plugin_store_remove(&plugin_id, &key)
+                .await
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    fn store_trim(&self, plugin_id: String, keep: u32) -> Answer<()> {
+        let db = self.db.clone();
+        Box::pin(async move {
+            db.plugin_store_trim(&plugin_id, keep)
+                .await
+                .map_err(|error| error.to_string())
+        })
     }
 }
 

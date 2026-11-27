@@ -738,6 +738,7 @@ impl LibraryService {
 mod artist_art;
 mod jobs;
 mod lyrics_cache;
+mod plugin_reads;
 mod reads;
 
 pub(crate) use reads::album_info;

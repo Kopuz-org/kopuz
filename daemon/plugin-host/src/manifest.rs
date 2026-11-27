@@ -202,6 +202,14 @@ pub struct Permissions {
     /// and favorites. The Plugins page says so before it is installed.
     #[serde(default)]
     pub library: LibraryAccess,
+    /// Whether an integration may read decoded audio of library tracks.
+    /// The Plugins page says so before it is installed.
+    #[serde(default)]
+    pub audio: AudioAccess,
+    /// Whether an integration may keep a small store of its own across
+    /// restarts.
+    #[serde(default)]
+    pub storage: StorageAccess,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -210,6 +218,22 @@ pub enum LibraryAccess {
     #[default]
     None,
     Read,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioAccess {
+    #[default]
+    None,
+    Read,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageAccess {
+    #[default]
+    None,
+    Own,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -392,6 +416,10 @@ pub enum ManifestError {
     SourceControlsPlayback,
     #[error("only an integration may read the library")]
     SourceReadsLibrary,
+    #[error("only an integration may read audio")]
+    SourceReadsAudio,
+    #[error("only an integration may keep a store")]
+    SourceKeepsStorage,
     #[error("the integration lists action `{0}` twice")]
     DuplicateAction(String),
     #[error("the integration's action `{0}` is offered nowhere")]
@@ -456,6 +484,10 @@ impl Manifest {
             return Err(ManifestError::SourceControlsPlayback);
         } else if manifest.permissions.reads_library() {
             return Err(ManifestError::SourceReadsLibrary);
+        } else if manifest.permissions.reads_audio() {
+            return Err(ManifestError::SourceReadsAudio);
+        } else if manifest.permissions.keeps_storage() {
+            return Err(ManifestError::SourceKeepsStorage);
         }
         Ok(manifest)
     }
@@ -602,6 +634,14 @@ impl Permissions {
 
     pub fn reads_library(&self) -> bool {
         self.library == LibraryAccess::Read
+    }
+
+    pub fn reads_audio(&self) -> bool {
+        self.audio == AudioAccess::Read
+    }
+
+    pub fn keeps_storage(&self) -> bool {
+        self.storage == StorageAccess::Own
     }
 
     pub fn allows(&self, host: &str, server_host: Option<&str>) -> bool {
@@ -796,6 +836,15 @@ mod tests {
         ))
         .expect("an integration may ask to read the library");
         assert!(stats.permissions.reads_library());
+        assert!(!stats.permissions.reads_audio());
+        assert!(!stats.permissions.keeps_storage());
+        let mixer = Manifest::parse(&LIGHTS.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\naudio = \"read\"\nstorage = \"own\"",
+        ))
+        .expect("an integration may ask to read audio and keep a store");
+        assert!(mixer.permissions.reads_audio());
+        assert!(mixer.permissions.keeps_storage());
         assert_eq!(integration.fields[0].kind, FieldKind::Url);
         assert_eq!(integration.fields[1].options[1].value, "level");
         let answers = vec![
@@ -906,6 +955,22 @@ mod tests {
         assert!(matches!(
             Manifest::parse(&source_reading),
             Err(ManifestError::SourceReadsLibrary)
+        ));
+        let source_listening = SUBSONIC.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\naudio = \"read\"",
+        );
+        assert!(matches!(
+            Manifest::parse(&source_listening),
+            Err(ManifestError::SourceReadsAudio)
+        ));
+        let source_storing = SUBSONIC.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\nstorage = \"own\"",
+        );
+        assert!(matches!(
+            Manifest::parse(&source_storing),
+            Err(ManifestError::SourceKeepsStorage)
         ));
         let reserved = LIGHTS.replace("key = \"mode\"", "key = \"$enabled\"");
         assert!(matches!(

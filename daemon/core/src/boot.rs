@@ -370,6 +370,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
         Arc::downgrade(&api),
+        library.clone(),
+        database.clone(),
     )));
     // Only now, so nothing a plugin hears before it can reach kopuz is lost to an integration
     // opened without the bridge.
