@@ -2519,6 +2519,84 @@ fn a_planned_mix_brings_the_incoming_track_in_on_the_target_frame() {
     engine.shutdown();
 }
 
+/// A WAV whose sample at frame `i` is `i + 1`; at most 32767 frames (0.74 s).
+fn ramp_factory(seconds: f64) -> (SourceFactory, Duration) {
+    let rate = TEST_CONFIG.sample_rate;
+    let channels = TEST_CONFIG.channels as u16;
+    let frames = (seconds * rate as f64) as usize;
+    let mut pcm = Vec::new();
+    for i in 0..frames {
+        for _ in 0..channels {
+            pcm.extend_from_slice(&(i as i16 + 1).to_le_bytes());
+        }
+    }
+    let mut bytes = wav_bytes(0, rate, channels);
+    bytes[4..8].copy_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+    bytes[40..44].copy_from_slice(&(pcm.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&pcm);
+    let factory: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    (factory, Duration::from_secs_f64(seconds))
+}
+
+#[test]
+fn a_mixed_deck_enters_on_the_frame_of_its_start_at() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = segments_factory(&[(10.0, 0)]);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(3),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // Not on a packet boundary of the source.
+    let entry_frame = 4_567;
+    let entry = Duration::from_secs_f64(entry_frame as f64 / TEST_CONFIG.sample_rate as f64);
+    let (factory_b, duration_b) = ramp_factory(0.7);
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    engine.send(Command::Load(LoadRequest {
+        token: 2,
+        factory: factory_b,
+        duration: duration_b,
+        transition: FADE,
+        start_at: Some(entry),
+        leading_silence: LeadingSilence::Trim,
+        album_context: false,
+        service_replay_gain: config::ReplayGainInfo::default(),
+        mix: Some(IncomingMix {
+            mix: flat_mix(Duration::from_millis(500)),
+            from_token: 1,
+        }),
+        reply: Some(reply_tx),
+    }));
+    reply_rx
+        .blocking_recv()
+        .expect("load reply")
+        .expect("mixed load");
+
+    let mut samples = Vec::new();
+    while samples.len() < samples_at(3.1) {
+        samples.extend(sink.pull(4096));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // A is silent, so the first sound is B's first frame.
+    let first = samples
+        .iter()
+        .position(|s| s.abs() > 0.0)
+        .expect("B is heard");
+    assert_eq!(first / TEST_CONFIG.channels, 3 * 44_100);
+    let frame = (samples[first] * 32768.0).round() as i64 - 1;
+    assert!(
+        (frame - entry_frame as i64).abs() <= 1,
+        "B starts at frame {frame}, not {entry_frame}"
+    );
+    engine.shutdown();
+}
+
 #[test]
 fn a_plan_the_decoder_has_passed_is_refused() {
     let (_sink, engine) = spawn_engine();
