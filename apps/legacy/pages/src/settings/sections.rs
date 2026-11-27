@@ -958,7 +958,7 @@ fn PluginRow(
     };
     let reads_library = plugin.reads_library || adds(api::LIBRARY_GRANT);
     let controls_playback = plugin.controls_playback || adds(api::PLAYBACK_GRANT);
-    let install_network = plugin.network.clone();
+    let consent = plugin.consent();
     let update = plugin.update.clone();
     // A package manager's plugin is its own to remove.
     let removable = community && !plugin.system && on_disk(&plugin);
@@ -1039,13 +1039,13 @@ fn PluginRow(
                 div { class: "flex items-center gap-2 shrink-0",
                     if working {
                         span { class: "text-sm text-white/60", "{i18n::t(\"plugin_working\")}" }
-                    } else if let Some(update) = update {
+                    } else if update.is_some() {
                         button {
                             class: "{button}",
                             disabled: !idle,
                             onclick: move |_| hooks::plugins::install(
                                 install_id.clone(),
-                                update.network.clone(),
+                                consent.clone(),
                                 busy,
                                 changed,
                             ),
@@ -1065,7 +1065,7 @@ fn PluginRow(
                             disabled: !idle,
                             onclick: move |_| hooks::plugins::install(
                                 install_id.clone(),
-                                install_network.clone(),
+                                consent.clone(),
                                 busy,
                                 changed,
                             ),

@@ -735,6 +735,7 @@ impl LibraryService {
 mod artist_art;
 mod jobs;
 mod lyrics_cache;
+mod plugin_reads;
 mod reads;
 
 pub(crate) use reads::album_info;
@@ -1749,5 +1750,55 @@ mod tests {
             .await
             .expect_err("an artist the library does not file");
         assert_eq!(refused.reason, Some(api::ErrorReason::OfflineMode));
+    }
+
+    /// A plugin reads the audio of a catalog track the database has never seen,
+    /// once it is downloaded; a key nothing has made known is still no path.
+    #[tokio::test]
+    async fn audio_file_finds_the_copy_of_a_transient_track() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("test.db")).await.expect("db");
+        let yt = config::Source::Server("yt".into());
+        let download = dir.path().join("vid-1.webm");
+        std::fs::write(&download, b"audio").expect("a download");
+        let offline = crate::OfflineIndex::load(&database).await.expect("index");
+        offline
+            .set(
+                &database,
+                "vid-1",
+                Some(download.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("registered");
+        let library = Arc::new(LibraryService::new(
+            database,
+            yt.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                sources: Arc::new(server::sources::Sources {
+                    active: yt,
+                    ..Default::default()
+                }),
+                offline,
+                ..Default::default()
+            },
+        );
+        library.attach_session(session);
+
+        library.register_transient(&[remote("vid-1")]);
+
+        assert_eq!(
+            library.audio_file("vid-1").await.expect("read"),
+            Some(download)
+        );
+        assert_eq!(library.audio_file("unknown").await.expect("read"), None);
     }
 }

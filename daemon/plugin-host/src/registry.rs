@@ -24,6 +24,10 @@ type Approved = BTreeMap<String, BTreeSet<String>>;
 pub const PLAYBACK_GRANT: &str = "$playback:control";
 /// The same for reading the library.
 pub const LIBRARY_GRANT: &str = "$library:read";
+/// The same for reading decoded audio.
+pub const AUDIO_GRANT: &str = "$audio:read";
+/// The same for keeping a store of its own.
+pub const STORAGE_GRANT: &str = "$storage:own";
 
 /// Everything installing `manifest` agrees to: the hosts it reaches, and the
 /// grants beyond them it asks for.
@@ -35,7 +39,32 @@ pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
     if manifest.permissions.library == crate::manifest::LibraryAccess::Read {
         agreed.insert(LIBRARY_GRANT.to_string());
     }
+    if manifest.permissions.reads_audio() {
+        agreed.insert(AUDIO_GRANT.to_string());
+    }
+    if manifest.permissions.keeps_storage() {
+        agreed.insert(STORAGE_GRANT.to_string());
+    }
     agreed
+}
+
+/// The same for what a marketplace listing shows before install, which the
+/// manifest it points to must then match.
+pub fn listing_grants(listing: &crate::market::Listing) -> BTreeSet<String> {
+    let mut shown = host_set(&listing.network);
+    if listing.playback == crate::manifest::PlaybackAccess::Control {
+        shown.insert(PLAYBACK_GRANT.to_string());
+    }
+    if listing.library == crate::manifest::LibraryAccess::Read {
+        shown.insert(LIBRARY_GRANT.to_string());
+    }
+    if listing.audio == crate::manifest::AudioAccess::Read {
+        shown.insert(AUDIO_GRANT.to_string());
+    }
+    if listing.storage == crate::manifest::StorageAccess::Own {
+        shown.insert(STORAGE_GRANT.to_string());
+    }
+    shown
 }
 
 /// A plugin shipped inside kopuz: a component, or none for a native plugin.
@@ -408,14 +437,15 @@ impl Registry {
         }
     }
 
-    /// Load the waiting update of `id`, if what it reaches is exactly
-    /// `network`, the hosts someone was shown and agreed to.
+    /// Load the waiting update of `id`, if all it asks for is in `network`:
+    /// the hosts and grants someone was shown and agreed to.
     pub fn approve(&self, id: &str, network: &[String]) -> Option<Self> {
         let waiting = self
             .pending
             .iter()
             .find(|waiting| waiting.plugin.id() == id)?;
-        let agreed = host_set(network) == host_set(&waiting.plugin.manifest().permissions.network);
+        // Shown more, such as a grant the update gives up, still covers it.
+        let agreed = grants(waiting.plugin.manifest()).is_subset(&host_set(network));
         if !agreed {
             return None;
         }
@@ -891,8 +921,13 @@ mod tests {
             panic!("the update waits");
         };
         assert_eq!(pending.added_hosts, [PLAYBACK_GRANT]);
+        // The hosts alone are not what the update was shown with.
+        assert!(waiting.approve("radio", &["a.test".into()]).is_none());
+        // Shown more than it asks for, such as a grant the update gives up: still agreed.
+        let shown_more = ["a.test".into(), PLAYBACK_GRANT.into(), LIBRARY_GRANT.into()];
+        assert!(waiting.approve("radio", &shown_more).is_some());
         let allowed = waiting
-            .approve("radio", &["a.test".into()])
+            .approve("radio", &["a.test".into(), PLAYBACK_GRANT.into()])
             .expect("approving the update it was shown with");
         assert_eq!(allowed.plugins()[0].manifest().version, "1.1.0");
         assert!(allowed.pending().is_empty());

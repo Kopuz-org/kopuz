@@ -39,6 +39,31 @@ pub struct PluginInfo {
     pub reads_library: bool,
 }
 
+impl PluginInfo {
+    /// What installing it, or its waiting update, agrees to as shown: the
+    /// hosts plus a marker for each grant beyond them. Send it to
+    /// `install_plugin`.
+    pub fn consent(&self) -> Vec<String> {
+        let (mut agreed, adds) = match &self.update {
+            Some(update) => (update.network.clone(), Some(update)),
+            None => (self.network.clone(), None),
+        };
+        let adds = |grant: &str| adds.is_some_and(|update| update.adds(grant));
+        let asked = [
+            (PLAYBACK_GRANT, self.controls_playback),
+            (LIBRARY_GRANT, self.reads_library),
+            (AUDIO_GRANT, self.reads_audio),
+            (STORAGE_GRANT, self.keeps_storage),
+        ];
+        for (grant, held) in asked {
+            if held || adds(grant) {
+                agreed.push(grant.to_string());
+            }
+        }
+        agreed
+    }
+}
+
 /// A different build of an installed plugin: the marketplace lists another
 /// version or another component, or new files were dropped into the plugin
 /// directory and reach hosts the installed version does not.

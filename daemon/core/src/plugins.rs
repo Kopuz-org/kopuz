@@ -219,7 +219,9 @@ impl PluginService {
     }
 
     /// Install or update `id`, swapping it in while sources keep running.
-    /// `network` is what the user agreed to; anything else is refused.
+    /// `network` is what the user agreed to: the hosts and the grants shown
+    /// beside the button (see `PluginInfo::consent`). A plugin asking for
+    /// anything beyond them is refused.
     pub async fn install(&self, id: &str, network: &[String]) -> Result<PluginInfo, ApiError> {
         let _changing = self.changing.lock().await;
         if server::plugins::registry()
@@ -262,7 +264,7 @@ impl PluginService {
         .map_err(market_error)?;
         // The index is fetched again here, so what it lists now may not be
         // what the user was shown.
-        if plugin_host::host_set(&listing.network) != plugin_host::host_set(network) {
+        if !plugin_host::listing_grants(listing).is_subset(&plugin_host::host_set(network)) {
             return Err(changed_hosts());
         }
 
@@ -432,7 +434,7 @@ fn added(installed: &[String], update: &[String]) -> Vec<String> {
 
 fn changed_hosts() -> ApiError {
     ApiError::invalid_input(
-        "the plugin now reaches different hosts than the ones shown; review them and try again",
+        "the plugin now asks for different hosts or permissions than the ones shown; review them and try again",
     )
 }
 

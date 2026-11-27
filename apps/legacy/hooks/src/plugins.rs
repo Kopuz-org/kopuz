@@ -24,7 +24,7 @@ pub fn use_plugins(changed: Signal<u64>) -> Resource<Option<api::PluginCatalog>>
     })
 }
 
-/// `network` is the hosts the user was shown before choosing to install.
+/// `network` is the hosts and grants the user was shown, `PluginInfo::consent`.
 pub fn install(
     id: String,
     network: Vec<String>,

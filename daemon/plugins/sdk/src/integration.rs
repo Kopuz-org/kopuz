@@ -219,6 +219,94 @@ pub mod library {
         #[cfg(not(target_arch = "wasm32"))]
         no_host()
     }
+
+    /// The tempo each track's metadata states, in the order of `keys`; `None` for
+    /// a key nothing has or a track with no tempo. At most 500 keys.
+    pub fn tempos(keys: &[String]) -> Result<Vec<Option<f32>>, String> {
+        #[cfg(target_arch = "wasm32")]
+        return host::tempos(keys);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = keys;
+            no_host()
+        }
+    }
+}
+
+/// Read decoded audio of library tracks, for a manifest with `audio = "read"`
+/// under `[permissions]`; any other plugin's calls are refused.
+pub mod audio {
+    pub use super::bindings::kopuz::plugin::audio::{Clip, End};
+
+    /// Up to `seconds` (at most 120) from the start or the end of the track with
+    /// this library key, as mono samples at about 11 kHz. A track kopuz holds no
+    /// file of is refused.
+    pub fn excerpt(key: &str, end: End, seconds: f32) -> Result<Clip, String> {
+        #[cfg(target_arch = "wasm32")]
+        return super::bindings::kopuz::plugin::audio::excerpt(key, end, seconds);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (key, end, seconds);
+            Err("there is no host outside wasm".into())
+        }
+    }
+}
+
+/// A small store of the plugin's own, kept across restarts, for a manifest with
+/// `storage = "own"` under `[permissions]`; any other plugin's calls are refused.
+/// A value is at most 64 KiB and the store 16 MiB, past which the least recently
+/// used entries go.
+pub mod storage {
+    #[cfg(target_arch = "wasm32")]
+    use super::bindings::kopuz::plugin::storage as host;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn no_host<T>() -> Result<T, String> {
+        Err("there is no host outside wasm".into())
+    }
+
+    /// The value under `key`, if any; reading it counts as a use.
+    pub fn get(key: &str) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(target_arch = "wasm32")]
+        return host::get(key);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key;
+            no_host()
+        }
+    }
+
+    /// Keep `value` under `key`, replacing what was there.
+    pub fn put(key: &str, value: &[u8]) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        return host::put(key, value);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (key, value);
+            no_host()
+        }
+    }
+
+    pub fn remove(key: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        return host::remove(key);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = key;
+            no_host()
+        }
+    }
+
+    /// Drop the least recently used entries until at most `keep` are left.
+    pub fn trim(keep: u32) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        return host::trim(keep);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = keep;
+            no_host()
+        }
+    }
 }
 
 /// Steer what plays, for a manifest with `playback = "control"` under

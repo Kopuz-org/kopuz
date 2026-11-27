@@ -729,8 +729,8 @@ pub trait PluginApi: Send + Sync {
 
     /// Install a community plugin, or update an installed one, while sources
     /// keep running: the marketplace's version, or the update waiting in the
-    /// plugin directory. `network` is the hosts the user was shown; a plugin
-    /// reaching any other set is refused. Calls already running finish on the
+    /// plugin directory. `network` is the hosts and grants the user was shown
+    /// (`PluginInfo::consent`); a plugin asking for any other set is refused. Calls already running finish on the
     /// old version and its sources keep their rows and credentials.
     async fn install_plugin(
         &self,

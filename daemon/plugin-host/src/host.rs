@@ -138,6 +138,28 @@ impl State {
             .ok_or_else(|| "the library cannot be read from here".into())
     }
 
+    /// The bridge, if the manifest lets this plugin read audio.
+    fn audio(&self) -> Result<std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.reads_audio() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin audio read refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to read audio".into());
+        }
+        self.bridge
+            .clone()
+            .ok_or_else(|| "audio cannot be read from here".into())
+    }
+
+    /// The bridge, if the manifest lets this plugin keep a store.
+    fn storage(&self) -> Result<std::sync::Arc<dyn crate::Bridge>, String> {
+        if !self.permissions.keeps_storage() {
+            tracing::warn!(plugin = %self.plugin_id, "plugin storage refused: its manifest does not ask for it");
+            return Err("the plugin's manifest does not ask to keep a store".into());
+        }
+        self.bridge
+            .clone()
+            .ok_or_else(|| "a store cannot be kept from here".into())
+    }
+
     /// The bridge, if the manifest lets this plugin control playback.
     fn playback(&self) -> Result<&std::sync::Arc<dyn crate::Bridge>, String> {
         if !self.permissions.controls_playback() {
@@ -696,6 +718,57 @@ impl crate::integration_bindings::kopuz::plugin::library::Host for State {
 
     async fn favorites(&mut self) -> Result<Vec<String>, String> {
         self.library()?.favorites().await
+    }
+
+    async fn tempos(&mut self, keys: Vec<String>) -> Result<Vec<Option<f32>>, String> {
+        if keys.len() > crate::MAX_PAGE as usize {
+            return Err(format!("at most {} keys a call", crate::MAX_PAGE));
+        }
+        self.library()?.tempos(keys).await
+    }
+}
+
+impl crate::integration_bindings::kopuz::plugin::audio::Host for State {
+    async fn excerpt(
+        &mut self,
+        key: String,
+        end: crate::wit::audio::End,
+        seconds: f32,
+    ) -> Result<crate::wit::audio::Clip, String> {
+        let bridge = self.audio()?;
+        // A NaN passes any clamp.
+        if !seconds.is_finite() || seconds <= 0.0 {
+            return Err("an excerpt has to last a positive number of seconds".into());
+        }
+        bridge
+            .excerpt(key, end, seconds.min(crate::MAX_EXCERPT_SECONDS))
+            .await
+    }
+}
+
+impl crate::integration_bindings::kopuz::plugin::storage::Host for State {
+    async fn get(&mut self, key: String) -> Result<Option<Vec<u8>>, String> {
+        self.storage()?
+            .store_get(self.plugin_id.to_string(), key)
+            .await
+    }
+
+    async fn put(&mut self, key: String, value: Vec<u8>) -> Result<(), String> {
+        self.storage()?
+            .store_put(self.plugin_id.to_string(), key, value)
+            .await
+    }
+
+    async fn remove(&mut self, key: String) -> Result<(), String> {
+        self.storage()?
+            .store_remove(self.plugin_id.to_string(), key)
+            .await
+    }
+
+    async fn trim(&mut self, keep: u32) -> Result<(), String> {
+        self.storage()?
+            .store_trim(self.plugin_id.to_string(), keep)
+            .await
     }
 }
 

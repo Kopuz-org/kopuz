@@ -69,7 +69,7 @@ impl Plugins {
         }));
     }
 
-    /// `network` is the hosts shown beside the button; the daemon refuses a listing that changed since.
+    /// `network` is the hosts and grants shown beside the button; the daemon refuses a listing that changed since.
     fn install(&mut self, id: String, network: Vec<String>, cx: &mut Context<Self>) {
         self.busy = Some(id.clone());
         cx.notify();
@@ -155,9 +155,9 @@ impl Plugins {
         let mut actions = h_flex().flex_shrink_0().gap_2();
         let id = plugin.id.clone();
         // An update waiting for its hosts can replace an official plugin too; only removal is community-only.
-        if let Some(update) = &plugin.update {
+        if plugin.update.is_some() {
             let id = id.clone();
-            let network = update.network.clone();
+            let network = plugin.consent();
             actions =
                 actions.child(
                     self.button(
@@ -173,7 +173,7 @@ impl Plugins {
                 );
         } else if community && plugin.installed_version.is_none() {
             let id = id.clone();
-            let network = plugin.network.clone();
+            let network = plugin.consent();
             actions =
                 actions.child(
                     self.button(
