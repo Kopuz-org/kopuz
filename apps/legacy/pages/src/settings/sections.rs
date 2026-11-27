@@ -958,6 +958,8 @@ fn PluginRow(
     };
     let reads_library = plugin.reads_library || adds(api::LIBRARY_GRANT);
     let controls_playback = plugin.controls_playback || adds(api::PLAYBACK_GRANT);
+    let reads_audio = plugin.reads_audio || adds(api::AUDIO_GRANT);
+    let keeps_storage = plugin.keeps_storage || adds(api::STORAGE_GRANT);
     let consent = plugin.consent();
     let update = plugin.update.clone();
     // A package manager's plugin is its own to remove.
@@ -1004,6 +1006,18 @@ fn PluginRow(
                     p { class: "text-xs text-white/60",
                         i { class: "fa-solid fa-triangle-exclamation mr-1" }
                         "{i18n::t(\"plugin_reads_library\")}"
+                    }
+                }
+                if reads_audio {
+                    p { class: "text-xs text-white/60",
+                        i { class: "fa-solid fa-triangle-exclamation mr-1" }
+                        "{i18n::t(\"plugin_reads_audio\")}"
+                    }
+                }
+                if keeps_storage {
+                    p { class: "text-xs text-white/60",
+                        i { class: "fa-solid fa-triangle-exclamation mr-1" }
+                        "{i18n::t(\"plugin_keeps_storage\")}"
                     }
                 }
                 if controls_playback {

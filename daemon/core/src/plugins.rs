@@ -209,6 +209,8 @@ impl PluginService {
                     integration: manifest.is_integration(),
                     controls_playback: manifest.permissions.controls_playback(),
                     reads_library: manifest.permissions.reads_library(),
+                    reads_audio: manifest.permissions.reads_audio(),
+                    keeps_storage: manifest.permissions.keeps_storage(),
                 }),
             }
         }
@@ -405,6 +407,8 @@ fn installed() -> Vec<PluginInfo> {
                 integration: manifest.is_integration(),
                 controls_playback: manifest.permissions.controls_playback(),
                 reads_library: manifest.permissions.reads_library(),
+                reads_audio: manifest.permissions.reads_audio(),
+                keeps_storage: manifest.permissions.keeps_storage(),
             }
         })
         .collect()
@@ -420,6 +424,12 @@ fn added_grants(installed: &PluginInfo, listing: &plugin_host::market::Listing) 
     }
     if listing.library == plugin_host::manifest::LibraryAccess::Read && !installed.reads_library {
         added.push(plugin_host::LIBRARY_GRANT.to_string());
+    }
+    if listing.audio == plugin_host::manifest::AudioAccess::Read && !installed.reads_audio {
+        added.push(plugin_host::AUDIO_GRANT.to_string());
+    }
+    if listing.storage == plugin_host::manifest::StorageAccess::Own && !installed.keeps_storage {
+        added.push(plugin_host::STORAGE_GRANT.to_string());
     }
     added
 }
@@ -537,6 +547,8 @@ fn listed(listing: &Listing) -> PluginInfo {
         integration: listing.integration,
         controls_playback: listing.playback == plugin_host::manifest::PlaybackAccess::Control,
         reads_library: listing.library == plugin_host::manifest::LibraryAccess::Read,
+        reads_audio: listing.audio == plugin_host::manifest::AudioAccess::Read,
+        keeps_storage: listing.storage == plugin_host::manifest::StorageAccess::Own,
     }
 }
 
@@ -557,6 +569,8 @@ mod tests {
     fn the_wire_names_the_grants_as_the_registry_records_them() {
         assert_eq!(api::PLAYBACK_GRANT, plugin_host::PLAYBACK_GRANT);
         assert_eq!(api::LIBRARY_GRANT, plugin_host::LIBRARY_GRANT);
+        assert_eq!(api::AUDIO_GRANT, plugin_host::AUDIO_GRANT);
+        assert_eq!(api::STORAGE_GRANT, plugin_host::STORAGE_GRANT);
     }
 
     #[test]
