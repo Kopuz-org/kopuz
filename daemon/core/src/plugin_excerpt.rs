@@ -40,8 +40,8 @@ pub fn excerpt(path: &Path, end: End, seconds: f32) -> Result<Clip, String> {
         .as_ref()
         .and_then(|params| params.audio())
         .ok_or_else(undecodable)?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(params, &AudioDecoderOptions::default())
+    // Beat analysis ignores the level, so libopus's unapplied output gain does not matter here.
+    let (mut decoder, _) = player::decoder::audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| undecodable())?;
 
     let mut window: Option<Window> = None;
@@ -214,6 +214,16 @@ mod tests {
         let clip = excerpt(&path, End::Tail, 30.0).unwrap();
         assert_eq!(clip.offset, 0.0);
         assert_eq!(clip.samples.len(), 11_025);
+    }
+
+    #[test]
+    fn an_opus_file_has_an_excerpt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.opus");
+        let bytes = include_bytes!("../../player/src/engine/testdata/tone_replaygain.opus");
+        std::fs::write(&path, bytes).unwrap();
+        let clip = excerpt(&path, End::Head, 1.0).unwrap();
+        assert!(!clip.samples.is_empty());
     }
 
     #[test]
