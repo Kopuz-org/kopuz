@@ -26,6 +26,13 @@ use crate::systemint;
 const TICK: Duration = Duration::from_millis(100);
 const SEEK_END_GUARD: Duration = Duration::from_millis(2000);
 
+/// Whether a seek stays `SEEK_END_GUARD` clear of the track's end.
+#[derive(Clone, Copy)]
+enum EndGuard {
+    Keep,
+    Off,
+}
+
 /// Ring buffer length between the decode worker and the audio callback.
 /// - Desktop: 2s — plenty of headroom for big seeks and metadata stalls.
 /// - Android: 1s — smaller heap footprint matters on phones with 2-3GB RAM,
@@ -180,6 +187,10 @@ struct Session {
     ring_epoch: u64,
     /// Where this session's planned outgoing mix starts, once armed.
     mix_start: Option<MixStart>,
+    /// A plan cancelled before the worker started it. The worker answers with
+    /// the mark: refused when it disarmed the plan, an index when the mix had
+    /// already begun, which `recover_cancelled_mix` then undoes.
+    cancelled_plan: Option<MixStart>,
 }
 
 /// Everything needed to start a probed source, independent of the reply.
@@ -417,7 +428,7 @@ impl Actor {
                 self.drop_queued();
                 self.publish();
             }
-            Command::Seek { position, token } => self.handle_seek(position, token),
+            Command::Seek { position, token } => self.handle_seek(position, token, EndGuard::Keep),
             Command::PlanOutgoing { token, at, mix } => self.handle_plan(token, at, mix),
             Command::CancelPlan { token } => self.cancel_plan(token),
             Command::Pause => {
@@ -932,6 +943,7 @@ impl Actor {
             ended: false,
             ring_epoch: 0,
             mix_start: None,
+            cancelled_plan: None,
         };
         if gapless {
             self.send_rt(RtCmd::Queue {
@@ -973,8 +985,7 @@ impl Actor {
             return None;
         }
         let config = self.sink.config()?;
-        let lead = (MIX_LEAD.as_secs_f64() * f64::from(config.sample_rate)) as u64
-            * config.channels as u64;
+        let lead = mix_lead_samples(config);
         let current = self
             .current
             .as_ref()
@@ -1006,8 +1017,44 @@ impl Actor {
         self.publish();
     }
 
-    /// Drops the live session's plan; its worker disarms it unless the mix began.
+    /// A live plan with no incoming deck installed, whose start playback is
+    /// within `MIX_LEAD` of: `mix_ready` would refuse any load from here on,
+    /// and left alone the worker's outgoing deck would fade the track out and
+    /// end it at the mix end. Drop it while the seek back still lands before
+    /// the start, so the track plays on.
+    fn drop_unmixable_plan(&mut self) {
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
+        let Some(MixMark::At(index)) = current.mix_start.as_ref().map(MixStart::mark) else {
+            return;
+        };
+        let played = current.played.load(Ordering::Relaxed);
+        if index >= played.saturating_add(mix_lead_samples(config)) {
+            return;
+        }
+
+        let token = current.token;
+        self.cancel_plan(token);
+    }
+
+    /// Drops the live session's plan. Its worker disarms an armed one; once
+    /// the decode has passed the start, the ring already holds the outgoing
+    /// deck up to the mix end, so a seek to where playback is replaces it.
     fn cancel_plan(&mut self, token: u64) {
+        // The incoming deck is installed and the planned track already fades:
+        // the overlay lives in the RT, so seek the track back to where it is.
+        if self
+            .fading
+            .as_ref()
+            .is_some_and(|fading| fading.token == token)
+        {
+            self.recover_live_mix(token);
+            return;
+        }
         let Some(current) = self
             .current
             .as_mut()
@@ -1015,18 +1062,49 @@ impl Actor {
         else {
             return;
         };
-        if current.mix_start.take().is_some() {
+        let Some(start) = current.mix_start.take() else {
+            return;
+        };
+        let live = matches!(start.mark(), MixMark::At(_));
+        if !live {
             let _ = current.worker.cmd_tx.send(WorkerCmd::CancelMix);
+            current.cancelled_plan = Some(start);
+            return;
         }
+
+        self.recover_live_mix(token);
+    }
+
+    /// Seeks the session to where playback is, replacing the ring that holds
+    /// its outgoing deck.
+    fn recover_live_mix(&mut self, token: u64) {
+        let Some(current) = self.fading.as_ref().or(self.current.as_ref()) else {
+            return;
+        };
+        let Some(config) = self.sink.config() else {
+            return;
+        };
+        let position = super::position_from(
+            current.base_micros,
+            &current.played,
+            &current.drift,
+            config.channels as u32,
+            config.sample_rate,
+            self.speed.load(Ordering::Relaxed),
+            current.duration,
+        );
+        self.handle_seek(position, Some(token), EndGuard::Off);
     }
 
     /// Hands the plan to the live session's worker, which arms or refuses it.
+    /// A session that cannot seek, or that has an outgoing track fading, could
+    /// not recover from a plan cancelled once it runs (see `cancel_plan`), so
+    /// those refuse it up front.
     fn handle_plan(&mut self, token: u64, at: Duration, mix: DeckMix) {
-        let Some(current) = self
-            .current
-            .as_mut()
-            .filter(|current| current.token == token && !current.eof && !current.ended)
-        else {
+        let fading = self.fading.is_some();
+        let Some(current) = self.current.as_mut().filter(|current| {
+            current.token == token && !current.eof && !current.ended && current.seekable && !fading
+        }) else {
             self.emit(Event::MixMissed { token });
             return;
         };
@@ -1073,12 +1151,12 @@ impl Actor {
         let here = self.status.load().position();
         self.speed.store(permille, Ordering::Relaxed);
         if self.current.is_some() {
-            self.handle_seek(here, None);
+            self.handle_seek(here, None, EndGuard::Keep);
         }
         self.publish();
     }
 
-    fn handle_seek(&mut self, target: Duration, expect_token: Option<u64>) {
+    fn handle_seek(&mut self, target: Duration, expect_token: Option<u64>, guard: EndGuard) {
         let Some(config) = self.sink.config() else {
             return;
         };
@@ -1126,13 +1204,17 @@ impl Actor {
         let revive_from_ended = current.ended;
         // The worker drops a planned mix with the old ring.
         let dropped_plan = current.mix_start.take().map(|_| current.token);
+        current.cancelled_plan = None;
 
         // Keep a guard gap before the end so a seek can't land past the last
-        // packet (matches the old engine's END_GUARD).
-        let target = if current.duration > SEEK_END_GUARD {
-            target.min(current.duration - SEEK_END_GUARD)
-        } else {
-            Duration::ZERO
+        // packet (matches the old engine's END_GUARD). A recovery resumes where
+        // playback is, so clamping would replay what was already heard.
+        let target = match guard {
+            EndGuard::Off => target,
+            EndGuard::Keep if current.duration > SEEK_END_GUARD => {
+                target.min(current.duration - SEEK_END_GUARD)
+            }
+            EndGuard::Keep => Duration::ZERO,
         };
 
         // Fresh ring: pre-seek samples die with the old one, no drain races. Bump
@@ -1237,7 +1319,7 @@ impl Actor {
                 let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
                 if resumable {
                     tracing::info!(device_lost, "output stream rebuilt; reseeking in place");
-                    self.handle_seek(position, None);
+                    self.handle_seek(position, None, EndGuard::Keep);
                 } else if let Some(current) = self.current.take() {
                     // Non-seekable (radio): the controller has to re-load.
                     let token = current.token;
@@ -1301,6 +1383,8 @@ impl Actor {
         self.report_stall();
         self.report_silence();
         self.report_refused_mix();
+        self.drop_unmixable_plan();
+        self.recover_cancelled_mix();
         self.emit_throttled_position();
 
         // Finished detached workers just get dropped (JoinHandle drop detaches);
@@ -1444,6 +1528,29 @@ impl Actor {
         let token = current.token;
         let position = self.status.load().position();
         self.emit(Event::Silent { token, position });
+    }
+
+    /// A cancelled plan whose mix the worker had already begun: the ring holds
+    /// the outgoing deck up to the mix end, so seek to where playback is.
+    fn recover_cancelled_mix(&mut self) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let Some(start) = current.cancelled_plan.as_ref() else {
+            return;
+        };
+        match start.mark() {
+            MixMark::Pending | MixMark::Armed => return,
+            MixMark::Refused => {
+                current.cancelled_plan = None;
+                return;
+            }
+            MixMark::At(_) => {}
+        }
+
+        current.cancelled_plan = None;
+        let token = current.token;
+        self.recover_live_mix(token);
     }
 
     /// A worker that had already decoded past its plan's `at` refused it.
@@ -1678,6 +1785,11 @@ impl Actor {
         }
         self.status.store(Arc::new(EngineStatus::idle()));
     }
+}
+
+/// Ring samples of `MIX_LEAD` at the output config.
+fn mix_lead_samples(config: SinkConfig) -> u64 {
+    (MIX_LEAD.as_secs_f64() * f64::from(config.sample_rate)) as u64 * config.channels as u64
 }
 
 /// The worker hit EOF and the callback has played all it wrote.
