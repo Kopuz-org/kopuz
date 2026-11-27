@@ -10,10 +10,13 @@ use api::ApiError;
 use server::playback_ref::ResolvedStreamRef;
 use server::stream::stream_buffer::{Captured, CompleteSink};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 /// How long a prefetch may take before it is given up.
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// How many stored songs a slow listener of `landed` may miss before it is told it lagged.
+const LANDED_BACKLOG: usize = 8;
 
 /// Where the cache keeps its songs: the data dir's `offline-cache`, or `offline-cache-debug` in a debug build, as the database splits.
 pub fn default_dir() -> PathBuf {
@@ -119,6 +122,8 @@ struct Inner {
     /// Held across a row write and the map update that follows it.
     writer: tokio::sync::Mutex<()>,
     changed: Arc<Notify>,
+    /// The item id of each song as it is stored.
+    landed: broadcast::Sender<String>,
 }
 
 impl Default for Inner {
@@ -135,6 +140,7 @@ impl Default for Inner {
             fetcher: Arc::new(StreamFetch),
             writer: tokio::sync::Mutex::default(),
             changed: Arc::default(),
+            landed: broadcast::channel(LANDED_BACKLOG).0,
         }
     }
 }
@@ -259,6 +265,11 @@ impl OfflineCache {
     /// Signalled whenever a song joins or leaves the cache, for whoever re-announces the listings.
     pub fn changed(&self) -> Arc<Notify> {
         self.inner.changed.clone()
+    }
+
+    /// Told the item id of every song once it is stored, for whoever waits for one.
+    pub fn landed(&self) -> broadcast::Receiver<String> {
+        self.inner.landed.subscribe()
     }
 
     /// Follow the settings: turning the cache off only stops it adding songs, and a lower cap evicts at once.
@@ -433,6 +444,7 @@ impl OfflineCache {
         );
         self.evict().await;
         self.inner.changed.notify_one();
+        let _ = self.inner.landed.send(item_id.to_string());
         Ok(())
     }
 
@@ -640,7 +652,7 @@ fn sweep_strays(dir: &Path, entries: &HashMap<String, CachedCopy>) {
 }
 
 /// The real fetch: the same stream a play would open, downloaded whole.
-struct StreamFetch;
+pub(crate) struct StreamFetch;
 
 #[async_trait::async_trait]
 impl Fetch for StreamFetch {

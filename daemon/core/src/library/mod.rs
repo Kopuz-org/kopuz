@@ -937,6 +937,13 @@ impl QueueMaterializer for LibraryService {
         Some(plan.into())
     }
 
+    fn plugin_reads_audio(&self) -> bool {
+        self.plugins
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|plugins| plugins.transitions_read_audio())
+    }
+
     fn register_restored(&self, tracks: &[Track]) {
         self.register_transient(tracks);
     }

@@ -8,9 +8,6 @@ use api::ApiError;
 
 use super::{LibraryService, db_error};
 
-/// A downloaded copy under a placeholder extension is not audio a decoder can open.
-const PLACEHOLDER_EXTENSIONS: [&str; 2] = ["audio", "bin"];
-
 impl LibraryService {
     /// The tempo each key's metadata states, in the order of `keys`; `None` for a key
     /// nothing has or a track with no tempo.
@@ -49,14 +46,6 @@ impl LibraryService {
             return Ok(Some(path.to_path_buf()));
         }
 
-        let offline = self.offline();
-        let item_id = track.id.key();
-        let downloaded = offline.present(&item_id).map(PathBuf::from).filter(|path| {
-            !path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| PLACEHOLDER_EXTENSIONS.contains(&extension))
-        });
-        Ok(downloaded.or_else(|| offline.cache().path(&item_id)))
+        Ok(self.offline().audio_copy(&track.id.key()))
     }
 }

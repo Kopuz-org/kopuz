@@ -652,6 +652,16 @@ impl PluginIntegrations {
         None
     }
 
+    /// Whether a running plugin that provides transitions reads audio.
+    pub fn transitions_read_audio(&self) -> bool {
+        self.running().iter().any(|integration| {
+            let plugin = integration.plugin();
+            let manifest = plugin.manifest();
+            spec(manifest).provides(manifest::Provide::Transitions)
+                && manifest.permissions.reads_audio()
+        })
+    }
+
     /// The running integrations, brought in step with the registry and the
     /// answers first: a new build of a plugin is swapped in, changed answers
     /// reopen it, and one turned off or no longer loaded is closed.

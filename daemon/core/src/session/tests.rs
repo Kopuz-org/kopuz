@@ -14,6 +14,8 @@ use player::engine::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
 use super::*;
 use crate::wire::track_info;
 
+mod ahead;
+
 const TEST_CONFIG: SinkConfig = SinkConfig {
     channels: 2,
     sample_rate: 44_100,
