@@ -101,13 +101,15 @@ pub trait MediaSource: Send + Sync {
         quality: config::StreamQuality,
     ) -> Result<StreamInfo, SourceError>;
 
-    /// A seekable protocol-native stream, or `None` to use the resolved URL.
+    /// A seekable protocol-native stream, the stream resolved on the way at
+    /// `quality`, or neither.
     async fn open_stream(
         &self,
         _item_id: &str,
+        _quality: config::StreamQuality,
         _progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
-        Ok(None)
+    ) -> Result<Opened, SourceError> {
+        Ok(Opened::Unopened)
     }
 
     /// The bytes of one track, for sources that can't express it as a URL.

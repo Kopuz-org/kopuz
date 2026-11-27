@@ -390,3 +390,35 @@ fn every_built_in_service_has_a_plugin() {
         assert_eq!(plugin.is_native(), native, "{}", service.id());
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_resolve_is_returned_not_retried_by_the_load() {
+    // The Subsonic plugin cannot build a stream URL from this base, so its resolve fails.
+    let db = db::init(&unique_db()).await.unwrap();
+    let (sources, active) = sources_for(MusicService::Subsonic, "http://[bad");
+    let src = source::resolve(db, &sources, &active);
+
+    let opened = src
+        .open_stream("s-1", config::StreamQuality::High, None)
+        .await;
+    assert!(
+        opened.is_err(),
+        "the resolve error is the load's answer, not Unopened, got {:?}",
+        opened.ok().map(|_| "an opened stream")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plain_stream_comes_back_resolved_so_the_load_asks_once() {
+    let db = db::init(&unique_db()).await.unwrap();
+    let (sources, active) = sources_for(MusicService::Subsonic, "http://music.test");
+    let src = source::resolve(db, &sources, &active);
+
+    let opened = src
+        .open_stream("s-1", config::StreamQuality::High, None)
+        .await;
+    let Ok(server::source::Opened::Resolved(info)) = opened else {
+        panic!("expected the resolved stream, got {:?}", opened.err());
+    };
+    assert!(info.url.contains("/rest/stream.view"), "{}", info.url);
+}

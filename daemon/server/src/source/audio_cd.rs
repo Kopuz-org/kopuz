@@ -85,14 +85,15 @@ impl MediaSource for AudioCdSource {
     async fn open_stream(
         &self,
         item_id: &str,
+        _: config::StreamQuality,
         _: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
+    ) -> Result<super::Opened, SourceError> {
         let request = self.reader.request();
         let key = item_id.to_string();
         tokio::task::spawn_blocking(move || request.open(&key))
             .await
             .map_err(|error| SourceError::Backend(error.to_string()))?
-            .map(Some)
+            .map(super::Opened::Native)
             .map_err(|error| SourceError::Backend(error.to_string()))
     }
 

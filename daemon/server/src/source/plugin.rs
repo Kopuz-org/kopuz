@@ -14,8 +14,8 @@ use plugin_host::{PluginError, Session, wit};
 use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
     FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
-    PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation, RemotePlayQueue,
-    SourceError, StorageQuota, StreamInfo, mirror_added, mirror_created,
+    Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
+    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, mirror_added, mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -50,6 +50,25 @@ impl PluginSource {
             slug,
             server_url,
             folders,
+        })
+    }
+
+    /// `stream` as the host plays it from its URL, once that URL may be fetched.
+    fn stream_info(&self, stream: wit::StreamInfo) -> Result<StreamInfo, SourceError> {
+        self.fetchable(&stream.url)?;
+        Ok(StreamInfo {
+            guard: self.artwork().stream_guard(),
+            url: if stream.hls {
+                format!("__SC_HLS:{}", stream.url)
+            } else {
+                stream.url
+            },
+            format: None,
+            user_agent: stream.user_agent,
+            duration_secs: stream.duration_secs,
+            bitrate: stream.bitrate,
+            content_length: stream.content_length,
+            loudness_db: stream.loudness_db,
         })
     }
 
@@ -402,50 +421,38 @@ impl MediaSource for PluginSource {
                 .resolve_stream(item_id, quality_of(quality))
                 .await,
         )?;
-        self.fetchable(&stream.url)?;
         // What a caller fetches from the URL would be ciphertext.
         if self.session.decryption(&stream.url).is_some() {
             return Err(SourceError::unsupported("fetching an encrypted stream"));
         }
-        Ok(StreamInfo {
-            guard: self.artwork().stream_guard(),
-            url: if stream.hls {
-                format!("__SC_HLS:{}", stream.url)
-            } else {
-                stream.url
-            },
-            format: None,
-            user_agent: stream.user_agent,
-            duration_secs: stream.duration_secs,
-            bitrate: stream.bitrate,
-            content_length: stream.content_length,
-            loudness_db: stream.loudness_db,
-        })
+        self.stream_info(stream)
     }
 
     /// A plugin that reads the source's folders streams a file in them, which
     /// is opened here rather than fetched, and a stream the plugin said is
-    /// encrypted is decrypted as it is read.
+    /// encrypted is decrypted as it is read. Any other stream goes back
+    /// resolved, so the load does not ask the plugin twice.
     async fn open_stream(
         &self,
         item_id: &str,
+        quality: config::StreamQuality,
         progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
+    ) -> Result<Opened, SourceError> {
         let plugin = self.session.plugin();
         let reads_folders = plugin.manifest().permissions.reads_folders();
         let stream = answer(
             self.session
-                .resolve_stream(item_id, wit::StreamQuality::High)
+                .resolve_stream(item_id, quality_of(quality))
                 .await,
         )?;
         if reads_folders && let Some(path) = self.artwork().local_file(&stream.url) {
             let file = std::fs::File::open(&path).map_err(|error| {
                 SourceError::Backend(format!("could not open {}: {error}", path.display()))
             })?;
-            return Ok(Some(Box::new(file)));
+            return Ok(Opened::Native(Box::new(file)));
         }
         let Some(decryption) = self.session.decryption(&stream.url) else {
-            return Ok(None);
+            return self.stream_info(stream).map(Opened::Resolved);
         };
         self.fetchable(&stream.url)?;
         let guard = self.artwork().stream_guard();
@@ -464,7 +471,7 @@ impl MediaSource for PluginSource {
         .await
         .map_err(|error| SourceError::Backend(error.to_string()))?
         .map_err(|error| SourceError::Backend(format!("could not open the stream: {error}")))?;
-        Ok(Some(Box::new(opened)))
+        Ok(Opened::Native(Box::new(opened)))
     }
 
     async fn download_track(

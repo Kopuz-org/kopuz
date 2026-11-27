@@ -416,6 +416,16 @@ pub enum AuthOutcome {
     Unreachable,
 }
 
+/// What [`super::MediaSource::open_stream`] found for an item.
+pub enum Opened {
+    /// A seekable protocol-native stream.
+    Native(Box<dyn symphonia::core::io::MediaSource>),
+    /// The stream it resolved to learn the above, so the load need not ask again.
+    Resolved(StreamInfo),
+    /// Nothing: the load resolves the stream itself.
+    Unopened,
+}
+
 pub struct StreamInfo {
     pub url: String,
     /// A community plugin's hosts, which every fetch of `url` is held to.
