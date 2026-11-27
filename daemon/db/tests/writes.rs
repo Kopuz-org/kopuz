@@ -30,6 +30,7 @@ fn local(path: &str, title: &str) -> Track {
         khz: 44100,
         bitrate: 900,
         bit_depth: 0,
+        bpm: None,
         track_number: Some(2),
         disc_number: Some(1),
         musicbrainz_release_id: Some("mbr".into()),
@@ -648,6 +649,42 @@ async fn a_joined_album_artist_is_billed_to_the_artists_its_tracks_credit() {
         .unwrap()
         .unwrap();
     assert_eq!(billed.name, "Cartoon");
+
+    let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+}
+
+#[tokio::test]
+async fn a_tracks_bpm_is_stored_and_a_rescan_rewrites_it() {
+    let db_path = unique_db();
+    let db = db::init(&db_path).await.unwrap();
+    let source = Source::default();
+    let tagged = Track {
+        bpm: Some(127.5),
+        ..local("/music/a.flac", "A")
+    };
+    db.upsert_tracks(&source, &[tagged.clone(), local("/music/b.flac", "B")])
+        .await
+        .unwrap();
+
+    let keys = vec!["/music/a.flac".to_string(), "/music/b.flac".to_string()];
+    let by_key = db.tracks_by_keys(&source, &keys).await.unwrap();
+    let bpm_of = |key: &str| {
+        by_key
+            .iter()
+            .find(|t| t.id.key() == key)
+            .and_then(|t| t.bpm)
+    };
+    assert_eq!(bpm_of("/music/a.flac"), Some(127.5));
+    assert_eq!(bpm_of("/music/b.flac"), None);
+
+    let retagged = Track {
+        bpm: Some(90.0),
+        ..tagged
+    };
+    db.upsert_tracks(&source, &[retagged]).await.unwrap();
+    let folder = db.folder_tracks(&source, "/music/").await.unwrap();
+    let a = folder.iter().find(|t| t.id.key() == "/music/a.flac");
+    assert_eq!(a.and_then(|t| t.bpm), Some(90.0));
 
     let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
 }

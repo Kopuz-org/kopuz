@@ -83,6 +83,8 @@ instances per source so a long sync never holds up the next track.
 A `Track` carries the sample rate and bitrate; a lossless track's bit depth
 goes to `kopuz_plugin_sdk::report_bit_depth(item_id, bits)` while the call
 builds its tracks, so plugins built before it existed keep loading.
+A tempo the service's metadata states goes to
+`kopuz_plugin_sdk::report_bpm(item_id, bpm)` the same way.
 
 Build it for `wasm32-wasip2` (the repository's toolchain file installs the
 target):
