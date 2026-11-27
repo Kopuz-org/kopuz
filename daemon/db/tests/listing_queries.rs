@@ -21,6 +21,7 @@ fn track(key: &str, title: &str, artist: &str, album_id: &str) -> Track {
         khz: 44,
         bitrate: 320,
         bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,

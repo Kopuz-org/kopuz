@@ -114,6 +114,7 @@ mod tests {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            bpm: None,
             track_number: number,
             disc_number: disc,
             musicbrainz_release_id: None,

@@ -172,6 +172,7 @@ mod tests {
             khz: 44_100,
             bitrate: 1_000,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

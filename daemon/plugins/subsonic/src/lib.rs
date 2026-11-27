@@ -82,6 +82,11 @@ fn album_item_id(stored: &str) -> &str {
         .unwrap_or(stored)
 }
 
+/// The tempo the server states for a song; OpenSubsonic sends 0 when unknown.
+fn tagged_bpm(song: &SubsonicSong) -> Option<f32> {
+    song.bpm.filter(|&bpm| bpm > 0).map(|bpm| bpm as f32)
+}
+
 /// A song as a track, its album and artist falling back to the album it was
 /// listed under when the song itself leaves them out.
 fn song_to_track(service: &str, song: SubsonicSong, album: Option<(&str, &str, &str)>) -> Track {
@@ -98,6 +103,9 @@ fn song_to_track(service: &str, song: SubsonicSong, album: Option<(&str, &str, &
     let (play_count, last_played, rating) = (song.play_count, song.last_played(), song.rating());
     if let Some(bits) = song.bit_depth.and_then(|bits| u8::try_from(bits).ok()) {
         kopuz_plugin_sdk::report_bit_depth(&song.id, bits);
+    }
+    if let Some(bpm) = tagged_bpm(&song) {
+        kopuz_plugin_sdk::report_bpm(&song.id, bpm);
     }
     Track {
         cover: Some(cover_ref(service, song.cover_art.as_deref())),
@@ -797,5 +805,22 @@ mod tests {
         let track = song_to_track("subsonic", song, None);
         assert_eq!(track.sample_rate, 96_000);
         assert_eq!(track.bitrate_kbps, 2_304);
+    }
+
+    #[test]
+    fn an_open_subsonic_song_reports_its_bpm_unless_it_is_zero_or_missing() {
+        let bpm_of = |song: serde_json::Value| {
+            let song: SubsonicSong = serde_json::from_value(song).expect("valid song");
+            tagged_bpm(&song)
+        };
+        assert_eq!(
+            bpm_of(serde_json::json!({ "id": "a", "title": "A", "bpm": 128 })),
+            Some(128.0)
+        );
+        assert_eq!(
+            bpm_of(serde_json::json!({ "id": "b", "title": "B", "bpm": 0 })),
+            None
+        );
+        assert_eq!(bpm_of(serde_json::json!({ "id": "c", "title": "C" })), None);
     }
 }

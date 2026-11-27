@@ -157,6 +157,7 @@ pub(super) fn snapshot(disc: crate::audio_cd::Disc) -> LibrarySnapshot {
             khz: 44100,
             bitrate: 1411,
             bit_depth: 16,
+            bpm: None,
             track_number: Some(u32::from(t.number)),
             disc_number: Some(1),
             musicbrainz_release_id: None,

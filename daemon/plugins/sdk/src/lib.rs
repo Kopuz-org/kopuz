@@ -42,6 +42,18 @@ pub fn report_bit_depth(item_id: &str, bits: u8) {
     let _ = (item_id, bits);
 }
 
+/// Tell the host a track's tempo in beats per minute, which [`Track`] has no
+/// field for. Call it while building the tracks a call returns, with the value
+/// the service's metadata states; 0 or less is ignored.
+pub fn report_bpm(item_id: &str, bpm: f32) {
+    #[cfg(target_arch = "wasm32")]
+    if bpm > 0.0 {
+        bindings::kopuz::plugin::details::bpm(item_id, bpm);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (item_id, bpm);
+}
+
 /// Tell the host the stream at `url` is AES-128-CTR encrypted, with a
 /// big-endian counter starting at `iv`, and that its first `skip` decrypted
 /// bytes are not audio. Call it from
