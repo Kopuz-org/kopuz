@@ -149,6 +149,8 @@ impl Plugins {
         };
         let reads_library = plugin.reads_library || adds(api::LIBRARY_GRANT);
         let controls_playback = plugin.controls_playback || adds(api::PLAYBACK_GRANT);
+        let reads_audio = plugin.reads_audio || adds(api::AUDIO_GRANT);
+        let keeps_storage = plugin.keeps_storage || adds(api::STORAGE_GRANT);
         let byline = (!plugin.author.is_empty())
             .then(|| t_with("plugin_by", &[("author", plugin.author.clone().into())]));
 
@@ -267,6 +269,26 @@ impl Plugins {
                                 .text_color(cx.theme().warning)
                                 .child(icons::icon(icons::WARNING).size_3())
                                 .child(t("plugin_reads_library")),
+                        )
+                    })
+                    .when(reads_audio, |text| {
+                        text.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(icons::icon(icons::WARNING).size_3())
+                                .child(t("plugin_reads_audio")),
+                        )
+                    })
+                    .when(keeps_storage, |text| {
+                        text.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(cx.theme().warning)
+                                .child(icons::icon(icons::WARNING).size_3())
+                                .child(t("plugin_keeps_storage")),
                         )
                     })
                     .when(controls_playback, |text| {

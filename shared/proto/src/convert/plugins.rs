@@ -21,6 +21,8 @@ pub fn plugin_info_to_proto(value: &api::PluginInfo) -> PluginInfo {
         integration: value.integration,
         controls_playback: value.controls_playback,
         reads_library: value.reads_library,
+        reads_audio: value.reads_audio,
+        keeps_storage: value.keeps_storage,
         update: value.update.as_ref().map(|update| PluginUpdate {
             version: update.version.clone(),
             network: update.network.clone(),
@@ -51,6 +53,8 @@ pub fn plugin_info_from_proto(value: &PluginInfo) -> api::PluginInfo {
         integration: value.integration,
         controls_playback: value.controls_playback,
         reads_library: value.reads_library,
+        reads_audio: value.reads_audio,
+        keeps_storage: value.keeps_storage,
         update: value.update.as_ref().map(|update| api::PluginUpdate {
             version: update.version.clone(),
             network: update.network.clone(),
@@ -395,6 +399,8 @@ mod tests {
                     integration: false,
                     controls_playback: false,
                     reads_library: false,
+                    reads_audio: false,
+                    keeps_storage: false,
                 },
                 api::PluginInfo {
                     id: "webhook".into(),
@@ -405,6 +411,8 @@ mod tests {
                     integration: true,
                     controls_playback: true,
                     reads_library: true,
+                    reads_audio: true,
+                    keeps_storage: true,
                     ..Default::default()
                 },
                 api::PluginInfo {

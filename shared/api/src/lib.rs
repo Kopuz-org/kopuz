@@ -59,8 +59,9 @@ pub use playlists::{
     PlaylistInfo, PlaylistPrivacy, PlaylistReorder,
 };
 pub use plugins::{
-    ActionPlace, ActionTarget, LIBRARY_GRANT, PLAYBACK_GRANT, PanelBlock, PanelPlace, PanelTarget,
-    PluginAction, PluginCatalog, PluginInfo, PluginOrigin, PluginPanel, PluginUpdate,
+    AUDIO_GRANT, ActionPlace, ActionTarget, LIBRARY_GRANT, PLAYBACK_GRANT, PanelBlock, PanelPlace,
+    PanelTarget, PluginAction, PluginCatalog, PluginInfo, PluginOrigin, PluginPanel, PluginUpdate,
+    STORAGE_GRANT,
 };
 pub use prefs::{
     FrontendPref, MAX_PREF_ENTRIES_PER_CALL, MAX_PREF_FRONTEND_BYTES, MAX_PREF_KEY_BYTES,

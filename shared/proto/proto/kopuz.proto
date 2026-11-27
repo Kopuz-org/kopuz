@@ -2413,6 +2413,10 @@ message PluginInfo {
   bool controls_playback = 16;
   // May read the library: its tracks, playlists and favorites.
   bool reads_library = 17;
+  // May read the decoded audio of library tracks.
+  bool reads_audio = 18;
+  // Keeps a small store of its own.
+  bool keeps_storage = 19;
 }
 
 message PluginCatalog {
