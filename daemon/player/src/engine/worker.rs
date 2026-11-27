@@ -52,6 +52,8 @@ pub(crate) enum WorkerCmd {
         mix: DeckMix,
         start: MixStart,
     },
+    /// Drop the armed outgoing deck; a mix already playing carries on.
+    CancelMix,
     /// Re-seek and switch to a fresh ring (the old one was swapped out of the
     /// audio callback; pre-seek samples die with it). Carries the output config
     /// because a device rebuild can revive a session onto a stream with a
@@ -624,6 +626,7 @@ fn park_at_eof(
             Ok(WorkerCmd::Stop) | Err(_) => return ParkOutcome::Exit,
             // The track has ended; nothing is left to mix from.
             Ok(WorkerCmd::Mix { start, .. }) => start.refuse(),
+            Ok(WorkerCmd::CancelMix) => {}
             Ok(WorkerCmd::Start { .. }) => {
                 tracing::warn!("unexpected Start for an already-started decode worker");
             }
@@ -671,6 +674,10 @@ fn apply_command(
         WorkerCmd::Stop => Some(FlowChange::Exit),
         WorkerCmd::Mix { at, mix, start } => {
             arm_mix(output, at, mix, start);
+            None
+        }
+        WorkerCmd::CancelMix => {
+            disarm_mix(output);
             None
         }
         WorkerCmd::Start { .. } => {
