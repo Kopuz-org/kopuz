@@ -131,7 +131,10 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let cache_changed = cache.changed();
     let offline = crate::OfflineIndex::load(&database)
         .await?
-        .with_cache(cache);
+        .with_cache(cache)
+        .with_mix_ahead(crate::mix_ahead::MixAhead::open(
+            crate::mix_ahead::default_dir(),
+        ));
     // Before anything below starts reaching the network.
     offline.set_offline_mode(args.offline);
     let downloads_pruned = offline.pruned();

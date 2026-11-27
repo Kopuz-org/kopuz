@@ -22,6 +22,7 @@ pub mod jobs;
 pub mod library;
 pub mod listen_link;
 mod m3u;
+pub mod mix_ahead;
 pub mod mutations;
 mod network;
 mod nightly_seed;

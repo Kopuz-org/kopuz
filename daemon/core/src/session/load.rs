@@ -76,6 +76,8 @@ impl Session {
                     self.offline.cache().played(&item_id);
                     Some(cached)
                 })
+                // Fetched ahead of a mix, which spares a second download.
+                .or_else(|| self.offline.mix_ahead().path(&item_id))
         } else {
             None
         };
