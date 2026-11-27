@@ -25,14 +25,34 @@ pub struct RadioService {
     from_source: Mutex<HashSet<String>>,
 }
 
+/// Whether `station_id` names one of the active source's own stations.
+pub(crate) fn from_source(station_id: &str) -> bool {
+    station_id.starts_with(SOURCE_STATION_PREFIX)
+}
+
+/// Whether `station_id` may play while `active` is the source: any station
+/// but another source's own, whose stream only that source's guard checks.
+pub(crate) fn plays_under(station_id: &str, active: &config::Source) -> bool {
+    !from_source(station_id) || station_id.starts_with(&owned_prefix(active))
+}
+
+/// How a source's own station ids begin, e.g. `server-navidrome:` for the
+/// source `navidrome`, so a queued one is still known as that source's.
+fn owned_prefix(owner: &config::Source) -> String {
+    format!("{SOURCE_STATION_PREFIX}{}:", owner.as_str())
+}
+
 /// Not the directory's stream id, which makes a play count a click there.
 const SOURCE_STREAM_ID: &str = "live";
 
 /// A source's own station as a playable manifest; its stream URL is any host, like a registry's.
-fn source_manifest(station: server::source::RadioStation) -> StationManifest {
+fn source_manifest(
+    station: server::source::RadioStation,
+    owner: &config::Source,
+) -> StationManifest {
     StationManifest {
         schema_version: "1.0".to_string(),
-        id: format!("{SOURCE_STATION_PREFIX}{}", station.id),
+        id: format!("{}{}", owned_prefix(owner), station.id),
         name: station.name.trim().to_string(),
         description: station.homepage.unwrap_or_default(),
         icon: "fa-solid fa-radio".to_string(),
@@ -236,7 +256,12 @@ impl RadioService {
             return listing;
         }
         match source.fetch_radio_stations().await {
-            Ok(stations) => listing.stations = stations.into_iter().map(source_manifest).collect(),
+            Ok(stations) => {
+                listing.stations = stations
+                    .into_iter()
+                    .map(|station| source_manifest(station, &listing.source))
+                    .collect();
+            }
             Err(error) => tracing::warn!(%error, "the source's radio stations are unavailable"),
         }
         listing
@@ -361,13 +386,27 @@ mod tests {
     fn listing(source: &config::Source, id: &str) -> SourceListing {
         SourceListing {
             source: source.clone(),
-            stations: vec![source_manifest(server::source::RadioStation {
-                id: id.into(),
-                name: id.into(),
-                stream_url: format!("http://radio.test/{id}"),
-                homepage: None,
-            })],
+            stations: vec![source_manifest(
+                server::source::RadioStation {
+                    id: id.into(),
+                    name: id.into(),
+                    stream_url: format!("http://radio.test/{id}"),
+                    homepage: None,
+                },
+                source,
+            )],
         }
+    }
+
+    #[test]
+    fn another_sources_station_does_not_play_under_the_active_one() {
+        let old = config::Source::Server("old".into());
+        let new = config::Source::Server("new".into());
+        let station = listing(&old, "jazz").stations.remove(0).id;
+
+        assert!(plays_under(&station, &old), "{station}");
+        assert!(!plays_under(&station, &new), "{station}");
+        assert!(plays_under("somafm-groovesalad", &new));
     }
 
     #[test]
@@ -381,21 +420,29 @@ mod tests {
         swap_source_stations(&mut registry, &mut held, listing(&new, "n-1"), &new);
         swap_source_stations(&mut registry, &mut held, listing(&old, "o-1"), &new);
 
-        let id = |raw: &str| format!("{SOURCE_STATION_PREFIX}{raw}");
+        let id = |raw: &str| format!("{}{raw}", owned_prefix(&new));
         assert!(registry.get(&id("n-1")).is_some(), "{held:?}");
-        assert!(registry.get(&id("o-1")).is_none(), "{held:?}");
+        assert!(
+            registry
+                .get(&format!("{}o-1", owned_prefix(&old)))
+                .is_none(),
+            "{held:?}"
+        );
     }
 
     #[test]
     fn a_source_station_plays_from_its_own_stream_under_its_own_id() {
-        let manifest = source_manifest(server::source::RadioStation {
-            id: "r-1".into(),
-            name: " Jazz FM ".into(),
-            stream_url: "http://radio.test/jazz".into(),
-            homepage: Some("http://radio.test".into()),
-        });
+        let manifest = source_manifest(
+            server::source::RadioStation {
+                id: "r-1".into(),
+                name: " Jazz FM ".into(),
+                stream_url: "http://radio.test/jazz".into(),
+                homepage: Some("http://radio.test".into()),
+            },
+            &config::Source::Server("nd".into()),
+        );
 
-        assert_eq!(manifest.id, "server-r-1");
+        assert_eq!(manifest.id, "server-nd:r-1");
         assert_eq!(manifest.name, "Jazz FM");
         assert_eq!(manifest.streams.len(), 1);
         assert_eq!(manifest.streams[0].url, "http://radio.test/jazz");
@@ -405,12 +452,15 @@ mod tests {
     #[test]
     fn a_removed_source_station_is_no_longer_listed_or_playable() {
         let mut registry = StationRegistry::new();
-        let manifest = source_manifest(server::source::RadioStation {
-            id: "r-1".into(),
-            name: "Jazz FM".into(),
-            stream_url: "http://radio.test/jazz".into(),
-            homepage: None,
-        });
+        let manifest = source_manifest(
+            server::source::RadioStation {
+                id: "r-1".into(),
+                name: "Jazz FM".into(),
+                stream_url: "http://radio.test/jazz".into(),
+                homepage: None,
+            },
+            &config::Source::Server("nd".into()),
+        );
         let id = manifest.id.clone();
         registry.insert_manifest(manifest);
         assert!(registry.get(&id).is_some());

@@ -81,7 +81,10 @@ impl Session {
         let remote_ref = if factory_override.is_some() || offline_path.is_some() {
             None
         } else if is_radio {
-            let station = self.station(&item_id);
+            // Another source's station needs that source's guard, which is gone.
+            let station = self
+                .station(&item_id)
+                .filter(|_| crate::radio::plays_under(&item_id, &self.sources.active));
             use_icy = station.is_some_and(|station| !station.has_live_metadata());
             let cover = station
                 .and_then(|station| match &station.metadata {
@@ -824,8 +827,16 @@ impl ClassifiedLoad {
                             (info.url, info.format, info.user_agent, info.guard)
                         }
                         ResolvedStreamRef::SoundCloudHls(_)
-                        | ResolvedStreamRef::AppleMusicFmp4(_)
-                        | ResolvedStreamRef::Direct(_) => (stream_ref, None, None, None),
+                        | ResolvedStreamRef::AppleMusicFmp4(_) => (stream_ref, None, None, None),
+                        ResolvedStreamRef::Direct(_) => {
+                            // A source's own station stays on its plugin's hosts.
+                            let guard = source
+                                .filter(|_| {
+                                    self.is_radio && crate::radio::from_source(&self.item_id)
+                                })
+                                .and_then(|source| source.stream_guard());
+                            (stream_ref, None, None, guard)
+                        }
                     };
 
                 // The factory runs on the decode worker (no runtime), so hand
