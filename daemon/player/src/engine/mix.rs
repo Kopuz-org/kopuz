@@ -10,8 +10,9 @@
 //! Curves are sampled every `step` of output time since the deck's mix began;
 //! between points they interpolate linearly, past the last point they hold it.
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 // The filters' own bound: past it, interpolating between two points leaves the finite range.
@@ -298,6 +299,46 @@ impl MixStart {
             MixMark::At(index) => index,
             MixMark::Pending | MixMark::Armed | MixMark::Refused => u64::MAX,
         }
+    }
+}
+
+/// Source time, in microseconds, the mix decks read beyond the ring, by the
+/// ring index it holds from. The worker renders ahead of playback, so a
+/// reading applies only once the callback has played up to its index.
+#[derive(Debug, Default)]
+pub(crate) struct MixDrift(Mutex<DriftLog>);
+
+#[derive(Debug, Default)]
+struct DriftLog {
+    /// `(ring index, drift from there on)`, oldest first.
+    ahead: VecDeque<(u64, i64)>,
+    latest: i64,
+    applied: i64,
+}
+
+impl MixDrift {
+    /// Records `micros` as the drift from ring index `index` on; a reading
+    /// that repeats the last one is dropped.
+    pub(crate) fn publish(&self, index: u64, micros: i64) {
+        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if micros == log.latest {
+            return;
+        }
+        log.latest = micros;
+        log.ahead.push_back((index, micros));
+    }
+
+    /// The drift in force once `played` ring samples have reached the device.
+    pub(crate) fn at(&self, played: u64) -> i64 {
+        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while let Some(&(index, micros)) = log.ahead.front() {
+            if index > played {
+                break;
+            }
+            log.applied = micros;
+            log.ahead.pop_front();
+        }
+        log.applied
     }
 }
 

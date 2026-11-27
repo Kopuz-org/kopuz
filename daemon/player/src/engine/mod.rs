@@ -18,6 +18,7 @@ mod worker;
 
 pub(crate) use actor::ActorMsg;
 pub use actor::EngineHandle;
+pub(crate) use mix::MixDrift;
 pub use mix::{DeckMix, IncomingMix, MixCurves, MixError, MixFilters};
 pub use sink::{
     AudioSink, CpalSink, DataCallback, DataCallbackFactory, NullSink, SinkConfig, SinkEvent,
@@ -275,9 +276,10 @@ pub struct FadingStatus {
     pub duration: Duration,
     pub(crate) base_micros: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
+    pub(crate) drift_micros: Arc<MixDrift>,
 }
 
-/// Lock-free snapshot published by the actor. Position is exact on demand:
+/// Snapshot published by the actor; only a mix's drift takes a short lock. Position is exact on demand:
 /// `base` is set at load/seek time and `played` is advanced by the audio
 /// callback, so readers don't see tick-rate quantization.
 pub struct EngineStatus {
@@ -293,6 +295,8 @@ pub struct EngineStatus {
     pub fading: Option<FadingStatus>,
     pub(crate) base_micros: u64,
     pub(crate) played_samples: Arc<AtomicU64>,
+    /// Source time a planned mix's speed curve moved the track past `played`.
+    pub(crate) drift_micros: Arc<MixDrift>,
     pub(crate) channels: u32,
     pub(crate) sample_rate: u32,
     pub(crate) speed_permille: u32,
@@ -301,11 +305,13 @@ pub struct EngineStatus {
 
 pub(crate) const SPEED_NORMAL: u32 = 1_000;
 
-/// Position from a base offset plus the samples the RT callback has played,
-/// clamped to the track duration. Shared by the current and fading sessions.
+/// Position from a base offset plus the samples the RT callback has played
+/// and the mix decks' drift, clamped to the track duration. Shared by the
+/// current and fading sessions.
 fn position_from(
     base_micros: u64,
     played_samples: &AtomicU64,
+    drift: &MixDrift,
     channels: u32,
     sample_rate: u32,
     speed_permille: u32,
@@ -319,6 +325,7 @@ fn position_from(
     } else {
         base_micros
     };
+    let micros = micros.saturating_add_signed(drift.at(played));
     let raw = Duration::from_micros(micros);
     if duration > Duration::ZERO && raw > duration {
         duration
@@ -338,6 +345,7 @@ impl EngineStatus {
             fading: None,
             base_micros: 0,
             played_samples: Arc::new(AtomicU64::new(0)),
+            drift_micros: Arc::default(),
             channels: 0,
             sample_rate: 0,
             speed_permille: SPEED_NORMAL,
@@ -363,6 +371,7 @@ impl EngineStatus {
         position_from(
             self.base_micros,
             &self.played_samples,
+            &self.drift_micros,
             self.channels,
             self.sample_rate,
             self.speed_permille,
@@ -378,6 +387,7 @@ impl EngineStatus {
         Some(position_from(
             fading.base_micros,
             &fading.played_samples,
+            &fading.drift_micros,
             self.channels,
             self.sample_rate,
             self.speed_permille,
