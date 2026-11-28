@@ -5,10 +5,21 @@
 //!                                       │ B is on disk
 //!                                       ▼
 //!                  SessionCmd::MixAheadReady ─▶ prefetch_mix asks the plugins
+//!
+//!  A streams, no copy ─▶ the load attaches a sink (the offline cache's, else MixAhead's)
+//!                         │ the stream is whole: MixAheadReady
+//!                         └─ a quarter played and no copy, B has its file: fetch A whole
 //! ```
 
 use super::*;
 use crate::mix_ahead::Ready;
+use server::stream::stream_buffer::CompleteSink;
+
+/// A song streamed without a copy is fetched whole once this share of it has
+/// played. A stream fetched in pieces (YouTube) may never be whole by then; one
+/// that is whole sooner has landed already. Fixed so the fetch comes late
+/// enough for the next song's download to have priority.
+const FALLBACK_DIVISOR: u32 = 4;
 
 /// The id the sources know a server song by; `None` for a file or a station.
 fn server_item(track: &Track) -> Option<String> {
@@ -17,6 +28,78 @@ fn server_item(track: &Track) -> Option<String> {
 }
 
 impl Session {
+    /// Whether a plugin that reads audio would mix, so songs are wanted as files.
+    fn mixes_from_files(&self) -> bool {
+        self.materializer.plugin_reads_audio()
+            && self.settings.playback.smart_crossfade
+            && self.settings.playback.crossfade_seconds != 0
+            && !self.offline.offline_mode()
+            && self.external.is_none()
+            && crate::network::cacheable(&self.sources)
+    }
+
+    fn mix_ready(&self) -> Ready {
+        let tx = self.cmd_tx.clone();
+        Box::new(move || {
+            let _ = tx.send(SessionCmd::MixAheadReady);
+        })
+    }
+
+    /// The sink for the stream of the song being loaded: the offline cache's,
+    /// which keeps it for good, else one that keeps it for the mix. Either asks
+    /// the plugins again once the song is a file.
+    pub(super) fn stream_capture(&self, item_id: &str) -> Option<CompleteSink> {
+        let cache = self.offline.cache();
+        let sink = cache.capture(item_id, self.sources.active.as_str());
+        if !self.mixes_from_files() || self.offline.audio_copy(item_id).is_some() {
+            return sink;
+        }
+        let ahead = self.offline.mix_ahead();
+        if sink.is_some() {
+            ahead.wait_for_playing(cache.clone(), item_id, self.mix_ready());
+            return sink;
+        }
+        ahead.capture(item_id, self.mix_ready())
+    }
+
+    /// Fetch the playing song whole when its stream gave no file by the time a
+    /// quarter of it has played, once the next song has its own: that
+    /// download comes first. Only a pair of files is asked.
+    pub(super) fn fetch_playing_ahead(&mut self, position: Duration) {
+        let Some((idx, _)) = self.mix_pair() else {
+            return;
+        };
+        let Some(track) = self.model.current_track() else {
+            return;
+        };
+        let Some(item_id) = server_item(track) else {
+            return;
+        };
+        if position * FALLBACK_DIVISOR < Duration::from_secs(track.duration)
+            || !self.mixes_from_files()
+            || self.offline.audio_copy(&item_id).is_some()
+            || !self.next_has_file(idx)
+        {
+            return;
+        }
+
+        self.offline.mix_ahead().fetch(
+            crate::offline_cache::PrefetchRequest {
+                item_id,
+                source_id: self.sources.active.as_str().to_string(),
+                source: self.active_source.clone(),
+                quality: self.settings.playback.stream_quality,
+            },
+            self.mix_ready(),
+        );
+    }
+
+    fn next_has_file(&self, idx: usize) -> bool {
+        self.model.track_at(idx).is_some_and(|track| {
+            track.id.local_path().is_some() || self.offline.audio_copy(&track.id.key()).is_some()
+        })
+    }
+
     /// Whether the plugins that read audio have something to read: both
     /// tracks are files. Without such a plugin there is nothing to wait for.
     pub(super) fn mix_files_ready(&self, next_idx: usize) -> bool {

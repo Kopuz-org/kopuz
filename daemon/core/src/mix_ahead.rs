@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ use sha2::{Digest, Sha256};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
+
+use server::stream::stream_buffer::{Captured, CompleteSink};
 
 use crate::offline_cache::{Fetch, OfflineCache, PrefetchRequest, StreamFetch};
 
@@ -60,6 +63,8 @@ struct Inner {
     /// The one download or wait in flight, and the song it is for. It stays
     /// after it ends, so a song that failed is not tried again.
     task: Mutex<Slot>,
+    /// The wait for the playing song to land in the offline cache, which fetches it itself.
+    playing: Mutex<Slot>,
 }
 
 #[derive(Clone)]
@@ -75,6 +80,7 @@ impl Default for MixAhead {
                 runtime: None,
                 fetcher: Arc::new(StreamFetch),
                 task: Mutex::default(),
+                playing: Mutex::default(),
             }),
         }
     }
@@ -94,6 +100,7 @@ impl MixAhead {
                 runtime: Handle::try_current().ok(),
                 fetcher,
                 task: Mutex::default(),
+                playing: Mutex::default(),
             }),
         }
     }
@@ -118,14 +125,15 @@ impl MixAhead {
         let Some(dir) = self.inner.dir.as_deref() else {
             return;
         };
-        let mut slot = self.lock();
-        if let Some((item_id, task)) = slot.as_ref()
-            && !item_ids.contains(&item_id.as_str())
-        {
-            task.abort();
-            *slot = None;
+        for slot in [&self.inner.task, &self.inner.playing] {
+            let mut slot = lock(slot);
+            if let Some((item_id, task)) = slot.as_ref()
+                && !item_ids.contains(&item_id.as_str())
+            {
+                task.abort();
+                *slot = None;
+            }
         }
-        drop(slot);
 
         let stems: HashSet<String> = item_ids.iter().map(|item_id| stem(item_id)).collect();
         sweep(dir, &stems);
@@ -139,53 +147,62 @@ impl MixAhead {
         };
         let fetcher = self.inner.fetcher.clone();
         let item_id = request.item_id.clone();
-        self.run(&item_id, async move {
+        self.run(&self.inner.task, &item_id, async move {
             let fetched = tokio::time::timeout(FETCH_TIMEOUT, fetcher.fetch(&request)).await;
             let captured = match fetched {
-                Ok(Ok(captured)) if !captured.bytes.is_empty() => captured,
-                Ok(Ok(_)) => return tracing::debug!("a song fetched ahead came back empty"),
+                Ok(Ok(captured)) => captured,
                 Ok(Err(error)) => return tracing::debug!(%error, "fetching a song ahead failed"),
                 Err(_) => return tracing::debug!("fetching a song ahead timed out"),
             };
-            let content_type = captured.content_type.unwrap_or_default();
-            let extension = crate::downloads::content_type_to_ext(&content_type).unwrap_or("bin");
-            let stem = stem(&request.item_id);
-            let written = tokio::task::spawn_blocking(move || {
-                publish(&dir, &stem, extension, &captured.bytes)
-            })
-            .await;
-            match written {
-                Ok(Ok(())) => ready(),
-                Ok(Err(error)) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
-                Err(error) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
-            }
+            keep_copy(dir, request.item_id, captured, ready).await;
         });
+    }
+
+    /// A sink for the playing song's stream that keeps its whole file as its
+    /// copy, then calls `ready`; `None` when it has a copy or there is no home for one.
+    pub fn capture(&self, item_id: &str, ready: Ready) -> Option<CompleteSink> {
+        let dir = self.inner.dir.clone()?;
+        let runtime = self.inner.runtime.clone()?;
+        if self.path(item_id).is_some() {
+            return None;
+        }
+        let item_id = item_id.to_string();
+        Some(Box::new(move |captured| {
+            runtime.spawn(keep_copy(dir, item_id, captured, ready));
+        }))
     }
 
     /// Call `ready` once the offline cache holds `item_id`, which it fetches
     /// itself. Replaces a download or wait for another song.
     pub fn wait_for(&self, cache: OfflineCache, item_id: &str, ready: Ready) {
-        let item_id = item_id.to_string();
-        let waited = item_id.clone();
-        self.run(&waited, async move {
-            // Subscribed before the first look, so a song landing in between is not missed.
-            let mut landed = cache.landed();
-            while !cache.contains(&item_id) {
-                let heard = tokio::time::timeout(FETCH_TIMEOUT, landed.recv()).await;
-                if !matches!(heard, Ok(Ok(_) | Err(RecvError::Lagged(_)))) {
-                    return;
-                }
-            }
-            ready();
-        });
+        self.run(
+            &self.inner.task,
+            item_id,
+            cache_wait(cache, item_id.to_string(), ready),
+        );
     }
 
-    /// Start `work` for `item_id`, unless it already ran for it; it replaces the work for another song.
-    fn run(&self, item_id: &str, work: impl Future<Output = ()> + Send + 'static) {
+    /// [`wait_for`](Self::wait_for) for the playing song, which does not
+    /// replace the download of the next one.
+    pub fn wait_for_playing(&self, cache: OfflineCache, item_id: &str, ready: Ready) {
+        self.run(
+            &self.inner.playing,
+            item_id,
+            cache_wait(cache, item_id.to_string(), ready),
+        );
+    }
+
+    /// Start `work` for `item_id` in `slot`, unless it already ran for it; it replaces the work for another song.
+    fn run(
+        &self,
+        slot: &Mutex<Slot>,
+        item_id: &str,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) {
         let Some(runtime) = self.inner.runtime.as_ref() else {
             return;
         };
-        let mut slot = self.lock();
+        let mut slot = lock(slot);
         if slot.as_ref().is_some_and(|(held, _)| held == item_id) {
             return;
         }
@@ -195,18 +212,60 @@ impl MixAhead {
         *slot = Some((item_id.to_string(), runtime.spawn(work)));
     }
 
+    #[cfg(test)]
     fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
-        self.inner
-            .task
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        lock(&self.inner.task)
     }
+}
+
+fn lock(slot: &Mutex<Slot>) -> std::sync::MutexGuard<'_, Slot> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Wait until the offline cache holds `item_id`, then call `ready`.
+async fn cache_wait(cache: OfflineCache, item_id: String, ready: Ready) {
+    // Subscribed before the first look, so a song landing in between is not missed.
+    let mut landed = cache.landed();
+    while !cache.contains(&item_id) {
+        let heard = tokio::time::timeout(FETCH_TIMEOUT, landed.recv()).await;
+        if !matches!(heard, Ok(Ok(_) | Err(RecvError::Lagged(_)))) {
+            return;
+        }
+    }
+    ready();
+}
+
+/// Write `captured` as `item_id`'s copy in `dir`, then call `ready`.
+async fn keep_copy(dir: PathBuf, item_id: String, captured: Captured, ready: Ready) {
+    if captured.bytes.is_empty() {
+        return tracing::debug!("a song kept ahead came back empty");
+    }
+    let content_type = captured.content_type.unwrap_or_default();
+    let extension = crate::downloads::content_type_to_ext(&content_type).unwrap_or("bin");
+    let stem = stem(&item_id);
+    let written =
+        tokio::task::spawn_blocking(move || publish(&dir, &stem, extension, &captured.bytes)).await;
+    match written {
+        Ok(Ok(())) => ready(),
+        Ok(Err(error)) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
+        Err(error) => tracing::warn!(%error, "keeping a song fetched ahead failed"),
+    }
+}
+
+/// Writes of the same song by a capture and a fetch, told apart.
+static STAGED: AtomicU64 = AtomicU64::new(0);
+
+/// The file `stem`'s copy is written to before its rename, one per write so
+/// a capture and a fetch landing together do not write into each other.
+fn staging_path(dir: &Path, stem: &str) -> PathBuf {
+    let write = STAGED.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("{stem}.{write}.{STAGING_EXTENSION}"))
 }
 
 /// Write through a staging file and rename, so a half-written copy is never read.
 fn publish(dir: &Path, stem: &str, extension: &str, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let staging = dir.join(format!("{stem}.{STAGING_EXTENSION}"));
+    let staging = staging_path(dir, stem);
     if let Err(error) = std::fs::write(&staging, bytes) {
         let _ = std::fs::remove_file(&staging);
         return Err(error);
@@ -223,9 +282,11 @@ fn sweep(dir: &Path, kept: &HashSet<String>) {
     };
     for entry in listing.flatten() {
         let path = entry.path();
+        // The song is the name up to its first dot: `<stem>.<ext>` or `<stem>.<n>.part`.
         let wanted = path
-            .file_stem()
+            .file_name()
             .and_then(|name| name.to_str())
+            .and_then(|name| name.split('.').next())
             .is_some_and(|name| kept.contains(name));
         if wanted || !path.is_file() {
             continue;
@@ -239,7 +300,24 @@ fn sweep(dir: &Path, kept: &HashSet<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server::stream::stream_buffer::Captured;
+
+    #[test]
+    fn two_writers_of_one_song_stage_apart_and_are_kept() {
+        let dir = tempfile::tempdir().expect("dir");
+        let stem = stem("song");
+        let (first, second) = (
+            staging_path(dir.path(), &stem),
+            staging_path(dir.path(), &stem),
+        );
+        assert_ne!(
+            first, second,
+            "a capture and a fetch would write one staging file"
+        );
+
+        std::fs::write(&first, b"x").expect("stage");
+        sweep(dir.path(), &HashSet::from([stem]));
+        assert!(first.is_file(), "a kept song's staging file was swept");
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Bytes;

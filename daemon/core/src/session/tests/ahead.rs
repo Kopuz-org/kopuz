@@ -11,6 +11,64 @@ use crate::offline_cache::{Fetch, OfflineCache, PrefetchRequest};
 
 type Pairs = Arc<Mutex<Vec<(String, String)>>>;
 
+/// How the fake source streams the playing song.
+#[derive(Clone)]
+pub(super) enum TestStream {
+    /// A direct URL, which the engine downloads in one piece.
+    Http(String),
+    /// The source's own stream, which keeps no copy (as a range-backed one).
+    Native,
+}
+
+const SONG_SECONDS: u64 = 6;
+
+/// Shorter than the song says, so the stream stays under the buffer's limit.
+const HELD_SECONDS: u64 = 3;
+
+/// Serves a wav on every request. With `hold`, the last bytes wait for a permit.
+async fn serve(hold: Option<Arc<tokio::sync::Semaphore>>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const HELD_BACK: usize = 1024;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}/song", listener.local_addr().expect("addr"));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let hold = hold.clone();
+            tokio::spawn(async move {
+                let seconds = match hold {
+                    Some(_) => HELD_SECONDS,
+                    None => SONG_SECONDS,
+                };
+                let body = wav_bytes(seconds);
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let split = match hold {
+                    Some(_) => body.len() - HELD_BACK,
+                    None => body.len(),
+                };
+                let _ = socket.write_all(&body[..split]).await;
+                let _ = socket.flush().await;
+                if let Some(hold) = hold {
+                    hold.acquire().await.expect("open").forget();
+                }
+                let _ = socket.write_all(&body[split..]).await;
+            });
+        }
+    });
+    url
+}
+
 /// A library whose transition plugin plans nothing, and records every pair it is asked.
 struct AudioLibrary {
     reads_audio: bool,
@@ -110,6 +168,17 @@ async fn ahead_harness(
     fetcher: Arc<Download>,
     cache_fetcher: Option<Arc<Download>>,
 ) -> Ahead {
+    ahead_harness_with(reads_audio, crossfade_seconds, fetcher, cache_fetcher, None).await
+}
+
+/// As [`ahead_harness`], with a source that can stream a song when `stream` says how.
+async fn ahead_harness_with(
+    reads_audio: bool,
+    crossfade_seconds: u8,
+    fetcher: Arc<Download>,
+    cache_fetcher: Option<Arc<Download>>,
+    stream: Option<TestStream>,
+) -> Ahead {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = db::init(&dir.path().join("cache.db")).await.expect("db");
     let mut limits = config::Settings::default();
@@ -136,6 +205,13 @@ async fn ahead_harness(
         offline,
         ..Default::default()
     };
+    if stream.is_some() {
+        services.active_source = Some(Arc::new(RadioSource {
+            db: db.clone(),
+            source: config::Source::Server("yt".into()),
+            stream,
+        }));
+    }
     services.settings.playback.crossfade_seconds = crossfade_seconds;
     services.settings.playback.smart_crossfade = true;
     let provider: FactoryOverride = Arc::new(|track| {
@@ -155,7 +231,15 @@ async fn ahead_harness(
     harness
         .api
         .session
-        .set_sources(active_on(config::Source::Server("yt".into())));
+        .set_sources(Arc::new(server::sources::Sources {
+            active: config::Source::Server("yt".into()),
+            server: Some(config::MusicServer {
+                url: "https://music.example.com".into(),
+                service: config::MusicService::YtMusic,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
     Ahead {
         harness,
         asked,
@@ -337,4 +421,123 @@ async fn a_failed_download_leaves_the_normal_path() {
         "no plan, the crossfade plays"
     );
     assert_eq!(fetcher.asked(), ["ytm-b"], "not tried again");
+}
+
+/// Plays a quarter of the six second song and lets the session see it.
+async fn past_a_quarter(setup: &Ahead) {
+    const SECOND: usize = 44_100 * 2;
+    for _ in 0..3 {
+        setup.harness.sink.pull(SECOND);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_first_streamed_song_becomes_a_copy_and_is_not_downloaded_again() {
+    let fetcher = Download::open();
+    let url = serve(None).await;
+    let setup =
+        ahead_harness_with(true, 1, fetcher.clone(), None, Some(TestStream::Http(url))).await;
+
+    play(&setup, &["ytm-a", "ytm-b"]).await;
+    until("the pair to be asked", || {
+        !setup.asked.lock().expect("asked").is_empty()
+    })
+    .await;
+    past_a_quarter(&setup).await;
+
+    assert_eq!(
+        *setup.asked.lock().expect("asked"),
+        [pair("ytm-a", "ytm-b")]
+    );
+    assert!(setup.ahead.path("ytm-a").is_some());
+    assert_eq!(fetcher.asked(), ["ytm-b"], "A came from its stream");
+}
+
+#[tokio::test]
+async fn the_offline_cache_keeping_the_streamed_song_asks_the_pair() {
+    let fetcher = Download::failing();
+    let hold = Arc::new(tokio::sync::Semaphore::new(0));
+    let url = serve(Some(hold.clone())).await;
+    let setup = ahead_harness_with(
+        true,
+        1,
+        fetcher.clone(),
+        Some(Download::open()),
+        Some(TestStream::Http(url)),
+    )
+    .await;
+    let kept = Captured {
+        bytes: wav_bytes(6),
+        content_type: Some("audio/wav".into()),
+    };
+    setup.cache.store("ytm-b", "yt", kept).await.expect("b");
+
+    setup
+        .harness
+        .api
+        .set_queue(replace(&["ytm-a", "ytm-b"]))
+        .await
+        .expect("queue");
+    settle().await;
+    assert!(
+        setup.asked.lock().expect("asked").is_empty(),
+        "A is not whole"
+    );
+
+    // Every request the engine makes for the song.
+    hold.add_permits(8);
+    until("A to be kept", || setup.cache.contains("ytm-a")).await;
+    until("the pair to be asked", || {
+        !setup.asked.lock().expect("asked").is_empty()
+    })
+    .await;
+    settle().await;
+
+    // Once with both files; first once at once when A lands after its load.
+    let asked = setup.asked.lock().expect("asked").clone();
+    assert!(
+        matches!(asked.len(), 1 | 2) && asked.iter().all(|it| *it == pair("ytm-a", "ytm-b")),
+        "{asked:?}"
+    );
+    assert!(fetcher.asked().is_empty(), "the cache kept it");
+}
+
+#[tokio::test]
+async fn without_an_audio_plugin_the_streamed_song_is_not_kept() {
+    let fetcher = Download::open();
+    let url = serve(None).await;
+    let setup =
+        ahead_harness_with(false, 1, fetcher.clone(), None, Some(TestStream::Http(url))).await;
+
+    play(&setup, &["ytm-a", "ytm-b"]).await;
+    past_a_quarter(&setup).await;
+
+    assert!(setup.ahead.path("ytm-a").is_none());
+    assert!(fetcher.asked().is_empty());
+}
+
+#[tokio::test]
+async fn a_stream_without_a_copy_is_fetched_only_after_the_next_song_has_its_file() {
+    let gate = Arc::new(Notify::new());
+    let fetcher = Download::gated(&gate);
+    let setup = ahead_harness_with(true, 1, fetcher.clone(), None, Some(TestStream::Native)).await;
+
+    play(&setup, &["ytm-a", "ytm-b"]).await;
+    past_a_quarter(&setup).await;
+    assert_eq!(fetcher.asked(), ["ytm-b"], "the next song has priority");
+
+    gate.notify_one();
+    until("b's copy", || setup.ahead.path("ytm-b").is_some()).await;
+    gate.notify_one();
+    until("the pair to be asked", || {
+        !setup.asked.lock().expect("asked").is_empty()
+    })
+    .await;
+
+    assert_eq!(fetcher.asked(), ["ytm-b", "ytm-a"]);
+    assert_eq!(
+        *setup.asked.lock().expect("asked"),
+        [pair("ytm-a", "ytm-b")]
+    );
 }

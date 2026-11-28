@@ -4409,6 +4409,8 @@ async fn a_counterpart_the_source_finds_later_reaches_the_playing_row() {
 struct RadioSource {
     db: db::Db,
     source: config::Source,
+    /// How a track streams; none cannot.
+    stream: Option<ahead::TestStream>,
 }
 
 #[async_trait::async_trait]
@@ -4485,7 +4487,30 @@ impl server::source::MediaSource for RadioSource {
         _: &str,
         _: config::StreamQuality,
     ) -> Result<server::source::StreamInfo, server::source::SourceError> {
-        Err(server::source::SourceError::unsupported("streams"))
+        let Some(ahead::TestStream::Http(url)) = &self.stream else {
+            return Err(server::source::SourceError::unsupported("streams"));
+        };
+        Ok(server::source::StreamInfo {
+            url: url.clone(),
+            guard: None,
+            format: None,
+            user_agent: None,
+            duration_secs: None,
+            bitrate: None,
+            content_length: None,
+            loudness_db: None,
+        })
+    }
+    async fn open_stream(
+        &self,
+        _: &str,
+        _: Option<server::stream::stream_buffer::BufferProgressCallback>,
+    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, server::source::SourceError>
+    {
+        Ok(match self.stream {
+            Some(ahead::TestStream::Native) => Some(Box::new(std::io::Cursor::new(wav_bytes(6)))),
+            _ => None,
+        })
     }
     async fn validate(&self) -> server::source::AuthOutcome {
         server::source::AuthOutcome::Valid
@@ -4518,6 +4543,7 @@ async fn autoplay_harness(
     services.active_source = Some(Arc::new(RadioSource {
         db: database,
         source: config::Source::default(),
+        stream: None,
     }));
     let engine_events = player.subscribe();
     let session = SessionHandle::spawn_with_factory(
