@@ -224,6 +224,7 @@ label = "Address"
 kind = "url"                 # text, secret, url, toggle or choice
 placeholder = "http://homeassistant.local:8123/api/webhook/kopuz"
 # default = "..."            # what a new setup starts with; never for a secret
+# default-phone = "..."      # what a new setup on a phone starts with instead
 required = true
 
 [[integration.field]]
@@ -487,6 +488,17 @@ the track's `duration` in seconds. Only a track kopuz holds a file of is
 decoded (a local file, a download or a cached copy); any other is refused with
 "no copy of this track on disk", and nothing is fetched for the call. Without
 the permission every call is refused, and a source may not ask for it.
+
+A plugin whose audio work a setting turns off names that setting:
+
+```toml
+[integration]
+audio-if = { field = "source", values = ["auto", "local"] }
+```
+
+While the field holds another value, kopuz fetches no tracks ahead for it and
+asks it without waiting for files. With `default-phone = "audiomuse"` on that
+field, a phone starts with the audio work off, to spare its battery.
 
 ### Keeping a store
 

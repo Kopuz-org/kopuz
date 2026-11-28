@@ -46,6 +46,9 @@ pub struct Integration {
     pub tick_ms: u32,
     #[serde(default, rename = "field")]
     pub fields: Vec<Field>,
+    /// The setting that turns its audio reading on; none for always.
+    #[serde(default)]
+    pub audio_if: Option<AudioIf>,
     /// Buttons the app shows for it, in the order listed.
     #[serde(default, rename = "action")]
     pub actions: Vec<Action>,
@@ -136,6 +139,7 @@ impl Default for Integration {
             provides: Vec::new(),
             tick_ms: default_tick_ms(),
             fields: Vec::new(),
+            audio_if: None,
             actions: Vec::new(),
             panels: Vec::new(),
         }
@@ -157,11 +161,45 @@ pub struct Field {
     /// What a new setup starts with; never shown for a secret.
     #[serde(default)]
     pub default: Option<String>,
+    /// What a new setup starts with on a phone instead, e.g. to spare its
+    /// battery.
+    #[serde(default)]
+    pub default_phone: Option<String>,
     #[serde(default)]
     pub required: bool,
     /// The values a `choice` field takes.
     #[serde(default)]
     pub options: Vec<FieldOption>,
+}
+
+impl Field {
+    /// The default for this device: `default_phone` on a phone, else `default`.
+    pub fn default_here(&self) -> Option<&String> {
+        let phone = cfg!(target_os = "android");
+        match &self.default_phone {
+            Some(default) if phone => Some(default),
+            _ => self.default.as_ref(),
+        }
+    }
+}
+
+/// Reads audio only while the field `field` holds one of `values`: a plugin
+/// whose audio work a setting can turn off, so kopuz fetches no tracks ahead
+/// for it then.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AudioIf {
+    pub field: String,
+    pub values: Vec<String>,
+}
+
+impl AudioIf {
+    /// Whether `settings` (key, value) turn the audio work on.
+    pub fn holds(&self, settings: &[(String, String)]) -> bool {
+        settings
+            .iter()
+            .any(|(key, value)| *key == self.field && self.values.contains(value))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -404,6 +442,8 @@ pub enum ManifestError {
     DuplicateOption(String),
     #[error("the integration's secret field `{0}` has a default, which a secret may not")]
     SecretDefault(String),
+    #[error("`audio-if` names `{0}`, which is no field, or values it cannot take")]
+    BadAudioIf(String),
     #[error("the integration field `{0}` has a default it cannot take")]
     BadDefault(String),
     #[error("an integration may not read the folders picked for sources")]
@@ -531,7 +571,7 @@ impl Integration {
             {
                 return Err(ManifestError::DuplicateOption(field.key.clone()));
             }
-            if let Some(default) = &field.default {
+            for default in [&field.default, &field.default_phone].into_iter().flatten() {
                 let fits = match field.kind {
                     FieldKind::Secret => {
                         return Err(ManifestError::SecretDefault(field.key.clone()));
@@ -543,6 +583,21 @@ impl Integration {
                 if !fits {
                     return Err(ManifestError::BadDefault(field.key.clone()));
                 }
+            }
+        }
+        if let Some(audio_if) = &self.audio_if {
+            let field = self
+                .fields
+                .iter()
+                .find(|field| field.key == audio_if.field)
+                .ok_or_else(|| ManifestError::BadAudioIf(audio_if.field.clone()))?;
+            let takes = |value: &String| match field.kind {
+                FieldKind::Toggle => matches!(value.as_str(), "true" | "false"),
+                FieldKind::Choice => field.options.iter().any(|option| option.value == *value),
+                _ => true,
+            };
+            if audio_if.values.is_empty() || !audio_if.values.iter().all(takes) {
+                return Err(ManifestError::BadAudioIf(audio_if.field.clone()));
             }
         }
         let mut panels = std::collections::HashSet::new();
@@ -812,6 +867,43 @@ mod tests {
         kind = "choice"
         options = [{ value = "beat", label = "The beat" }, { value = "level", label = "The loudness" }]
     "#;
+
+    #[test]
+    fn a_phone_default_and_an_audio_switch_are_read_and_checked() {
+        let switched = LIGHTS
+            .replace(
+                "options = [{ value = \"beat\", label = \"The beat\" }, { value = \"level\", label = \"The loudness\" }]",
+                "options = [{ value = \"beat\", label = \"The beat\" }, { value = \"level\", label = \"The loudness\" }]\n        default = \"beat\"\n        default-phone = \"level\"",
+            )
+            .replace("listens = [\"playback\", \"audio\"]", "listens = [\"playback\", \"audio\"]\n        audio-if = { field = \"mode\", values = [\"beat\"] }");
+        let manifest = Manifest::parse(&switched).expect("a phone default and an audio switch");
+        let integration = manifest.integration.as_ref().expect("an integration");
+        let mode = &integration.fields[1];
+        assert_eq!(mode.default_phone.as_deref(), Some("level"));
+        // Tests run on a computer, which takes the plain default.
+        assert_eq!(mode.default_here().map(String::as_str), Some("beat"));
+
+        let audio_if = integration.audio_if.as_ref().expect("an audio switch");
+        assert!(audio_if.holds(&[("mode".into(), "beat".into())]));
+        assert!(!audio_if.holds(&[("mode".into(), "level".into())]));
+
+        let unknown = switched.replace("field = \"mode\"", "field = \"colour\"");
+        assert!(matches!(
+            Manifest::parse(&unknown),
+            Err(ManifestError::BadAudioIf(_))
+        ));
+        let foreign = switched.replace("values = [\"beat\"]", "values = [\"rainbow\"]");
+        assert!(matches!(
+            Manifest::parse(&foreign),
+            Err(ManifestError::BadAudioIf(_))
+        ));
+        let bad_phone =
+            switched.replace("default-phone = \"level\"", "default-phone = \"rainbow\"");
+        assert!(matches!(
+            Manifest::parse(&bad_phone),
+            Err(ManifestError::BadDefault(_))
+        ));
+    }
 
     #[test]
     fn an_integration_reads_its_fields_and_names_its_server() {
