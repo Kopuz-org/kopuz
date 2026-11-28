@@ -67,7 +67,7 @@ fn settings(integration: &manifest::Integration, answers: &PluginAnswers) -> Vec
                 .filter(|value| !value.is_empty())
                 .or_else(|| match field.kind {
                     manifest::FieldKind::Secret => None,
-                    _ => field.default.clone(),
+                    _ => field.default_here().cloned(),
                 })
                 .unwrap_or_else(|| match field.kind {
                     manifest::FieldKind::Toggle => "false".to_string(),
@@ -668,13 +668,20 @@ impl PluginIntegrations {
         answer
     }
 
-    /// Whether a running plugin that provides transitions reads audio.
+    /// Whether a running plugin that provides transitions reads audio, as
+    /// its settings stand: one whose `audio-if` setting is off does not.
     pub fn transitions_read_audio(&self) -> bool {
         self.running().iter().any(|integration| {
             let plugin = integration.plugin();
             let manifest = plugin.manifest();
-            spec(manifest).provides(manifest::Provide::Transitions)
+            let integration_spec = spec(manifest);
+            let switched_on = integration_spec
+                .audio_if
+                .as_ref()
+                .is_none_or(|audio_if| audio_if.holds(integration.settings()));
+            integration_spec.provides(manifest::Provide::Transitions)
                 && manifest.permissions.reads_audio()
+                && switched_on
         })
     }
 
