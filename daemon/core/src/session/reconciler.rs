@@ -304,7 +304,7 @@ impl Session {
         match smart_fade::plan_arming(position, mix.start) {
             MixArming::Wait => false,
             MixArming::Drop => {
-                tracing::debug!(?position, start = ?mix.start, "the planned mix came too late");
+                tracing::info!(?position, start = ?mix.start, "the planned mix came too late; crossfading instead");
                 self.mixes.missed = Some(self.intent.token());
                 false
             }
