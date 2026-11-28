@@ -14,7 +14,7 @@ use gpui_kit::{
 use crate::fields::{ComboChoice, FieldFrame, PathField, RadioGroup, SecretInput};
 use crate::folders::{FolderList, pick_folders};
 use crate::format::{t, text};
-use crate::settings::{SettingRow, Toggle};
+use crate::settings::{Choice, SettingRow, Toggle};
 use crate::states::FieldProblem;
 use crate::style;
 
@@ -362,6 +362,14 @@ impl SchemaForm {
         if matches!(spec.kind, FieldKind::Toggle) {
             return self.toggle_row(spec, &value, locked, cause, cx);
         }
+        // A fixed list sits beside its label, as every enumerated setting does.
+        if let FieldKind::Choice {
+            options,
+            custom: false,
+        } = &spec.kind
+        {
+            return self.choice_row(spec, options, &value, locked, cause, cx);
+        }
         let control = self.control(spec, &value, locked, cx);
         FieldFrame::new(spec.key.clone(), text(&spec.label))
             .help(spec.help.as_ref().map(text))
@@ -393,6 +401,38 @@ impl SchemaForm {
             .locked(locked)
             .lock_cause(cause)
             .setting(toggle);
+        match spec.help.as_ref().map(text).filter(|help| !help.is_empty()) {
+            Some(help) => row.description(help),
+            None => row,
+        }
+        .into_any_element()
+    }
+
+    fn choice_row(
+        &self,
+        spec: &FieldSpec,
+        options: &[api::schema::ChoiceOption],
+        value: &str,
+        locked: bool,
+        cause: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let form = cx.entity().downgrade();
+        let key = spec.key.clone();
+        let listed = options
+            .iter()
+            .map(|option| (option.value.clone(), text(&option.label)))
+            .collect();
+        let choice = Choice::new(format!("choice-{key}"), value.to_string(), listed).on_change(
+            move |picked: String, cx| {
+                form.update(cx, |form, cx| form.answer(&key, picked, cx))
+                    .ok();
+            },
+        );
+        let row = SettingRow::new(text(&spec.label))
+            .locked(locked)
+            .lock_cause(cause)
+            .setting(choice);
         match spec.help.as_ref().map(text).filter(|help| !help.is_empty()) {
             Some(help) => row.description(help),
             None => row,
