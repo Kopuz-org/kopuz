@@ -408,10 +408,14 @@ provides = ["transitions"]
 ```
 
 Once the track after the playing one is known, kopuz calls
-`transition(outgoing, incoming)` with both tracks. A plugin that reads audio
-(`audio = "read"`) is asked once both tracks are on disk: kopuz fetches the
-next one ahead for it, and keeps a song that streams as its copy once it has
-played whole. The answer is a `TransitionPlan`, in seconds:
+`transition(outgoing, incoming)` with both tracks, and again for a plugin
+that reads audio (`audio = "read"`) once both tracks are on disk: kopuz
+fetches the next one ahead for it, and keeps a song that streams as its copy
+once it has played whole. The answer is a `TransitionAnswer`: a `plan`, or
+none, and `again_ms`, after which kopuz asks once more. A later plan replaces
+the earlier one until the transition is under way. One call may take at most
+seven seconds, so a plugin that waits on a server answers what it has and
+asks to be asked again. A `TransitionPlan` is in seconds:
 
 - `start`, where in the outgoing track the transition begins, `length`, and
   `entry`, where in the incoming track it starts playing;
@@ -426,7 +430,7 @@ played whole. The answer is a `TransitionPlan`, in seconds:
 A plain crossfade is volume ramps with every other curve flat. The host turns
 away a plan that is not whole, with a number that is not finite, a negative
 time, a step of 0, an empty deck, curves of one deck of different lengths or
-more than 8192 samples a curve, and asks the next plugin. `Ok(None)`, a failure or an answer later
+more than 8192 samples a curve, and asks the next plugin. No plan, a failure or an answer later
 than three seconds before the transition leaves kopuz's own crossfade, so the
 audio thread never waits on a plugin. The remote example plans an
 equal-power fade that hands the bass from one track to the other halfway

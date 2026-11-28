@@ -80,16 +80,15 @@ pub trait QueueMaterializer: Send + Sync {
         Vec::new()
     }
 
-    /// A plugin's plan for going from the track `outgoing` into `incoming`;
-    /// nothing when no plugin provides transitions, and the crossfade plays.
-    /// Ask [`crate::transition::ASK_BEFORE`] ahead and pass the answer through
-    /// [`crate::transition::in_time`].
+    /// The plugins' plan for going from the track `outgoing` into `incoming`,
+    /// and when to ask again; no plan when no plugin provides transitions,
+    /// and the crossfade plays.
     async fn plugin_transition(
         &self,
         _outgoing: &str,
         _incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
-        None
+    ) -> crate::transition::TransitionAnswer {
+        crate::transition::TransitionAnswer::default()
     }
 
     /// Whether a transition plugin that reads audio is on. It has nothing to
@@ -326,7 +325,11 @@ enum SessionCmd {
     MixPlanned {
         token: u64,
         pair: mix_plan::Pair,
-        plan: Option<Box<crate::transition::TransitionPlan>>,
+        answer: Box<crate::transition::TransitionAnswer>,
+    },
+    /// The plugins asked to be asked about `pair` again.
+    MixAskAgain {
+        pair: mix_plan::Pair,
     },
     /// A song fetched ahead of a mix is on disk; the pair waiting for it can be asked.
     MixAheadReady,
@@ -1110,9 +1113,12 @@ impl Session {
                     self.publish(state_tx, true);
                 }
             }
-            SessionCmd::MixPlanned { token, pair, plan } => {
-                self.handle_mix_planned(token, pair, plan.map(|plan| *plan), state_tx)
-            }
+            SessionCmd::MixPlanned {
+                token,
+                pair,
+                answer,
+            } => self.handle_mix_planned(token, pair, *answer, state_tx),
+            SessionCmd::MixAskAgain { pair } => self.ask_mix_again(pair),
             SessionCmd::MixAheadReady => {
                 self.prefetch_mix();
                 self.fetch_playing_ahead(self.player.get_position());

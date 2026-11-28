@@ -5920,8 +5920,11 @@ impl QueueMaterializer for PlannedLibrary {
         &self,
         _outgoing: &str,
         _incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
-        Some(self.0.clone())
+    ) -> crate::transition::TransitionAnswer {
+        crate::transition::TransitionAnswer {
+            plan: Some(self.0.clone()),
+            again: None,
+        }
     }
 }
 

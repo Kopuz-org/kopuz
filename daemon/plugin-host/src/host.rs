@@ -633,6 +633,9 @@ impl crate::integration_bindings::kopuz::plugin::library::Host for State {
     }
 }
 
+// The plan types are records only; there is nothing to call.
+impl crate::integration_bindings::kopuz::plugin::transitions::Host for State {}
+
 impl crate::integration_bindings::kopuz::plugin::audio::Host for State {
     async fn excerpt(
         &mut self,

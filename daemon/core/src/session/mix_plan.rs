@@ -3,10 +3,14 @@
 //!
 //! ```text
 //!  track starts ─▶ prefetch_mix ─▶ plugin_transition task ─▶ SessionCmd::MixPlanned
-//!                                                              │ kept per (from, to)
+//!  files on disk ─▶ prefetch_mix (once more)                   │ kept per (from, to)
+//!  again elapsed ─▶ MixAskAgain ─▶ prefetch_mix                │ a later plan replaces it
 //!  Position ─▶ try_arm_mix: plan_outgoing(A) + start_load(B, mix)
 //!          └─▶ no plan: the crossfade window as before
 //! ```
+//! A pair is asked once its tracks are known, again once both are files on
+//! disk when a plugin reads audio, and again whenever the plugins ask to be,
+//! until the mix is under way.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -14,7 +18,7 @@ use player::engine::IncomingMix;
 
 use super::smart_fade::{self, PlannedMix};
 use super::*;
-use crate::transition::TransitionPlan;
+use crate::transition::{TransitionAnswer, TransitionPlan};
 
 /// Pairs whose answer is kept, oldest out first.
 const PLAN_ENTRIES: usize = 64;
@@ -36,6 +40,10 @@ pub(super) struct MixPlans {
     plans: HashMap<Pair, Option<PlannedMix>>,
     order: VecDeque<Pair>,
     asking: HashSet<Pair>,
+    /// Pairs to ask once more, though they have an answer.
+    again: HashSet<Pair>,
+    /// Pairs asked before both tracks were on disk; asked again once they are.
+    blind: HashSet<Pair>,
     /// The session whose plan the engine will not play, or that came too late.
     pub missed: Option<u64>,
     pub staged: Option<StagedMix>,
@@ -75,7 +83,13 @@ impl MixPlans {
     }
 
     fn should_ask(&self, pair: &Pair) -> bool {
-        !self.plans.contains_key(pair) && !self.asking.contains(pair)
+        let answered = self.plans.contains_key(pair) && !self.again.contains(pair);
+        !answered && !self.asking.contains(pair)
+    }
+
+    /// Whether a mix is on its way into the next track, past replacing its plan.
+    fn under_way(&self) -> bool {
+        self.loading.is_some() || self.staged.is_some() || self.incoming.is_some()
     }
 
     fn remember(&mut self, pair: Pair, plan: Option<PlannedMix>) {
@@ -124,40 +138,76 @@ impl Session {
         Some((idx, pair_of(current, next)))
     }
 
-    /// Ask the transition plugins once per pair, as soon as both tracks are
-    /// known: well before `ASK_BEFORE`, so a slow plugin is not cut short.
+    /// Ask the transition plugins about the pair as soon as both tracks are
+    /// known, well before `ASK_BEFORE`, so a slow plugin is not cut short;
+    /// once more when its files land, and whenever the plugins asked to be.
     pub(super) fn prefetch_mix(&mut self) {
         let Some((idx, pair)) = self.mix_pair() else {
             return;
         };
-        if !self.mixes.should_ask(&pair) || !self.mix_files_ready(idx) {
+        if self.mixes.under_way() {
+            return;
+        }
+        let files = self.mix_files_ready(idx);
+        self.mixes.blind.retain(|blind| *blind == pair);
+        if files && self.mixes.blind.remove(&pair) {
+            self.mixes.again.insert(pair.clone());
+        }
+        if !self.mixes.should_ask(&pair) {
             return;
         }
 
+        if !files {
+            self.mixes.blind.insert(pair.clone());
+        }
+        self.mixes.again.remove(&pair);
         self.mixes.asking.insert(pair.clone());
         let token = self.intent.token();
         let tx = self.cmd_tx.clone();
         let materializer = self.materializer.clone();
         tokio::spawn(async move {
-            let plan = materializer.plugin_transition(&pair.0, &pair.1).await;
+            let answer = materializer.plugin_transition(&pair.0, &pair.1).await;
             let _ = tx.send(SessionCmd::MixPlanned {
                 token,
                 pair,
-                plan: plan.map(Box::new),
+                answer: Box::new(answer),
             });
         });
     }
 
-    /// Keep the plan, and arm at once when the track it is for already plays.
+    /// The plugins' ask-again for `pair` is due: ask, unless the mix is
+    /// under way or the pair is no longer next.
+    pub(super) fn ask_mix_again(&mut self, pair: Pair) {
+        if self.mix_pair().is_none_or(|(_, next)| next != pair) {
+            return;
+        }
+        self.mixes.again.insert(pair);
+        self.prefetch_mix();
+    }
+
+    /// Keep the plan, replacing an earlier one unless the mix is under way,
+    /// schedule the ask-again, and arm at once when the track it is for
+    /// already plays.
     pub(super) fn handle_mix_planned(
         &mut self,
         token: u64,
         pair: Pair,
-        plan: Option<TransitionPlan>,
+        answer: TransitionAnswer,
         state_tx: &watch::Sender<PlayerState>,
     ) {
         self.mixes.asking.remove(&pair);
-        self.mixes.remember(pair, playable(plan));
+        if self.mixes.under_way() {
+            return;
+        }
+        if let Some(again) = answer.again {
+            let tx = self.cmd_tx.clone();
+            let pair = pair.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(again).await;
+                let _ = tx.send(SessionCmd::MixAskAgain { pair });
+            });
+        }
+        self.mixes.remember(pair, playable(answer.plan));
 
         if token != self.intent.token() {
             return;

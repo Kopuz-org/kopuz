@@ -7,7 +7,7 @@ use kopuz_plugin_sdk::integration::library;
 use kopuz_plugin_sdk::integration::playback::{self, Command, QueueMode};
 use kopuz_plugin_sdk::integration::{
     ActionTarget, Bands, Block, DeckCurves, Integration, PanelAction, PanelTarget, Settings, Song,
-    TransitionPlan,
+    TransitionAnswer, TransitionPlan,
 };
 
 pub struct Remote {
@@ -36,6 +36,19 @@ const FADE_STEP: f64 = 0.1;
 
 /// How far the bass of the deck that gives way is cut.
 const BASS_CUT_DB: f32 = -24.;
+
+/// A bass swap over the last seconds of `outgoing`, unless the album goes on
+/// or the track is too short to hold one.
+fn fade(outgoing: &Song, incoming: &Song) -> Option<TransitionPlan> {
+    if !outgoing.album.is_empty() && outgoing.album == incoming.album {
+        return None;
+    }
+    let duration = outgoing.duration_ms.map(|ms| ms as f64 / 1_000.)?;
+    if duration < 2. * FADE_SECONDS {
+        return None;
+    }
+    Some(bass_swap(duration - FADE_SECONDS))
+}
 
 /// An equal-power fade starting `start` seconds into the outgoing track, its
 /// bass handed from one deck to the other at the midpoint.
@@ -189,17 +202,11 @@ impl Integration for Remote {
     /// Between albums, an equal-power fade that swaps the bass halfway, so the
     /// two bass lines never play over each other. Within an album, nothing:
     /// its tracks are meant to run into each other as they are.
-    fn transition(&self, outgoing: Song, incoming: Song) -> Result<Option<TransitionPlan>, String> {
-        if !outgoing.album.is_empty() && outgoing.album == incoming.album {
-            return Ok(None);
-        }
-        let Some(duration) = outgoing.duration_ms.map(|ms| ms as f64 / 1_000.) else {
-            return Ok(None);
-        };
-        if duration < 2. * FADE_SECONDS {
-            return Ok(None);
-        }
-        Ok(Some(bass_swap(duration - FADE_SECONDS)))
+    fn transition(&self, outgoing: Song, incoming: Song) -> Result<TransitionAnswer, String> {
+        Ok(TransitionAnswer {
+            plan: fade(&outgoing, &incoming),
+            again_ms: None,
+        })
     }
 
     fn render_panel(&self, id: &str, target: PanelTarget) -> Result<Vec<Block>, String> {

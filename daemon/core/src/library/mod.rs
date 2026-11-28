@@ -929,8 +929,10 @@ impl QueueMaterializer for LibraryService {
         &self,
         outgoing: &str,
         incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
-        let plugins = self.plugins.get().and_then(std::sync::Weak::upgrade)?;
+    ) -> crate::transition::TransitionAnswer {
+        let Some(plugins) = self.plugins.get().and_then(std::sync::Weak::upgrade) else {
+            return crate::transition::TransitionAnswer::default();
+        };
         let song = |key: &str| {
             let key = key.to_string();
             async move {
@@ -941,9 +943,10 @@ impl QueueMaterializer for LibraryService {
                 Some(song_of(&key, &track))
             }
         };
-        let (outgoing, incoming) = (song(outgoing).await?, song(incoming).await?);
-        let plan = plugins.transition(&outgoing, &incoming).await?;
-        Some(plan.into())
+        let (Some(outgoing), Some(incoming)) = (song(outgoing).await, song(incoming).await) else {
+            return crate::transition::TransitionAnswer::default();
+        };
+        plugins.transition(&outgoing, &incoming).await
     }
 
     fn plugin_reads_audio(&self) -> bool {
