@@ -70,6 +70,10 @@ pub mod wit {
         pub use crate::integration_bindings::kopuz::plugin::audio::{Clip, End};
     }
 
+    pub mod audiomuse {
+        pub use crate::integration_bindings::kopuz::plugin::audiomuse::Mix;
+    }
+
     pub mod library {
         pub use crate::integration_bindings::kopuz::plugin::library::{Playlist, Track, TrackPage};
     }

@@ -26,6 +26,7 @@ use crate::sources::source_error;
 
 mod artist_info;
 mod audiomuse;
+pub(crate) use audiomuse::mixes::PlannedMix;
 
 /// Roughly a few pages of browsing; the oldest tiles fall out.
 const MAX_REMEMBERED_TILES: usize = 4096;
@@ -68,6 +69,7 @@ pub struct CatalogService {
     discover: DiscoverPicks,
     credentials: OnceLock<crate::CredentialStore>,
     sounds: Mutex<audiomuse::sound::SoundCache>,
+    mixes: audiomuse::mixes::Mixes,
 }
 
 #[derive(Default)]
@@ -87,6 +89,7 @@ impl CatalogService {
             discover: Mutex::default(),
             credentials: OnceLock::new(),
             sounds: Mutex::default(),
+            mixes: audiomuse::mixes::Mixes::default(),
         })
     }
 

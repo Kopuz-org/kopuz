@@ -19,6 +19,7 @@ world integration-plugin {
     import library;
     import audio;
     import storage;
+    import audiomuse;
 
     export integration;
 }

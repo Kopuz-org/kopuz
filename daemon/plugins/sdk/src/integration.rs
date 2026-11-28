@@ -258,6 +258,36 @@ pub mod audio {
     }
 }
 
+/// AudioMuse-AI's plans and tempos, as kopuz reaches the server with its own
+/// login, for a manifest with `library = "read"` under `[permissions]`. Songs
+/// are library track keys. Outside wasm, and for a refused call, AudioMuse-AI
+/// has nothing.
+pub mod audiomuse {
+    pub use super::bindings::kopuz::plugin::audiomuse::Mix;
+
+    /// AudioMuse-AI's plan for mixing `outgoing` into `incoming`; never
+    /// waits. `Pending` means asked: ask again in a few seconds.
+    pub fn transition(outgoing: &str, incoming: &str) -> Mix {
+        #[cfg(target_arch = "wasm32")]
+        return super::bindings::kopuz::plugin::audiomuse::transition(outgoing, incoming);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (outgoing, incoming);
+            Mix::Unavailable
+        }
+    }
+
+    /// The tempo AudioMuse-AI measured for each key, in BPM, where it has one.
+    pub fn tempos(keys: &[String]) -> Vec<Option<f32>> {
+        #[cfg(target_arch = "wasm32")]
+        return super::bindings::kopuz::plugin::audiomuse::tempos(keys);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            vec![None; keys.len()]
+        }
+    }
+}
+
 /// A small store of the plugin's own, kept across restarts, for a manifest with
 /// `storage = "own"` under `[permissions]`; any other plugin's calls are refused.
 /// A value is at most 64 KiB and the store 16 MiB, past which the least recently

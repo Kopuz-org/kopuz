@@ -8,7 +8,7 @@ use api::{
     LibraryApi, Page, PlayerApi, PlayerCommand, PlaylistApi, QueueContext, QueueMode,
     SetQueueRequest, TrackFilter, TrackInfo,
 };
-use plugin_host::wit::{audio, library, playback};
+use plugin_host::wit::{audio, audiomuse, library, playback};
 use plugin_host::{Answer, Bridge};
 
 /// Weak, since the API holds the integrations that hold this.
@@ -16,13 +16,64 @@ pub struct ApiBridge<A> {
     api: Weak<A>,
     /// Tempos and the files audio is decoded from.
     library: Arc<crate::LibraryService>,
+    /// AudioMuse-AI, with the login the catalog holds.
+    catalog: Arc<crate::CatalogService>,
     /// Where a plugin's own store lives.
     db: db::Db,
 }
 
 impl<A> ApiBridge<A> {
-    pub fn new(api: Weak<A>, library: Arc<crate::LibraryService>, db: db::Db) -> Self {
-        Self { api, library, db }
+    pub fn new(
+        api: Weak<A>,
+        library: Arc<crate::LibraryService>,
+        catalog: Arc<crate::CatalogService>,
+        db: db::Db,
+    ) -> Self {
+        Self {
+            api,
+            library,
+            catalog,
+            db,
+        }
+    }
+}
+
+fn narrow(values: &[f64]) -> Vec<f32> {
+    values.iter().map(|&value| value as f32).collect()
+}
+
+fn deck(
+    curves: &server::audiomuse::Curves,
+    highpass: Option<&Vec<f64>>,
+) -> plugin_host::wit::DeckCurves {
+    plugin_host::wit::DeckCurves {
+        volume: narrow(&curves.volume),
+        speed: narrow(&curves.speed),
+        high_db: narrow(&curves.high_db),
+        mid_db: narrow(&curves.mid_db),
+        bass_db: narrow(&curves.bass_db),
+        highpass_hz: highpass.map(|curve| narrow(curve)),
+    }
+}
+
+/// AudioMuse-AI's plan in a plugin's terms. Its gains are left out, as
+/// ReplayGain levels the songs; where B carries on after the mix is where
+/// its curves leave it.
+fn plan(plan: &server::audiomuse::TransitionPlan) -> plugin_host::wit::TransitionPlan {
+    let filters = &plan.filters;
+    plugin_host::wit::TransitionPlan {
+        start: plan.start,
+        length: plan.duration,
+        entry: plan.to.start,
+        step: plan.step,
+        bands: plugin_host::wit::Bands {
+            high_hz: filters.high_hz as f32,
+            mid_hz: filters.mid_hz as f32,
+            mid_q: filters.mid_q as f32,
+            bass_hz: filters.bass_hz as f32,
+        },
+        outgoing: deck(&plan.from.curves, None),
+        incoming: deck(&plan.to.curves, plan.to.highpass_hz.as_ref()),
     }
 }
 
@@ -222,6 +273,22 @@ where
         Box::pin(async move { library.tempos(&keys).await.map_err(|error| error.message) })
     }
 
+    fn audiomuse_mix(&self, outgoing: String, incoming: String) -> Answer<audiomuse::Mix> {
+        let found = self.catalog.audiomuse_mix(&outgoing, &incoming);
+        Box::pin(async move {
+            Ok(match found {
+                crate::catalog::PlannedMix::Ready(found) => audiomuse::Mix::Ready(plan(&found)),
+                crate::catalog::PlannedMix::Pending => audiomuse::Mix::Pending,
+                crate::catalog::PlannedMix::Unavailable => audiomuse::Mix::Unavailable,
+            })
+        })
+    }
+
+    fn audiomuse_tempos(&self, keys: Vec<String>) -> Answer<Vec<Option<f32>>> {
+        let tempos = self.catalog.audiomuse_tempos(&keys);
+        Box::pin(async move { Ok(tempos) })
+    }
+
     fn excerpt(&self, key: String, end: audio::End, seconds: f32) -> Answer<audio::Clip> {
         let library = Arc::clone(&self.library);
         Box::pin(async move {
@@ -277,6 +344,54 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn audiomuse_plan() -> server::audiomuse::TransitionPlan {
+        use server::audiomuse::{BandFilters, Curves, IncomingDeck, OutgoingDeck, TransitionKind};
+        let curves = |volume: Vec<f64>| Curves {
+            speed: vec![1.0; volume.len()],
+            high_db: vec![0.0; volume.len()],
+            mid_db: vec![0.0; volume.len()],
+            bass_db: vec![0.0; volume.len()],
+            volume,
+        };
+        server::audiomuse::TransitionPlan {
+            kind: TransitionKind::BeatMix,
+            start: 180.0,
+            duration: 1.0,
+            middle: 0.5,
+            step: 0.5,
+            filters: BandFilters {
+                high_hz: 4_000.0,
+                mid_hz: 1_000.0,
+                mid_q: 0.7,
+                bass_hz: 150.0,
+            },
+            from: OutgoingDeck {
+                gain: Some(0.9),
+                curves: curves(vec![1.0, 0.5, 0.0]),
+            },
+            to: IncomingDeck {
+                gain: None,
+                start: 12.5,
+                curves: curves(vec![0.0, 0.5, 1.0]),
+                highpass_hz: Some(vec![300.0, 150.0, 20.0]),
+                continue_from: Some(13.5),
+            },
+        }
+    }
+
+    #[test]
+    fn an_audiomuse_plan_becomes_a_whole_plugin_plan() {
+        let mapped = plan(&audiomuse_plan());
+        assert_eq!(plugin_host::transition::check(&mapped), Ok(()));
+        assert_eq!(
+            (mapped.start, mapped.length, mapped.entry),
+            (180.0, 1.0, 12.5)
+        );
+        assert_eq!(mapped.incoming.volume, [0.0, 0.5, 1.0]);
+        assert_eq!(mapped.incoming.highpass_hz, Some(vec![300.0, 150.0, 20.0]));
+        assert!(mapped.outgoing.highpass_hz.is_none());
+    }
 
     #[test]
     fn a_plugins_command_is_the_players() {

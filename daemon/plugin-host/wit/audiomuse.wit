@@ -1,0 +1,27 @@
+/// AudioMuse-AI, the sonic analysis server beside a Navidrome library, as
+/// kopuz reaches it with its own login: a plugin never sees the address or
+/// the token. Answered for an integration whose manifest asks for
+/// `library = "read"`; any other is refused every call. Songs are library
+/// track keys, which are AudioMuse-AI's own ids.
+interface audiomuse {
+    use transitions.{transition-plan};
+
+    /// Where AudioMuse-AI's plan for a pair stands.
+    variant mix {
+        /// It planned this.
+        ready(transition-plan),
+        /// Asked; the server is still analysing. Ask again in a few seconds.
+        pending,
+        /// Not set up, a song it does not know, or no room for a mix.
+        unavailable,
+    }
+
+    /// AudioMuse-AI's plan for mixing `outgoing` into `incoming`. Never
+    /// waits: the first call asks the server, later ones say how it stands.
+    /// Asking about another pair drops the one still pending.
+    transition: func(outgoing: string, incoming: string) -> mix;
+
+    /// The tempo AudioMuse-AI measured for each key, in BPM, where it has
+    /// one. Known for the songs of a pair `transition` asked about.
+    tempos: func(keys: list<string>) -> list<option<f32>>;
+}

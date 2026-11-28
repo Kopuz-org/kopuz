@@ -361,7 +361,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_downloads(downloads)
             .with_artwork(artwork.clone())
             .with_playlists(playlists)
-            .with_catalog(catalog)
+            .with_catalog(catalog.clone())
             .with_radio(radio_service)
             .with_mutations(mutations)
             .with_sources(sources.clone())
@@ -374,6 +374,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
         Arc::downgrade(&api),
         library.clone(),
+        catalog,
         database.clone(),
     )));
     // Only now, so nothing a plugin hears before it can reach kopuz is lost to an integration

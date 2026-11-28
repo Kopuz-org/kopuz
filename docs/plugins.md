@@ -471,6 +471,20 @@ one's track keys, `favorites()`, and `tempos(&keys)`, the tempo each track's
 metadata states, `None` where it has none. A call hands back at most 500 tracks.
 Without the permission every call is refused, and a source may not ask for it.
 
+### AudioMuse-AI
+
+An integration with `library = "read"` may also ask
+[AudioMuse-AI](https://github.com/NeptuneHub/AudioMuse-AI), as kopuz reaches
+it with the address and token set up under Connectivity; the plugin never
+sees either. `kopuz_plugin_sdk::integration::audiomuse` has
+`transition(outgoing, incoming)`, AudioMuse-AI's plan for mixing two library
+tracks as a `TransitionPlan`, and `tempos(&keys)`, the tempo it measured for
+each. Neither waits: the first `transition` for a pair asks the server in the
+background and answers `Mix::Pending`, later calls answer `Mix::Ready(plan)`
+or `Mix::Unavailable` (not set up, a song it does not know, or no room for a
+mix). A transition plugin that gets `Pending` answers its own plan, or none,
+with `again_ms` set. Only the pair asked last is fetched.
+
 ### Reading audio
 
 An integration that asks for it may read decoded audio of library tracks:

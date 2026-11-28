@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::wit::{audio, library, playback};
+use crate::wit::{audio, audiomuse, library, playback};
 
 /// A plain-text reason, shown to the plugin and logged.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -23,6 +23,18 @@ pub trait Bridge: Send + Sync + 'static {
     fn tempos(&self, keys: Vec<String>) -> Answer<Vec<Option<f32>>>;
 
     fn excerpt(&self, key: String, end: audio::End, seconds: f32) -> Answer<audio::Clip>;
+
+    /// AudioMuse-AI's plan for a pair, without waiting; a host without it
+    /// has none.
+    fn audiomuse_mix(&self, outgoing: String, incoming: String) -> Answer<audiomuse::Mix> {
+        let _ = (outgoing, incoming);
+        Box::pin(async { Ok(audiomuse::Mix::Unavailable) })
+    }
+
+    /// The tempos AudioMuse-AI measured, where it has them.
+    fn audiomuse_tempos(&self, keys: Vec<String>) -> Answer<Vec<Option<f32>>> {
+        Box::pin(async move { Ok(vec![None; keys.len()]) })
+    }
 
     /// The plugin's own store; `plugin_id` keeps each plugin to its own keys.
     fn store_get(&self, plugin_id: String, key: String) -> Answer<Option<Vec<u8>>>;

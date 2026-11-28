@@ -633,6 +633,35 @@ impl crate::integration_bindings::kopuz::plugin::library::Host for State {
     }
 }
 
+impl crate::integration_bindings::kopuz::plugin::audiomuse::Host for State {
+    // A refused or failed call answers `unavailable`: the plugin plans on
+    // its own then, as it would without AudioMuse-AI.
+    async fn transition(
+        &mut self,
+        outgoing: String,
+        incoming: String,
+    ) -> crate::wit::audiomuse::Mix {
+        let Ok(bridge) = self.library() else {
+            return crate::wit::audiomuse::Mix::Unavailable;
+        };
+        bridge
+            .audiomuse_mix(outgoing, incoming)
+            .await
+            .unwrap_or(crate::wit::audiomuse::Mix::Unavailable)
+    }
+
+    async fn tempos(&mut self, keys: Vec<String>) -> Vec<Option<f32>> {
+        let unknown = vec![None; keys.len()];
+        if keys.len() > crate::MAX_PAGE as usize {
+            return unknown;
+        }
+        let Ok(bridge) = self.library() else {
+            return unknown;
+        };
+        bridge.audiomuse_tempos(keys).await.unwrap_or(unknown)
+    }
+}
+
 // The plan types are records only; there is nothing to call.
 impl crate::integration_bindings::kopuz::plugin::transitions::Host for State {}
 

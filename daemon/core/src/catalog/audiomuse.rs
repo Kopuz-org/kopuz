@@ -6,6 +6,7 @@ use server::source::RadioPage;
 
 use super::{CatalogService, db_error};
 
+pub(crate) mod mixes;
 pub(super) mod sound;
 
 /// Songs a text search asks for.
