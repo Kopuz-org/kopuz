@@ -82,6 +82,14 @@ impl From<plugin_host::wit::TransitionPlan> for TransitionPlan {
     }
 }
 
+/// What the transition plugins answered for a pair: the plan to use now, and
+/// how long until they should be asked again for a better one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TransitionAnswer {
+    pub plan: Option<TransitionPlan>,
+    pub again: Option<Duration>,
+}
+
 /// `plan`, unless it came in later than [`LATEST_BEFORE`] ahead of `due`, the
 /// moment the transition starts. Asking is never cut short, since that would
 /// leave the plugin's instance mid-call; a late answer is only dropped.

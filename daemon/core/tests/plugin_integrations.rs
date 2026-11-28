@@ -339,6 +339,7 @@ async fn an_integration_plugin_is_set_up_from_its_own_fields() {
         .plugins()
         .transition(&song("a", "First"), &song("b", "Second"))
         .await
+        .plan
         .expect("the remote plans one");
     assert_eq!(plan.length, 8.0);
     assert!(
@@ -346,6 +347,7 @@ async fn an_integration_plugin_is_set_up_from_its_own_fields() {
             .plugins()
             .transition(&song("a", "First"), &song("c", "First"))
             .await
+            .plan
             .is_none(),
         "within an album it leaves the crossfade"
     );

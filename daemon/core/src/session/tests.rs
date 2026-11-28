@@ -5920,8 +5920,11 @@ impl QueueMaterializer for PlannedLibrary {
         &self,
         _outgoing: &str,
         _incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
-        Some(self.0.clone())
+    ) -> crate::transition::TransitionAnswer {
+        crate::transition::TransitionAnswer {
+            plan: Some(self.0.clone()),
+            again: None,
+        }
     }
 }
 
@@ -6270,4 +6273,62 @@ async fn a_refused_mix_starts_the_next_track_where_the_queue_moved_it() {
     })
     .await;
     assert_eq!(state.queue.length, 1);
+}
+
+/// A library whose first plan is too late to install and asks to be asked
+/// again; the second plan is in time.
+struct Replanning(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl QueueMaterializer for Replanning {
+    async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+        StubLibrary.materialize(context).await
+    }
+
+    async fn plugin_transition(
+        &self,
+        _outgoing: &str,
+        _incoming: &str,
+    ) -> crate::transition::TransitionAnswer {
+        const TOO_LATE: f64 = 2.0;
+        const ASK_AGAIN: Duration = Duration::from_millis(20);
+
+        let first = self.0.fetch_add(1, Ordering::SeqCst) == 0;
+        match first {
+            true => crate::transition::TransitionAnswer {
+                plan: Some(stub_plan(TOO_LATE)),
+                again: Some(ASK_AGAIN),
+            },
+            false => crate::transition::TransitionAnswer {
+                plan: Some(stub_plan(PLAN_START)),
+                again: None,
+            },
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_plan_in_time_replaces_one_that_came_too_late() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let harness = planned_harness_with(
+        Replanning(asked.clone()),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+        None,
+        "track-1",
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while asked.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the plugin is asked again");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let (_, pulled) = drive_timed(&harness, "mix armed", crossfade_armed).await;
+    assert!(
+        pulled < Duration::from_secs(1),
+        "armed {pulled:?} in, not in the last second"
+    );
 }

@@ -29,8 +29,8 @@ const LYRICS_LIMIT: Duration = Duration::from_secs(8);
 /// How long a plugin may pick what plays next before the source's own radio is tried.
 const RADIO_LIMIT: Duration = Duration::from_secs(10);
 
-/// How long a plugin may plan a transition: it is asked ten seconds before the
-/// transition and its plan is no use under three seconds before.
+/// How long one call may take to plan a transition. A plugin that needs
+/// longer, waiting on a server, answers what it has and asks to be asked again.
 const TRANSITION_LIMIT: Duration = Duration::from_secs(7);
 
 struct Live {
@@ -236,6 +236,6 @@ calls! {
     fn transition => call_transition(
         from: &wit::Song => from,
         to: &wit::Song => to
-    ) -> Result<Option<wit::TransitionPlan>, String>,
+    ) -> Result<wit::TransitionAnswer, String>,
         within TRANSITION_LIMIT;
 }

@@ -80,16 +80,15 @@ pub trait QueueMaterializer: Send + Sync {
         Vec::new()
     }
 
-    /// A plugin's plan for going from the track `outgoing` into `incoming`;
-    /// nothing when no plugin provides transitions, and the crossfade plays.
-    /// Ask [`crate::transition::ASK_BEFORE`] ahead and pass the answer through
-    /// [`crate::transition::in_time`].
+    /// The plugins' plan for going from the track `outgoing` into `incoming`,
+    /// and when to ask again; no plan when no plugin provides transitions,
+    /// and the crossfade plays.
     async fn plugin_transition(
         &self,
         _outgoing: &str,
         _incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
-        None
+    ) -> crate::transition::TransitionAnswer {
+        crate::transition::TransitionAnswer::default()
     }
 
     /// Whether a transition plugin that reads audio is on. It has nothing to
@@ -325,8 +324,13 @@ enum SessionCmd {
     /// What the transition plugins planned for mixing `pair` while session `token` played.
     MixPlanned {
         token: u64,
+        revision: u64,
         pair: mix_plan::Pair,
-        plan: Option<Box<crate::transition::TransitionPlan>>,
+        answer: Box<crate::transition::TransitionAnswer>,
+    },
+    /// The plugins asked to be asked about `pair` again.
+    MixAskAgain {
+        pair: mix_plan::Pair,
     },
     /// A song fetched ahead of a mix is on disk; the pair waiting for it can be asked.
     MixAheadReady,
@@ -1005,7 +1009,7 @@ impl Session {
             } => self.handle_autoplay_radio(queue_rev, &seed, result, state_tx),
             SessionCmd::PreviewEqualizer(equalizer) => self.player.set_equalizer(equalizer),
             SessionCmd::PreviewReplayGain(replay_gain) => self.player.set_replay_gain(replay_gain),
-            SessionCmd::Emit(event) => self.emit(*event),
+            SessionCmd::Emit(event) => self.relay(*event),
             SessionCmd::AttachExternal(player) => {
                 self.attach_external_now(player);
                 self.publish(state_tx, false);
@@ -1110,9 +1114,13 @@ impl Session {
                     self.publish(state_tx, true);
                 }
             }
-            SessionCmd::MixPlanned { token, pair, plan } => {
-                self.handle_mix_planned(token, pair, plan.map(|plan| *plan), state_tx)
-            }
+            SessionCmd::MixPlanned {
+                token,
+                revision,
+                pair,
+                answer,
+            } => self.handle_mix_planned(token, revision, pair, *answer, state_tx),
+            SessionCmd::MixAskAgain { pair } => self.ask_mix_again(pair),
             SessionCmd::MixAheadReady => {
                 self.prefetch_mix();
                 self.fetch_playing_ahead(self.player.get_position());
