@@ -1113,7 +1113,10 @@ impl Session {
             SessionCmd::MixPlanned { token, pair, plan } => {
                 self.handle_mix_planned(token, pair, plan.map(|plan| *plan), state_tx)
             }
-            SessionCmd::MixAheadReady => self.prefetch_mix(),
+            SessionCmd::MixAheadReady => {
+                self.prefetch_mix();
+                self.fetch_playing_ahead(self.player.get_position());
+            }
         }
     }
 

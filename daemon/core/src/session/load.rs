@@ -180,9 +180,7 @@ impl Session {
         }
         let capture =
             if is_server && remote_ref.is_some() && crate::network::cacheable(&self.sources) {
-                self.offline
-                    .cache()
-                    .capture(&item_id, self.sources.active.as_str())
+                self.stream_capture(&item_id)
             } else {
                 None
             };
