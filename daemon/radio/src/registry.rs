@@ -1,4 +1,4 @@
-use crate::manifest::{ManifestError, StationManifest};
+use crate::manifest::{ManifestError, SOURCE_STATION_PREFIX, StationManifest};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,9 @@ pub enum IndexError {
     EmptyDescription,
     #[error("Registry must contain at least one station")]
     NoStations,
-    #[error("Station ID must contain only alphanumeric characters, underscores, and dashes: {0}")]
+    #[error(
+        "Station ID must contain only alphanumeric characters, underscores, and dashes, and not start with \"server-\": {0}"
+    )]
     InvalidStationId(String),
     #[error("Manifest URL cannot be empty for station: {0}")]
     InvalidManifestUrl(String),
@@ -50,6 +52,7 @@ impl RegistryIndex {
         }
         for station in &self.stations {
             if station.id.trim().is_empty()
+                || station.id.starts_with(SOURCE_STATION_PREFIX)
                 || !station
                     .id
                     .chars()
@@ -239,6 +242,12 @@ impl StationRegistry {
         self.stations.insert(manifest.id.clone(), manifest);
     }
 
+    /// Forget a station, wherever it came from.
+    pub fn remove(&mut self, id: &str) {
+        self.runtime_ids.remove(id);
+        self.stations.remove(id);
+    }
+
     /// Demote a pinned station back to a runtime insert; stays playable.
     pub fn unpin_station(&mut self, id: &str) {
         if self.stations.contains_key(id) {
@@ -391,5 +400,31 @@ mod tests {
             index.validate(),
             Err(IndexError::InvalidStationId(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_registry_cannot_claim_a_source_station_id() {
+        let dir = tempdir().unwrap();
+        let index_path = dir.path().join("index.json");
+        let index_json = r#"{
+            "registry_name": "Test Registry",
+            "description": "Test",
+            "stations": [{ "id": "server-r-1", "manifest_url": "./s.json" }]
+        }"#;
+        let manifest_json = r#"{
+            "schema_version": "1.0",
+            "id": "server-r-1",
+            "name": "Test Station",
+            "description": "Test",
+            "streams": [{ "id": "main", "name": "Main", "url": "https://example.com/s" }]
+        }"#;
+        fs::write(&index_path, index_json).unwrap();
+        fs::write(dir.path().join("s.json"), manifest_json).unwrap();
+
+        let mut registry = StationRegistry::new();
+        let result = registry.import_registry(index_path.to_str().unwrap()).await;
+
+        assert!(result.is_err());
+        assert!(registry.get("server-r-1").is_none());
     }
 }
