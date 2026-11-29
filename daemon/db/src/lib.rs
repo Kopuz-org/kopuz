@@ -765,11 +765,22 @@ pub trait Storage: ReadStore {
     /// Increment one track's play count in its source partition.
     async fn bump_listen_count(&self, source: &Source, track_key: &str) -> Result<(), DbError>;
 
-    /// Replace everything `source`'s server reported, as a sync does.
+    /// kopuz's own plays per track key, before any server count is merged in.
+    async fn local_play_counts(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, i64>, DbError>;
+
+    /// Replace everything `source`'s server reported, as a sync does. `fetched_at` is when
+    /// the report was read, in unix seconds; a rating set since stays. `local_plays` is
+    /// [`Self::local_play_counts`] as of that read: the report holds plays up to it, so
+    /// only plays after it add to the server's count.
     async fn replace_server_track_stats(
         &self,
         source: &Source,
         stats: &[ServerTrackStats],
+        fetched_at: i64,
+        local_plays: &std::collections::HashMap<String, i64>,
     ) -> Result<(), DbError>;
 
     /// One track's stars, `None` to clear, after the server took them.

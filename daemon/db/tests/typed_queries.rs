@@ -429,6 +429,8 @@ async fn top_genre_ignores_a_server_that_reports_zero_plays() {
                 last_played_at: None,
                 rating: None,
             }],
+            i64::MAX,
+            &Default::default(),
         )
         .await
         .unwrap();

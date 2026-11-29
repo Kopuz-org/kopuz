@@ -327,6 +327,10 @@ impl LibraryService {
 
         ctx.progress("fetching library", None, None, None);
         let progress_ctx = ctx.clone();
+        // A rating set while the library is read and stored is newer than this snapshot.
+        let fetched_at = crate::listen_link::unix_now() as i64;
+        // The server's play counts hold the plays up to this read, and no later one.
+        let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -363,7 +367,7 @@ impl LibraryService {
             self.invalidate(Table::Tracks);
         }
         self.db
-            .replace_server_track_stats(&src, &snapshot.track_stats)
+            .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
             .await
             .map_err(db_error)?;
         self.invalidate(Table::Recents);
