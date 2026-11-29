@@ -22,6 +22,11 @@ impl Session {
         event: EngineEvent,
         state_tx: &watch::Sender<PlayerState>,
     ) {
+        if let EngineEvent::Position { token, position } = &event
+            && *token == self.intent.token()
+        {
+            self.fetch_playing_ahead(*position);
+        }
         match event {
             EngineEvent::Stalled { token } => {
                 self.stalled = Some(token);

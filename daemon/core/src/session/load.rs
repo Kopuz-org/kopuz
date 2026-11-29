@@ -77,6 +77,8 @@ impl Session {
                     self.offline.cache().played(&item_id);
                     Some(cached)
                 })
+                // Fetched ahead of a mix, which spares a second download.
+                .or_else(|| self.offline.mix_ahead().path(&item_id))
         } else {
             None
         };
@@ -178,9 +180,7 @@ impl Session {
         }
         let capture =
             if is_server && remote_ref.is_some() && crate::network::cacheable(&self.sources) {
-                self.offline
-                    .cache()
-                    .capture(&item_id, self.sources.active.as_str())
+                self.stream_capture(&item_id)
             } else {
                 None
             };

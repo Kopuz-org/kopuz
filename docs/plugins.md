@@ -418,9 +418,11 @@ plans lands; until then kopuz's own crossfade plays as before.
 provides = ["transitions"]
 ```
 
-Once the track after the playing one is known, about ten seconds before
-kopuz would start the transition, it calls `transition(outgoing, incoming)`
-with both tracks. The answer is a `TransitionPlan`, in seconds:
+Once the track after the playing one is known, kopuz calls
+`transition(outgoing, incoming)` with both tracks. A plugin that reads audio
+(`audio = "read"`) is asked once both tracks are on disk: kopuz fetches the
+next one ahead for it, and keeps a song that streams as its copy once it has
+played whole. The answer is a `TransitionPlan`, in seconds:
 
 - `start`, where in the outgoing track the transition begins, `length`, and
   `entry`, where in the incoming track it starts playing;

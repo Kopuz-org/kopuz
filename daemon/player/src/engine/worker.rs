@@ -134,6 +134,10 @@ struct Output {
     lead: Option<LeadTrim>,
     /// Source time, in seconds, of the next frame to decode.
     clock: f64,
+    /// Source time of the first frame to play. The seek lands on or before
+    /// it, so decode drops the frames in between. Set for a mix's incoming
+    /// deck, whose beats must line up with the outgoing one.
+    entry: Option<f64>,
     /// A planned mix this ring plays; a seek drops it with the ring.
     mix: Option<MixPhase>,
     /// Input frames the mix decks read beyond what they wrote, published to
@@ -290,6 +294,7 @@ fn run(
                     budget: cap as usize * channels,
                 }),
                 clock: start_at.unwrap_or_default().as_secs_f64(),
+                entry: start_at.filter(|_| mix.is_some()).map(|t| t.as_secs_f64()),
                 mix: mix.map(|mix| {
                     MixPhase::Live(Deck::new(mix, Side::Incoming, sample_rate, channels))
                 }),
@@ -419,6 +424,7 @@ fn run(
 
         let decoded_len = samples.len();
         let samples = trim_lead(&mut output, samples);
+        let samples = trim_to_entry(&mut output, samples, packet_start, speed_permille);
         let at = MixAt {
             packet_start,
             skipped: decoded_len - samples.len(),
@@ -645,6 +651,7 @@ fn park_at_eof(
                     epoch,
                     lead: None,
                     clock: target.as_secs_f64(),
+                    entry: None,
                     mix: None,
                     drift_frames: 0.0,
                     drift,
@@ -693,6 +700,7 @@ fn apply_command(
                 epoch,
                 lead: None,
                 clock: target.as_secs_f64(),
+                entry: None,
                 mix: None,
                 drift_frames: 0.0,
                 drift,
@@ -782,6 +790,30 @@ fn trim_lead<'a>(output: &mut Output, samples: &'a [f32]) -> &'a [f32] {
     // Audio began or the cap ran out: nothing more to drop.
     if skip < samples.len() || lead.budget == 0 {
         output.lead = None;
+    }
+    &samples[skip..]
+}
+
+/// Drops the frames before the entry from a packet starting at `packet_start`,
+/// splitting the packet that straddles it like `mix_packet`.
+fn trim_to_entry<'a>(
+    output: &mut Output,
+    samples: &'a [f32],
+    packet_start: f64,
+    speed_permille: u32,
+) -> &'a [f32] {
+    let Some(entry) = output.entry else {
+        return samples;
+    };
+
+    let channels = output.channels.max(1);
+    let rate = f64::from(output.sample_rate) * f64::from(super::SPEED_NORMAL)
+        / f64::from(speed_permille.max(1));
+    let skip = (frames_until(entry - packet_start, rate) * channels).min(samples.len());
+
+    // The entry frame is in this packet or already passed.
+    if skip < samples.len() {
+        output.entry = None;
     }
     &samples[skip..]
 }
@@ -1055,6 +1087,7 @@ mod tests {
             epoch: 0,
             lead: None,
             clock,
+            entry: None,
             mix: None,
             drift_frames: 0.0,
             drift: Arc::default(),

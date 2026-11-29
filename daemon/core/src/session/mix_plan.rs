@@ -127,10 +127,10 @@ impl Session {
     /// Ask the transition plugins once per pair, as soon as both tracks are
     /// known: well before `ASK_BEFORE`, so a slow plugin is not cut short.
     pub(super) fn prefetch_mix(&mut self) {
-        let Some((_, pair)) = self.mix_pair() else {
+        let Some((idx, pair)) = self.mix_pair() else {
             return;
         };
-        if !self.mixes.should_ask(&pair) {
+        if !self.mixes.should_ask(&pair) || !self.mix_files_ready(idx) {
             return;
         }
 

@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 use crate::playback::{NetworkStream, network_factory};
 use crate::queue_model::{NextOutcome, QueueModel};
 
+mod ahead;
 mod load;
 mod mix_plan;
 mod origin;
@@ -89,6 +90,12 @@ pub trait QueueMaterializer: Send + Sync {
         _incoming: &str,
     ) -> Option<crate::transition::TransitionPlan> {
         None
+    }
+
+    /// Whether a transition plugin that reads audio is on. It has nothing to
+    /// plan from until both tracks are files on disk.
+    fn plugin_reads_audio(&self) -> bool {
+        false
     }
 
     /// Make a restored queue's rows addressable by key, since some were listed once and never stored.
@@ -321,6 +328,8 @@ enum SessionCmd {
         pair: mix_plan::Pair,
         plan: Option<Box<crate::transition::TransitionPlan>>,
     },
+    /// A song fetched ahead of a mix is on disk; the pair waiting for it can be asked.
+    MixAheadReady,
 }
 
 #[derive(Clone)]
@@ -1104,6 +1113,10 @@ impl Session {
             SessionCmd::MixPlanned { token, pair, plan } => {
                 self.handle_mix_planned(token, pair, plan.map(|plan| *plan), state_tx)
             }
+            SessionCmd::MixAheadReady => {
+                self.prefetch_mix();
+                self.fetch_playing_ahead(self.player.get_position());
+            }
         }
     }
 
@@ -1625,6 +1638,7 @@ impl Session {
     /// Keep the song after this one in the offline cache ahead of time, in play order, so shuffle's.
     pub(super) fn prefetch_next(&mut self) {
         self.prefetch_mix();
+        self.fetch_mix_ahead();
         let cache = self.offline.cache().clone();
         if !cache.enabled()
             || self.offline.offline_mode()
