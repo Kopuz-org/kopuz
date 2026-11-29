@@ -95,6 +95,8 @@ pub struct SubsonicSong {
     pub sampling_rate: Option<u32>,
     /// OpenSubsonic only, and absent or 0 for lossy files.
     pub bit_depth: Option<u32>,
+    /// OpenSubsonic only; 0 when unknown.
+    pub bpm: Option<u32>,
     pub track: Option<u32>,
     pub disc_number: Option<u32>,
     pub cover_art: Option<String>,

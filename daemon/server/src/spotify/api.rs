@@ -775,6 +775,7 @@ pub fn parse_track(item: &Value) -> Option<Track> {
         khz: 0,
         bitrate: 0,
         bit_depth: 0,
+        bpm: None,
         track_number: item["track_number"].as_u64().map(|n| n as u32),
         disc_number: item["disc_number"].as_u64().map(|n| n as u32),
         musicbrainz_release_id: None,

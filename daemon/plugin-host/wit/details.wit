@@ -4,4 +4,7 @@
 interface details {
     /// Bits per sample of a lossless track's audio.
     bit-depth: func(item-id: string, bits: u8);
+
+    /// Tempo of a track in beats per minute, as the service's metadata states it.
+    bpm: func(item-id: string, bpm: f32);
 }

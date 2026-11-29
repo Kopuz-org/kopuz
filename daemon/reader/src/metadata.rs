@@ -130,6 +130,22 @@ fn select_best_picture(pictures: &[Picture]) -> Option<&Picture> {
         .or_else(|| pictures.first())
 }
 
+/// Tempo range a track can plausibly have; tags outside it are noise.
+const BPM_RANGE: std::ops::RangeInclusive<f32> = 30.0..=300.0;
+
+/// A tagged tempo such as "127" or "127.6"; None for 0, text or an implausible value.
+fn parse_bpm(raw: &str) -> Option<f32> {
+    let bpm = raw.trim().parse::<f32>().ok()?;
+    BPM_RANGE.contains(&bpm).then_some(bpm)
+}
+
+/// ID3v2 `TBPM` and MP4 `tmpo` fill `IntegerBpm`, Vorbis `BPM` fills `Bpm`.
+fn tagged_bpm(tag: &Tag) -> Option<f32> {
+    [ItemKey::Bpm, ItemKey::IntegerBpm]
+        .into_iter()
+        .find_map(|key| tag.get_string(key).and_then(parse_bpm))
+}
+
 fn release_year(tag: Option<&Tag>) -> u16 {
     tag.and_then(|tag| {
         [
@@ -251,6 +267,7 @@ pub fn extract_metadata(
         khz: sample_rate,
         bitrate: bitrate_kbps,
         bit_depth: properties.bit_depth().unwrap_or(0),
+        bpm: tag.and_then(tagged_bpm),
         duration: properties.duration().as_secs()
             + u64::from(properties.duration().subsec_nanos() > 0),
         track_number: tag.and_then(|t| t.track()),
@@ -570,6 +587,9 @@ pub fn read_with_symphonia(
         khz: sample_rate,
         bitrate: bitrate_kbps,
         bit_depth,
+        bpm: find_symphonia_tag(&tags, |t| matches!(t, StandardTag::Bpm(_)), &["BPM"])
+            .and_then(symphonia_tag_to_string)
+            .and_then(|raw| parse_bpm(&raw)),
         duration,
         track_number: find_symphonia_tag(
             &tags,
@@ -754,6 +774,80 @@ mod tests {
             album_of("/music/Hits/Disc 2/02.flac", &[]),
             "an untitled disc is filed by its album folder too"
         );
+    }
+
+    #[test]
+    fn a_tagged_tempo_is_read_whole_or_decimal_and_junk_is_dropped() {
+        let bpm_of = |key: ItemKey, value: &str| {
+            let tag_type = match key {
+                ItemKey::IntegerBpm => lofty::tag::TagType::Id3v2,
+                _ => lofty::tag::TagType::VorbisComments,
+            };
+            let mut tag = Tag::new(tag_type);
+            tag.insert_text(key, value.to_string());
+            extract_metadata(
+                Some(&tag),
+                &FileProperties::default(),
+                Path::new("/m/a.flac"),
+                0,
+            )
+            .bpm
+        };
+        assert_eq!(bpm_of(ItemKey::Bpm, "127.6"), Some(127.6));
+        assert_eq!(bpm_of(ItemKey::IntegerBpm, "128"), Some(128.0));
+        assert_eq!(bpm_of(ItemKey::Bpm, " 90 "), Some(90.0));
+        assert_eq!(bpm_of(ItemKey::Bpm, "0"), None);
+        assert_eq!(bpm_of(ItemKey::Bpm, "fast"), None);
+        assert_eq!(bpm_of(ItemKey::Bpm, "29.9"), None);
+        assert_eq!(bpm_of(ItemKey::Bpm, "301"), None);
+        assert_eq!(bpm_of(ItemKey::Bpm, "NaN"), None);
+
+        let untagged =
+            extract_metadata(None, &FileProperties::default(), Path::new("/m/a.flac"), 0);
+        assert_eq!(untagged.bpm, None);
+    }
+
+    /// A mono 16-bit PCM WAV with no tags.
+    fn silent_wav() -> Vec<u8> {
+        let samples = [0u8; 1600];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8_000u32.to_le_bytes());
+        wav.extend_from_slice(&16_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&samples);
+        wav
+    }
+
+    #[test]
+    fn a_tempo_tagged_in_a_file_is_read_back() {
+        let dir = std::env::temp_dir().join(format!("kopuz-bpm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let bpm_of = |name: &str, tagged: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, silent_wav()).expect("wav");
+            let mut tag = Tag::new(lofty::tag::TagType::Id3v2);
+            tag.insert_text(ItemKey::IntegerBpm, tagged.to_string());
+            tag.save_to_path(&path, lofty::config::WriteOptions::default())
+                .expect("tag");
+            read_metadata(&path).expect("readable").track.bpm
+        };
+        let decimal = bpm_of("decimal.wav", "127.6");
+        let integer = bpm_of("integer.wav", "128");
+        let zero = bpm_of("zero.wav", "0");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(decimal, Some(127.6));
+        assert_eq!(integer, Some(128.0));
+        assert_eq!(zero, None);
     }
 
     #[test]

@@ -138,6 +138,9 @@ pub struct Track {
     /// Bits per sample of a lossless stream; 0 for lossy audio or when the source does not say.
     #[serde(default)]
     pub bit_depth: u8,
+    /// Tempo as tagged, in beats per minute; may be rounded, halved or doubled.
+    #[serde(default)]
+    pub bpm: Option<f32>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     #[serde(default)]
@@ -694,6 +697,7 @@ mod tests {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -984,6 +988,7 @@ mod counterpart_tests {
             khz: 48,
             bitrate: 128,
             bit_depth: 0,
+            bpm: None,
             track_number: Some(1),
             disc_number: None,
             musicbrainz_release_id: None,
