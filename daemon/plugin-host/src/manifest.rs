@@ -44,6 +44,10 @@ pub struct Integration {
     /// How often a plugin that listens to `tick` is called, in milliseconds.
     #[serde(default = "default_tick_ms")]
     pub tick_ms: u32,
+    /// Whether it shows live controls in its settings: asked what to show,
+    /// and told when the person changes one.
+    #[serde(default)]
+    pub controls: bool,
     #[serde(default, rename = "field")]
     pub fields: Vec<Field>,
     /// The setting that turns its audio reading on; none for always.
@@ -142,6 +146,7 @@ impl Default for Integration {
             audio_if: None,
             actions: Vec::new(),
             panels: Vec::new(),
+            controls: false,
         }
     }
 }
@@ -974,6 +979,15 @@ mod tests {
         ];
         assert_eq!(integration.server_url(&answers), "ws://127.0.0.1:12345");
         assert_eq!(integration.server_url(&[]), "");
+    }
+
+    #[test]
+    fn controls_are_off_unless_the_manifest_asks_for_them() {
+        let plain = Manifest::parse(LIGHTS).expect("manifest");
+        assert!(!plain.integration.expect("integration").controls);
+        let shown = LIGHTS.replace("listens = ", "controls = true\n        listens = ");
+        let manifest = Manifest::parse(&shown).expect("manifest");
+        assert!(manifest.integration.expect("integration").controls);
     }
 
     #[test]

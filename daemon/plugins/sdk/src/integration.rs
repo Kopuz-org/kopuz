@@ -23,8 +23,8 @@ pub mod bindings {
 }
 
 pub use bindings::exports::kopuz::plugin::integration::{
-    ActionTarget, AudioFrame, Block, FoundLyrics, NowPlaying, PanelAction, PanelTarget,
-    PlaybackEvent, Setting, Song, Started,
+    ActionTarget, AudioFrame, Block, ChoiceOption, Control, ControlKind, FoundLyrics, NowPlaying,
+    PanelAction, PanelTarget, PlaybackEvent, Section, Setting, Slider, Song, Started,
 };
 pub use bindings::kopuz::plugin::transitions::{
     Bands, DeckCurves, TransitionAnswer, TransitionPlan,
@@ -140,6 +140,21 @@ pub trait Integration: Sized + 'static {
             plan: None,
             again_ms: None,
         })
+    }
+
+    /// What to show now, for a manifest that sets `controls = true`. Asked a few
+    /// times a second while someone looks, so answer from what is held.
+    fn panel(&self) -> Vec<Section> {
+        Vec::new()
+    }
+
+    /// The person changed a control: `value` for a meter, toggle, slider or
+    /// button, `text` for a choice. The host calls it again with the last
+    /// value of each toggle, slider and choice each time the integration
+    /// opens, so an error for a device that is gone is only logged.
+    fn act(&self, section: &str, control: &str, value: f32, text: &str) -> Result<()> {
+        let _ = (section, control, value, text);
+        Ok(())
     }
 }
 
@@ -424,6 +439,18 @@ macro_rules! export_integration {
             ) -> ::std::result::Result<$crate::integration::TransitionAnswer, ::std::string::String>
             {
                 $crate::integration::Integration::transition(&self.0, outgoing, incoming)
+            }
+            fn panel(&self) -> ::std::vec::Vec<$crate::integration::Section> {
+                $crate::integration::Integration::panel(&self.0)
+            }
+            fn act(
+                &self,
+                section: ::std::string::String,
+                control: ::std::string::String,
+                value: f32,
+                text: ::std::string::String,
+            ) -> ::std::result::Result<(), $crate::SourceError> {
+                $crate::integration::Integration::act(&self.0, &section, &control, value, &text)
             }
         }
 
