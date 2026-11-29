@@ -3,22 +3,31 @@
 //! Serves both `subsonic` and `custom`: both speak the same API, and the
 //! service variant only decides the prefix the host files their items under.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use config::{MusicService, Source, StreamQuality};
 use db::Db;
+use futures_util::StreamExt;
 use reader::{Album, ArtistCredit, CoverRef, PlaylistEntry, Track, TrackId};
 
+use crate::cover::subsonic_cover_art_url;
 use crate::server_ops::ServerConn;
-use crate::subsonic::{Similar, SubsonicClient, SubsonicPlaylist, SubsonicSong};
+use crate::subsonic::{
+    Similar, SubsonicAlbum, SubsonicArtist, SubsonicClient, SubsonicPlaylist, SubsonicSong,
+};
+use crate::ytmusic::discover::{
+    BrowsePage, DiscoverHome, DiscoverItem, DiscoverShelf, ItemActions, PageHeader, Privacy,
+    ShelfLayout, YtArtist,
+};
 
 use super::{
-    AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, FavoritesSync, LibraryActions,
-    LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistMeta, PlaylistOps, RadioPage,
-    RadioSeeds, RadioStation, RemotePlayQueue, SourceError, StreamInfo, mirror_added,
-    mirror_created,
+    AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
+    LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistDetails, PlaylistMeta,
+    PlaylistOps, RadioPage, RadioSeeds, RadioStation, ReleaseKind, RemoteAlbum, RemotePlayQueue,
+    SourceError, StreamInfo, mirror_added, mirror_created,
 };
 
 /// How many neighbours a radio start asks for.
@@ -34,6 +43,17 @@ const ARTIST_MIX_ALBUMS: usize = 5;
 /// Albums per `getAlbumList2` page during a sync.
 const ALBUM_PAGE: usize = 250;
 
+/// Songs per `search3` page when the server supports empty-query dumps.
+const SONG_PAGE: usize = 1000;
+
+/// Concurrent `getAlbum.view` requests when falling back to per-album sync.
+const ALBUM_SYNC_CONCURRENCY: usize = 8;
+
+/// Items per Discover shelf.
+const DISCOVER_SHELF_LIMIT: usize = 20;
+
+const GENRE_PAGE_PREFIX: &str = "sub:genre:";
+
 const CAPABILITIES: Capabilities = Capabilities {
     edit_tags: false,
     delete_from_disk: false,
@@ -47,7 +67,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     downloads: true,
     uploads: false,
     storage_quota: false,
-    discover: false,
+    discover: true,
     dont_recommend: false,
     music_videos: false,
     radio: RadioSeeds {
@@ -64,15 +84,18 @@ const CAPABILITIES: Capabilities = Capabilities {
     albums: AlbumType::Standard,
     favorites_sync: FavoritesSync::Instant,
     account_avatar: false,
-    stream_quality: false,
-    explicit_flags: false,
+    stream_quality: true,
+    explicit_flags: true,
     watch_history: false,
     complete_play_history: false,
     ratings: true,
     artist_info: true,
     radio_stations: true,
     sonic_path: true,
-    library_actions: LibraryActions::NONE,
+    library_actions: LibraryActions {
+        playlist_details: true,
+        ..LibraryActions::NONE
+    },
 };
 
 pub(super) struct SubsonicSource {
@@ -95,6 +118,102 @@ impl SubsonicSource {
     fn track(&self, song: SubsonicSong) -> Track {
         song_to_track(self.service, song, None)
     }
+
+    fn cover_url(&self, cover_art: Option<&str>, size: u32) -> Option<String> {
+        let id = cover_art.filter(|id| !id.is_empty())?;
+        subsonic_cover_art_url(
+            self.client.base_url(),
+            self.client.username(),
+            self.client.password(),
+            id,
+            Some(size),
+        )
+        .ok()
+    }
+
+    fn album_tile(&self, album: SubsonicAlbum) -> DiscoverItem {
+        let artist = album.artist.unwrap_or_default();
+        let subtitle = match (artist, album.year.filter(|y| *y > 0)) {
+            (artist, Some(year)) if !artist.is_empty() => format!("{artist} • {year}"),
+            (artist, _) => artist,
+        };
+        let thumbnail = self.cover_url(album.cover_art.as_deref(), 512);
+        DiscoverItem::Album {
+            browse_id: album_ref(self.service, &album.id),
+            title: album.name,
+            subtitle,
+            thumbnail,
+            actions: ItemActions::default(),
+            explicit: false,
+        }
+    }
+
+    fn artist_tile(&self, artist: SubsonicArtist) -> DiscoverItem {
+        let thumbnail = self.cover_url(artist.cover_art.as_deref(), 512);
+        DiscoverItem::Artist {
+            channel_id: artist.id,
+            name: artist.name,
+            subtitle: None,
+            thumbnail,
+            actions: ItemActions::default(),
+        }
+    }
+
+    /// Fetch every song via OpenSubsonic `search3.view?query=""`. Returns `None`
+    /// when the server does not support empty-query dumps so the caller falls
+    /// back to per-album fetches.
+    async fn fetch_all_songs_via_search(
+        &self,
+        album_fallbacks: &HashMap<String, (String, String, String)>,
+        on_progress: &Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Option<(Vec<Track>, Vec<db::ServerTrackStats>)> {
+        let mut tracks = Vec::new();
+        let mut track_stats = Vec::new();
+        let mut seen = HashSet::new();
+        let mut offset = 0;
+        loop {
+            let page = match self.client.search_all_songs_page(offset, SONG_PAGE).await {
+                Ok(page) => page,
+                Err(_) if offset == 0 => return None,
+                Err(_) => break,
+            };
+            if page.is_empty() {
+                break;
+            }
+            let count = page.len();
+            for song in page {
+                if !seen.insert(song.id.clone()) {
+                    continue;
+                }
+                if let Some(stats) = song_stats(&song) {
+                    track_stats.push(stats);
+                }
+                let fallback = song
+                    .album_id
+                    .as_deref()
+                    .and_then(|id| album_fallbacks.get(id))
+                    .map(|(aid, name, artist)| (aid.as_str(), name.as_str(), artist.as_str()));
+                tracks.push(song_to_track(self.service, song, fallback));
+            }
+            offset += count;
+            on_progress(format!("Synced {} tracks", tracks.len()));
+            if count < SONG_PAGE {
+                break;
+            }
+        }
+        (!tracks.is_empty()).then_some((tracks, track_stats))
+    }
+}
+
+fn song_stats(song: &SubsonicSong) -> Option<db::ServerTrackStats> {
+    let stats = db::ServerTrackStats {
+        track_key: song.id.clone(),
+        play_count: song.play_count,
+        last_played_at: song.last_played(),
+        rating: song.rating(),
+    };
+    (stats.play_count.is_some() || stats.last_played_at.is_some() || stats.rating.is_some())
+        .then_some(stats)
 }
 
 /// The artists a song credits. An OpenSubsonic server lists them one by one, so
@@ -117,6 +236,25 @@ fn credits_of(song: &SubsonicSong, billed: &str) -> Vec<ArtistCredit> {
         Some(id) => vec![ArtistCredit::linked(billed, id)],
         None => vec![ArtistCredit::unlinked(billed)],
     }
+}
+
+fn release_kind(types: &[String]) -> Option<ReleaseKind> {
+    for raw in types {
+        let lower = raw.to_ascii_lowercase();
+        if lower == "single" {
+            return Some(ReleaseKind::Single);
+        }
+        if lower == "ep" {
+            return Some(ReleaseKind::Ep);
+        }
+        if lower == "audiobook" {
+            return Some(ReleaseKind::Audiobook);
+        }
+        if lower == "album" {
+            return Some(ReleaseKind::Album);
+        }
+    }
+    None
 }
 
 fn album_ref(service: MusicService, album_id: &str) -> String {
@@ -167,6 +305,11 @@ fn song_to_track(
         .unwrap_or(0);
     let bpm = tagged_bpm(&song);
     let replay_gain = song.replay_gain();
+    let explicit = song.is_explicit();
+    let plays = song
+        .play_count
+        .filter(|count| *count > 0)
+        .map(|count| count.to_string());
     let cover = Some(cover_ref(service, song.cover_art.as_deref()));
     let artists = credits.iter().map(|credit| credit.name.clone()).collect();
     Track {
@@ -187,14 +330,14 @@ fn song_to_track(
         track_number: song.track,
         disc_number: song.disc_number,
         musicbrainz_release_id: None,
-        musicbrainz_recording_id: None,
+        musicbrainz_recording_id: song.music_brainz_id,
         musicbrainz_track_id: None,
         playlist_item_id: None,
         artists,
         credits,
         replay_gain,
-        explicit: false,
-        plays: None,
+        explicit,
+        plays,
         counterpart: None,
     }
 }
@@ -394,11 +537,50 @@ impl MediaSource for SubsonicSource {
         }
     }
 
+    async fn diagnose(&self) -> Vec<Check> {
+        match self.client.server_info().await {
+            Ok(info) => {
+                let server_desc = match (&info.server_type, &info.server_version) {
+                    (Some(kind), Some(ver)) => format!("{kind} {ver}"),
+                    (Some(kind), None) => kind.clone(),
+                    (None, Some(ver)) => format!("Subsonic {ver}"),
+                    (None, None) => "Subsonic".to_string(),
+                };
+                let reach = if info.open_subsonic {
+                    format!("{server_desc} (OpenSubsonic)")
+                } else {
+                    server_desc
+                };
+                vec![
+                    Check::of(CheckStep::Reach, Ok(()), |()| reach),
+                    Check::of(CheckStep::Session, Ok(()), |()| "accepted".to_string()),
+                ]
+            }
+            Err(SourceError::Auth) => vec![
+                Check::of(CheckStep::Reach, Ok(()), |()| "reachable".to_string()),
+                Check::of(
+                    CheckStep::Session,
+                    Err("the sign-in is no longer accepted".to_string()),
+                    |()| String::new(),
+                ),
+            ],
+            Err(error) => vec![
+                Check::of(CheckStep::Reach, Err(error.to_string()), |()| String::new()),
+                Check::skipped(CheckStep::Session, "server could not be reached"),
+            ],
+        }
+    }
+
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
+        self.fetch_library_with_progress(Arc::new(|_| {})).await
+    }
+
+    async fn fetch_library_with_progress(
+        &self,
+        on_progress: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Result<LibrarySnapshot, SourceError> {
         let mut albums = Vec::new();
-        let mut tracks = Vec::new();
-        let mut track_stats = Vec::new();
-        let mut seen = HashSet::new();
+        let mut album_entries: Vec<(String, String, String, String)> = Vec::new();
         let artists = self.fetch_artists().await.unwrap_or_default();
 
         let mut offset = 0;
@@ -423,46 +605,75 @@ impl MediaSource for SubsonicSource {
                     artist_key: album.artist_id.clone(),
                     artist_id: album.artist_id.clone(),
                 });
-
-                let songs = self
-                    .client
-                    .get_album_songs(&album.id)
-                    .await
-                    .map_err(|e| match e {
-                        SourceError::Backend(message) => SourceError::Backend(format!(
-                            "failed to fetch songs for album {}: {message}",
-                            album.id
-                        )),
-                        kind => kind,
-                    })?;
-                for song in songs {
-                    if !seen.insert(song.id.clone()) {
-                        continue;
-                    }
-                    let stats = db::ServerTrackStats {
-                        track_key: song.id.clone(),
-                        play_count: song.play_count,
-                        last_played_at: song.last_played(),
-                        rating: song.rating(),
-                    };
-                    if stats.play_count.is_some()
-                        || stats.last_played_at.is_some()
-                        || stats.rating.is_some()
-                    {
-                        track_stats.push(stats);
-                    }
-                    let mut track = song_to_track(
-                        self.service,
-                        song,
-                        Some((&album_id, &album.name, &album_artist)),
-                    );
-                    track.album_id = album_id.clone();
-                    tracks.push(track);
-                }
+                album_entries.push((album.id, album_id, album.name, album_artist));
             }
             offset += count;
+            on_progress(format!("Synced {} albums", albums.len()));
             if count < ALBUM_PAGE {
                 break;
+            }
+        }
+
+        let fallbacks: HashMap<String, (String, String, String)> = album_entries
+            .iter()
+            .map(|(raw, stored, name, artist)| {
+                (raw.clone(), (stored.clone(), name.clone(), artist.clone()))
+            })
+            .collect();
+
+        if let Some((tracks, track_stats)) = self
+            .fetch_all_songs_via_search(&fallbacks, &on_progress)
+            .await
+        {
+            return Ok(LibrarySnapshot {
+                albums,
+                tracks,
+                artists,
+                track_stats,
+            });
+        }
+
+        // Plain Subsonic servers reject or ignore empty search3 queries, so fetch
+        // album tracklists concurrently instead.
+        let results: Vec<Result<(String, String, String, Vec<SubsonicSong>), SourceError>> =
+            futures_util::stream::iter(album_entries.into_iter().map(
+                |(raw_id, album_id, album_name, album_artist)| async move {
+                    let songs =
+                        self.client
+                            .get_album_songs(&raw_id)
+                            .await
+                            .map_err(|e| match e {
+                                SourceError::Backend(message) => SourceError::Backend(format!(
+                                    "failed to fetch songs for album {raw_id}: {message}"
+                                )),
+                                kind => kind,
+                            })?;
+                    Ok((album_id, album_name, album_artist, songs))
+                },
+            ))
+            .buffered(ALBUM_SYNC_CONCURRENCY)
+            .collect()
+            .await;
+
+        let mut tracks = Vec::new();
+        let mut track_stats = Vec::new();
+        let mut seen = HashSet::new();
+        for result in results {
+            let (album_id, album_name, album_artist, songs) = result?;
+            for song in songs {
+                if !seen.insert(song.id.clone()) {
+                    continue;
+                }
+                if let Some(stats) = song_stats(&song) {
+                    track_stats.push(stats);
+                }
+                let mut track = song_to_track(
+                    self.service,
+                    song,
+                    Some((&album_id, &album_name, &album_artist)),
+                );
+                track.album_id = album_id.clone();
+                tracks.push(track);
             }
         }
 
@@ -501,6 +712,269 @@ impl MediaSource for SubsonicSource {
             .collect())
     }
 
+    async fn fetch_album(&self, browse_id: &str) -> Result<RemoteAlbum, SourceError> {
+        let raw_id = album_item_id(browse_id);
+        let (detail, info) = tokio::join!(
+            self.client.get_album_detail(raw_id),
+            self.client.get_album_info(raw_id),
+        );
+        let detail = detail?
+            .ok_or_else(|| SourceError::Backend(format!("Subsonic album not found: {raw_id}")))?;
+        let album_id = album_ref(self.service, &detail.id);
+        let artist_name = detail.artist.clone().unwrap_or_default();
+        let tracks = detail
+            .song
+            .into_iter()
+            .map(|song| {
+                song_to_track(
+                    self.service,
+                    song,
+                    Some((&album_id, &detail.name, &artist_name)),
+                )
+            })
+            .collect();
+        let info = info.ok().flatten();
+        let thumbnail = self
+            .cover_url(detail.cover_art.as_deref(), 800)
+            .or_else(|| info.as_ref().and_then(|i| i.large_image_url.clone()));
+        Ok(RemoteAlbum {
+            browse_id: album_id,
+            title: detail.name,
+            artist: detail.artist,
+            artist_id: detail.artist_id,
+            year: detail.year.filter(|y| *y > 0).map(|y| y.to_string()),
+            kind: release_kind(&detail.release_types),
+            description: info.and_then(|i| i.notes),
+            thumbnail,
+            audio_playlist_id: None,
+            tracks,
+            actions: ItemActions::default(),
+        })
+    }
+
+    async fn fetch_album_by_ref(&self, id: &str) -> Result<Option<RemoteAlbum>, SourceError> {
+        let album = self.fetch_album(id).await?;
+        Ok((!album.tracks.is_empty()).then_some(album))
+    }
+
+    async fn fetch_artist(&self, channel_id: &str) -> Result<YtArtist, SourceError> {
+        let (detail, info) = tokio::join!(
+            self.client.get_artist(channel_id),
+            self.client.get_artist_info(channel_id, 12),
+        );
+        let detail = detail?.ok_or_else(|| {
+            SourceError::Backend(format!("Subsonic artist not found: {channel_id}"))
+        })?;
+        let top_songs = self
+            .client
+            .get_top_songs(&detail.name, 10)
+            .await
+            .unwrap_or_default();
+        let info = info.ok().flatten();
+
+        let mut sections = Vec::new();
+        if !top_songs.is_empty() {
+            sections.push(DiscoverShelf {
+                title: "Top songs".to_string(),
+                strapline: None,
+                more: None,
+                items: top_songs
+                    .into_iter()
+                    .map(|song| {
+                        DiscoverItem::Song(Box::new(self.track(song)), ItemActions::default())
+                    })
+                    .collect(),
+                layout: ShelfLayout::List,
+                continuation: None,
+                search_filter: None,
+            });
+        }
+        if !detail.album.is_empty() {
+            sections.push(DiscoverShelf {
+                title: "Albums".to_string(),
+                strapline: None,
+                more: None,
+                items: detail
+                    .album
+                    .into_iter()
+                    .map(|a| self.album_tile(a))
+                    .collect(),
+                layout: ShelfLayout::Carousel,
+                continuation: None,
+                search_filter: None,
+            });
+        }
+        if let Some(similar) = info.as_ref().map(|i| &i.similar_artist)
+            && !similar.is_empty()
+        {
+            sections.push(DiscoverShelf {
+                title: "Similar artists".to_string(),
+                strapline: None,
+                more: None,
+                items: similar
+                    .iter()
+                    .cloned()
+                    .map(|a| self.artist_tile(a))
+                    .collect(),
+                layout: ShelfLayout::Carousel,
+                continuation: None,
+                search_filter: None,
+            });
+        }
+
+        let banner_thumbnail = info
+            .as_ref()
+            .and_then(|i| i.large_image_url.clone())
+            .or_else(|| self.cover_url(detail.cover_art.as_deref(), 1024));
+        Ok(YtArtist {
+            channel_id: detail.id,
+            name: detail.name,
+            subscribers: None,
+            monthly_listeners: None,
+            description: info.and_then(|i| i.biography),
+            banner_thumbnail,
+            shuffle_ref: None,
+            mix_ref: None,
+            sections,
+            actions: ItemActions::default(),
+        })
+    }
+
+    async fn discover_home(&self) -> Result<DiscoverHome, SourceError> {
+        let (newest, recent, frequent, highest, random, genres) = tokio::join!(
+            self.client
+                .get_album_list_by("newest", 0, DISCOVER_SHELF_LIMIT),
+            self.client
+                .get_album_list_by("recent", 0, DISCOVER_SHELF_LIMIT),
+            self.client
+                .get_album_list_by("frequent", 0, DISCOVER_SHELF_LIMIT),
+            self.client
+                .get_album_list_by("highest", 0, DISCOVER_SHELF_LIMIT),
+            self.client
+                .get_album_list_by("random", 0, DISCOVER_SHELF_LIMIT),
+            self.client.get_genres(),
+        );
+
+        let mut shelves = Vec::new();
+        for (title, list) in [
+            ("Recently added", newest),
+            ("Recently played", recent),
+            ("Most played", frequent),
+            ("Highest rated", highest),
+            ("Rediscover", random),
+        ] {
+            if let Ok(albums) = list
+                && !albums.is_empty()
+            {
+                shelves.push(DiscoverShelf {
+                    title: title.to_string(),
+                    strapline: None,
+                    more: None,
+                    items: albums.into_iter().map(|a| self.album_tile(a)).collect(),
+                    layout: ShelfLayout::Carousel,
+                    continuation: None,
+                    search_filter: None,
+                });
+            }
+        }
+
+        if let Ok(mut genres) = genres {
+            genres
+                .retain(|g| !g.value.trim().is_empty() && (g.song_count > 0 || g.album_count > 0));
+            genres.sort_by_key(|b| std::cmp::Reverse(b.song_count));
+            genres.truncate(24);
+            if !genres.is_empty() {
+                shelves.push(DiscoverShelf {
+                    title: "Genres".to_string(),
+                    strapline: None,
+                    more: None,
+                    items: genres
+                        .into_iter()
+                        .map(|genre| DiscoverItem::Mood {
+                            browse_id: format!("{GENRE_PAGE_PREFIX}{}", genre.value),
+                            title: genre.value,
+                            thumbnail: None,
+                            accent: None,
+                        })
+                        .collect(),
+                    layout: ShelfLayout::Carousel,
+                    continuation: None,
+                    search_filter: None,
+                });
+            }
+        }
+
+        Ok(DiscoverHome {
+            shelves,
+            continuation: None,
+        })
+    }
+
+    async fn browse_page(
+        &self,
+        id: &str,
+        _continuation: Option<&str>,
+    ) -> Result<BrowsePage, SourceError> {
+        let Some(genre) = id.strip_prefix(GENRE_PAGE_PREFIX) else {
+            return Err(SourceError::InvalidInput(format!(
+                "unknown Subsonic catalog page: {id}"
+            )));
+        };
+        let songs = self.client.get_songs_by_genre(genre, 50).await?;
+        let mut shelves = Vec::new();
+        if !songs.is_empty() {
+            shelves.push(DiscoverShelf {
+                title: "Tracks".to_string(),
+                strapline: None,
+                more: None,
+                items: songs
+                    .into_iter()
+                    .map(|song| {
+                        DiscoverItem::Song(Box::new(self.track(song)), ItemActions::default())
+                    })
+                    .collect(),
+                layout: ShelfLayout::List,
+                continuation: None,
+                search_filter: None,
+            });
+        }
+        Ok(BrowsePage {
+            header: PageHeader::Title,
+            title: genre.to_string(),
+            shelves,
+            ..BrowsePage::default()
+        })
+    }
+
+    async fn related(&self, item_id: &str) -> Result<BrowsePage, SourceError> {
+        let songs = self
+            .client
+            .get_similar_songs(item_id, DISCOVER_SHELF_LIMIT)
+            .await?
+            .songs;
+        let mut shelves = Vec::new();
+        if !songs.is_empty() {
+            shelves.push(DiscoverShelf {
+                title: "Similar tracks".to_string(),
+                strapline: None,
+                more: None,
+                items: songs
+                    .into_iter()
+                    .map(|song| {
+                        DiscoverItem::Song(Box::new(self.track(song)), ItemActions::default())
+                    })
+                    .collect(),
+                layout: ShelfLayout::List,
+                continuation: None,
+                search_filter: None,
+            });
+        }
+        Ok(BrowsePage {
+            shelves,
+            ..BrowsePage::default()
+        })
+    }
+
     async fn fetch_track(&self, item_id: &str) -> Result<Option<Track>, SourceError> {
         Ok(self
             .client
@@ -534,12 +1008,7 @@ impl MediaSource for SubsonicSource {
         playlist_id: &str,
         item_refs: &[String],
     ) -> Result<Vec<String>, SourceError> {
-        let mut added = Vec::new();
-        for id in item_refs {
-            if self.client.add_to_playlist(playlist_id, id).await.is_ok() {
-                added.push(id.clone());
-            }
-        }
+        let added = self.client.add_to_playlist(playlist_id, item_refs).await?;
         mirror_added(&self.db, &self.source, playlist_id, &added).await?;
         Ok(added)
     }
@@ -552,6 +1021,24 @@ impl MediaSource for SubsonicSource {
         let id = self.client.create_playlist(name, item_refs).await?;
         mirror_created(&self.db, &self.source, &id, name, item_refs).await?;
         Ok(id)
+    }
+
+    async fn edit_playlist(
+        &self,
+        playlist_id: &str,
+        details: &PlaylistDetails,
+    ) -> Result<(), SourceError> {
+        let public = details
+            .privacy
+            .map(|privacy| matches!(privacy, Privacy::Public));
+        self.client
+            .update_playlist_details(
+                playlist_id,
+                details.name.as_deref(),
+                details.description.as_deref(),
+                public,
+            )
+            .await
     }
 
     async fn remove_from_playlist(
@@ -606,7 +1093,7 @@ impl MediaSource for SubsonicSource {
     }
 
     async fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>, SourceError> {
-        let Some(info) = self.client.get_artist_info(artist_id).await? else {
+        let Some(info) = self.client.get_artist_info(artist_id, 20).await? else {
             return Ok(None);
         };
         let biography = info
@@ -652,10 +1139,10 @@ impl MediaSource for SubsonicSource {
     async fn resolve_stream(
         &self,
         item_id: &str,
-        _: StreamQuality,
+        quality: StreamQuality,
     ) -> Result<StreamInfo, SourceError> {
         Ok(StreamInfo {
-            url: self.client.stream_url(item_id)?,
+            url: self.client.stream_url_for_quality(item_id, quality)?,
             guard: None,
             format: None,
             user_agent: None,
@@ -746,7 +1233,7 @@ impl MediaSource for SubsonicSource {
                 _ => return Ok(false),
             }
         }
-        let current = ids.get(current_index).map(String::as_str);
+        let current = (!ids.is_empty() && current_index < ids.len()).then_some(current_index);
         let position = (!ids.is_empty()).then_some(position_ms);
         self.client.save_play_queue(&ids, current, position).await?;
         Ok(true)
@@ -779,7 +1266,84 @@ impl MediaSource for SubsonicSource {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
+
+    fn subsonic_ok(data: serde_json::Value) -> (u16, String) {
+        let mut response = serde_json::json!({
+            "status": "ok",
+            "version": "1.16.1",
+            "type": "navidrome",
+            "serverVersion": "0.55.0",
+            "openSubsonic": true
+        });
+        if let (Some(response), Some(data)) = (response.as_object_mut(), data.as_object()) {
+            response.extend(data.clone());
+        }
+        (
+            200,
+            serde_json::json!({ "subsonic-response": response }).to_string(),
+        )
+    }
+
+    async fn fake_subsonic(
+        routes: HashMap<&'static str, (u16, String)>,
+    ) -> (String, Arc<Mutex<Vec<(String, String, String)>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = vec![0u8; 32 * 1024];
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let (head, body_part) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+                let mut words = head.split_whitespace();
+                let method = words.next().unwrap_or_default().to_string();
+                let target = words.next().unwrap_or_default().to_string();
+                requests
+                    .lock()
+                    .unwrap()
+                    .push((method, target.clone(), body_part.to_string()));
+                let path = target.split('?').next().unwrap_or_default();
+                let (status, body) = routes.get(path).cloned().unwrap_or((404, String::new()));
+                let reply = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (format!("http://{address}"), seen)
+    }
+
+    async fn source_for(url: &str) -> SubsonicSource {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&dir.path().join("test.db")).await.expect("db");
+        std::mem::forget(dir);
+        SubsonicSource::new(
+            db,
+            Source::Server("sub-1".into()),
+            &ServerConn {
+                service: MusicService::Subsonic,
+                url: url.to_string(),
+                token: "pw".into(),
+                user_id: "alice".into(),
+                device_id: "dev".into(),
+                apple_music_storefront: String::new(),
+                apple_music_language: String::new(),
+                account: None,
+                folders: Vec::new(),
+                plugin_service: None,
+            },
+        )
+    }
 
     #[test]
     fn spread_takes_as_many_seeds_as_it_can() {
@@ -961,7 +1525,8 @@ mod tests {
             "title": "Hi-res",
             "bitRate": 2_304,
             "samplingRate": 96_000,
-            "bitDepth": 24
+            "bitDepth": 24,
+            "playCount": 9
         }))
         .expect("valid OpenSubsonic song");
         assert_eq!(song.bit_depth, Some(24));
@@ -970,6 +1535,145 @@ mod tests {
         assert_eq!(track.khz, 96_000);
         assert_eq!(track.bitrate, 2_304);
         assert_eq!(track.bit_depth, 24);
+        assert_eq!(track.plays.as_deref(), Some("9"));
+    }
+
+    #[test]
+    fn release_types_map_to_release_kind() {
+        assert_eq!(release_kind(&["Single".into()]), Some(ReleaseKind::Single));
+        assert_eq!(release_kind(&["EP".into()]), Some(ReleaseKind::Ep));
+        assert_eq!(release_kind(&["Album".into()]), Some(ReleaseKind::Album));
+        assert_eq!(release_kind(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn fast_sync_uses_search3_and_skips_per_album_requests() {
+        let (url, seen) = fake_subsonic(HashMap::from([
+            (
+                "/rest/getArtists.view",
+                subsonic_ok(serde_json::json!({ "artists": { "index": [] } })),
+            ),
+            (
+                "/rest/getAlbumList2.view",
+                subsonic_ok(serde_json::json!({
+                    "albumList2": { "album": [{ "id": "al-1", "name": "One", "artist": "Ada" }] }
+                })),
+            ),
+            (
+                "/rest/search3.view",
+                subsonic_ok(serde_json::json!({
+                    "searchResult3": {
+                        "song": [{ "id": "s-1", "title": "Track", "albumId": "al-1" }]
+                    }
+                })),
+            ),
+        ]))
+        .await;
+        let source = source_for(&url).await;
+
+        let snapshot = source.fetch_library().await.expect("library");
+        assert_eq!(snapshot.albums.len(), 1);
+        assert_eq!(snapshot.tracks.len(), 1);
+        assert_eq!(snapshot.tracks[0].artist, "Ada");
+        assert_eq!(snapshot.tracks[0].album, "One");
+
+        let requests = seen.lock().unwrap().clone();
+        assert!(
+            requests
+                .iter()
+                .any(|(_, path, _)| path.starts_with("/rest/search3.view"))
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|(_, path, _)| path.starts_with("/rest/getAlbum.view")),
+            "search3 avoided per-album getAlbum calls"
+        );
+    }
+
+    #[tokio::test]
+    async fn form_post_and_index_queue_extensions_are_honored() {
+        let (url, seen) = fake_subsonic(HashMap::from([
+            (
+                "/rest/getOpenSubsonicExtensions.view",
+                subsonic_ok(serde_json::json!({
+                    "openSubsonicExtensions": [
+                        { "name": "formPost", "versions": [1] },
+                        { "name": "indexBasedQueue", "versions": [1] }
+                    ]
+                })),
+            ),
+            (
+                "/rest/savePlayQueueByIndex.view",
+                subsonic_ok(serde_json::json!({})),
+            ),
+            (
+                "/rest/getPlayQueueByIndex.view",
+                subsonic_ok(serde_json::json!({
+                    "playQueueByIndex": {
+                        "currentIndex": 1,
+                        "position": 4200,
+                        "entry": [
+                            { "id": "s-1", "title": "First" },
+                            { "id": "s-2", "title": "Second" }
+                        ]
+                    }
+                })),
+            ),
+            (
+                "/rest/updatePlaylist.view",
+                subsonic_ok(serde_json::json!({})),
+            ),
+            ("/rest/ping.view", subsonic_ok(serde_json::json!({}))),
+        ]))
+        .await;
+        let source = source_for(&url).await;
+
+        let tracks = vec![
+            song_to_track(MusicService::Subsonic, song("s-1", None), None),
+            song_to_track(MusicService::Subsonic, song("s-2", None), None),
+        ];
+        let saved = source
+            .save_play_queue(&tracks, 1, 4200)
+            .await
+            .expect("save queue");
+        assert!(saved);
+
+        let loaded = source
+            .get_play_queue()
+            .await
+            .expect("get queue")
+            .expect("queue present");
+        assert_eq!(loaded.current_id.as_deref(), Some("s-2"));
+        assert_eq!(loaded.position_ms, 4200);
+
+        source
+            .edit_playlist(
+                "pl-1",
+                &PlaylistDetails {
+                    name: Some("Fresh".into()),
+                    description: Some("Desc".into()),
+                    privacy: Some(Privacy::Public),
+                },
+            )
+            .await
+            .expect("edit playlist");
+
+        let checks = source.diagnose().await;
+        assert_eq!(checks[0].detail, "navidrome 0.55.0 (OpenSubsonic)");
+
+        let requests = seen.lock().unwrap().clone();
+        assert!(requests.iter().any(|(method, path, body)| {
+            method == "POST"
+                && path == "/rest/savePlayQueueByIndex.view"
+                && body.contains("currentIndex=1")
+        }));
+        assert!(requests.iter().any(|(method, path, body)| {
+            method == "POST"
+                && path == "/rest/updatePlaylist.view"
+                && body.contains("name=Fresh")
+                && body.contains("comment=Desc")
+        }));
     }
 
     #[test]

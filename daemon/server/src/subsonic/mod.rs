@@ -4,7 +4,7 @@ pub mod stats;
 
 use std::time::Duration;
 
-use config::ReplayGainInfo;
+use config::{ReplayGainInfo, StreamQuality};
 use rand::{RngExt, distr::Alphanumeric};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -17,7 +17,7 @@ const CLIENT_NAME: &str = "kopuz";
 
 /// Budget for an ordinary library call, which the server answers out of its own
 /// database.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Budget for the similar-songs call. Navidrome answers it from its metadata
 /// agents, and when no agent has track-level similarity it falls back to one
@@ -25,14 +25,16 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// artist, each a live Last.fm round trip on its own 10s budget.
 const SIMILAR_SONGS_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Similar artists asked of `getArtistInfo2`.
-const SIMILAR_ARTISTS_COUNT: usize = 20;
-
 /// The OpenSubsonic extension that exposes analysis-backed similarity. A server
 /// advertises it only when something implements it (on Navidrome, the
 /// AudioMuse-AI plugin); the endpoints return a bare 404 otherwise, so it has to
 /// be asked for rather than attempted.
 const SONIC_SIMILARITY_EXTENSION: &str = "sonicSimilarity";
+const FORM_POST_EXTENSION: &str = "formPost";
+const INDEX_BASED_QUEUE_EXTENSION: &str = "indexBasedQueue";
+
+/// How many songs a single `updatePlaylist` batch adds.
+const PLAYLIST_ADD_BATCH: usize = 100;
 
 #[derive(Debug, Deserialize)]
 struct SubsonicEnvelope<T> {
@@ -41,8 +43,15 @@ struct SubsonicEnvelope<T> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SubsonicResponse<T> {
     status: String,
+    #[serde(default, rename = "type")]
+    server_type: Option<String>,
+    #[serde(default)]
+    server_version: Option<String>,
+    #[serde(default)]
+    open_subsonic: Option<bool>,
     #[serde(default)]
     error: Option<SubsonicError>,
     #[serde(flatten)]
@@ -55,13 +64,27 @@ struct SubsonicError {
     message: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenSubsonicExtensions {
+    pub sonic_similarity: bool,
+    pub form_post: bool,
+    pub index_based_queue: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    pub server_type: Option<String>,
+    pub server_version: Option<String>,
+    pub open_subsonic: bool,
+}
+
 pub struct SubsonicClient {
     http: reqwest::Client,
     base_url: String,
     username: String,
     password: String,
-    /// Memoized [`SONIC_SIMILARITY_EXTENSION`] probe.
-    sonic_similarity: OnceCell<bool>,
+    /// Memoized OpenSubsonic extension probe.
+    extensions: OnceCell<OpenSubsonicExtensions>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +97,33 @@ pub struct SubsonicAlbum {
     pub genre: Option<String>,
     pub year: Option<u16>,
     pub cover_art: Option<String>,
+    #[serde(default)]
+    pub release_types: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicAlbumDetail {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub artist: Option<String>,
+    pub artist_id: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u16>,
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub release_types: Vec<String>,
+    #[serde(default)]
+    pub song: Vec<SubsonicSong>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicAlbumInfo {
+    pub notes: Option<String>,
+    pub large_image_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +155,9 @@ pub struct SubsonicSong {
     /// ISO-8601 time of the account's last play.
     pub played: Option<String>,
     pub user_rating: Option<u32>,
+    /// OpenSubsonic: `"explicit"` / `"clean"` / absent.
+    pub explicit_status: Option<String>,
+    pub music_brainz_id: Option<String>,
 }
 
 /// One entry of an OpenSubsonic song's `artists` list.
@@ -151,6 +204,12 @@ impl SubsonicSong {
             loudness_db: None,
         }
     }
+
+    pub fn is_explicit(&self) -> bool {
+        self.explicit_status
+            .as_deref()
+            .is_some_and(|status| status.eq_ignore_ascii_case("explicit"))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -174,6 +233,37 @@ pub struct SubsonicArtist {
     pub id: String,
     pub name: String,
     pub cover_art: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicArtistDetail {
+    pub id: String,
+    pub name: String,
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub album: Vec<SubsonicAlbum>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicArtistInfo {
+    pub biography: Option<String>,
+    pub last_fm_url: Option<String>,
+    pub medium_image_url: Option<String>,
+    pub large_image_url: Option<String>,
+    #[serde(default)]
+    pub similar_artist: Vec<SubsonicArtist>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicGenre {
+    pub value: String,
+    #[serde(default)]
+    pub song_count: u64,
+    #[serde(default)]
+    pub album_count: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -203,6 +293,20 @@ struct GetArtistsData {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GetArtistData {
+    #[serde(default)]
+    artist: Option<SubsonicArtistDetail>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetArtistInfo2Data {
+    #[serde(default)]
+    artist_info2: Option<SubsonicArtistInfo>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AlbumList2Container {
     #[serde(default)]
     album: Vec<SubsonicAlbum>,
@@ -217,30 +321,65 @@ struct GetAlbumList2Data {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AlbumSongsContainer {
+struct GetAlbumData {
+    #[serde(default)]
+    album: Option<SubsonicAlbumDetail>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetAlbumInfo2Data {
+    #[serde(default)]
+    album_info: Option<SubsonicAlbumInfo>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchResult3 {
     #[serde(default)]
     song: Vec<SubsonicSong>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ArtistAlbumsContainer {
+struct Search3Data {
     #[serde(default)]
-    album: Vec<SubsonicAlbum>,
+    search_result3: SearchResult3,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GetArtistData {
+struct GenresContainer {
     #[serde(default)]
-    artist: Option<ArtistAlbumsContainer>,
+    genre: Vec<SubsonicGenre>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GetAlbumData {
+struct GetGenresData {
     #[serde(default)]
-    album: Option<AlbumSongsContainer>,
+    genres: GenresContainer,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SongsContainer {
+    #[serde(default)]
+    song: Vec<SubsonicSong>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetSongsByGenreData {
+    #[serde(default)]
+    songs_by_genre: SongsContainer,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetTopSongsData {
+    #[serde(default)]
+    top_songs: SongsContainer,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -303,6 +442,7 @@ struct SimilarSongsContainer {
 #[serde(rename_all = "camelCase")]
 pub struct SubsonicPlayQueue {
     pub current: Option<String>,
+    pub current_index: Option<usize>,
     pub position: Option<u64>,
     pub changed_by: Option<String>,
     #[serde(default)]
@@ -349,24 +489,6 @@ struct GetOpenSubsonicExtensionsData {
     open_subsonic_extensions: Vec<OpenSubsonicExtension>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SubsonicArtistInfo {
-    pub biography: Option<String>,
-    pub last_fm_url: Option<String>,
-    pub medium_image_url: Option<String>,
-    pub large_image_url: Option<String>,
-    #[serde(default)]
-    pub similar_artist: Vec<SubsonicArtist>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GetArtistInfoData {
-    #[serde(default)]
-    artist_info2: Option<SubsonicArtistInfo>,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubsonicRadioStation {
@@ -397,6 +519,13 @@ struct GetPlayQueueData {
     play_queue: Option<SubsonicPlayQueue>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetPlayQueueByIndexData {
+    #[serde(default)]
+    play_queue_by_index: Option<SubsonicPlayQueue>,
+}
+
 impl SubsonicClient {
     pub fn new(base_url: &str, username: &str, password: &str) -> Self {
         let http = utils::http::builder()
@@ -412,8 +541,20 @@ impl SubsonicClient {
             } else {
                 password.to_string()
             },
-            sonic_similarity: OnceCell::new(),
+            extensions: OnceCell::new(),
         }
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn password(&self) -> &str {
+        &self.password
     }
 
     pub async fn ping(&self) -> Result<(), SourceError> {
@@ -422,32 +563,39 @@ impl SubsonicClient {
             .map(|_| ())
     }
 
-    pub async fn get_album_list(
-        &self,
-        offset: usize,
-        size: usize,
-    ) -> Result<Vec<SubsonicAlbum>, SourceError> {
-        let data = self
-            .call::<GetAlbumList2Data>(
-                "getAlbumList2.view",
-                vec![
-                    ("type".to_string(), "alphabeticalByName".to_string()),
-                    ("offset".to_string(), offset.to_string()),
-                    ("size".to_string(), size.to_string()),
-                ],
-            )
+    pub async fn server_info(&self) -> Result<ServerInfo, SourceError> {
+        let response = self
+            .call_envelope::<EmptyData>("ping.view", Vec::new(), DEFAULT_TIMEOUT, false)
             .await?;
-        Ok(data.album_list2.album)
+        Ok(ServerInfo {
+            server_type: response.server_type,
+            server_version: response.server_version,
+            open_subsonic: response.open_subsonic.unwrap_or(false),
+        })
     }
 
-    pub async fn get_album_songs(&self, album_id: &str) -> Result<Vec<SubsonicSong>, SourceError> {
-        let data = self
-            .call::<GetAlbumData>(
-                "getAlbum.view",
-                vec![("id".to_string(), album_id.to_string())],
-            )
-            .await?;
-        Ok(data.album.map(|a| a.song).unwrap_or_default())
+    pub async fn extensions(&self) -> &OpenSubsonicExtensions {
+        self.extensions
+            .get_or_init(|| async {
+                match self
+                    .call::<GetOpenSubsonicExtensionsData>(
+                        "getOpenSubsonicExtensions.view",
+                        Vec::new(),
+                    )
+                    .await
+                {
+                    Ok(data) => parse_extensions(&data.open_subsonic_extensions),
+                    Err(e) => {
+                        tracing::debug!("OpenSubsonic extension probe failed: {e}");
+                        OpenSubsonicExtensions::default()
+                    }
+                }
+            })
+            .await
+    }
+
+    async fn has_sonic_similarity(&self) -> bool {
+        self.extensions().await.sonic_similarity
     }
 
     /// Songs to build a radio queue from, seeded by one song.
@@ -524,31 +672,159 @@ impl SubsonicClient {
         Ok(data.artist.map(|a| a.album).unwrap_or_default())
     }
 
-    /// Whether the server advertises [`SONIC_SIMILARITY_EXTENSION`]. Only a real
-    /// answer is kept; a failed probe counts as "no" this time, so radio still
-    /// falls back rather than erroring, and is asked again next time.
-    async fn has_sonic_similarity(&self) -> bool {
-        if let Some(known) = self.sonic_similarity.get() {
-            return *known;
-        }
-
-        let data = match self
-            .call::<GetOpenSubsonicExtensionsData>("getOpenSubsonicExtensions.view", Vec::new())
+    pub async fn get_album_list(
+        &self,
+        offset: usize,
+        size: usize,
+    ) -> Result<Vec<SubsonicAlbum>, SourceError> {
+        self.get_album_list_by("alphabeticalByName", offset, size)
             .await
-        {
-            Ok(data) => data,
-            Err(e) => {
-                tracing::debug!("OpenSubsonic extension probe failed: {e}");
-                return false;
-            }
-        };
+    }
 
-        let advertised = data
-            .open_subsonic_extensions
-            .iter()
-            .any(|ext| ext.name == SONIC_SIMILARITY_EXTENSION);
-        let _ = self.sonic_similarity.set(advertised);
-        advertised
+    pub async fn get_album_list_by(
+        &self,
+        list_type: &str,
+        offset: usize,
+        size: usize,
+    ) -> Result<Vec<SubsonicAlbum>, SourceError> {
+        let data = self
+            .call::<GetAlbumList2Data>(
+                "getAlbumList2.view",
+                vec![
+                    ("type".to_string(), list_type.to_string()),
+                    ("offset".to_string(), offset.to_string()),
+                    ("size".to_string(), size.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.album_list2.album)
+    }
+
+    /// OpenSubsonic/Navidrome fast song dump using an empty `search3` query.
+    pub async fn search_all_songs_page(
+        &self,
+        offset: usize,
+        count: usize,
+    ) -> Result<Vec<SubsonicSong>, SourceError> {
+        let data = self
+            .call::<Search3Data>(
+                "search3.view",
+                vec![
+                    ("query".to_string(), String::new()),
+                    ("artistCount".to_string(), "0".to_string()),
+                    ("albumCount".to_string(), "0".to_string()),
+                    ("songCount".to_string(), count.to_string()),
+                    ("songOffset".to_string(), offset.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.search_result3.song)
+    }
+
+    pub async fn get_album_detail(
+        &self,
+        album_id: &str,
+    ) -> Result<Option<SubsonicAlbumDetail>, SourceError> {
+        let data = self
+            .call::<GetAlbumData>(
+                "getAlbum.view",
+                vec![("id".to_string(), album_id.to_string())],
+            )
+            .await?;
+        Ok(data.album)
+    }
+
+    pub async fn get_album_songs(&self, album_id: &str) -> Result<Vec<SubsonicSong>, SourceError> {
+        Ok(self
+            .get_album_detail(album_id)
+            .await?
+            .map(|a| a.song)
+            .unwrap_or_default())
+    }
+
+    pub async fn get_album_info(
+        &self,
+        album_id: &str,
+    ) -> Result<Option<SubsonicAlbumInfo>, SourceError> {
+        let data = self
+            .call::<GetAlbumInfo2Data>(
+                "getAlbumInfo2.view",
+                vec![("id".to_string(), album_id.to_string())],
+            )
+            .await?;
+        Ok(data.album_info)
+    }
+
+    pub async fn get_artist(
+        &self,
+        artist_id: &str,
+    ) -> Result<Option<SubsonicArtistDetail>, SourceError> {
+        let data = self
+            .call::<GetArtistData>(
+                "getArtist.view",
+                vec![("id".to_string(), artist_id.to_string())],
+            )
+            .await?;
+        Ok(data.artist)
+    }
+
+    pub async fn get_artist_info(
+        &self,
+        artist_id: &str,
+        count: usize,
+    ) -> Result<Option<SubsonicArtistInfo>, SourceError> {
+        let data = self
+            .call::<GetArtistInfo2Data>(
+                "getArtistInfo2.view",
+                vec![
+                    ("id".to_string(), artist_id.to_string()),
+                    ("count".to_string(), count.to_string()),
+                    ("includeNotPresent".to_string(), "false".to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.artist_info2)
+    }
+
+    pub async fn get_top_songs(
+        &self,
+        artist_name: &str,
+        count: usize,
+    ) -> Result<Vec<SubsonicSong>, SourceError> {
+        let data = self
+            .call::<GetTopSongsData>(
+                "getTopSongs.view",
+                vec![
+                    ("artist".to_string(), artist_name.to_string()),
+                    ("count".to_string(), count.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.top_songs.song)
+    }
+
+    pub async fn get_genres(&self) -> Result<Vec<SubsonicGenre>, SourceError> {
+        let data = self
+            .call::<GetGenresData>("getGenres.view", Vec::new())
+            .await?;
+        Ok(data.genres.genre)
+    }
+
+    pub async fn get_songs_by_genre(
+        &self,
+        genre: &str,
+        count: usize,
+    ) -> Result<Vec<SubsonicSong>, SourceError> {
+        let data = self
+            .call::<GetSongsByGenreData>(
+                "getSongsByGenre.view",
+                vec![
+                    ("genre".to_string(), genre.to_string()),
+                    ("count".to_string(), count.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.songs_by_genre.song)
     }
 
     async fn get_sonic_similar_tracks(
@@ -627,8 +903,14 @@ impl SubsonicClient {
             params.push(("songId".to_string(), item_id.clone()));
         }
 
+        let use_post = self.extensions().await.form_post && item_ids.len() > 20;
         let data = self
-            .call::<PlaylistCreationData>("createPlaylist.view", params)
+            .call_with_method::<PlaylistCreationData>(
+                "createPlaylist.view",
+                params,
+                DEFAULT_TIMEOUT,
+                use_post,
+            )
             .await?;
         if let Some(playlist) = data.playlist {
             return Ok(playlist.id);
@@ -636,6 +918,29 @@ impl SubsonicClient {
         Err(SourceError::Backend(
             "Subsonic createPlaylist did not return a playlist id".to_string(),
         ))
+    }
+
+    pub async fn update_playlist_details(
+        &self,
+        playlist_id: &str,
+        name: Option<&str>,
+        comment: Option<&str>,
+        public: Option<bool>,
+    ) -> Result<(), SourceError> {
+        let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+        if let Some(name) = name {
+            params.push(("name".to_string(), name.to_string()));
+        }
+        if let Some(comment) = comment {
+            params.push(("comment".to_string(), comment.to_string()));
+        }
+        if let Some(public) = public {
+            params.push(("public".to_string(), public.to_string()));
+        }
+        let use_post = self.extensions().await.form_post;
+        self.call_with_method::<EmptyData>("updatePlaylist.view", params, DEFAULT_TIMEOUT, use_post)
+            .await
+            .map(|_| ())
     }
 
     pub async fn delete_playlist(&self, playlist_id: &str) -> Result<(), SourceError> {
@@ -650,17 +955,25 @@ impl SubsonicClient {
     pub async fn add_to_playlist(
         &self,
         playlist_id: &str,
-        item_id: &str,
-    ) -> Result<(), SourceError> {
-        self.call::<EmptyData>(
-            "updatePlaylist.view",
-            vec![
-                ("playlistId".to_string(), playlist_id.to_string()),
-                ("songIdToAdd".to_string(), item_id.to_string()),
-            ],
-        )
-        .await
-        .map(|_| ())
+        item_ids: &[String],
+    ) -> Result<Vec<String>, SourceError> {
+        let use_post = self.extensions().await.form_post && item_ids.len() > 20;
+        let mut added = Vec::with_capacity(item_ids.len());
+        for chunk in item_ids.chunks(PLAYLIST_ADD_BATCH) {
+            let mut params = vec![("playlistId".to_string(), playlist_id.to_string())];
+            for item_id in chunk {
+                params.push(("songIdToAdd".to_string(), item_id.clone()));
+            }
+            self.call_with_method::<EmptyData>(
+                "updatePlaylist.view",
+                params,
+                DEFAULT_TIMEOUT,
+                use_post,
+            )
+            .await?;
+            added.extend(chunk.iter().cloned());
+        }
+        Ok(added)
     }
 
     pub async fn remove_from_playlist(
@@ -693,7 +1006,8 @@ impl SubsonicClient {
         for id in ordered_song_ids {
             params.push(("songIdToAdd".to_string(), (*id).to_string()));
         }
-        self.call::<EmptyData>("updatePlaylist.view", params)
+        let use_post = self.extensions().await.form_post;
+        self.call_with_method::<EmptyData>("updatePlaylist.view", params, DEFAULT_TIMEOUT, use_post)
             .await
             .map(|_| ())
     }
@@ -708,21 +1022,6 @@ impl SubsonicClient {
             .into_iter()
             .flat_map(|idx| idx.artist)
             .collect())
-    }
-
-    pub async fn get_artist_info(
-        &self,
-        artist_id: &str,
-    ) -> Result<Option<SubsonicArtistInfo>, SourceError> {
-        let params = vec![
-            ("id".to_string(), artist_id.to_string()),
-            ("count".to_string(), SIMILAR_ARTISTS_COUNT.to_string()),
-            ("includeNotPresent".to_string(), "false".to_string()),
-        ];
-        let data = self
-            .call::<GetArtistInfoData>("getArtistInfo2.view", params)
-            .await?;
-        Ok(data.artist_info2)
     }
 
     pub async fn get_radio_stations(&self) -> Result<Vec<SubsonicRadioStation>, SourceError> {
@@ -768,6 +1067,14 @@ impl SubsonicClient {
     }
 
     pub fn stream_url(&self, item_id: &str) -> Result<String, SourceError> {
+        self.stream_url_for_quality(item_id, StreamQuality::High)
+    }
+
+    pub fn stream_url_for_quality(
+        &self,
+        item_id: &str,
+        quality: StreamQuality,
+    ) -> Result<String, SourceError> {
         let mut url =
             reqwest::Url::parse(&format!("{}/rest/stream.view", self.base_url)).map_err(|_| {
                 SourceError::InvalidInput(format!("invalid Subsonic base URL '{}'", self.base_url))
@@ -778,6 +1085,19 @@ impl SubsonicClient {
                 pairs.append_pair(&key, &value);
             }
             pairs.append_pair("id", item_id);
+            match quality {
+                StreamQuality::High => {
+                    pairs.append_pair("format", "raw");
+                }
+                StreamQuality::Normal => {
+                    pairs.append_pair("maxBitRate", "256");
+                    pairs.append_pair("format", "opus");
+                }
+                StreamQuality::Low => {
+                    pairs.append_pair("maxBitRate", "128");
+                    pairs.append_pair("format", "opus");
+                }
+            }
         }
         Ok(url.to_string())
     }
@@ -795,6 +1115,19 @@ impl SubsonicClient {
     }
 
     pub async fn get_play_queue(&self) -> Result<Option<SubsonicPlayQueue>, SourceError> {
+        if self.extensions().await.index_based_queue
+            && let Ok(data) = self
+                .call::<GetPlayQueueByIndexData>("getPlayQueueByIndex.view", Vec::new())
+                .await
+            && let Some(mut queue) = data.play_queue_by_index
+        {
+            if queue.current.is_none()
+                && let Some(index) = queue.current_index
+            {
+                queue.current = queue.entry.get(index).map(|song| song.id.clone());
+            }
+            return Ok(Some(queue));
+        }
         let data = self
             .call::<GetPlayQueueData>("getPlayQueue.view", Vec::new())
             .await?;
@@ -805,20 +1138,29 @@ impl SubsonicClient {
     pub async fn save_play_queue(
         &self,
         item_ids: &[String],
-        current_id: Option<&str>,
+        current_index: Option<usize>,
         position_ms: Option<u64>,
     ) -> Result<(), SourceError> {
+        let extensions = self.extensions().await.clone();
         let mut params: Vec<(String, String)> = item_ids
             .iter()
             .map(|id| ("id".to_string(), id.clone()))
             .collect();
-        if let Some(current) = current_id {
-            params.push(("current".to_string(), current.to_string()));
-        }
+        let endpoint = if extensions.index_based_queue {
+            if let Some(index) = current_index {
+                params.push(("currentIndex".to_string(), index.to_string()));
+            }
+            "savePlayQueueByIndex.view"
+        } else {
+            if let Some(current) = current_index.and_then(|idx| item_ids.get(idx)) {
+                params.push(("current".to_string(), current.clone()));
+            }
+            "savePlayQueue.view"
+        };
         if let Some(position) = position_ms {
             params.push(("position".to_string(), position.to_string()));
         }
-        self.call::<EmptyData>("savePlayQueue.view", params)
+        self.call_with_method::<EmptyData>(endpoint, params, DEFAULT_TIMEOUT, extensions.form_post)
             .await
             .map(|_| ())
     }
@@ -848,16 +1190,43 @@ impl SubsonicClient {
     async fn call_within<T: DeserializeOwned + Default>(
         &self,
         endpoint: &str,
-        mut extra_params: Vec<(String, String)>,
+        extra_params: Vec<(String, String)>,
         timeout: Duration,
     ) -> Result<T, SourceError> {
+        self.call_with_method(endpoint, extra_params, timeout, false)
+            .await
+    }
+
+    async fn call_with_method<T: DeserializeOwned + Default>(
+        &self,
+        endpoint: &str,
+        extra_params: Vec<(String, String)>,
+        timeout: Duration,
+        use_post: bool,
+    ) -> Result<T, SourceError> {
+        Ok(self
+            .call_envelope(endpoint, extra_params, timeout, use_post)
+            .await?
+            .data)
+    }
+
+    async fn call_envelope<T: DeserializeOwned + Default>(
+        &self,
+        endpoint: &str,
+        mut extra_params: Vec<(String, String)>,
+        timeout: Duration,
+        use_post: bool,
+    ) -> Result<SubsonicResponse<T>, SourceError> {
         let mut params = self.auth_params();
         params.append(&mut extra_params);
 
-        let response = self
-            .http
-            .get(format!("{}/rest/{endpoint}", self.base_url))
-            .query(&params)
+        let url = format!("{}/rest/{endpoint}", self.base_url);
+        let request = if use_post {
+            self.http.post(url).form(&params)
+        } else {
+            self.http.get(url).query(&params)
+        };
+        let response = request
             .timeout(timeout)
             .send()
             .await
@@ -872,13 +1241,22 @@ impl SubsonicClient {
             .json()
             .await
             .map_err(|error| SourceError::Backend(error.without_url().to_string()))?;
-        unwrap_envelope(parsed)
+        unwrap_response(parsed)
     }
 }
 
-fn unwrap_envelope<T>(parsed: SubsonicEnvelope<T>) -> Result<T, SourceError> {
+fn parse_extensions(list: &[OpenSubsonicExtension]) -> OpenSubsonicExtensions {
+    let has = |name: &str| list.iter().any(|ext| ext.name == name);
+    OpenSubsonicExtensions {
+        sonic_similarity: has(SONIC_SIMILARITY_EXTENSION),
+        form_post: has(FORM_POST_EXTENSION),
+        index_based_queue: has(INDEX_BASED_QUEUE_EXTENSION),
+    }
+}
+
+fn unwrap_response<T>(parsed: SubsonicEnvelope<T>) -> Result<SubsonicResponse<T>, SourceError> {
     if parsed.response.status.eq_ignore_ascii_case("ok") {
-        return Ok(parsed.response.data);
+        return Ok(parsed.response);
     }
     match parsed.response.error {
         Some(err) => Err(envelope_error(err.code, &err.message)),
@@ -896,7 +1274,7 @@ fn envelope_error(code: i32, message: &str) -> SourceError {
     }
 }
 
-fn random_salt() -> String {
+pub fn random_salt() -> String {
     rand::rng()
         .sample_iter(&Alphanumeric)
         .take(16)
@@ -927,7 +1305,7 @@ mod tests {
             r#"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":40,"message":"Wrong username or password"}}}"#,
         )
         .unwrap();
-        assert_eq!(unwrap_envelope(parsed).err(), Some(SourceError::Auth));
+        assert_eq!(unwrap_response(parsed).err(), Some(SourceError::Auth));
     }
 
     fn parse<T: DeserializeOwned + Default>(body: serde_json::Value) -> T {
@@ -1017,7 +1395,7 @@ mod tests {
 
     #[test]
     fn artist_info_response_parses() {
-        let data: GetArtistInfoData = parse(serde_json::json!({
+        let data: GetArtistInfo2Data = parse(serde_json::json!({
             "subsonic-response": {
                 "status": "ok",
                 "artistInfo2": {
@@ -1062,16 +1440,40 @@ mod tests {
                 "openSubsonic": true,
                 "openSubsonicExtensions": [
                     { "name": "songLyrics", "versions": [1, 2] },
-                    { "name": "sonicSimilarity", "versions": [1] }
+                    { "name": "sonicSimilarity", "versions": [1] },
+                    { "name": "formPost", "versions": [1] },
+                    { "name": "indexBasedQueue", "versions": [1] }
                 ]
             }
         }));
 
-        assert!(
-            data.open_subsonic_extensions
-                .iter()
-                .any(|ext| ext.name == SONIC_SIMILARITY_EXTENSION)
-        );
+        let ext = parse_extensions(&data.open_subsonic_extensions);
+        assert!(ext.sonic_similarity);
+        assert!(ext.form_post);
+        assert!(ext.index_based_queue);
+    }
+
+    #[test]
+    fn stream_quality_sets_raw_or_opus_transcode_params() {
+        let client = SubsonicClient::new("https://nav.test", "alice", "pw");
+
+        let high = client
+            .stream_url_for_quality("s1", StreamQuality::High)
+            .expect("high url");
+        assert!(high.contains("format=raw"));
+        assert!(!high.contains("maxBitRate="));
+
+        let normal = client
+            .stream_url_for_quality("s1", StreamQuality::Normal)
+            .expect("normal url");
+        assert!(normal.contains("maxBitRate=256"));
+        assert!(normal.contains("format=opus"));
+
+        let low = client
+            .stream_url_for_quality("s1", StreamQuality::Low)
+            .expect("low url");
+        assert!(low.contains("maxBitRate=128"));
+        assert!(low.contains("format=opus"));
     }
 
     #[test]
@@ -1080,6 +1482,7 @@ mod tests {
             r#"{
                 "id": "1",
                 "title": "T",
+                "explicitStatus": "explicit",
                 "replayGain": {
                     "trackGain": -6.5,
                     "albumGain": -4.2,
@@ -1090,6 +1493,7 @@ mod tests {
         )
         .unwrap();
 
+        assert!(song.is_explicit());
         let gain = song.replay_gain();
         assert_eq!(gain.track_gain_db, Some(-6.5));
         assert_eq!(gain.album_gain_db, Some(-4.2));
