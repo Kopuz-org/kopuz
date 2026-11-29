@@ -9,18 +9,34 @@ use gpui_kit::{
     Anchor, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled, WeakEntity,
     Window, div, px,
 };
-use store::{Chrome, Link, Notices, PlayerModel, SourcesModel};
+use store::{Chrome, ConfigModel, HubModel, Link, Notices, PlayerModel, SourcesModel};
 
 use crate::NowPlaying;
 use crate::bar::utility;
 
 const PANEL_WIDTH: gpui_kit::Pixels = px(280.);
 
-/// The active source's id, but only while it has devices of its own and is signed in.
+/// The active source's id whenever either the active source has external devices
+/// of its own (and is signed in) or Kopuzer hub remote control is active.
 fn device_source(cx: &App) -> Option<String> {
     let sources = SourcesModel::global(cx);
-    let source = sources.read(cx).active()?.clone();
-    (source.capabilities.external_devices && source.authenticated).then_some(source.id)
+    let active = sources.read(cx).active().cloned();
+    if let Some(source) = active.as_ref()
+        && source.capabilities.external_devices
+        && source.authenticated
+    {
+        return Some(source.id.clone());
+    }
+    let hub_ready = HubModel::global(cx).read(cx).signed_in()
+        && ConfigModel::global(cx)
+            .read(cx)
+            .config()
+            .hub
+            .hub_remote_control_enabled;
+    if hub_ready {
+        return Some(active.map(|s| s.id).unwrap_or_else(|| "hub".to_string()));
+    }
+    None
 }
 
 impl NowPlaying {

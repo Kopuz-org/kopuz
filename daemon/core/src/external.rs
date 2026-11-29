@@ -35,6 +35,12 @@ pub trait ExternalPlayer: Send + Sync {
         self.service() == service
     }
 
+    /// Whether this integration can also accept local-file tracks (for example,
+    /// another Kopuz instance controlled through Kopuzer hub).
+    fn handles_local(&self) -> bool {
+        false
+    }
+
     /// Start one track. `artwork` is a URL the integration may show on its own
     /// surface, which for a browser tab is its Media Session card.
     async fn load(&self, track: &Track, artwork: Option<String>) -> Result<(), ApiError>;

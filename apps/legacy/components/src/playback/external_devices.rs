@@ -9,14 +9,33 @@
 //! between them, it is what notices one that started playing on its own, and it
 //! picks the glyph for each, so no vocabulary of any one service reaches here.
 
+use config::Settings;
 use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
 
-/// Whether the active source plays devices of its own, and which one to ask.
-fn device_source(source: &Memo<Option<api::SourceInfo>>) -> Option<String> {
+/// Whether the active source plays devices of its own or Kopuzer hub remote
+/// control is active, and which source id to pass to the daemon.
+fn device_source(
+    source: &Memo<Option<api::SourceInfo>>,
+    hub_signed_in: bool,
+    hub_remote_enabled: bool,
+) -> Option<String> {
     let source = source.read();
-    let source = source.as_ref()?;
-    (source.capabilities.external_devices && source.authenticated).then(|| source.id.clone())
+    if let Some(active) = source.as_ref()
+        && active.capabilities.external_devices
+        && active.authenticated
+    {
+        return Some(active.id.clone());
+    }
+    if hub_signed_in && hub_remote_enabled {
+        return Some(
+            source
+                .as_ref()
+                .map(|active| active.id.clone())
+                .unwrap_or_else(|| "hub".to_string()),
+        );
+    }
+    None
 }
 
 /// One selectable target in the device panel, styled like the rightbar's queue
@@ -94,8 +113,12 @@ pub fn ExternalDevicesButton(
     mut is_devices_open: Signal<bool>,
 ) -> Element {
     let ctrl = use_context::<PlayerController>();
+    let settings = use_context::<Signal<Settings>>();
     let source = hooks::sources::use_active_source_info();
-    if device_source(&source).is_none() {
+    let hub_status = hooks::hub::use_hub_status();
+    let hub_signed_in = hub_status.read().as_ref().is_some_and(|s| s.signed_in);
+    let hub_remote_enabled = settings.read().hub.hub_remote_control_enabled;
+    if device_source(&source, hub_signed_in, hub_remote_enabled).is_none() {
         return rsx! {};
     }
 
@@ -131,8 +154,12 @@ pub fn ExternalDevicesPanel(
     is_rightbar_open: Signal<bool>,
 ) -> Element {
     let api = hooks::use_api();
+    let settings = use_context::<Signal<Settings>>();
     let source = hooks::sources::use_active_source_info();
-    let playing_source = device_source(&source);
+    let hub_status = hooks::hub::use_hub_status();
+    let hub_signed_in = hub_status.read().as_ref().is_some_and(|s| s.signed_in);
+    let hub_remote_enabled = settings.read().hub.hub_remote_control_enabled;
+    let playing_source = device_source(&source, hub_signed_in, hub_remote_enabled);
 
     use_effect(move || {
         if *is_rightbar_open.read() {
@@ -143,7 +170,9 @@ pub fn ExternalDevicesPanel(
     let mut devices = use_resource(move || {
         let api = api.clone();
         let open = is_devices_open();
-        let asked = device_source(&source);
+        let hub_signed_in = hub_status.read().as_ref().is_some_and(|s| s.signed_in);
+        let hub_remote_enabled = settings.read().hub.hub_remote_control_enabled;
+        let asked = device_source(&source, hub_signed_in, hub_remote_enabled);
         async move {
             let Some(asked) = asked.filter(|_| open) else {
                 return Vec::new();
@@ -164,7 +193,9 @@ pub fn ExternalDevicesPanel(
 
     let select = move |device_id: Option<String>| {
         let api = hooks::consume_api();
-        let asked = device_source(&source);
+        let hub_signed_in = hub_status.read().as_ref().is_some_and(|s| s.signed_in);
+        let hub_remote_enabled = settings.read().hub.hub_remote_control_enabled;
+        let asked = device_source(&source, hub_signed_in, hub_remote_enabled);
         spawn(async move {
             let Some(asked) = asked else {
                 return;

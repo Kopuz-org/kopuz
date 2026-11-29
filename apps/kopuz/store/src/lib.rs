@@ -15,6 +15,7 @@ mod downloads;
 mod favorites;
 mod for_you;
 mod freeze;
+mod hub;
 mod invalidation;
 mod jobs;
 pub mod layout;
@@ -57,6 +58,7 @@ pub use downloads::{BatchFinished, DownloadItem, DownloadsModel, ItemState, Offl
 pub use favorites::FavoritesModel;
 pub use for_you::{ForYouModel, ForYouState};
 pub use freeze::Freeze;
+pub use hub::HubModel;
 pub use invalidation::{Invalidation, TablesChanged};
 pub use jobs::{Finished, JobEvent, JobProgressed, JobsModel, kind_key, kind_label};
 pub use layout::{Layout, LayoutModel};
@@ -158,6 +160,7 @@ pub fn init(cx: &mut App) {
     register(cx, Notices::new);
     register(cx, Invalidation::new);
     register(cx, ConfigModel::new);
+    register(cx, HubModel::new);
     register(cx, SourcesModel::new);
     register(cx, PlayerModel::new);
     register(cx, Playhead::new);

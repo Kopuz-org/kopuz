@@ -354,6 +354,13 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let jellyfin_remote = crate::JellyfinSink::new(session.clone());
     let subsonic_jukebox = crate::SubsonicJukeboxSink::new(session.clone());
     let hub = crate::HubService::new(config_service.clone(), credentials.clone(), session.clone());
+    let hub_remote = crate::HubRemoteSink::new(hub.clone(), session.clone());
+    crate::hub::remote::spawn_hub_remote(
+        hub.clone(),
+        session.clone(),
+        library.clone(),
+        catalog.clone(),
+    );
     let integrations =
         crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);
     let plugin_integrations = Arc::clone(integrations.plugins());
@@ -379,7 +386,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_external_controller(config::MusicService::Custom, subsonic_jukebox)
             .with_video(crate::VideoService::new(database.clone(), session.clone()))
             .with_integrations(integrations)
-            .with_hub(hub),
+            .with_hub(hub)
+            .with_hub_remote(hub_remote),
     );
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
