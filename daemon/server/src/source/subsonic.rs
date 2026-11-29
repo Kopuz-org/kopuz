@@ -1,19 +1,24 @@
-//! Subsonic, OpenSubsonic and anything speaking their API, as a kopuz plugin.
+//! Native Subsonic / OpenSubsonic [`MediaSource`].
 //!
-//! One plugin serves two services: `subsonic`, and `custom` for a server the
-//! person points at by hand. Both speak the same API; the service slug only
-//! decides the prefix the host files their items under.
-
-mod client;
-mod stats;
+//! Serves both `subsonic` and `custom`: both speak the same API, and the
+//! service variant only decides the prefix the host files their items under.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
-use client::{Similar, SubsonicClient, SubsonicPlaylist, SubsonicSong};
-use kopuz_plugin_sdk::{
-    Album, ArtistCredit, ArtistInfo, ArtistListing, AuthOutcome, AuthSession, Connection,
-    LibrarySnapshot, MixBasis, MixSeed, PlaylistEntry, PlaylistMeta, RadioStation, RemotePlayQueue,
-    Result, Source, SourceError, StreamInfo, StreamQuality, Track, TrackPage, cover,
+use async_trait::async_trait;
+use config::{MusicService, Source, StreamQuality};
+use db::Db;
+use reader::{Album, ArtistCredit, CoverRef, PlaylistEntry, Track, TrackId};
+
+use crate::server_ops::ServerConn;
+use crate::subsonic::{Similar, SubsonicClient, SubsonicPlaylist, SubsonicSong};
+
+use super::{
+    AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, FavoritesSync, LibraryActions,
+    LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistMeta, PlaylistOps, RadioPage,
+    RadioSeeds, RadioStation, RemotePlayQueue, SourceError, StreamInfo, mirror_added,
+    mirror_created,
 };
 
 /// How many neighbours a radio start asks for.
@@ -29,14 +34,68 @@ const ARTIST_MIX_ALBUMS: usize = 5;
 /// Albums per `getAlbumList2` page during a sync.
 const ALBUM_PAGE: usize = 250;
 
-pub struct Subsonic {
+const CAPABILITIES: Capabilities = Capabilities {
+    edit_tags: false,
+    delete_from_disk: false,
+    scan_folders: false,
+    folders: false,
+    browse_folders: false,
+    external_devices: false,
+    browser_playback: false,
+    accounts: false,
+    sync: true,
+    downloads: true,
+    uploads: false,
+    storage_quota: false,
+    discover: false,
+    dont_recommend: false,
+    music_videos: false,
+    radio: RadioSeeds {
+        track: true,
+        playlist: true,
+        search: false,
+        album: true,
+        artist: true,
+        tracks: true,
+    },
+    play_queue: true,
+    playlists: PlaylistOps::Reorder,
+    artist_view: ArtistView::Library,
+    albums: AlbumType::Standard,
+    favorites_sync: FavoritesSync::Instant,
+    account_avatar: false,
+    stream_quality: false,
+    explicit_flags: false,
+    watch_history: false,
+    complete_play_history: false,
+    ratings: true,
+    artist_info: true,
+    radio_stations: true,
+    sonic_path: true,
+    library_actions: LibraryActions::NONE,
+};
+
+pub(super) struct SubsonicSource {
+    db: Db,
+    source: Source,
+    service: MusicService,
     client: SubsonicClient,
-    /// `subsonic` or `custom`: the prefix this session's item refs carry, so
-    /// a stored ref resolves against the server that issued it.
-    service: String,
 }
 
-kopuz_plugin_sdk::export_source!(Subsonic);
+impl SubsonicSource {
+    pub(super) fn new(db: Db, source: Source, conn: &ServerConn) -> Self {
+        Self {
+            db,
+            source,
+            service: conn.service,
+            client: SubsonicClient::new(&conn.url, &conn.user_id, &conn.token),
+        }
+    }
+
+    fn track(&self, song: SubsonicSong) -> Track {
+        song_to_track(self.service, song, None)
+    }
+}
 
 /// The artists a song credits. An OpenSubsonic server lists them one by one, so
 /// a collaboration files under each artist; a plain Subsonic server only names
@@ -60,16 +119,14 @@ fn credits_of(song: &SubsonicSong, billed: &str) -> Vec<ArtistCredit> {
     }
 }
 
-/// The server's album id alone: a signed cover URL in it made every listing of the album mint a new one.
-fn album_ref(service: &str, album_id: &str) -> String {
-    cover::item_ref(service, album_id, None)
+fn album_ref(service: MusicService, album_id: &str) -> String {
+    CoverRef::stored_item_ref(service, album_id, None)
 }
 
-/// A cover-art id kept as an id, so the credentials that sign it are added only when it is fetched.
-fn cover_ref(service: &str, cover_art: Option<&str>) -> String {
+fn cover_ref(service: MusicService, cover_art: Option<&str>) -> String {
     match cover_art.filter(|id| !id.is_empty()) {
-        Some(id) => cover::item_ref(service, id, None),
-        None => cover::NO_COVER.to_string(),
+        Some(id) => CoverRef::stored_item_ref(service, id, None),
+        None => CoverRef::NO_COVER.to_string(),
     }
 }
 
@@ -89,7 +146,11 @@ fn tagged_bpm(song: &SubsonicSong) -> Option<f32> {
 
 /// A song as a track, its album and artist falling back to the album it was
 /// listed under when the song itself leaves them out.
-fn song_to_track(service: &str, song: SubsonicSong, album: Option<(&str, &str, &str)>) -> Track {
+fn song_to_track(
+    service: MusicService,
+    song: SubsonicSong,
+    album: Option<(&str, &str, &str)>,
+) -> Track {
     let (fallback_album_id, fallback_album, fallback_artist) = album.unwrap_or_default();
     let album_id = match song.album_id.as_deref().filter(|id| !id.is_empty()) {
         Some(id) => album_ref(service, id),
@@ -100,45 +161,50 @@ fn song_to_track(service: &str, song: SubsonicSong, album: Option<(&str, &str, &
         .clone()
         .unwrap_or_else(|| fallback_artist.to_string());
     let credits = credits_of(&song, &artist);
-    let (play_count, last_played, rating) = (song.play_count, song.last_played(), song.rating());
-    if let Some(bits) = song.bit_depth.and_then(|bits| u8::try_from(bits).ok()) {
-        kopuz_plugin_sdk::report_bit_depth(&song.id, bits);
-    }
-    if let Some(bpm) = tagged_bpm(&song) {
-        kopuz_plugin_sdk::report_bpm(&song.id, bpm);
-    }
+    let bit_depth = song
+        .bit_depth
+        .and_then(|bits| u8::try_from(bits).ok())
+        .unwrap_or(0);
+    let bpm = tagged_bpm(&song);
+    let replay_gain = song.replay_gain();
+    let cover = Some(cover_ref(service, song.cover_art.as_deref()));
+    let artists = credits.iter().map(|credit| credit.name.clone()).collect();
     Track {
-        cover: Some(cover_ref(service, song.cover_art.as_deref())),
+        id: TrackId::Server {
+            service,
+            item_id: song.id,
+        },
+        cover,
         album_id,
+        title: song.title,
         artist,
-        album: song
-            .album
-            .clone()
-            .unwrap_or_else(|| fallback_album.to_string()),
-        duration_secs: song.duration.unwrap_or(0),
-        sample_rate: song.sampling_rate.unwrap_or(0),
-        bitrate_kbps: song.bit_rate.unwrap_or(0),
+        album: song.album.unwrap_or_else(|| fallback_album.to_string()),
+        duration: song.duration.unwrap_or(0),
+        khz: song.sampling_rate.unwrap_or(0),
+        bitrate: song.bit_rate.unwrap_or(0).min(u16::MAX as u32) as u16,
+        bit_depth,
+        bpm,
         track_number: song.track,
         disc_number: song.disc_number,
-        artists: credits.iter().map(|credit| credit.name.clone()).collect(),
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        artists,
         credits,
-        replay_gain: song.replay_gain(),
-        item_id: song.id,
-        title: song.title,
-        play_count,
-        last_played,
-        rating,
-        ..Track::default()
+        replay_gain,
+        explicit: false,
+        plays: None,
+        counterpart: None,
     }
 }
 
-/// The playlist's cover kept as its id, like an album's, so no signed URL is stored.
-fn playlist_meta(service: &str, playlist: SubsonicPlaylist) -> PlaylistMeta {
+fn playlist_meta(service: MusicService, playlist: SubsonicPlaylist) -> PlaylistMeta {
     let image_tag = playlist
         .cover_art
         .as_deref()
         .filter(|id| !id.is_empty())
-        .map(|id| cover::item_ref(service, id, None));
+        .map(|id| CoverRef::stored_item_ref(service, id, None));
     PlaylistMeta {
         id: playlist.id,
         name: playlist.name,
@@ -147,7 +213,6 @@ fn playlist_meta(service: &str, playlist: SubsonicPlaylist) -> PlaylistMeta {
 }
 
 /// `count` songs spread over the whole list, so a long playlist is not seeded by its opening alone.
-/// E.g. 10 songs, 3 seeds: indices 0, 3, 6; 4 songs, 3 seeds: 0, 1, 2.
 fn spread<T>(items: &[T], count: usize) -> Vec<&T> {
     let seeds = count.min(items.len());
     (0..seeds)
@@ -244,57 +309,56 @@ fn plain_biography(html: &str) -> String {
         .to_string()
 }
 
-impl Subsonic {
+impl SubsonicSource {
     /// Songs like the seeds', blended by rank and without the seeds themselves.
-    fn mix_of(&self, ids: &[String]) -> TrackPage {
+    async fn mix_of(&self, ids: &[String]) -> RadioPage {
         let excluded: HashSet<String> = ids.iter().cloned().collect();
         let per_seed = SIMILAR_SONGS_COUNT.div_ceil(MIX_SEEDS);
 
         let mut bases = Vec::new();
         let mut lists = Vec::new();
         for seed in spread(ids, MIX_SEEDS) {
-            match self.client.get_similar_songs(seed, per_seed) {
+            match self.client.get_similar_songs(seed, per_seed).await {
                 Ok(similar) => {
                     bases.push(similar.basis);
                     lists.push(similar.songs);
                 }
-                Err(e) => kopuz_plugin_sdk::debug!("mix seed {seed} failed: {e}"),
+                Err(e) => tracing::debug!("mix seed {seed} failed: {e}"),
             }
         }
 
-        TrackPage {
+        RadioPage {
             tracks: blend(&excluded, lists, SIMILAR_SONGS_COUNT)
                 .into_iter()
                 .map(|song| self.track(song))
                 .collect(),
-            next: None,
+            more: None,
             basis: strongest(bases),
         }
     }
 
     /// The songs of each album, which a mix seeds from; an album that cannot be read is skipped.
-    fn album_song_ids(&self, album_refs: &[String]) -> Vec<String> {
-        album_refs
-            .iter()
-            .flat_map(|stored| {
-                let id = album_item_id(stored);
-                self.client.get_album_songs(id).unwrap_or_else(|e| {
-                    kopuz_plugin_sdk::debug!("mix album {id} failed: {e}");
-                    Vec::new()
-                })
-            })
-            .map(|song| song.id)
-            .collect()
+    async fn album_song_ids(&self, album_refs: &[String]) -> Vec<String> {
+        let mut ids = Vec::new();
+        for stored in album_refs {
+            let id = album_item_id(stored);
+            let songs = self.client.get_album_songs(id).await.unwrap_or_else(|e| {
+                tracing::debug!("mix album {id} failed: {e}");
+                Vec::new()
+            });
+            ids.extend(songs.into_iter().map(|song| song.id));
+        }
+        ids
     }
 
     /// Songs from a few of each artist's albums, spread over the discography.
-    fn artist_song_ids(&self, artist_ids: &[String]) -> Vec<String> {
+    async fn artist_song_ids(&self, artist_ids: &[String]) -> Vec<String> {
         let mut ids = Vec::new();
         for artist_id in artist_ids {
-            let albums = match self.client.get_artist_albums(artist_id) {
+            let albums = match self.client.get_artist_albums(artist_id).await {
                 Ok(albums) => albums,
                 Err(e) => {
-                    kopuz_plugin_sdk::debug!("mix artist {artist_id} failed: {e}");
+                    tracing::debug!("mix artist {artist_id} failed: {e}");
                     continue;
                 }
             };
@@ -302,69 +366,68 @@ impl Subsonic {
                 .into_iter()
                 .map(|album| album.id.clone())
                 .collect();
-            ids.extend(self.album_song_ids(&album_refs));
+            ids.extend(self.album_song_ids(&album_refs).await);
         }
         ids
     }
-
-    fn track(&self, song: SubsonicSong) -> Track {
-        song_to_track(&self.service, song, None)
-    }
 }
 
-impl Source for Subsonic {
-    fn login(connection: Connection, username: &str, password: &str) -> Result<AuthSession> {
-        SubsonicClient::new(&connection.url, username, password).ping()?;
-        Ok(AuthSession {
-            access_token: password.to_string(),
-            user_id: username.to_string(),
-        })
+#[async_trait]
+impl MediaSource for SubsonicSource {
+    fn source(&self) -> &Source {
+        &self.source
     }
 
-    fn open(connection: Connection) -> Self {
-        Self {
-            client: SubsonicClient::new(&connection.url, &connection.user_id, &connection.token),
-            service: connection.service,
-        }
+    fn db(&self) -> &Db {
+        &self.db
     }
 
-    fn validate(&self) -> AuthOutcome {
-        match self.client.ping() {
+    fn capabilities(&self) -> Capabilities {
+        CAPABILITIES
+    }
+
+    async fn validate(&self) -> AuthOutcome {
+        match self.client.ping().await {
             Ok(()) => AuthOutcome::Valid,
             Err(SourceError::Auth) => AuthOutcome::Expired,
             Err(_) => AuthOutcome::Unreachable,
         }
     }
 
-    fn fetch_library(&self) -> Result<LibrarySnapshot> {
+    async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
         let mut albums = Vec::new();
         let mut tracks = Vec::new();
+        let mut track_stats = Vec::new();
         let mut seen = HashSet::new();
-        let artists = self.fetch_artists().unwrap_or_default();
+        let artists = self.fetch_artists().await.unwrap_or_default();
 
         let mut offset = 0;
         loop {
-            let page = self.client.get_album_list(offset, ALBUM_PAGE)?;
+            let page = self.client.get_album_list(offset, ALBUM_PAGE).await?;
             if page.is_empty() {
                 break;
             }
             let count = page.len();
             for album in page {
-                let album_id = album_ref(&self.service, &album.id);
+                let album_id = album_ref(self.service, &album.id);
                 let album_artist = album.artist.clone().unwrap_or_default();
+                let cover = cover_ref(self.service, album.cover_art.as_deref());
                 albums.push(Album {
                     id: album_id.clone(),
                     title: album.name.clone(),
                     artist: album_artist.clone(),
                     genre: album.genre.clone().unwrap_or_default(),
                     year: album.year.unwrap_or(0),
-                    cover: Some(cover_ref(&self.service, album.cover_art.as_deref())),
+                    cover_path: Some(PathBuf::from(cover)),
+                    manual_cover: false,
+                    artist_key: album.artist_id.clone(),
                     artist_id: album.artist_id.clone(),
                 });
 
                 let songs = self
                     .client
                     .get_album_songs(&album.id)
+                    .await
                     .map_err(|e| match e {
                         SourceError::Backend(message) => SourceError::Backend(format!(
                             "failed to fetch songs for album {}: {message}",
@@ -376,10 +439,20 @@ impl Source for Subsonic {
                     if !seen.insert(song.id.clone()) {
                         continue;
                     }
-                    // A song in an album listing belongs to that album, so the
-                    // listing's id wins over whatever the song names.
+                    let stats = db::ServerTrackStats {
+                        track_key: song.id.clone(),
+                        play_count: song.play_count,
+                        last_played_at: song.last_played(),
+                        rating: song.rating(),
+                    };
+                    if stats.play_count.is_some()
+                        || stats.last_played_at.is_some()
+                        || stats.rating.is_some()
+                    {
+                        track_stats.push(stats);
+                    }
                     let mut track = song_to_track(
-                        &self.service,
+                        self.service,
                         song,
                         Some((&album_id, &album.name, &album_artist)),
                     );
@@ -397,111 +470,143 @@ impl Source for Subsonic {
             albums,
             tracks,
             artists,
+            track_stats,
         })
     }
 
-    fn fetch_artists(&self) -> Result<Vec<ArtistListing>> {
+    async fn fetch_artists(&self) -> Result<Vec<(ArtistCredit, Option<String>)>, SourceError> {
         Ok(self
             .client
-            .get_artists()?
+            .get_artists()
+            .await?
             .into_iter()
-            .map(|artist| ArtistListing {
-                photo: artist
+            .map(|artist| {
+                let photo = artist
                     .cover_art
                     .as_deref()
                     .filter(|id| !id.is_empty())
-                    .map(|id| cover_ref(&self.service, Some(id))),
-                credit: ArtistCredit::linked(&artist.name, &artist.id),
+                    .map(|id| cover_ref(self.service, Some(id)));
+                (ArtistCredit::linked(&artist.name, &artist.id), photo)
             })
             .collect())
     }
 
-    fn fetch_album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
+    async fn fetch_album_tracks(&self, album_id: &str) -> Result<Vec<Track>, SourceError> {
         Ok(self
             .client
-            .get_album_songs(album_item_id(album_id))?
+            .get_album_songs(album_item_id(album_id))
+            .await?
             .into_iter()
             .map(|song| self.track(song))
             .collect())
     }
 
-    fn fetch_track(&self, item_id: &str) -> Result<Option<Track>> {
-        Ok(self.client.get_song(item_id)?.map(|song| self.track(song)))
-    }
-
-    fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>> {
+    async fn fetch_track(&self, item_id: &str) -> Result<Option<Track>, SourceError> {
         Ok(self
             .client
-            .get_playlists()?
+            .get_song(item_id)
+            .await?
+            .map(|song| self.track(song)))
+    }
+
+    async fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>, SourceError> {
+        Ok(self
+            .client
+            .get_playlists()
+            .await?
             .into_iter()
-            .map(|playlist| playlist_meta(&self.service, playlist))
+            .map(|playlist| playlist_meta(self.service, playlist))
             .collect())
     }
 
-    fn fetch_playlist_entries(&self, playlist_id: &str) -> Result<Vec<Track>> {
+    async fn fetch_playlist_entries(&self, playlist_id: &str) -> Result<Vec<Track>, SourceError> {
         Ok(self
             .client
-            .get_playlist_entries(playlist_id)?
+            .get_playlist_entries(playlist_id)
+            .await?
             .into_iter()
             .map(|song| self.track(song))
             .collect())
     }
 
-    fn add_to_playlist(&self, playlist_id: &str, item_refs: &[String]) -> Result<Vec<String>> {
-        Ok(item_refs
-            .iter()
-            .filter(|id| self.client.add_to_playlist(playlist_id, id).is_ok())
-            .cloned()
-            .collect())
-    }
-
-    fn create_playlist(&self, name: &str, item_refs: &[String]) -> Result<String> {
-        self.client.create_playlist(name, item_refs)
-    }
-
-    fn remove_from_playlist(
+    async fn add_to_playlist(
         &self,
         playlist_id: &str,
-        _: &PlaylistEntry,
-        position: u32,
-    ) -> Result<()> {
-        self.client.remove_from_playlist(playlist_id, position)
+        item_refs: &[String],
+    ) -> Result<Vec<String>, SourceError> {
+        let mut added = Vec::new();
+        for id in item_refs {
+            if self.client.add_to_playlist(playlist_id, id).await.is_ok() {
+                added.push(id.clone());
+            }
+        }
+        mirror_added(&self.db, &self.source, playlist_id, &added).await?;
+        Ok(added)
     }
 
-    fn reorder_playlist(
+    async fn create_playlist(
+        &self,
+        name: &str,
+        item_refs: &[String],
+    ) -> Result<String, SourceError> {
+        let id = self.client.create_playlist(name, item_refs).await?;
+        mirror_created(&self.db, &self.source, &id, name, item_refs).await?;
+        Ok(id)
+    }
+
+    async fn remove_from_playlist(
+        &self,
+        playlist_id: &str,
+        _: &Track,
+        position: usize,
+    ) -> Result<(), SourceError> {
+        let position_u32 = u32::try_from(position)
+            .map_err(|_| SourceError::InvalidInput("playlist position out of range".into()))?;
+        self.client
+            .remove_from_playlist(playlist_id, position_u32)
+            .await?;
+        self.remove_playlist_entry(playlist_id, position).await
+    }
+
+    async fn reorder_playlist(
         &self,
         playlist_id: &str,
         ordered: &[PlaylistEntry],
-        _: &PlaylistEntry,
-        _: u32,
-    ) -> Result<()> {
+        _: &Track,
+        _: usize,
+    ) -> Result<(), SourceError> {
         let ids: Vec<&str> = ordered.iter().map(|entry| entry.key.as_str()).collect();
-        self.client.reorder_playlist(playlist_id, &ids, ids.len())
+        self.client
+            .reorder_playlist(playlist_id, &ids, ids.len())
+            .await?;
+        self.db
+            .set_playlist_tracks(&self.source, playlist_id, ordered)
+            .await
+            .map_err(SourceError::from)
     }
 
-    /// Without it the SDK default reports success, and the next sync brings the playlist back.
-    fn delete_remote_playlist(&self, playlist_id: &str) -> Result<()> {
-        self.client.delete_playlist(playlist_id)
+    async fn delete_remote_playlist(&self, playlist_id: &str) -> Result<(), SourceError> {
+        self.client.delete_playlist(playlist_id).await
     }
 
-    fn fetch_favorites(&self) -> Result<Vec<String>> {
-        self.client.get_starred_song_ids()
+    async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
+        self.client.get_starred_song_ids().await
     }
 
-    fn push_favorite(&self, item_id: &str, on: bool) -> Result<()> {
+    async fn push_favorite(&self, item_id: &str, on: bool) -> Result<(), SourceError> {
         if on {
-            self.client.star(item_id)
+            self.client.star(item_id).await
         } else {
-            self.client.unstar(item_id)
+            self.client.unstar(item_id).await
         }
     }
 
-    fn set_rating(&self, item_id: &str, stars: u8) -> Result<()> {
-        self.client.set_rating(item_id, stars)
+    async fn set_rating(&self, item_id: &str, stars: u8) -> Result<(), SourceError> {
+        self.client.set_rating(item_id, stars).await
     }
 
-    fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>> {
-        let Some(info) = self.client.get_artist_info(artist_id)? else {
+    async fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>, SourceError> {
+        let Some(info) = self.client.get_artist_info(artist_id).await? else {
             return Ok(None);
         };
         let biography = info
@@ -519,7 +624,7 @@ impl Source for Subsonic {
             .find(|url| !url.is_empty());
         Ok(Some(ArtistInfo {
             biography,
-            image: image.as_deref().map(cover::url),
+            image,
             similar: info
                 .similar_artist
                 .into_iter()
@@ -529,10 +634,11 @@ impl Source for Subsonic {
         }))
     }
 
-    fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>> {
+    async fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>, SourceError> {
         Ok(self
             .client
-            .get_radio_stations()?
+            .get_radio_stations()
+            .await?
             .into_iter()
             .map(|station| RadioStation {
                 id: station.id,
@@ -543,92 +649,111 @@ impl Source for Subsonic {
             .collect())
     }
 
-    fn resolve_stream(&self, item_id: &str, _: StreamQuality) -> Result<StreamInfo> {
-        Ok(StreamInfo::url(self.client.stream_url(item_id)?))
+    async fn resolve_stream(
+        &self,
+        item_id: &str,
+        _: StreamQuality,
+    ) -> Result<StreamInfo, SourceError> {
+        Ok(StreamInfo {
+            url: self.client.stream_url(item_id)?,
+            guard: None,
+            format: None,
+            user_agent: None,
+            duration_secs: None,
+            bitrate: None,
+            content_length: None,
+            loudness_db: None,
+        })
     }
 
-    /// Song-seeded radio. Which endpoint answers is the client's call (see
-    /// [`SubsonicClient::get_similar_songs`]); either way it returns neighbours
-    /// only, so the seed goes at the head of the queue rather than jumping the
-    /// user off the track they started from. A seed the server cannot look up
-    /// is not fatal: the neighbours still make a queue.
-    fn start_radio(&self, seed_ref: &str) -> Result<TrackPage> {
+    async fn start_radio(&self, seed_ref: &str) -> Result<RadioPage, SourceError> {
         let Similar { songs, basis } = self
             .client
-            .get_similar_songs(seed_ref, SIMILAR_SONGS_COUNT)?;
+            .get_similar_songs(seed_ref, SIMILAR_SONGS_COUNT)
+            .await?;
         let similar: Vec<_> = songs
             .into_iter()
             .filter(|song| song.id != seed_ref)
             .collect();
-        // Nothing similar means no radio. Returning the seed on its own would
-        // read as success and replace the queue with the one song already
-        // playing, so hand back empty and let the caller say so.
         if similar.is_empty() {
-            return Ok(TrackPage::last(Vec::new()));
+            return Ok(RadioPage::last(Vec::new()));
         }
 
-        let seed = self.client.get_song(seed_ref).unwrap_or_else(|e| {
-            kopuz_plugin_sdk::debug!("radio seed {seed_ref} lookup failed: {e}");
+        let seed = self.client.get_song(seed_ref).await.unwrap_or_else(|e| {
+            tracing::debug!("radio seed {seed_ref} lookup failed: {e}");
             None
         });
-        Ok(TrackPage {
+        Ok(RadioPage {
             tracks: seed
                 .into_iter()
                 .chain(similar)
                 .map(|song| self.track(song))
                 .collect(),
-            next: None,
+            more: None,
             basis,
         })
     }
 
-    /// Songs like the playlist's, by the same similarity track radio uses
-    /// (AudioMuse-AI's analysis where the server has it). A seed whose lookup
-    /// fails is skipped; the others still make a mix.
-    fn start_playlist_radio(&self, playlist_ref: &str) -> Result<TrackPage> {
+    async fn start_playlist_radio(&self, playlist_ref: &str) -> Result<RadioPage, SourceError> {
         let ids: Vec<String> = self
             .client
-            .get_playlist_entries(playlist_ref)?
+            .get_playlist_entries(playlist_ref)
+            .await?
             .into_iter()
             .map(|song| song.id)
             .collect();
-        Ok(self.mix_of(&ids))
+        Ok(self.mix_of(&ids).await)
     }
 
-    fn start_mix(&self, seed: MixSeed, refs: &[String]) -> Result<TrackPage> {
+    async fn start_mix(&self, seed: MixSeed, refs: &[String]) -> Result<RadioPage, SourceError> {
         let ids = match seed {
             MixSeed::Tracks => refs.to_vec(),
-            MixSeed::Album => self.album_song_ids(refs),
-            MixSeed::Artist => self.artist_song_ids(refs),
+            MixSeed::Album => self.album_song_ids(refs).await,
+            MixSeed::Artist => self.artist_song_ids(refs).await,
         };
-        Ok(self.mix_of(&ids))
+        Ok(self.mix_of(&ids).await)
     }
 
-    fn sonic_path(&self, from_id: &str, to_id: &str, count: u32) -> Result<TrackPage> {
+    async fn sonic_path(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        count: u32,
+    ) -> Result<RadioPage, SourceError> {
         let songs = self
             .client
-            .find_sonic_path(from_id, to_id, count as usize)?;
-        Ok(TrackPage {
+            .find_sonic_path(from_id, to_id, count as usize)
+            .await?;
+        Ok(RadioPage {
             tracks: songs.into_iter().map(|song| self.track(song)).collect(),
-            next: None,
+            more: None,
             basis: Some(MixBasis::Sonic),
         })
     }
 
-    fn save_play_queue(
+    async fn save_play_queue(
         &self,
-        item_ids: &[String],
-        current_index: u32,
+        queue: &[Track],
+        current_index: usize,
         position_ms: u64,
-    ) -> Result<bool> {
-        let current = item_ids.get(current_index as usize).map(String::as_str);
-        let position = (!item_ids.is_empty()).then_some(position_ms);
-        self.client.save_play_queue(item_ids, current, position)?;
+    ) -> Result<bool, SourceError> {
+        let mut ids = Vec::with_capacity(queue.len());
+        for track in queue {
+            match &track.id {
+                TrackId::Server { service, item_id } if *service == self.service => {
+                    ids.push(item_id.clone())
+                }
+                _ => return Ok(false),
+            }
+        }
+        let current = ids.get(current_index).map(String::as_str);
+        let position = (!ids.is_empty()).then_some(position_ms);
+        self.client.save_play_queue(&ids, current, position).await?;
         Ok(true)
     }
 
-    fn get_play_queue(&self) -> Result<Option<RemotePlayQueue>> {
-        let Some(queue) = self.client.get_play_queue()? else {
+    async fn get_play_queue(&self) -> Result<Option<RemotePlayQueue>, SourceError> {
+        let Some(queue) = self.client.get_play_queue().await? else {
             return Ok(None);
         };
         Ok(Some(RemotePlayQueue {
@@ -643,12 +768,12 @@ impl Source for Subsonic {
         }))
     }
 
-    fn scrobble_now_playing(&self, item_id: &str) -> Result<()> {
-        self.client.scrobble(item_id, false)
+    async fn scrobble_now_playing(&self, item_id: &str) -> Result<(), SourceError> {
+        self.client.scrobble(item_id, false).await
     }
 
-    fn scrobble(&self, item_id: &str) -> Result<()> {
-        self.client.scrobble(item_id, true)
+    async fn scrobble(&self, item_id: &str) -> Result<(), SourceError> {
+        self.client.scrobble(item_id, true).await
     }
 }
 
@@ -747,9 +872,9 @@ mod tests {
 
     #[test]
     fn an_album_keeps_one_id_and_its_cover_stays_an_unsigned_ref() {
-        let first = song_to_track("custom", song("s1", Some("al-1")), None);
-        let again = song_to_track("custom", song("s1", Some("al-1")), None);
-        let sibling = song_to_track("custom", song("s2", Some("al-1")), None);
+        let first = song_to_track(MusicService::Custom, song("s1", Some("al-1")), None);
+        let again = song_to_track(MusicService::Custom, song("s1", Some("al-1")), None);
+        let sibling = song_to_track(MusicService::Custom, song("s2", Some("al-1")), None);
         assert_eq!(first.album_id, "custom:al-1");
         assert_eq!(first.album_id, again.album_id);
         assert_eq!(first.album_id, sibling.album_id);
@@ -760,7 +885,7 @@ mod tests {
 
     #[test]
     fn a_song_without_an_album_is_filed_under_no_album() {
-        let track = song_to_track("subsonic", song("s1", None), None);
+        let track = song_to_track(MusicService::Subsonic, song("s1", None), None);
         assert_eq!(track.album_id, "");
     }
 
@@ -780,11 +905,11 @@ mod tests {
             "coverArt": "playlist-cover-1"
         }))
         .expect("valid Subsonic playlist");
-        let meta = playlist_meta("subsonic", playlist);
+        let meta = playlist_meta(MusicService::Subsonic, playlist);
         assert_eq!(meta.image_tag.as_deref(), Some("subsonic:playlist-cover-1"));
 
         let bare = playlist_meta(
-            "subsonic",
+            MusicService::Subsonic,
             SubsonicPlaylist {
                 id: "playlist-2".into(),
                 name: "Mix".into(),
@@ -841,9 +966,10 @@ mod tests {
         .expect("valid OpenSubsonic song");
         assert_eq!(song.bit_depth, Some(24));
 
-        let track = song_to_track("subsonic", song, None);
-        assert_eq!(track.sample_rate, 96_000);
-        assert_eq!(track.bitrate_kbps, 2_304);
+        let track = song_to_track(MusicService::Subsonic, song, None);
+        assert_eq!(track.khz, 96_000);
+        assert_eq!(track.bitrate, 2_304);
+        assert_eq!(track.bit_depth, 24);
     }
 
     #[test]

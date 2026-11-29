@@ -260,16 +260,16 @@ async fn a_redirect_off_the_configured_server_is_refused() {
     }
     let elsewhere = FakeServer::start_on(
         "127.0.0.2",
-        HashMap::from([("/rest/ping.view", subsonic_ok(serde_json::json!({})))]),
+        HashMap::from([("/v1/account", (200, r#"{"account":{"id":1}}"#.to_string()))]),
     )
     .await;
     let bouncing = FakeServer::start(HashMap::from([(
-        "/rest/ping.view",
-        (302, format!("{}/rest/ping.view", elsewhere.url)),
+        "/v1/account",
+        (302, format!("{}/v1/account", elsewhere.url)),
     )]))
     .await;
     let db = db::init(&unique_db()).await.unwrap();
-    let (sources, active) = sources_for(MusicService::Subsonic, &bouncing.url);
+    let (sources, active) = sources_for(MusicService::Clippsly, &bouncing.url);
     let src = source::resolve(db, &sources, &active);
 
     assert_ne!(src.validate().await, AuthOutcome::Valid);
@@ -762,7 +762,10 @@ fn every_built_in_service_has_a_plugin() {
             .unwrap_or_else(|| panic!("no plugin serves {}", service.id()));
         let native = matches!(
             service,
-            MusicService::YtMusic
+            MusicService::Jellyfin
+                | MusicService::Subsonic
+                | MusicService::Custom
+                | MusicService::YtMusic
                 | MusicService::AppleMusic
                 | MusicService::Spotify
                 | MusicService::Nextcloud

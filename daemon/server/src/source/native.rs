@@ -12,7 +12,8 @@ use db::Db;
 
 use super::audio_cd::AudioCdSource;
 use super::{
-    AppleMusicSource, LocalSource, MediaSource, NextcloudSource, SmbSource, SpotifySource, YtSource,
+    AppleMusicSource, JellyfinSource, LocalSource, MediaSource, NextcloudSource, SmbSource,
+    SpotifySource, SubsonicSource, YtSource,
 };
 use crate::server_ops::ServerConn;
 
@@ -35,6 +36,24 @@ macro_rules! manifest {
 }
 
 pub(crate) const PLUGINS: &[Native] = &[
+    Native {
+        manifest: manifest!(
+            "jellyfin",
+            "Jellyfin",
+            "Jellyfin media servers.",
+            ["jellyfin"]
+        ),
+        open: |db, source, conn| Box::new(JellyfinSource::new(db, source, conn)),
+    },
+    Native {
+        manifest: manifest!(
+            "subsonic",
+            "Subsonic",
+            "Subsonic, OpenSubsonic and Navidrome servers, and any server speaking their API.",
+            ["subsonic", "custom"]
+        ),
+        open: |db, source, conn| Box::new(SubsonicSource::new(db, source, conn)),
+    },
     Native {
         manifest: manifest!(
             "ytmusic",

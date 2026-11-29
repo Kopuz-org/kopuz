@@ -61,11 +61,11 @@ fn marketplace(dir: &Path, component: &[u8], folders: &str) -> String {
     format!("file://{}", index_path.display())
 }
 
-fn subsonic_component() -> &'static [u8] {
+fn bundled_component() -> &'static [u8] {
     bundled_plugins::all()
         .iter()
-        .find(|bundled| bundled.manifest.contains("id = \"subsonic\""))
-        .expect("the Subsonic plugin is bundled")
+        .find(|bundled| bundled.manifest.contains("id = \"clippsly\""))
+        .expect("the Clippsly plugin is bundled")
         .wasm
         .expect("it is a component")
 }
@@ -84,11 +84,11 @@ async fn a_plugin_that_reads_folders_says_so_and_its_sources_take_folders() {
 
     // Listed without the folders it asks for, it is refused, so the warning
     // shown before install is never missing.
-    let quiet = PluginService::new(marketplace(&temp("quiet"), subsonic_component(), "none"));
+    let quiet = PluginService::new(marketplace(&temp("quiet"), bundled_component(), "none"));
     assert!(quiet.install("songs", &[]).await.is_err());
     assert!(!plugins.join("songs").exists());
 
-    let market = PluginService::new(marketplace(&temp("market"), subsonic_component(), "read"));
+    let market = PluginService::new(marketplace(&temp("market"), bundled_component(), "read"));
     let listed = market.catalog().await;
     let shown = listed
         .plugins

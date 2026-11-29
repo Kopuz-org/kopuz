@@ -9,17 +9,17 @@ use plugin_host::{Code, Origin, Plugin, Session, manifest::Manifest, wit};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, Semaphore};
 
-/// The bundled Subsonic plugin, with its allowlist replaced by `network`.
-fn subsonic(network: &str) -> Arc<Plugin> {
+/// The bundled Clippsly plugin, with its allowlist replaced by `network`.
+fn clippsly(network: &str) -> Arc<Plugin> {
     let bundled = bundled_plugins::all()
         .iter()
-        .find(|bundled| bundled.manifest.contains("id = \"subsonic\""))
-        .expect("the subsonic plugin is bundled");
+        .find(|bundled| bundled.manifest.contains("id = \"clippsly\""))
+        .expect("the clippsly plugin is bundled");
     let text = bundled
         .manifest
         .replace("network = [\"$server\"]", &format!("network = {network}"));
     let manifest = Manifest::parse(&text).expect("manifest");
-    let wasm = bundled.wasm.expect("the subsonic plugin is a component");
+    let wasm = bundled.wasm.expect("the clippsly plugin is a component");
     Arc::new(Plugin::new(
         manifest,
         Code::Wasm(Cow::Borrowed(wasm)),
@@ -27,7 +27,7 @@ fn subsonic(network: &str) -> Arc<Plugin> {
     ))
 }
 
-/// Answers a Subsonic ping once `release` is signalled, counting requests.
+/// Answers a Clippsly account request once `release` is signalled, counting requests.
 async fn held_server(arrived: Arc<Notify>, release: Arc<Semaphore>) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -46,7 +46,7 @@ async fn held_server(arrived: Arc<Notify>, release: Arc<Semaphore>) -> (String, 
                 count.fetch_add(1, Ordering::SeqCst);
                 arrived.notify_one();
                 let _permit = release.acquire().await;
-                let body = r#"{"subsonic-response":{"status":"ok","version":"1.16.1"}}"#;
+                let body = r#"{"account":{"id":1}}"#;
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -64,11 +64,11 @@ async fn a_call_running_during_a_swap_finishes_on_the_old_plugin() {
     let release = Arc::new(Semaphore::new(0));
     let (url, requests) = held_server(Arc::clone(&arrived), Arc::clone(&release)).await;
 
-    let old = subsonic("[\"$server\"]");
+    let old = clippsly("[\"$server\"]");
     let session = Arc::new(Session::new(
         Arc::clone(&old),
         wit::Connection {
-            service: "subsonic".into(),
+            service: "clippsly".into(),
             url,
             token: "hunter2".into(),
             user_id: "someone".into(),
@@ -87,7 +87,7 @@ async fn a_call_running_during_a_swap_finishes_on_the_old_plugin() {
         .expect("the first call reached the server");
 
     // The new build may reach nothing, so a call that runs it never gets out.
-    let new = subsonic("[]");
+    let new = clippsly("[]");
     session.swap(Arc::clone(&new));
     assert!(Arc::ptr_eq(&session.plugin(), &new));
     let after = session.validate().await.expect("the new plugin runs");
