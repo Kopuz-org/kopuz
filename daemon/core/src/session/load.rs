@@ -356,6 +356,7 @@ impl Session {
             start_at: prepared.start_at,
             album_context: self.album_context_for_token(prepared.token),
             service_replay_gain,
+            mix: None,
             reply: Some(reply_tx),
         });
         let token = prepared.token;
@@ -927,7 +928,9 @@ pub(super) fn engine_failure_code(kind: player::engine::FailureKind) -> api::Err
     match kind {
         player::engine::FailureKind::Unreachable => api::ErrorCode::SourceUnreachable,
         player::engine::FailureKind::NotFound => api::ErrorCode::NotFound,
-        player::engine::FailureKind::Other => api::ErrorCode::Internal,
+        player::engine::FailureKind::MixMissed | player::engine::FailureKind::Other => {
+            api::ErrorCode::Internal
+        }
     }
 }
 
