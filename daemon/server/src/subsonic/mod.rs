@@ -1103,15 +1103,25 @@ impl SubsonicClient {
     }
 
     pub async fn scrobble(&self, item_id: &str, submission: bool) -> Result<(), SourceError> {
-        self.call::<EmptyData>(
-            "scrobble.view",
-            vec![
-                ("id".to_string(), item_id.to_string()),
-                ("submission".to_string(), submission.to_string()),
-            ],
-        )
-        .await
-        .map(|_| ())
+        self.scrobble_at(item_id, submission, None).await
+    }
+
+    pub async fn scrobble_at(
+        &self,
+        item_id: &str,
+        submission: bool,
+        time_ms: Option<i64>,
+    ) -> Result<(), SourceError> {
+        let mut params = vec![
+            ("id".to_string(), item_id.to_string()),
+            ("submission".to_string(), submission.to_string()),
+        ];
+        if let Some(ms) = time_ms.filter(|ms| *ms > 0) {
+            params.push(("time".to_string(), ms.to_string()));
+        }
+        self.call::<EmptyData>("scrobble.view", params)
+            .await
+            .map(|_| ())
     }
 
     pub async fn get_play_queue(&self) -> Result<Option<SubsonicPlayQueue>, SourceError> {

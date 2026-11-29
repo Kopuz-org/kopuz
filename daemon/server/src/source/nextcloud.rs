@@ -253,6 +253,7 @@ impl MediaSource for NextcloudSource {
             tracks: out_tracks,
             artists: Vec::new(),
             track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 

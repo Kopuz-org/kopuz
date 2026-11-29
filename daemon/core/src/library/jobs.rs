@@ -400,6 +400,11 @@ impl LibraryService {
         if ctx.cancelled() {
             return Ok(());
         }
+        self.reconcile_play_history(ctx, &source, &src, &snapshot.play_history, &keep_keys)
+            .await;
+        if ctx.cancelled() {
+            return Ok(());
+        }
         ctx.progress("indexing covers", None, None, None);
         let progress_ctx = ctx.clone();
         let covers = source
@@ -448,5 +453,96 @@ impl LibraryService {
             self.invalidate(Table::Tracks);
         }
         Ok(())
+    }
+
+    /// Blend remote play counts and timestamps into the local listening logs,
+    /// and push local plays that the remote server has not recorded yet.
+    async fn reconcile_play_history(
+        &self,
+        ctx: &JobCtx,
+        source: &server::source::ActiveSource,
+        src: &config::Source,
+        remote: &[server::source::RemotePlayRecord],
+        keep_keys: &[String],
+    ) {
+        const MAX_PUSH_PER_TRACK: u64 = 5;
+        const MAX_PUSH_PER_SYNC: usize = 50;
+
+        let local_before = self.db.play_history(src).await.unwrap_or_default();
+
+        if !remote.is_empty() {
+            let records: Vec<db::PlayRecord> = remote
+                .iter()
+                .map(|r| db::PlayRecord {
+                    track_key: r.track_key.clone(),
+                    count: r.count,
+                    last_played_at: r.last_played_at,
+                })
+                .collect();
+            match self.db.merge_remote_play_history(src, &records).await {
+                Ok(changed) if changed > 0 => {
+                    self.invalidate(Table::Recents);
+                    self.invalidate(Table::Tracks);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not merge remote play history");
+                }
+            }
+        }
+
+        if local_before.is_empty() {
+            return;
+        }
+        let remote_counts: HashMap<&str, u64> = remote
+            .iter()
+            .map(|r| (r.track_key.as_str(), r.count))
+            .collect();
+        let present: HashSet<&str> = keep_keys.iter().map(String::as_str).collect();
+        let mut pushed = 0usize;
+
+        'outer: for record in &local_before {
+            if ctx.cancelled() || pushed >= MAX_PUSH_PER_SYNC {
+                break;
+            }
+            if !present.contains(record.track_key.as_str()) {
+                continue;
+            }
+            let remote_count = remote_counts
+                .get(record.track_key.as_str())
+                .copied()
+                .unwrap_or(0);
+            if record.count <= remote_count {
+                continue;
+            }
+            let delta = (record.count - remote_count).min(MAX_PUSH_PER_TRACK);
+            for _ in 0..delta {
+                if ctx.cancelled() || pushed >= MAX_PUSH_PER_SYNC {
+                    break 'outer;
+                }
+                match source
+                    .push_play(&record.track_key, record.last_played_at)
+                    .await
+                {
+                    Ok(true) => pushed += 1,
+                    Ok(false) => break 'outer,
+                    Err(error) => {
+                        tracing::debug!(
+                            %error,
+                            track = %record.track_key,
+                            "could not push local listen to remote server"
+                        );
+                        if matches!(
+                            error,
+                            server::source::SourceError::Auth
+                                | server::source::SourceError::Connectivity
+                        ) {
+                            break 'outer;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
     }
 }

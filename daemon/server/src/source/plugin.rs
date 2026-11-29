@@ -730,6 +730,7 @@ impl MediaSource for PluginSource {
             tracks: self.tracks(snapshot.tracks),
             artists: self.listings(snapshot.artists),
             track_stats,
+            play_history: Vec::new(),
         })
     }
 

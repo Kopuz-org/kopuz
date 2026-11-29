@@ -152,6 +152,7 @@ struct ItemsResponse {
 pub struct UserData {
     pub play_count: Option<u64>,
     pub is_favorite: Option<bool>,
+    pub last_played_date: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -998,6 +999,22 @@ impl JellyfinClient {
             .await
             .map_err(SourceError::from_request)?;
         status_only(&response, what)
+    }
+
+    /// Record a play in Jellyfin's user activity/play-count store.
+    pub async fn mark_played(
+        &self,
+        item_id: &str,
+        played_at_unix: Option<i64>,
+    ) -> Result<(), SourceError> {
+        let path = format!("/Users/{}/PlayedItems/{item_id}", self.user_id()?);
+        let mut request = self.authorized(reqwest::Method::POST, &path)?;
+        if let Some(ts) = played_at_unix {
+            let formatted = crate::source::format_compact_utc(ts);
+            request = request.query(&[("datePlayed", formatted.as_str())]);
+        }
+        let response = request.send().await.map_err(SourceError::from_request)?;
+        status_only(&response, "Jellyfin: mark played")
     }
 }
 

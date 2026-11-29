@@ -694,6 +694,89 @@ pub async fn bump_listen_count(
     Ok(())
 }
 
+/// Blend remote play counts and timestamps into `listen_counts` and `listen_events`.
+/// Counts take `MAX(local, remote)` so local listens are never lost, and only the
+/// missing event delta (`remote - existing`) is inserted so repeated syncs stay idempotent.
+pub async fn merge_remote_play_history(
+    pool: &SqlitePool,
+    source: &Source,
+    records: &[crate::PlayRecord],
+) -> Result<usize, DbError> {
+    let mut tx = pool.begin().await?;
+    let mut merged = 0usize;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+
+    for record in records {
+        if record.track_key.trim().is_empty() || record.count == 0 {
+            continue;
+        }
+        let remote_count = i64::try_from(record.count).unwrap_or(i64::MAX);
+        let played_at = record.last_played_at.unwrap_or(now);
+
+        let before: Option<(i64, Option<i64>)> = sqlx::query_as(
+            "SELECT count, last_played_at FROM listen_counts WHERE source = ?1 AND track_key = ?2",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO listen_counts (source, track_key, count, last_played_at) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(source, track_key) DO UPDATE SET \
+                 count = MAX(listen_counts.count, excluded.count), \
+                 last_played_at = CASE \
+                     WHEN excluded.last_played_at IS NULL THEN listen_counts.last_played_at \
+                     WHEN listen_counts.last_played_at IS NULL THEN excluded.last_played_at \
+                     ELSE MAX(listen_counts.last_played_at, excluded.last_played_at) \
+                 END",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .bind(remote_count)
+        .bind(record.last_played_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let existing_events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM listen_events WHERE source = ?1 AND track_key = ?2",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let missing = remote_count.saturating_sub(existing_events);
+        for _ in 0..missing {
+            sqlx::query(
+                "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, ?3)",
+            )
+            .bind(source.as_str())
+            .bind(&record.track_key)
+            .bind(played_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let count_changed = before.is_none_or(|(old, _)| remote_count > old);
+        let ts_changed = match (before.and_then(|(_, ts)| ts), record.last_played_at) {
+            (None, Some(_)) => true,
+            (Some(old), Some(new)) => new > old,
+            _ => false,
+        };
+        if count_changed || ts_changed || missing > 0 {
+            merged += 1;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(merged)
+}
+
 pub async fn listening(
     pool: &SqlitePool,
     source: &Source,
@@ -1065,5 +1148,60 @@ mod tests {
             .await
             .expect("count");
         assert_eq!(count, 8);
+    }
+
+    #[tokio::test]
+    async fn merging_remote_play_history_blends_counts_and_is_idempotent() {
+        let (_dir, pool) = file_pool().await;
+        let source = Source::Server("jf-1".into());
+
+        // One local play before the remote sync arrives.
+        bump_listen_count(&pool, &source, "t-1")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+
+        let records = vec![
+            crate::PlayRecord {
+                track_key: "t-1".into(),
+                count: 4,
+                last_played_at: Some(1_700_000_000),
+            },
+            crate::PlayRecord {
+                track_key: "t-2".into(),
+                count: 2,
+                last_played_at: Some(1_700_000_100),
+            },
+        ];
+
+        let changed = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("merge");
+        assert_eq!(changed, 1);
+
+        // Re-running with the same server snapshot changes nothing.
+        let again = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("re-merge");
+        assert_eq!(again, 0);
+
+        let history = play_history(&pool, &source).await.expect("history");
+        let by_key: HashMap<_, _> = history
+            .into_iter()
+            .map(|r| (r.track_key, r.count))
+            .collect();
+        assert_eq!(by_key.get("t-1"), Some(&4));
+        assert_eq!(by_key.get("t-2"), Some(&3));
+
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 7);
     }
 }

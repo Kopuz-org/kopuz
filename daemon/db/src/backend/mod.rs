@@ -736,6 +736,14 @@ impl Storage for Native {
         server_stats::set_rating(&self.pool(), source, track_key, rating).await
     }
 
+    async fn merge_remote_play_history(
+        &self,
+        source: &crate::Source,
+        records: &[crate::PlayRecord],
+    ) -> Result<usize, DbError> {
+        cfg_store::merge_remote_play_history(&self.pool(), source, records).await
+    }
+
     async fn push_recent(&self, source: &crate::Source, track_key: &str) -> Result<(), DbError> {
         cfg_store::push_recent(&self.pool(), source, track_key).await
     }

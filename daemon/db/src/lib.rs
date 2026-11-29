@@ -796,6 +796,13 @@ pub trait Storage: ReadStore {
         track_key: &str,
         rating: Option<u8>,
     ) -> Result<(), DbError>;
+    /// Blend remote play counts and timestamps into local listening history
+    /// without losing local plays or duplicating events on re-sync.
+    async fn merge_remote_play_history(
+        &self,
+        source: &Source,
+        records: &[PlayRecord],
+    ) -> Result<usize, DbError>;
 
     /// Record a play for this source's recently-played history (caps + trims).
     async fn push_recent(&self, source: &Source, track_key: &str) -> Result<(), DbError>;
