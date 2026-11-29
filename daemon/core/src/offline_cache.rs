@@ -651,6 +651,25 @@ fn sweep_strays(dir: &Path, entries: &HashMap<String, CachedCopy>) {
     }
 }
 
+/// The type of a song whose id is a file path, as an SMB share's are; the
+/// other sources' downloads are MP4 and their ids carry no extension.
+fn content_type_of_path(item_id: &str) -> Option<&'static str> {
+    let extension = std::path::Path::new(item_id)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "flac" => Some("audio/flac"),
+        "mp3" => Some("audio/mpeg"),
+        "m4a" | "mp4" => Some("audio/mp4"),
+        "ogg" => Some("audio/ogg"),
+        "opus" => Some("audio/opus"),
+        "wav" => Some("audio/wav"),
+        "aac" => Some("audio/aac"),
+        _ => None,
+    }
+}
+
 /// The real fetch: the same stream a play would open, downloaded whole.
 pub(crate) struct StreamFetch;
 
@@ -663,9 +682,10 @@ impl Fetch for StreamFetch {
             .ok_or_else(|| "no active source to fetch from".to_string())?;
         match source.download_track(&request.item_id, None).await {
             Ok(bytes) => {
+                let content_type = content_type_of_path(&request.item_id).unwrap_or("audio/mp4");
                 return Ok(Captured {
                     bytes,
-                    content_type: Some("audio/mp4".into()),
+                    content_type: Some(content_type.into()),
                 });
             }
             Err(server::source::SourceError::Unsupported(_)) => {}
@@ -761,6 +781,17 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1_000_000;
+
+    #[test]
+    fn a_downloaded_file_keeps_the_type_its_path_names() {
+        assert_eq!(
+            content_type_of_path("Black Sabbath/Paranoid/02 Paranoid.FLAC"),
+            Some("audio/flac")
+        );
+        assert_eq!(content_type_of_path("a/b.mp3"), Some("audio/mpeg"));
+        assert_eq!(content_type_of_path("4f1c2a9e-0b7d"), None);
+        assert_eq!(content_type_of_path("cover.jpg"), None);
+    }
 
     fn settings(enabled: bool, max_bytes: u64) -> config::Settings {
         let mut settings = config::Settings::default();

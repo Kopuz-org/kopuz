@@ -35,7 +35,7 @@ impl Session {
             && self.settings.playback.crossfade_seconds != 0
             && !self.offline.offline_mode()
             && self.external.is_none()
-            && crate::network::cacheable(&self.sources)
+            && crate::network::mix_fetchable(&self.sources)
     }
 
     fn mix_ready(&self) -> Ready {
@@ -138,7 +138,7 @@ impl Session {
             || self.offline.offline_mode()
             || self.external.is_some()
             || self.sink_for(track).is_some()
-            || !crate::network::cacheable(&self.sources)
+            || !crate::network::mix_fetchable(&self.sources)
             || self.offline.audio_copy(item_id).is_some()
         {
             return;
@@ -167,6 +167,7 @@ impl Session {
     fn cache_fetches(&mut self, idx: usize) -> bool {
         let skip = self.settings.playback.skip_explicit;
         self.offline.cache().enabled()
+            && crate::network::cacheable(&self.sources)
             && matches!(
                 self.model.peek_next_where(playable(skip, None)),
                 NextOutcome::Play(next) if next == idx
