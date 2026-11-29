@@ -89,7 +89,10 @@ pub(super) async fn fetch_jellyfin_lyrics(
     let client = utils::http::client();
     let resp = client
         .get(&url)
-        .header("X-Emby-Token", token)
+        .header(
+            "Authorization",
+            crate::jellyfin::authorization_header("kopuz", Some(token)),
+        )
         .timeout(SERVER_LYRICS_TIMEOUT)
         .send()
         .await
