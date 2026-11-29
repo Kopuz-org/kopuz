@@ -198,6 +198,9 @@ service Kopuz {
   rpc JamEnqueue(JamEnqueueRequest) returns (Unit);
   rpc JamRemoveTrack(JamRemoveTrackRequest) returns (Unit);
 
+  rpc GetHubSyncStatus(GetHubSyncStatusRequest) returns (HubSyncStatus);
+  rpc HubSyncNow(HubSyncNowRequest) returns (HubSyncStatus);
+
   rpc GetArtwork(ArtworkRequest) returns (stream ArtworkChunk);
   rpc GetVideo(VideoRequest) returns (VideoChunk);
 }
@@ -3277,5 +3280,20 @@ message JamEnqueueRequest {
 
 message JamRemoveTrackRequest {
   string entry_id = 1;
+}
+
+// ---------------- Kopuzer hub E2EE sync ----------------
+
+message GetHubSyncStatusRequest {}
+message HubSyncNowRequest {}
+
+message HubSyncStatus {
+  bool enabled = 1;
+  bool connected = 2;
+  bool syncing = 3;
+  uint64 pending_ops = 4;
+  uint64 last_server_seq = 5;
+  int64 last_synced_at_unix = 6;
+  optional string last_error = 7;
 }
 

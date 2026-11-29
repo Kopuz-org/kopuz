@@ -2297,4 +2297,24 @@ impl api::HubApi for GrpcApi {
             .map_err(wire_error)?;
         Ok(())
     }
+
+    async fn hub_sync_status(&self) -> Result<api::HubSyncStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_hub_sync_status(Request::new(proto::GetHubSyncStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_sync_status_from_proto(&resp))
+    }
+
+    async fn hub_sync_now(&self) -> Result<api::HubSyncStatus, ApiError> {
+        let resp = self
+            .client()
+            .hub_sync_now(Request::new(proto::HubSyncNowRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_sync_status_from_proto(&resp))
+    }
 }

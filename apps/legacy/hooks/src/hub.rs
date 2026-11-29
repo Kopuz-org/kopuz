@@ -195,3 +195,25 @@ pub fn jam_enqueue_track(key: String, mut done: Signal<u64>) {
         }
     });
 }
+
+pub fn use_hub_sync_status() -> Resource<api::HubSyncStatus> {
+    let api = use_api();
+    let gens = use_generations();
+    use_resource(move || {
+        let _ = gens.generation(Table::Hub);
+        let api = api.clone();
+        async move { api.hub_sync_status().await.unwrap_or_default() }
+    })
+}
+
+pub fn sync_now(mut busy: Signal<bool>, mut done: Signal<u64>) {
+    let api = consume_api();
+    busy.set(true);
+    spawn(async move {
+        match api.hub_sync_now().await {
+            Ok(_) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+        busy.set(false);
+    });
+}

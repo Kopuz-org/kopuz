@@ -366,6 +366,30 @@ pub fn jam_status_from_proto(v: &JamStatus) -> api::JamStatus {
     }
 }
 
+pub fn hub_sync_status_to_proto(v: &api::HubSyncStatus) -> HubSyncStatus {
+    HubSyncStatus {
+        enabled: v.enabled,
+        connected: v.connected,
+        syncing: v.syncing,
+        pending_ops: v.pending_ops,
+        last_server_seq: v.last_server_seq,
+        last_synced_at_unix: v.last_synced_at_unix,
+        last_error: v.last_error.clone(),
+    }
+}
+
+pub fn hub_sync_status_from_proto(v: &HubSyncStatus) -> api::HubSyncStatus {
+    api::HubSyncStatus {
+        enabled: v.enabled,
+        connected: v.connected,
+        syncing: v.syncing,
+        pending_ops: v.pending_ops,
+        last_server_seq: v.last_server_seq,
+        last_synced_at_unix: v.last_synced_at_unix,
+        last_error: v.last_error.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +528,19 @@ mod tests {
             last_error: None,
         };
         assert_eq!(jam_status_from_proto(&jam_status_to_proto(&jam)), jam);
+
+        let sync = api::HubSyncStatus {
+            enabled: true,
+            connected: true,
+            syncing: false,
+            pending_ops: 3,
+            last_server_seq: 99,
+            last_synced_at_unix: 1_700_000_000,
+            last_error: None,
+        };
+        assert_eq!(
+            hub_sync_status_from_proto(&hub_sync_status_to_proto(&sync)),
+            sync
+        );
     }
 }

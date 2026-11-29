@@ -146,3 +146,14 @@ pub struct JamStatus {
     pub connected: bool,
     pub last_error: Option<String>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HubSyncStatus {
+    pub enabled: bool,
+    pub connected: bool,
+    pub syncing: bool,
+    pub pending_ops: u64,
+    pub last_server_seq: u64,
+    pub last_synced_at_unix: i64,
+    pub last_error: Option<String>,
+}

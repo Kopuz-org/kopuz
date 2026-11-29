@@ -1,8 +1,8 @@
 //! Kopuz Account (Kopuzer hub) settings card under Connectivity.
 
 use api::{
-    HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, JamControlPolicy, JamStatus,
-    NoticeLevel, Table,
+    HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, HubSyncStatus, JamControlPolicy,
+    JamStatus, NoticeLevel, Table,
 };
 use components::ErrorBanner;
 use components::format::{t, t_with};
@@ -35,6 +35,7 @@ pub struct HubAccount {
     devices: Entity<Query<Vec<HubDeviceInfo>>>,
     passkeys: Entity<Query<Vec<HubPasskeyInfo>>>,
     jam: Entity<Query<JamStatus>>,
+    sync: Entity<Query<HubSyncStatus>>,
     hub_url: Entity<InputState>,
     email: Entity<InputState>,
     password: Entity<InputState>,
@@ -103,12 +104,20 @@ impl HubAccount {
                 cx,
             )
         });
+        let sync = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move { api.hub_sync_status().await },
+                cx,
+            )
+        });
 
         let subscriptions = vec![
             cx.observe(&status, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&passkeys, |_, _, cx| cx.notify()),
             cx.observe(&jam, |_, _, cx| cx.notify()),
+            cx.observe(&sync, |_, _, cx| cx.notify()),
             cx.observe(&PlayerModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&config, window, |this, config, window, cx| {
                 let url = config.read(cx).config().hub.hub_url.clone();
@@ -127,6 +136,7 @@ impl HubAccount {
             devices,
             passkeys,
             jam,
+            sync,
             hub_url,
             email,
             password,
@@ -145,6 +155,29 @@ impl HubAccount {
         self.devices.update(cx, |q, cx| q.refresh(cx));
         self.passkeys.update(cx, |q, cx| q.refresh(cx));
         self.jam.update(cx, |q, cx| q.refresh(cx));
+        self.sync.update(cx, |q, cx| q.refresh(cx));
+    }
+
+    fn sync_now(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let call = Link::global(cx).call(|api| async move { api.hub_sync_now().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if let Err(error) = result {
+                    Notices::failed(&error, cx);
+                }
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn start_jam(&mut self, cx: &mut Context<Self>) {
@@ -605,13 +638,50 @@ impl Render for HubAccount {
                     ),
             );
 
+        let sync_status = self.sync.read(cx).value().cloned().unwrap_or_default();
+        let sync_summary: SharedString = if !hub_cfg.hub_sync_enabled {
+            t("hub_sync_status_off")
+        } else if sync_status.syncing {
+            t("hub_sync_status_syncing")
+        } else if sync_status.pending_ops > 0 {
+            t_with(
+                "hub_sync_status_pending",
+                &[("count", (sync_status.pending_ops as i64).into())],
+            )
+        } else {
+            t("hub_sync_status_synced")
+        };
+
         let sync_row = toggle_row(
             "hub_sync_enabled",
             t("hub_sync_enabled"),
             hub_cfg.hub_sync_enabled,
             ConfigModel::writer(|on| SettingsEdit::Hub(HubEdit::HubSyncEnabled(on))),
         )
+        .description(sync_summary)
         .bind("hub_sync_enabled", cx);
+
+        let sync_action_row = status.signed_in.then(|| {
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .children(
+                    sync_status
+                        .last_error
+                        .clone()
+                        .map(|err| ErrorBanner::new(SharedString::from(err))),
+                )
+                .child(
+                    Button::new("hub-sync-now")
+                        .outline()
+                        .small()
+                        .disabled(self.busy || sync_status.syncing)
+                        .label(t("hub_sync_now"))
+                        .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx))),
+                )
+        });
 
         let remote_row = toggle_row(
             "hub_remote_control_enabled",
@@ -766,6 +836,7 @@ impl Render for HubAccount {
             .children(jam_card)
             .child(url_row)
             .child(sync_row)
+            .children(sync_action_row)
             .child(remote_row)
     }
 }

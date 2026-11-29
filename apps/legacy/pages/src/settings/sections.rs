@@ -123,6 +123,7 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
     let mut devices_res = hooks::hub::use_hub_devices(status.signed_in);
     let mut passkeys_res = hooks::hub::use_hub_passkeys(status.signed_in);
     let mut jam_res = hooks::hub::use_jam_status();
+    let mut sync_res = hooks::hub::use_hub_sync_status();
 
     use_effect(move || {
         let _ = done();
@@ -130,11 +131,13 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
         devices_res.restart();
         passkeys_res.restart();
         jam_res.restart();
+        sync_res.restart();
     });
 
     let devices = devices_res.read().clone().unwrap_or_default();
     let passkeys = passkeys_res.read().clone().unwrap_or_default();
     let jam_status = jam_res.read().clone().unwrap_or_default();
+    let sync_status = sync_res.read().clone().unwrap_or_default();
     let hub_cfg = settings.read().hub.clone();
 
     rsx! {
@@ -422,11 +425,33 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
                 title: i18n::t("hub_sync_enabled").to_string(),
                 config_key: "hub_sync_enabled",
                 control: rsx! {
-                    ToggleSetting {
-                        enabled: hub_cfg.hub_sync_enabled,
-                        on_change: move |on: bool| {
-                            edits.edit(SettingsEdit::Hub(HubEdit::HubSyncEnabled(on)));
-                        },
+                    div { class: "flex items-center gap-3",
+                        if status.signed_in {
+                            span { class: "text-xs text-white/50",
+                                if !hub_cfg.hub_sync_enabled {
+                                    "{i18n::t(\"hub_sync_status_off\")}"
+                                } else if sync_status.syncing {
+                                    "{i18n::t(\"hub_sync_status_syncing\")}"
+                                } else if sync_status.pending_ops > 0 {
+                                    "{i18n::t_with(\"hub_sync_status_pending\", &[(\"count\", (sync_status.pending_ops as i64).into())])}"
+                                } else {
+                                    "{i18n::t(\"hub_sync_status_synced\")}"
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg text-xs transition-colors",
+                                disabled: busy() || sync_status.syncing,
+                                onclick: move |_| hooks::hub::sync_now(busy, done),
+                                "{i18n::t(\"hub_sync_now\")}"
+                            }
+                        }
+                        ToggleSetting {
+                            enabled: hub_cfg.hub_sync_enabled,
+                            on_change: move |on: bool| {
+                                edits.edit(SettingsEdit::Hub(HubEdit::HubSyncEnabled(on)));
+                            },
+                        }
                     }
                 }
             }

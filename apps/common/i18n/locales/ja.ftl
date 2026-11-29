@@ -1363,3 +1363,9 @@ hub_jam_invite_copied = Jam invite link copied
 hub_jam_members = Listeners
 hub_jam_queue = Jam queue
 hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
