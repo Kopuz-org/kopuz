@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
-use symphonia::core::codecs::registry::RegisterableAudioDecoder;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
@@ -236,17 +235,16 @@ fn run(
     };
     let source_sample_rate = audio_params.sample_rate;
 
-    let (mut decoder, output_gain) = match symphonia::default::get_codecs()
-        .make_audio_decoder(&audio_params, &AudioDecoderOptions::default())
-    {
-        Ok(d) => (d, 1.0),
-        Err(_) => match symphonia_adapter_libopus::OpusDecoder::try_registry_new(
-            &audio_params,
-            &AudioDecoderOptions::default(),
-        ) {
-            Ok(d) => (d, opus_output_gain(audio_params.extra_data.as_deref())),
+    let (mut decoder, kind) =
+        match crate::decoder::audio_decoder(&audio_params, &AudioDecoderOptions::default()) {
+            Ok(made) => made,
             Err(e) => return fail(Failure::from(format!("symphonia codec error: {e}"))),
-        },
+        };
+    let output_gain = match kind {
+        crate::decoder::DecoderKind::Symphonia => 1.0,
+        crate::decoder::DecoderKind::Libopus => {
+            opus_output_gain(audio_params.extra_data.as_deref())
+        }
     };
 
     send(WorkerMsg::Ready {

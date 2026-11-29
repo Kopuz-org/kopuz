@@ -1,5 +1,8 @@
 use std::io::{Read, Seek};
 use std::path::Path;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::RegisterableAudioDecoder;
+use symphonia::core::errors::Result as DecodeResult;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSource;
 
@@ -37,6 +40,25 @@ impl MediaSource for ReadSeekSource {
     fn byte_len(&self) -> Option<u64> {
         self.len
     }
+}
+
+/// Which decoder [`audio_decoder`] made: libopus leaves an OpusHead's output gain to its caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecoderKind {
+    Symphonia,
+    Libopus,
+}
+
+/// A decoder for `params`: symphonia's own, else libopus for Opus.
+pub fn audio_decoder(
+    params: &AudioCodecParameters,
+    options: &AudioDecoderOptions,
+) -> DecodeResult<(Box<dyn AudioDecoder>, DecoderKind)> {
+    if let Ok(decoder) = symphonia::default::get_codecs().make_audio_decoder(params, options) {
+        return Ok((decoder, DecoderKind::Symphonia));
+    }
+    symphonia_adapter_libopus::OpusDecoder::try_registry_new(params, options)
+        .map(|decoder| (decoder, DecoderKind::Libopus))
 }
 
 pub fn open_file(path: &Path) -> std::io::Result<(Box<dyn MediaSource>, Hint)> {

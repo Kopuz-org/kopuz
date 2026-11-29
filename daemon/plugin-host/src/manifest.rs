@@ -202,6 +202,14 @@ pub struct Permissions {
     /// and favorites. The Plugins page says so before it is installed.
     #[serde(default)]
     pub library: LibraryAccess,
+    /// Whether an integration may read decoded audio of library tracks.
+    /// The Plugins page says so before it is installed.
+    #[serde(default)]
+    pub audio: AudioAccess,
+    /// Whether an integration may keep a small store of its own across
+    /// restarts.
+    #[serde(default)]
+    pub storage: StorageAccess,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -210,6 +218,22 @@ pub enum LibraryAccess {
     #[default]
     None,
     Read,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioAccess {
+    #[default]
+    None,
+    Read,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageAccess {
+    #[default]
+    None,
+    Own,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -360,6 +384,10 @@ pub enum ManifestError {
         "the manifest lists `{0}` as a host, but it is an address; name the configured server as `$server`"
     )]
     NamesAddress(String),
+    #[error(
+        "the manifest lists `{0}` as a host, but `$` entries are the host's own markers; only `$server` is a host"
+    )]
+    ReservedHost(String),
     #[error("a plugin is a source or an integration, and this manifest lists both")]
     SourceAndIntegration,
     #[error("the integration lists field `{0}` twice")]
@@ -392,6 +420,10 @@ pub enum ManifestError {
     SourceControlsPlayback,
     #[error("only an integration may read the library")]
     SourceReadsLibrary,
+    #[error("only an integration may read audio")]
+    SourceReadsAudio,
+    #[error("only an integration may keep a store")]
+    SourceKeepsStorage,
     #[error("the integration lists action `{0}` twice")]
     DuplicateAction(String),
     #[error("the integration's action `{0}` is offered nowhere")]
@@ -425,6 +457,11 @@ impl Manifest {
             return Err(ManifestError::UnsupportedApi(manifest.api));
         }
         for host in &manifest.permissions.network {
+            // A grant marker such as `$library:read` must not pass as a host,
+            // or an update could trade one for the permission unseen.
+            if host.trim().starts_with('$') && host.trim() != SERVER_HOST {
+                return Err(ManifestError::ReservedHost(host.clone()));
+            }
             if let Some(address) = address_literal(host) {
                 return Err(ManifestError::NamesAddress(address));
             }
@@ -456,6 +493,10 @@ impl Manifest {
             return Err(ManifestError::SourceControlsPlayback);
         } else if manifest.permissions.reads_library() {
             return Err(ManifestError::SourceReadsLibrary);
+        } else if manifest.permissions.reads_audio() {
+            return Err(ManifestError::SourceReadsAudio);
+        } else if manifest.permissions.keeps_storage() {
+            return Err(ManifestError::SourceKeepsStorage);
         }
         Ok(manifest)
     }
@@ -577,6 +618,9 @@ impl Integration {
     }
 }
 
+/// The one `$` entry a network list may hold.
+const SERVER_HOST: &str = "$server";
+
 /// `$server` names the configured server, whatever its address. A host the
 /// manifest lists is checked where it resolves; an address is not resolved, so
 /// one listed here would reach this machine or its network unchecked.
@@ -602,6 +646,14 @@ impl Permissions {
 
     pub fn reads_library(&self) -> bool {
         self.library == LibraryAccess::Read
+    }
+
+    pub fn reads_audio(&self) -> bool {
+        self.audio == AudioAccess::Read
+    }
+
+    pub fn keeps_storage(&self) -> bool {
+        self.storage == StorageAccess::Own
     }
 
     pub fn allows(&self, host: &str, server_host: Option<&str>) -> bool {
@@ -746,6 +798,23 @@ mod tests {
         assert!(Manifest::parse(&named).is_ok());
     }
 
+    #[test]
+    fn a_grant_marker_is_not_a_host() {
+        for marker in ["$library:read", "$playback:control", "$audio:read", "$typo"] {
+            let manifest = SUBSONIC.replace(
+                "network = [\"$server\"]",
+                &format!("network = [\"{marker}\"]"),
+            );
+            assert!(
+                matches!(
+                    Manifest::parse(&manifest),
+                    Err(ManifestError::ReservedHost(_))
+                ),
+                "{marker} is a marker, not a host"
+            );
+        }
+    }
+
     const LIGHTS: &str = r#"
         id = "lights"
         name = "Lights"
@@ -796,6 +865,15 @@ mod tests {
         ))
         .expect("an integration may ask to read the library");
         assert!(stats.permissions.reads_library());
+        assert!(!stats.permissions.reads_audio());
+        assert!(!stats.permissions.keeps_storage());
+        let mixer = Manifest::parse(&LIGHTS.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\naudio = \"read\"\nstorage = \"own\"",
+        ))
+        .expect("an integration may ask to read audio and keep a store");
+        assert!(mixer.permissions.reads_audio());
+        assert!(mixer.permissions.keeps_storage());
         assert_eq!(integration.fields[0].kind, FieldKind::Url);
         assert_eq!(integration.fields[1].options[1].value, "level");
         let answers = vec![
@@ -906,6 +984,22 @@ mod tests {
         assert!(matches!(
             Manifest::parse(&source_reading),
             Err(ManifestError::SourceReadsLibrary)
+        ));
+        let source_listening = SUBSONIC.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\naudio = \"read\"",
+        );
+        assert!(matches!(
+            Manifest::parse(&source_listening),
+            Err(ManifestError::SourceReadsAudio)
+        ));
+        let source_storing = SUBSONIC.replace(
+            "network = [\"$server\"]",
+            "network = [\"$server\"]\nstorage = \"own\"",
+        );
+        assert!(matches!(
+            Manifest::parse(&source_storing),
+            Err(ManifestError::SourceKeepsStorage)
         ));
         let reserved = LIGHTS.replace("key = \"mode\"", "key = \"$enabled\"");
         assert!(matches!(

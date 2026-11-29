@@ -37,6 +37,35 @@ pub struct PluginInfo {
     pub controls_playback: bool,
     /// May read the library: its tracks, playlists and favorites.
     pub reads_library: bool,
+    /// May read the decoded audio of library tracks.
+    pub reads_audio: bool,
+    /// Keeps a small store of its own.
+    pub keeps_storage: bool,
+}
+
+impl PluginInfo {
+    /// What installing it, or its waiting update, agrees to as shown: the
+    /// hosts plus a marker for each grant beyond them. Send it to
+    /// `install_plugin`.
+    pub fn consent(&self) -> Vec<String> {
+        let (mut agreed, adds) = match &self.update {
+            Some(update) => (update.network.clone(), Some(update)),
+            None => (self.network.clone(), None),
+        };
+        let adds = |grant: &str| adds.is_some_and(|update| update.adds(grant));
+        let asked = [
+            (PLAYBACK_GRANT, self.controls_playback),
+            (LIBRARY_GRANT, self.reads_library),
+            (AUDIO_GRANT, self.reads_audio),
+            (STORAGE_GRANT, self.keeps_storage),
+        ];
+        for (grant, held) in asked {
+            if held || adds(grant) {
+                agreed.push(grant.to_string());
+            }
+        }
+        agreed
+    }
 }
 
 /// A different build of an installed plugin: the marketplace lists another
@@ -48,7 +77,7 @@ pub struct PluginUpdate {
     /// Everything it reaches. Installing it agrees to these.
     pub network: Vec<String>,
     /// What it reaches that the installed version does not, and as
-    /// [`PLAYBACK_GRANT`] or [`LIBRARY_GRANT`] what more it may do.
+    /// [`PLAYBACK_GRANT`], [`LIBRARY_GRANT`], [`AUDIO_GRANT`] or [`STORAGE_GRANT`] what more it may do.
     pub added_hosts: Vec<String>,
 }
 
@@ -57,18 +86,24 @@ pub struct PluginUpdate {
 pub const PLAYBACK_GRANT: &str = "$playback:control";
 /// In [`PluginUpdate::added_hosts`], no host: the update newly asks to read the library.
 pub const LIBRARY_GRANT: &str = "$library:read";
+/// In [`PluginUpdate::added_hosts`], no host: the update newly asks to read decoded audio.
+pub const AUDIO_GRANT: &str = "$audio:read";
+/// In [`PluginUpdate::added_hosts`], no host: the update newly asks to keep a store of its own.
+pub const STORAGE_GRANT: &str = "$storage:own";
+
+const GRANTS: [&str; 4] = [PLAYBACK_GRANT, LIBRARY_GRANT, AUDIO_GRANT, STORAGE_GRANT];
 
 impl PluginUpdate {
     /// The hosts it reaches that the installed version does not.
     pub fn new_hosts(&self) -> Vec<String> {
         self.added_hosts
             .iter()
-            .filter(|host| *host != PLAYBACK_GRANT && *host != LIBRARY_GRANT)
+            .filter(|host| !GRANTS.contains(&host.as_str()))
             .cloned()
             .collect()
     }
 
-    /// Whether it asks for `grant`, one of [`PLAYBACK_GRANT`] and [`LIBRARY_GRANT`], anew.
+    /// Whether it asks for `grant`, one of the grants above, anew.
     pub fn adds(&self, grant: &str) -> bool {
         self.added_hosts.iter().any(|added| added == grant)
     }
@@ -172,5 +207,12 @@ mod update_tests {
         assert_eq!(update.new_hosts(), ["$server", "b.test"]);
         assert!(update.adds(PLAYBACK_GRANT));
         assert!(!update.adds(LIBRARY_GRANT));
+
+        let update = PluginUpdate {
+            added_hosts: vec!["b.test".into(), AUDIO_GRANT.into(), STORAGE_GRANT.into()],
+            ..PluginUpdate::default()
+        };
+        assert_eq!(update.new_hosts(), ["b.test"]);
+        assert!(update.adds(AUDIO_GRANT) && update.adds(STORAGE_GRANT));
     }
 }

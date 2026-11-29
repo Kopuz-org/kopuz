@@ -53,6 +53,12 @@ pub struct Listing {
     /// Shown before install: whether it reads the library.
     #[serde(default)]
     pub library: crate::manifest::LibraryAccess,
+    /// Shown before install: whether it reads decoded audio.
+    #[serde(default)]
+    pub audio: crate::manifest::AudioAccess,
+    /// Shown before install: whether it keeps a store of its own.
+    #[serde(default)]
+    pub storage: crate::manifest::StorageAccess,
     pub manifest: Download,
     pub component: Download,
 }
@@ -207,6 +213,8 @@ pub fn check_manifest(
         || manifest.is_integration() != listing.integration
         || manifest.permissions.playback != listing.playback
         || manifest.permissions.library != listing.library
+        || manifest.permissions.audio != listing.audio
+        || manifest.permissions.storage != listing.storage
     {
         return Err(MarketError::PermissionsDiffer);
     }
@@ -340,6 +348,8 @@ mod tests {
             integration: false,
             playback: crate::manifest::PlaybackAccess::None,
             library: crate::manifest::LibraryAccess::None,
+            audio: crate::manifest::AudioAccess::None,
+            storage: crate::manifest::StorageAccess::None,
             manifest: Download {
                 url: "https://example.test/kopuz-plugin.toml".into(),
                 sha256: sha(MANIFEST.as_bytes()),

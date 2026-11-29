@@ -17,6 +17,7 @@ mod dump;
 mod frontend_prefs;
 mod migrations;
 mod offline_cache;
+mod plugin_store;
 mod queries;
 mod rows;
 mod scrobble;
@@ -753,6 +754,38 @@ impl Storage for Native {
 
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError> {
         offline_cache::remove(&self.pool(), track_keys).await
+    }
+
+    async fn plugin_store_get(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, DbError> {
+        plugin_store::get(&self.pool(), plugin_id, key, plugin_store::now_millis()).await
+    }
+
+    async fn plugin_store_put(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value: &[u8],
+    ) -> Result<(), DbError> {
+        plugin_store::put(
+            &self.pool(),
+            plugin_id,
+            key,
+            value,
+            plugin_store::now_millis(),
+        )
+        .await
+    }
+
+    async fn plugin_store_remove(&self, plugin_id: &str, key: &str) -> Result<(), DbError> {
+        plugin_store::remove(&self.pool(), plugin_id, key).await
+    }
+
+    async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError> {
+        plugin_store::trim(&self.pool(), plugin_id, keep).await
     }
 
     async fn save_queue(

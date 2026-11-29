@@ -209,6 +209,8 @@ impl PluginService {
                     integration: manifest.is_integration(),
                     controls_playback: manifest.permissions.controls_playback(),
                     reads_library: manifest.permissions.reads_library(),
+                    reads_audio: manifest.permissions.reads_audio(),
+                    keeps_storage: manifest.permissions.keeps_storage(),
                 }),
             }
         }
@@ -219,7 +221,9 @@ impl PluginService {
     }
 
     /// Install or update `id`, swapping it in while sources keep running.
-    /// `network` is what the user agreed to; anything else is refused.
+    /// `network` is what the user agreed to: the hosts and the grants shown
+    /// beside the button (see `PluginInfo::consent`). A plugin asking for
+    /// anything beyond them is refused.
     pub async fn install(&self, id: &str, network: &[String]) -> Result<PluginInfo, ApiError> {
         let _changing = self.changing.lock().await;
         if server::plugins::registry()
@@ -262,7 +266,7 @@ impl PluginService {
         .map_err(market_error)?;
         // The index is fetched again here, so what it lists now may not be
         // what the user was shown.
-        if plugin_host::host_set(&listing.network) != plugin_host::host_set(network) {
+        if !plugin_host::listing_grants(listing).is_subset(&plugin_host::host_set(network)) {
             return Err(changed_hosts());
         }
 
@@ -403,6 +407,8 @@ fn installed() -> Vec<PluginInfo> {
                 integration: manifest.is_integration(),
                 controls_playback: manifest.permissions.controls_playback(),
                 reads_library: manifest.permissions.reads_library(),
+                reads_audio: manifest.permissions.reads_audio(),
+                keeps_storage: manifest.permissions.keeps_storage(),
             }
         })
         .collect()
@@ -419,6 +425,12 @@ fn added_grants(installed: &PluginInfo, listing: &plugin_host::market::Listing) 
     if listing.library == plugin_host::manifest::LibraryAccess::Read && !installed.reads_library {
         added.push(plugin_host::LIBRARY_GRANT.to_string());
     }
+    if listing.audio == plugin_host::manifest::AudioAccess::Read && !installed.reads_audio {
+        added.push(plugin_host::AUDIO_GRANT.to_string());
+    }
+    if listing.storage == plugin_host::manifest::StorageAccess::Own && !installed.keeps_storage {
+        added.push(plugin_host::STORAGE_GRANT.to_string());
+    }
     added
 }
 
@@ -432,7 +444,7 @@ fn added(installed: &[String], update: &[String]) -> Vec<String> {
 
 fn changed_hosts() -> ApiError {
     ApiError::invalid_input(
-        "the plugin now reaches different hosts than the ones shown; review them and try again",
+        "the plugin now asks for different hosts or permissions than the ones shown; review them and try again",
     )
 }
 
@@ -535,6 +547,8 @@ fn listed(listing: &Listing) -> PluginInfo {
         integration: listing.integration,
         controls_playback: listing.playback == plugin_host::manifest::PlaybackAccess::Control,
         reads_library: listing.library == plugin_host::manifest::LibraryAccess::Read,
+        reads_audio: listing.audio == plugin_host::manifest::AudioAccess::Read,
+        keeps_storage: listing.storage == plugin_host::manifest::StorageAccess::Own,
     }
 }
 
@@ -555,6 +569,8 @@ mod tests {
     fn the_wire_names_the_grants_as_the_registry_records_them() {
         assert_eq!(api::PLAYBACK_GRANT, plugin_host::PLAYBACK_GRANT);
         assert_eq!(api::LIBRARY_GRANT, plugin_host::LIBRARY_GRANT);
+        assert_eq!(api::AUDIO_GRANT, plugin_host::AUDIO_GRANT);
+        assert_eq!(api::STORAGE_GRANT, plugin_host::STORAGE_GRANT);
     }
 
     #[test]

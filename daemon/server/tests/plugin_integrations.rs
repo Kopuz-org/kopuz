@@ -341,6 +341,35 @@ impl plugin_host::Bridge for FakeKopuz {
     fn favorites(&self) -> plugin_host::Answer<Vec<String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+
+    fn tempos(&self, keys: Vec<String>) -> plugin_host::Answer<Vec<Option<f32>>> {
+        Box::pin(async move { Ok(vec![None; keys.len()]) })
+    }
+
+    fn excerpt(
+        &self,
+        _: String,
+        _: wit::audio::End,
+        _: f32,
+    ) -> plugin_host::Answer<wit::audio::Clip> {
+        Box::pin(async { Err("no audio here".to_string()) })
+    }
+
+    fn store_get(&self, _: String, _: String) -> plugin_host::Answer<Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn store_put(&self, _: String, _: String, _: Vec<u8>) -> plugin_host::Answer<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn store_remove(&self, _: String, _: String) -> plugin_host::Answer<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn store_trim(&self, _: String, _: u32) -> plugin_host::Answer<()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 fn library_track(key: &str) -> wit::library::Track {
