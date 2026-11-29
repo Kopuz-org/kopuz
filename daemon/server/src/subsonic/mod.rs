@@ -84,7 +84,7 @@ pub struct SubsonicClient {
     base_url: String,
     username: String,
     password: String,
-    /// Memoized OpenSubsonic extension probe.
+    /// Memoized OpenSubsonic extension probe; only a real answer is kept.
     extensions: OnceCell<OpenSubsonicExtensions>,
 }
 
@@ -239,7 +239,9 @@ pub struct SubsonicArtist {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubsonicArtistDetail {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub name: String,
     pub cover_art: Option<String>,
     #[serde(default)]
@@ -629,24 +631,27 @@ impl SubsonicClient {
         })
     }
 
-    pub async fn extensions(&self) -> &OpenSubsonicExtensions {
-        self.extensions
-            .get_or_init(|| async {
-                match self
-                    .call::<GetOpenSubsonicExtensionsData>(
-                        "getOpenSubsonicExtensions.view",
-                        Vec::new(),
-                    )
-                    .await
-                {
-                    Ok(data) => parse_extensions(&data.open_subsonic_extensions),
-                    Err(e) => {
-                        tracing::debug!("OpenSubsonic extension probe failed: {e}");
-                        OpenSubsonicExtensions::default()
-                    }
-                }
+    /// A failed probe counts as "none" this time and is asked again next time, so a
+    /// timeout does not switch the extensions off for the whole session.
+    pub async fn extensions(&self) -> OpenSubsonicExtensions {
+        let probed = self
+            .extensions
+            .get_or_try_init(|| async {
+                self.call::<GetOpenSubsonicExtensionsData>(
+                    "getOpenSubsonicExtensions.view",
+                    Vec::new(),
+                )
+                .await
+                .map(|data| parse_extensions(&data.open_subsonic_extensions))
             })
-            .await
+            .await;
+        match probed {
+            Ok(extensions) => extensions.clone(),
+            Err(e) => {
+                tracing::debug!("OpenSubsonic extension probe failed: {e}");
+                OpenSubsonicExtensions::default()
+            }
+        }
     }
 
     async fn has_sonic_similarity(&self) -> bool {
@@ -1206,7 +1211,7 @@ impl SubsonicClient {
         current_index: Option<usize>,
         position_ms: Option<u64>,
     ) -> Result<(), SourceError> {
-        let extensions = self.extensions().await.clone();
+        let extensions = self.extensions().await;
         let mut params: Vec<(String, String)> = item_ids
             .iter()
             .map(|id| ("id".to_string(), id.clone()))
