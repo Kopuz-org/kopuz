@@ -28,6 +28,13 @@ pub trait ExternalPlayer: Send + Sync {
     /// library, so their ids cannot be looked up.
     fn service(&self) -> config::MusicService;
 
+    /// Whether this integration handles tracks belonging to `service`.
+    /// Defaults to exact equality with [`Self::service`]; multi-variant
+    /// backends (such as Subsonic + Custom) can override it.
+    fn handles_service(&self, service: config::MusicService) -> bool {
+        self.service() == service
+    }
+
     /// Start one track. `artwork` is a URL the integration may show on its own
     /// surface, which for a browser tab is its Media Session card.
     async fn load(&self, track: &Track, artwork: Option<String>) -> Result<(), ApiError>;
@@ -36,6 +43,21 @@ pub trait ExternalPlayer: Send + Sync {
     async fn pause(&self) -> Result<(), ApiError>;
     async fn seek(&self, position_ms: u64) -> Result<(), ApiError>;
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError>;
+
+    /// Whether the remote device can maintain its own playback queue (e.g. a
+    /// Jellyfin Web session or Subsonic Jukebox) so Next/Previous should be
+    /// forwarded directly when Kopuz's local queue is not driving it.
+    fn has_remote_queue(&self) -> bool {
+        false
+    }
+
+    async fn next(&self) -> Result<(), ApiError> {
+        Ok(())
+    }
+
+    async fn previous(&self) -> Result<(), ApiError> {
+        Ok(())
+    }
 
     /// Give up playback: the queue moved to something the engine plays.
     async fn stop(&self) -> Result<(), ApiError>;
@@ -56,3 +78,11 @@ pub struct ExternalReport {
 }
 
 pub type SharedExternalPlayer = Arc<dyn ExternalPlayer>;
+
+/// An integration that exposes remote playback devices (Spotify Connect,
+/// Jellyfin Sessions, Subsonic Jukebox) to the external device picker.
+#[async_trait::async_trait]
+pub trait ExternalDeviceController: Send + Sync {
+    async fn devices(&self) -> Result<Vec<api::ExternalDevice>, ApiError>;
+    async fn select_device(&self, device_id: Option<String>) -> Result<(), ApiError>;
+}

@@ -4,8 +4,9 @@ pub mod stats;
 
 use std::time::Duration;
 
-use config::{ReplayGainInfo, StreamQuality};
+use config::{MusicService, ReplayGainInfo, StreamQuality};
 use rand::{RngExt, distr::Alphanumeric};
+use reader::{ArtistCredit, CoverRef, Track, TrackId};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
@@ -524,6 +525,60 @@ struct GetPlayQueueData {
 struct GetPlayQueueByIndexData {
     #[serde(default)]
     play_queue_by_index: Option<SubsonicPlayQueue>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicUser {
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub jukebox_role: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetUserData {
+    #[serde(default)]
+    user: Option<SubsonicUser>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicJukeboxStatus {
+    pub current_index: Option<i32>,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub gain: f32,
+    pub position: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubsonicJukeboxPlaylist {
+    pub current_index: Option<i32>,
+    #[serde(default)]
+    pub playing: bool,
+    #[serde(default)]
+    pub gain: f32,
+    pub position: Option<u64>,
+    #[serde(default)]
+    pub entry: Vec<SubsonicSong>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JukeboxStatusData {
+    #[serde(default)]
+    jukebox_status: SubsonicJukeboxStatus,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JukeboxPlaylistData {
+    #[serde(default)]
+    jukebox_playlist: SubsonicJukeboxPlaylist,
 }
 
 impl SubsonicClient {
@@ -1175,6 +1230,110 @@ impl SubsonicClient {
             .map(|_| ())
     }
 
+    pub async fn get_user(&self) -> Result<Option<SubsonicUser>, SourceError> {
+        let data = self
+            .call::<GetUserData>(
+                "getUser.view",
+                vec![("username".to_string(), self.username.clone())],
+            )
+            .await?;
+        Ok(data.user)
+    }
+
+    pub async fn jukebox_status(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![("action".to_string(), "status".to_string())],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_get(&self) -> Result<SubsonicJukeboxPlaylist, SourceError> {
+        let data = self
+            .call::<JukeboxPlaylistData>(
+                "jukeboxControl.view",
+                vec![("action".to_string(), "get".to_string())],
+            )
+            .await?;
+        Ok(data.jukebox_playlist)
+    }
+
+    pub async fn jukebox_set(&self, ids: &[String]) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let mut params = vec![("action".to_string(), "set".to_string())];
+        for id in ids {
+            params.push(("id".to_string(), id.clone()));
+        }
+        let use_post = self.extensions().await.form_post && ids.len() > 20;
+        let data = self
+            .call_with_method::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                params,
+                DEFAULT_TIMEOUT,
+                use_post,
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_start(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![("action".to_string(), "start".to_string())],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_stop(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![("action".to_string(), "stop".to_string())],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_set_gain(&self, gain: f32) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let clamped = gain.clamp(0.0, 1.0);
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![
+                    ("action".to_string(), "setGain".to_string()),
+                    ("gain".to_string(), format!("{clamped:.3}")),
+                ],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_clear(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![("action".to_string(), "clear".to_string())],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
+    pub async fn jukebox_skip(&self, index: usize) -> Result<SubsonicJukeboxStatus, SourceError> {
+        let data = self
+            .call::<JukeboxStatusData>(
+                "jukeboxControl.view",
+                vec![
+                    ("action".to_string(), "skip".to_string()),
+                    ("index".to_string(), index.to_string()),
+                ],
+            )
+            .await?;
+        Ok(data.jukebox_status)
+    }
+
     fn auth_params(&self) -> Vec<(String, String)> {
         let salt = random_salt();
         let token = format!("{:x}", md5::compute(format!("{}{}", self.password, salt)));
@@ -1290,6 +1449,94 @@ pub fn random_salt() -> String {
         .take(16)
         .map(char::from)
         .collect()
+}
+
+/// Convert a Subsonic / OpenSubsonic song into a Kopuz `Track`.
+/// The tempo the server states for a song; OpenSubsonic sends 0 when unknown.
+pub fn tagged_bpm(song: &SubsonicSong) -> Option<f32> {
+    song.bpm.filter(|&bpm| bpm > 0).map(|bpm| bpm as f32)
+}
+
+pub fn song_to_track(
+    service: MusicService,
+    song: SubsonicSong,
+    album: Option<(&str, &str, &str)>,
+) -> Track {
+    let (fallback_album_id, fallback_album, fallback_artist) = album.unwrap_or_default();
+    let album_id = match song.album_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => CoverRef::stored_item_ref(service, id, None),
+        None => fallback_album_id.to_string(),
+    };
+    let artist = song
+        .artist
+        .clone()
+        .unwrap_or_else(|| fallback_artist.to_string());
+    let credits = credits_of(&song, &artist);
+    let bit_depth = song
+        .bit_depth
+        .and_then(|bits| u8::try_from(bits).ok())
+        .unwrap_or(0);
+    let bpm = tagged_bpm(&song);
+    let replay_gain = song.replay_gain();
+    let explicit = song.is_explicit();
+    let plays = song
+        .play_count
+        .filter(|count| *count > 0)
+        .map(|count| count.to_string());
+    let cover = Some(
+        match song.cover_art.as_deref().filter(|id| !id.is_empty()) {
+            Some(id) => CoverRef::stored_item_ref(service, id, None),
+            None => CoverRef::NO_COVER.to_string(),
+        },
+    );
+    let artists = credits.iter().map(|credit| credit.name.clone()).collect();
+    Track {
+        id: TrackId::Server {
+            service,
+            item_id: song.id,
+        },
+        cover,
+        album_id,
+        title: song.title,
+        artist,
+        album: song.album.unwrap_or_else(|| fallback_album.to_string()),
+        duration: song.duration.unwrap_or(0),
+        khz: song.sampling_rate.unwrap_or(0),
+        bitrate: song.bit_rate.unwrap_or(0).min(u16::MAX as u32) as u16,
+        bit_depth,
+        bpm,
+        track_number: song.track,
+        disc_number: song.disc_number,
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: song.music_brainz_id,
+        musicbrainz_track_id: None,
+        playlist_item_id: None,
+        artists,
+        credits,
+        replay_gain,
+        explicit,
+        plays,
+        counterpart: None,
+    }
+}
+
+pub(crate) fn credits_of(song: &SubsonicSong, billed: &str) -> Vec<ArtistCredit> {
+    let listed: Vec<ArtistCredit> = song
+        .artists
+        .iter()
+        .filter(|artist| !artist.name.trim().is_empty())
+        .map(|artist| match artist.id.is_empty() {
+            true => ArtistCredit::unlinked(&artist.name),
+            false => ArtistCredit::linked(&artist.name, &artist.id),
+        })
+        .collect();
+    if !listed.is_empty() {
+        return listed;
+    }
+    match song.artist_id.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => vec![ArtistCredit::linked(billed, id)],
+        None => vec![ArtistCredit::unlinked(billed)],
+    }
 }
 
 #[cfg(test)]

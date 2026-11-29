@@ -217,7 +217,12 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     crate::os_media::spawn(&session);
     crate::integrations::spawn_jellyfin_reporter(
         &session,
-        active_source.clone(),
+        database.clone(),
+        session.sources_watch(),
+    );
+    crate::remote_control::spawn_jellyfin_remote(
+        &session,
+        library.clone(),
         session.sources_watch(),
     );
     crate::integrations::spawn_youtube_reporter(
@@ -346,6 +351,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let spotify = crate::SpotifySink::new(session.clone(), sources.clone());
     session.set_external_sink(spotify.clone());
     spotify.spawn_discovery();
+    let jellyfin_remote = crate::JellyfinSink::new(session.clone());
+    let subsonic_jukebox = crate::SubsonicJukeboxSink::new(session.clone());
     let integrations =
         crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);
     let plugin_integrations = Arc::clone(integrations.plugins());
@@ -366,6 +373,9 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_sources(sources.clone())
             .with_downloader(downloader)
             .with_spotify(spotify)
+            .with_external_controller(config::MusicService::Jellyfin, jellyfin_remote)
+            .with_external_controller(config::MusicService::Subsonic, subsonic_jukebox.clone())
+            .with_external_controller(config::MusicService::Custom, subsonic_jukebox)
             .with_video(crate::VideoService::new(database.clone(), session.clone()))
             .with_integrations(integrations),
     );

@@ -1,5 +1,7 @@
 //! `LocalApi`: the in-process implementation of [`api::KopuzApi`].
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::jobs::Trigger;
 
@@ -22,7 +24,8 @@ pub struct LocalApi {
     pub(super) sources: Option<Arc<crate::sources::SourceService>>,
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
-    pub(super) spotify: Option<Arc<crate::spotify::SpotifySink>>,
+    pub(super) external_controllers:
+        HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
     pub(super) video: Option<Arc<crate::video::VideoService>>,
     pub(super) plugins: Arc<crate::plugins::PluginService>,
 }
@@ -73,7 +76,7 @@ impl LocalApi {
             sources: None,
             integrations: None,
             downloader: None,
-            spotify: None,
+            external_controllers: HashMap::new(),
             video: None,
             plugins: Arc::new(crate::plugins::PluginService::default()),
         }
@@ -243,35 +246,40 @@ impl LocalApi {
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a downloader"))
     }
 
-    pub fn with_spotify(mut self, spotify: Arc<crate::spotify::SpotifySink>) -> Self {
-        self.spotify = Some(spotify);
+    pub fn with_external_controller(
+        mut self,
+        service: config::MusicService,
+        controller: Arc<dyn crate::external::ExternalDeviceController>,
+    ) -> Self {
+        self.external_controllers.insert(service.id(), controller);
         self
     }
 
-    /// The sink that plays for a source. Only Spotify plays itself today, so a
-    /// source that is not one is a client asking for something that is not
-    /// there -- which its capabilities already said.
+    pub fn with_spotify(self, spotify: Arc<crate::spotify::SpotifySink>) -> Self {
+        self.with_external_controller(config::MusicService::Spotify, spotify)
+    }
+
+    /// The external device controller for `source_id` (Spotify Connect,
+    /// Jellyfin Sessions, or Subsonic Jukebox).
     async fn external_sink(
         &self,
         source_id: &str,
-    ) -> Result<&Arc<crate::spotify::SpotifySink>, ApiError> {
+    ) -> Result<&Arc<dyn crate::external::ExternalDeviceController>, ApiError> {
         let sources = self
             .sources
             .as_ref()
             .ok_or_else(|| ApiError::unsupported("this daemon runs without sources"))?;
-        if !sources
-            .source_info(source_id)
-            .await?
-            .capabilities
-            .external_devices
-        {
+        let info = sources.source_info(source_id).await?;
+        if !info.capabilities.external_devices {
             return Err(ApiError::unsupported(
                 "this source plays no devices of its own",
             ));
         }
-        self.spotify
-            .as_ref()
-            .ok_or_else(|| ApiError::unsupported("this daemon runs without Spotify playback"))
+        self.external_controllers
+            .get(info.service.id.as_str())
+            .ok_or_else(|| {
+                ApiError::unsupported("this daemon runs without remote playback for this source")
+            })
     }
 }
 

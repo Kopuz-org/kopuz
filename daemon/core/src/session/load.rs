@@ -514,12 +514,19 @@ impl Session {
         }
     }
 
-    /// The integration that plays this track, if one does. A track the engine
-    /// can decode is never handed over, even when the integration could also
-    /// play it: a local file plays locally.
+    /// The integration that plays this track, if one does. An attached remote
+    /// device keeps ownership of tracks from its own service until detached;
+    /// otherwise only a default sink (Spotify) claims tracks the engine cannot
+    /// decode. Local files always play locally.
     pub(super) fn sink_for(&self, track: &Track) -> Option<crate::external::SharedExternalPlayer> {
+        let service = track.id.service()?;
+        if let Some(ext) = self.external.as_ref()
+            && ext.player.handles_service(service)
+        {
+            return Some(ext.player.clone());
+        }
         let sink = self.sink.as_ref()?;
-        (track.id.service() == Some(sink.service())).then(|| sink.clone())
+        sink.handles_service(service).then(|| sink.clone())
     }
 
     /// Hand a track to the integration. The engine stops, and what is playing

@@ -640,6 +640,20 @@ impl ExternalPlayer for SpotifySink {
     }
 }
 
+#[async_trait::async_trait]
+impl crate::external::ExternalDeviceController for SpotifySink {
+    async fn devices(&self) -> Result<Vec<ExternalDevice>, ApiError> {
+        SpotifySink::devices(self).await
+    }
+
+    async fn select_device(&self, device_id: Option<String>) -> Result<(), ApiError> {
+        let sink = self
+            .arc()
+            .ok_or_else(|| ApiError::internal("Spotify sink is no longer available"))?;
+        SpotifySink::select_device(&sink, device_id).await
+    }
+}
+
 /// A glyph for one of Spotify's device kinds, so a client renders the picker
 /// without knowing that vocabulary.
 fn device_icon(kind: &str) -> api::schema::Icon {

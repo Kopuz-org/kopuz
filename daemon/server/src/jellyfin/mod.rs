@@ -1,9 +1,17 @@
 //! Jellyfin REST API client.
 
+pub mod remote;
+
+pub use remote::{
+    JellyfinGeneralCommand, JellyfinPlayCommand, JellyfinPlaystateCommand, JellyfinRemoteCommand,
+    RemoteSession, SessionPlayState,
+};
+
 use std::collections::HashMap;
 use std::time::Duration;
 
-use config::{ReplayGainInfo, StreamQuality};
+use config::{MusicService, ReplayGainInfo, StreamQuality};
+use reader::{ArtistCredit, Track, TrackId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +55,25 @@ fn with_fields<'a>(base: &[(&'a str, &'a str)], fields: &[&'a str]) -> Vec<(&'a 
 /// How many item ids a single `POST /Playlists/{id}/Items` call carries.
 const PLAYLIST_ADD_BATCH: usize = 100;
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct QueueItemPayload {
+    pub id: String,
+    pub playlist_item_id: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlaybackStateReport {
+    pub item_id: String,
+    pub position_ticks: u64,
+    pub is_paused: bool,
+    pub volume_level: Option<u32>,
+    pub is_muted: Option<bool>,
+    pub repeat_mode: Option<&'static str>,
+    pub playlist_item_id: Option<String>,
+    pub now_playing_queue: Vec<QueueItemPayload>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct PlaybackProgressRequest<'a> {
@@ -56,6 +83,20 @@ struct PlaybackProgressRequest<'a> {
     is_paused: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     can_seek: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repeat_mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playlist_item_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    now_playing_queue: &'a [QueueItemPayload],
+}
+
+fn slice_is_empty<T>(slice: &&[T]) -> bool {
+    slice.is_empty()
 }
 
 #[derive(Serialize)]
@@ -930,13 +971,29 @@ impl JellyfinClient {
     }
 
     pub async fn report_playback_start(&self, item_id: &str) -> Result<(), SourceError> {
+        self.report_playback_start_full(&PlaybackStateReport {
+            item_id: item_id.to_string(),
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn report_playback_start_full(
+        &self,
+        state: &PlaybackStateReport,
+    ) -> Result<(), SourceError> {
         self.report(
             "/Sessions/Playing",
             &PlaybackProgressRequest {
-                item_id,
-                position_ticks: 0,
-                is_paused: Some(false),
+                item_id: &state.item_id,
+                position_ticks: state.position_ticks,
+                is_paused: Some(state.is_paused),
                 can_seek: Some(true),
+                volume_level: state.volume_level,
+                is_muted: state.is_muted,
+                repeat_mode: state.repeat_mode,
+                playlist_item_id: state.playlist_item_id.as_deref(),
+                now_playing_queue: &state.now_playing_queue,
             },
             "Jellyfin: report playback start",
         )
@@ -949,13 +1006,31 @@ impl JellyfinClient {
         position_ticks: u64,
         is_paused: bool,
     ) -> Result<(), SourceError> {
+        self.report_playback_progress_full(&PlaybackStateReport {
+            item_id: item_id.to_string(),
+            position_ticks,
+            is_paused,
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn report_playback_progress_full(
+        &self,
+        state: &PlaybackStateReport,
+    ) -> Result<(), SourceError> {
         self.report(
             "/Sessions/Playing/Progress",
             &PlaybackProgressRequest {
-                item_id,
-                position_ticks,
-                is_paused: Some(is_paused),
+                item_id: &state.item_id,
+                position_ticks: state.position_ticks,
+                is_paused: Some(state.is_paused),
                 can_seek: Some(true),
+                volume_level: state.volume_level,
+                is_muted: state.is_muted,
+                repeat_mode: state.repeat_mode,
+                playlist_item_id: state.playlist_item_id.as_deref(),
+                now_playing_queue: &state.now_playing_queue,
             },
             "Jellyfin: report playback progress",
         )
@@ -974,6 +1049,11 @@ impl JellyfinClient {
                 position_ticks,
                 is_paused: None,
                 can_seek: None,
+                volume_level: None,
+                is_muted: None,
+                repeat_mode: None,
+                playlist_item_id: None,
+                now_playing_queue: &[],
             },
             "Jellyfin: report playback stopped",
         )
@@ -1015,6 +1095,74 @@ impl JellyfinClient {
         }
         let response = request.send().await.map_err(SourceError::from_request)?;
         status_only(&response, "Jellyfin: mark played")
+    }
+}
+
+/// Convert a Jellyfin `Item` into a Kopuz `Track`. The cover holds the bare
+/// image tag so the cover resolver expands it against the item itself.
+pub fn item_to_track(item: Item) -> Track {
+    let artist = item
+        .album_artist
+        .clone()
+        .or_else(|| item.artists.as_ref().map(|artists| artists.join(", ")))
+        .unwrap_or_default();
+    let sample_rate = item.audio_sample_rate().unwrap_or(0);
+    let bit_depth = item.audio_bit_depth().unwrap_or(0);
+    let bitrate_kbps = item.audio_bitrate().unwrap_or(0) / 1000;
+    let replay_gain = item.replay_gain();
+    let cover = item.primary_image();
+    let credits = item
+        .artist_items
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .filter(|artist| !artist.name.trim().is_empty())
+        .map(|artist| match artist.id.is_empty() {
+            true => ArtistCredit::unlinked(&artist.name),
+            false => ArtistCredit::linked(&artist.name, &artist.id),
+        })
+        .collect();
+    let plays = item
+        .user_data
+        .as_ref()
+        .and_then(|data| data.play_count)
+        .filter(|count| *count > 0)
+        .map(|count| count.to_string());
+    let artists = item
+        .artists
+        .clone()
+        .unwrap_or_else(|| item.album_artist.clone().into_iter().collect());
+    Track {
+        id: TrackId::Server {
+            service: MusicService::Jellyfin,
+            item_id: item.id,
+        },
+        cover,
+        album_id: item
+            .album_id
+            .as_deref()
+            .map(|id| format!("jellyfin:{id}"))
+            .unwrap_or_default(),
+        title: item.name,
+        artist,
+        album: item.album.unwrap_or_default(),
+        duration: item.run_time_ticks.unwrap_or(0) / 10_000_000,
+        khz: sample_rate,
+        bitrate: bitrate_kbps.min(u16::MAX as u32) as u16,
+        bit_depth,
+        bpm: None,
+        track_number: item.index_number,
+        disc_number: item.parent_index_number,
+        musicbrainz_release_id: None,
+        musicbrainz_recording_id: None,
+        musicbrainz_track_id: None,
+        playlist_item_id: item.playlist_item_id,
+        artists,
+        credits,
+        replay_gain,
+        explicit: false,
+        plays,
+        counterpart: None,
     }
 }
 

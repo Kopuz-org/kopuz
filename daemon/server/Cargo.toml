@@ -37,7 +37,7 @@ httpdate = { workspace = true }
 hex = { workspace = true }
 webbrowser = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process", "rt", "sync", "net", "io-util"] }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 futures-util = { workspace = true }
 reader = { workspace = true }
 db = { workspace = true }

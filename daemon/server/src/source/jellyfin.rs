@@ -9,7 +9,7 @@ use db::Db;
 use reader::{Album, ArtistCredit, CoverRef, PlaylistEntry, Track, TrackId};
 
 use crate::cover::jellyfin_item_url;
-use crate::jellyfin::{AlbumItem, Item, JellyfinClient, NamedItem};
+use crate::jellyfin::{AlbumItem, Item, JellyfinClient};
 use crate::server_ops::ServerConn;
 use crate::ytmusic::discover::{
     BrowsePage, DiscoverHome, DiscoverItem, DiscoverShelf, ItemActions, PageHeader, Privacy,
@@ -40,7 +40,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     scan_folders: false,
     folders: false,
     browse_folders: false,
-    external_devices: false,
+    external_devices: true,
     browser_playback: false,
     accounts: false,
     sync: true,
@@ -139,74 +139,10 @@ fn raw_item_id(stored: &str) -> &str {
         .unwrap_or(stored)
 }
 
-fn credits_of(items: Option<&[NamedItem]>) -> Vec<ArtistCredit> {
-    items
-        .unwrap_or_default()
-        .iter()
-        .filter(|item| !item.name.trim().is_empty())
-        .map(|item| match item.id.is_empty() {
-            true => ArtistCredit::unlinked(&item.name),
-            false => ArtistCredit::linked(&item.name, &item.id),
-        })
-        .collect()
-}
-
 /// A track as a library listing reads it. The cover is the bare image tag,
 /// which the cover resolver expands against the item itself.
 fn library_track(item: Item) -> Track {
-    let artist = item
-        .album_artist
-        .clone()
-        .or_else(|| item.artists.as_ref().map(|artists| artists.join(", ")))
-        .unwrap_or_default();
-    let sample_rate = item.audio_sample_rate().unwrap_or(0);
-    let bit_depth = item.audio_bit_depth().unwrap_or(0);
-    let bitrate_kbps = item.audio_bitrate().unwrap_or(0) / 1000;
-    let replay_gain = item.replay_gain();
-    let cover = item.primary_image();
-    let credits = credits_of(item.artist_items.as_deref());
-    let plays = item
-        .user_data
-        .as_ref()
-        .and_then(|data| data.play_count)
-        .filter(|count| *count > 0)
-        .map(|count| count.to_string());
-    let artists = item
-        .artists
-        .clone()
-        .unwrap_or_else(|| item.album_artist.clone().into_iter().collect());
-    Track {
-        id: TrackId::Server {
-            service: MusicService::Jellyfin,
-            item_id: item.id,
-        },
-        cover,
-        album_id: item
-            .album_id
-            .as_deref()
-            .map(|id| format!("jellyfin:{id}"))
-            .unwrap_or_default(),
-        title: item.name,
-        artist,
-        album: item.album.unwrap_or_default(),
-        duration: item.run_time_ticks.unwrap_or(0) / 10_000_000,
-        khz: sample_rate,
-        bitrate: bitrate_kbps.min(u16::MAX as u32) as u16,
-        bit_depth,
-        bpm: None,
-        track_number: item.index_number,
-        disc_number: item.parent_index_number,
-        musicbrainz_release_id: None,
-        musicbrainz_recording_id: None,
-        musicbrainz_track_id: None,
-        playlist_item_id: item.playlist_item_id,
-        artists,
-        credits,
-        replay_gain,
-        explicit: false,
-        plays,
-        counterpart: None,
-    }
+    crate::jellyfin::item_to_track(item)
 }
 
 /// A playlist entry keeps only the artists it lists itself.
