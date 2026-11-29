@@ -295,12 +295,13 @@ async fn a_playlist_add_lands_on_the_server_and_in_the_cache() {
         .await
         .expect("added");
     assert_eq!(landed, ["s-1", "s-2"]);
-    let adds = server
+    let adds: Vec<_> = server
         .requests()
-        .iter()
+        .into_iter()
         .filter(|r| r.starts_with("/rest/updatePlaylist.view") && r.contains("songIdToAdd"))
-        .count();
-    assert_eq!(adds, 2);
+        .collect();
+    assert_eq!(adds.len(), 1);
+    assert!(adds[0].contains("songIdToAdd=s-1") && adds[0].contains("songIdToAdd=s-2"));
 
     let store = db.load_playlists(&active).await.unwrap();
     let playlist = store
