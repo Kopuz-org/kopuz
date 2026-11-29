@@ -1351,3 +1351,4 @@ mix_from_queue = Mix from queue
 sonic_path_start = Start sonic path here
 sonic_path_end = Sonic path to here
 sonic_path_marked = Sonic path starts here. Pick "Sonic path to here" on another song.
+integration_controls = Plugin controls

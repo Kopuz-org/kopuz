@@ -1373,3 +1373,4 @@ mix_from_queue = Микс из очереди
 sonic_path_start = Начать звуковой путь отсюда
 sonic_path_end = Звуковой путь до этой песни
 sonic_path_marked = Звуковой путь начинается здесь. Выберите «Звуковой путь до этой песни» у другой песни.
+integration_controls = Plugin controls

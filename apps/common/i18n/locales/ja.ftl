@@ -1327,3 +1327,4 @@ mix_from_queue = キューからミックス
 sonic_path_start = ここからソニックパスを開始
 sonic_path_end = ここまでのソニックパス
 sonic_path_marked = ソニックパスはここから始まります。別の曲で「ここまでのソニックパス」を選んでください。
+integration_controls = Plugin controls

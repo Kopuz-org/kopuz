@@ -1343,3 +1343,4 @@ mix_from_queue = Mix dalla coda
 sonic_path_start = Inizia il percorso sonoro da qui
 sonic_path_end = Percorso sonoro fino a qui
 sonic_path_marked = Il percorso sonoro inizia qui. Scegli «Percorso sonoro fino a qui» su un altro brano.
+integration_controls = Plugin controls

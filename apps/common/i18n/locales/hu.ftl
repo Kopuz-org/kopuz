@@ -1322,3 +1322,4 @@ mix_from_queue = Keverék a várólistából
 sonic_path_start = Hangzásút indítása innen
 sonic_path_end = Hangzásút ide
 sonic_path_marked = A hangzásút innen indul. Egy másik dalnál válaszd a „Hangzásút ide” lehetőséget.
+integration_controls = Plugin controls

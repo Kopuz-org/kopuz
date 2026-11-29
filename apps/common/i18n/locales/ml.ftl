@@ -1352,3 +1352,4 @@ mix_from_queue = ക്യൂവിൽ നിന്നുള്ള മിക്�
 sonic_path_start = ഇവിടെ നിന്ന് സോണിക് പാത്ത് തുടങ്ങുക
 sonic_path_end = ഇവിടെ വരെയുള്ള സോണിക് പാത്ത്
 sonic_path_marked = സോണിക് പാത്ത് ഇവിടെ തുടങ്ങുന്നു. മറ്റൊരു പാട്ടിൽ “ഇവിടെ വരെയുള്ള സോണിക് പാത്ത്” തിരഞ്ഞെടുക്കുക.
+integration_controls = Plugin controls

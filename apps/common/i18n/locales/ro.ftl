@@ -1363,3 +1363,4 @@ mix_from_queue = Mix din coadă
 sonic_path_start = Începe traseul sonor aici
 sonic_path_end = Traseu sonor până aici
 sonic_path_marked = Traseul sonor începe aici. Alege „Traseu sonor până aici” la altă melodie.
+integration_controls = Plugin controls

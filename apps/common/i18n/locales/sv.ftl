@@ -1348,3 +1348,4 @@ mix_from_queue = Mix från kön
 sonic_path_start = Starta ljudväg här
 sonic_path_end = Ljudväg hit
 sonic_path_marked = Ljudvägen startar här. Välj ”Ljudväg hit” på en annan låt.
+integration_controls = Plugin controls

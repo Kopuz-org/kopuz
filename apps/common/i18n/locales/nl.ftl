@@ -1348,3 +1348,4 @@ mix_from_queue = Mix uit wachtrij
 sonic_path_start = Klankpad hier starten
 sonic_path_end = Klankpad naar hier
 sonic_path_marked = Het klankpad begint hier. Kies „Klankpad naar hier” bij een ander nummer.
+integration_controls = Plugin controls

@@ -1355,3 +1355,4 @@ mix_from_queue = Mezcla desde la cola
 sonic_path_start = Iniciar ruta sonora aquí
 sonic_path_end = Ruta sonora hasta aquí
 sonic_path_marked = La ruta sonora empieza aquí. Elige «Ruta sonora hasta aquí» en otra canción.
+integration_controls = Plugin controls

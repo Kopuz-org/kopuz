@@ -1364,3 +1364,4 @@ mix_from_queue = مزيج من قائمة الانتظار
 sonic_path_start = ابدأ المسار الصوتي من هنا
 sonic_path_end = مسار صوتي إلى هنا
 sonic_path_marked = يبدأ المسار الصوتي من هنا. اختر «مسار صوتي إلى هنا» على أغنية أخرى.
+integration_controls = Plugin controls

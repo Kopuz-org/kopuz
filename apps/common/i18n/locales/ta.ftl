@@ -1352,3 +1352,4 @@ mix_from_queue = வரிசையிலிருந்து கலவை
 sonic_path_start = இங்கிருந்து ஒலிப் பாதையைத் தொடங்கு
 sonic_path_end = இது வரை ஒலிப் பாதை
 sonic_path_marked = ஒலிப் பாதை இங்கே தொடங்குகிறது. மற்றொரு பாடலில் “இது வரை ஒலிப் பாதை” என்பதைத் தேர்ந்தெடுக்கவும்.
+integration_controls = Plugin controls

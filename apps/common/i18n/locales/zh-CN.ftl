@@ -1321,3 +1321,4 @@ mix_from_queue = 队列混音
 sonic_path_start = 从此处开始声音路径
 sonic_path_end = 声音路径到此处
 sonic_path_marked = 声音路径从此处开始。请在另一首歌曲上选择“声音路径到此处”。
+integration_controls = Plugin controls

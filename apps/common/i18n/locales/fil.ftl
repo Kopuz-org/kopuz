@@ -1316,3 +1316,4 @@ mix_from_queue = Mix mula sa queue
 sonic_path_start = Simulan dito ang sonic path
 sonic_path_end = Sonic path hanggang dito
 sonic_path_marked = Dito nagsisimula ang sonic path. Piliin ang "Sonic path hanggang dito" sa ibang kanta.
+integration_controls = Plugin controls

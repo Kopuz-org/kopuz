@@ -1355,3 +1355,4 @@ mix_from_queue = Mix depuis la file d'attente
 sonic_path_start = Démarrer le parcours sonore ici
 sonic_path_end = Parcours sonore jusqu'ici
 sonic_path_marked = Le parcours sonore commence ici. Choisissez « Parcours sonore jusqu'ici » sur un autre morceau.
+integration_controls = Plugin controls
