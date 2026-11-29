@@ -17,6 +17,8 @@ const HUB_DEVICE_ID: &str = "hub/device_id";
 const HUB_DEVICE_PUBLIC_KEY: &str = "hub/device_public_key";
 const HUB_DEVICE_SECRET_KEY: &str = "hub/device_secret_key";
 const HUB_URL: &str = "hub/url";
+const HUB_ACCOUNT_KEY: &str = "hub/account_key";
+const HUB_ACCOUNT_KEY_USER_ID: &str = "hub/account_key_user_id";
 
 /// One integration plugin's answers, by field key.
 pub type PluginAnswers = BTreeMap<String, String>;
@@ -34,6 +36,10 @@ pub struct HubCredentials {
     pub device_public_key: String,
     pub device_secret_key: String,
     pub url: String,
+    /// The end-to-end key, base64url. Kept across sign-out so signing back in
+    /// to the same account does not ask for the recovery code again.
+    pub account_key: String,
+    pub account_key_user_id: String,
 }
 
 impl HubCredentials {
@@ -77,6 +83,8 @@ impl Credentials {
             device_public_key: take(HUB_DEVICE_PUBLIC_KEY),
             device_secret_key: take(HUB_DEVICE_SECRET_KEY),
             url: take(HUB_URL),
+            account_key: take(HUB_ACCOUNT_KEY),
+            account_key_user_id: take(HUB_ACCOUNT_KEY_USER_ID),
         };
         let mut plugins: BTreeMap<String, PluginAnswers> = BTreeMap::new();
         for (key, value) in rows {
@@ -136,6 +144,11 @@ impl Credentials {
                 self.hub.device_secret_key.clone(),
             ),
             (HUB_URL.to_string(), self.hub.url.clone()),
+            (HUB_ACCOUNT_KEY.to_string(), self.hub.account_key.clone()),
+            (
+                HUB_ACCOUNT_KEY_USER_ID.to_string(),
+                self.hub.account_key_user_id.clone(),
+            ),
         ]);
         for (id, answers) in &self.plugins {
             for (field, value) in answers {

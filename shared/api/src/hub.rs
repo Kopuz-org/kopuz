@@ -157,3 +157,11 @@ pub struct HubSyncStatus {
     pub last_synced_at_unix: i64,
     pub last_error: Option<String>,
 }
+
+/// Whether this device holds the account's end-to-end key. The fingerprint is
+/// empty without one; it is safe to show and lets the user compare devices.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HubAccountKeyStatus {
+    pub present: bool,
+    pub fingerprint: String,
+}

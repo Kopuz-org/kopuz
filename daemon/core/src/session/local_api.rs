@@ -1645,6 +1645,25 @@ impl api::HubApi for LocalApi {
     async fn hub_sync_now(&self) -> Result<api::HubSyncStatus, ApiError> {
         self.hub_sync()?.sync_now().await
     }
+
+    async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.account_key_status().await
+    }
+
+    async fn hub_create_account_key(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.create_account_key().await
+    }
+
+    async fn hub_import_account_key(
+        &self,
+        code: String,
+    ) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.import_account_key(code).await
+    }
+
+    async fn hub_export_account_key(&self) -> Result<String, ApiError> {
+        self.hub()?.export_account_key().await
+    }
 }
 
 /// Start the three sync kinds. A sync already running belongs to the old

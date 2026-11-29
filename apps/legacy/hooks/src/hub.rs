@@ -217,3 +217,52 @@ pub fn sync_now(mut busy: Signal<bool>, mut done: Signal<u64>) {
         busy.set(false);
     });
 }
+
+pub fn use_hub_account_key() -> Resource<api::HubAccountKeyStatus> {
+    let api = use_api();
+    let gens = use_generations();
+    use_resource(move || {
+        let _ = gens.generation(Table::Hub);
+        let api = api.clone();
+        async move { api.hub_account_key_status().await.unwrap_or_default() }
+    })
+}
+
+pub fn create_account_key(mut busy: Signal<bool>, mut done: Signal<u64>) {
+    let api = consume_api();
+    busy.set(true);
+    spawn(async move {
+        match api.hub_create_account_key().await {
+            Ok(_) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+        busy.set(false);
+    });
+}
+
+pub fn import_account_key(code: String, mut busy: Signal<bool>, mut done: Signal<u64>) {
+    let api = consume_api();
+    busy.set(true);
+    spawn(async move {
+        match api.hub_import_account_key(code).await {
+            Ok(_) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+        busy.set(false);
+    });
+}
+
+/// Fills `code` with the recovery code, or clears it when it is already shown.
+pub fn toggle_recovery_code(mut code: Signal<Option<String>>) {
+    if code.read().is_some() {
+        code.set(None);
+        return;
+    }
+    let api = consume_api();
+    spawn(async move {
+        match api.hub_export_account_key().await {
+            Ok(value) => code.set(Some(value)),
+            Err(error) => toast_api_error(&error),
+        }
+    });
+}
