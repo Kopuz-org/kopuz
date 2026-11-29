@@ -390,6 +390,20 @@ pub fn hub_sync_status_from_proto(v: &HubSyncStatus) -> api::HubSyncStatus {
     }
 }
 
+pub fn hub_account_key_status_to_proto(v: &api::HubAccountKeyStatus) -> HubAccountKeyStatus {
+    HubAccountKeyStatus {
+        present: v.present,
+        fingerprint: v.fingerprint.clone(),
+    }
+}
+
+pub fn hub_account_key_status_from_proto(v: &HubAccountKeyStatus) -> api::HubAccountKeyStatus {
+    api::HubAccountKeyStatus {
+        present: v.present,
+        fingerprint: v.fingerprint.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +555,15 @@ mod tests {
         assert_eq!(
             hub_sync_status_from_proto(&hub_sync_status_to_proto(&sync)),
             sync
+        );
+
+        let key = api::HubAccountKeyStatus {
+            present: true,
+            fingerprint: "AB12-CD34".into(),
+        };
+        assert_eq!(
+            hub_account_key_status_from_proto(&hub_account_key_status_to_proto(&key)),
+            key
         );
     }
 }

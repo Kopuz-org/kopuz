@@ -1,8 +1,8 @@
 //! Kopuz Account (Kopuzer hub) settings card under Connectivity.
 
 use api::{
-    HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, HubSyncStatus, JamControlPolicy,
-    JamStatus, NoticeLevel, Table,
+    HubAccountKeyStatus, HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, HubSyncStatus,
+    JamControlPolicy, JamStatus, NoticeLevel, Table,
 };
 use components::ErrorBanner;
 use components::format::{t, t_with};
@@ -36,11 +36,15 @@ pub struct HubAccount {
     passkeys: Entity<Query<Vec<HubPasskeyInfo>>>,
     jam: Entity<Query<JamStatus>>,
     sync: Entity<Query<HubSyncStatus>>,
+    key: Entity<Query<HubAccountKeyStatus>>,
     hub_url: Entity<InputState>,
     email: Entity<InputState>,
     password: Entity<InputState>,
     display_name: Entity<InputState>,
     jam_invite: Entity<InputState>,
+    recovery_input: Entity<InputState>,
+    /// The recovery code while the user has it revealed.
+    recovery_code: Option<SharedString>,
     register_mode: bool,
     busy: bool,
     error: Option<SharedString>,
@@ -63,6 +67,8 @@ impl HubAccount {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_display_name")));
         let jam_invite =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_jam_invite_code")));
+        let recovery_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_key_code_placeholder")));
 
         let status = cx.new(|cx| {
             Query::new(
@@ -111,6 +117,13 @@ impl HubAccount {
                 cx,
             )
         });
+        let key = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move { api.hub_account_key_status().await },
+                cx,
+            )
+        });
 
         let subscriptions = vec![
             cx.observe(&status, |_, _, cx| cx.notify()),
@@ -118,6 +131,7 @@ impl HubAccount {
             cx.observe(&passkeys, |_, _, cx| cx.notify()),
             cx.observe(&jam, |_, _, cx| cx.notify()),
             cx.observe(&sync, |_, _, cx| cx.notify()),
+            cx.observe(&key, |_, _, cx| cx.notify()),
             cx.observe(&PlayerModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&config, window, |this, config, window, cx| {
                 let url = config.read(cx).config().hub.hub_url.clone();
@@ -137,11 +151,14 @@ impl HubAccount {
             passkeys,
             jam,
             sync,
+            key,
             hub_url,
             email,
             password,
             display_name,
             jam_invite,
+            recovery_input,
+            recovery_code: None,
             register_mode: false,
             busy: false,
             error: None,
@@ -156,6 +173,79 @@ impl HubAccount {
         self.passkeys.update(cx, |q, cx| q.refresh(cx));
         self.jam.update(cx, |q, cx| q.refresh(cx));
         self.sync.update(cx, |q, cx| q.refresh(cx));
+        self.key.update(cx, |q, cx| q.refresh(cx));
+    }
+
+    fn create_key(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let call = Link::global(cx).call(|api| async move { api.hub_create_account_key().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if let Err(error) = result {
+                    this.error = Some(store::human(&error));
+                }
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn import_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let code = self.recovery_input.read(cx).value().trim().to_string();
+        if code.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let call =
+            Link::global(cx).call(move |api| async move { api.hub_import_account_key(code).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(_) => {
+                        this.recovery_input
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.refresh(cx);
+                    }
+                    Err(error) => this.error = Some(store::human(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_recovery_code(&mut self, cx: &mut Context<Self>) {
+        if self.recovery_code.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let call = Link::global(cx).call(|api| async move { api.hub_export_account_key().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(code) => this.recovery_code = Some(SharedString::from(code)),
+                    Err(error) => Notices::failed(&error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn sync_now(&mut self, cx: &mut Context<Self>) {
@@ -638,9 +728,12 @@ impl Render for HubAccount {
                     ),
             );
 
+        let key_status = self.key.read(cx).value().cloned().unwrap_or_default();
         let sync_status = self.sync.read(cx).value().cloned().unwrap_or_default();
         let sync_summary: SharedString = if !hub_cfg.hub_sync_enabled {
             t("hub_sync_status_off")
+        } else if status.signed_in && !key_status.present {
+            t("hub_key_needed")
         } else if sync_status.syncing {
             t("hub_sync_status_syncing")
         } else if sync_status.pending_ops > 0 {
@@ -698,6 +791,102 @@ impl Render for HubAccount {
             } else {
                 self.signed_out_view(cx).into_any_element()
             });
+
+        let key_card = status.signed_in.then(|| {
+            let mut card = ui::card(cx).child(ui::label(t("hub_key_title")));
+            if key_status.present {
+                card = card.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(ui::hint(
+                            t_with(
+                                "hub_key_fingerprint",
+                                &[("fingerprint", key_status.fingerprint.clone().into())],
+                            ),
+                            cx,
+                        ))
+                        .child(
+                            Button::new("hub-key-reveal")
+                                .outline()
+                                .small()
+                                .label(if self.recovery_code.is_some() {
+                                    t("hub_key_hide")
+                                } else {
+                                    t("hub_key_show")
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.toggle_recovery_code(cx)),
+                                ),
+                        ),
+                );
+                if let Some(code) = self.recovery_code.clone() {
+                    let copied = code.to_string();
+                    card = card.child(ui::hint(t("hub_key_code_hint"), cx)).child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .child(code),
+                            )
+                            .child(
+                                Button::new("hub-key-copy")
+                                    .outline()
+                                    .small()
+                                    .label(t("hub_key_copy"))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copied.clone(),
+                                        ));
+                                        Notices::push(
+                                            Notice::new(NoticeLevel::Info, t("hub_key_copied")),
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                    );
+                }
+            } else {
+                card = card.child(ui::hint(t("hub_key_missing"), cx)).child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("hub-key-create")
+                                .custom(style::soft_button(cx.theme().foreground, cx))
+                                .small()
+                                .disabled(self.busy)
+                                .label(t("hub_key_create"))
+                                .on_click(cx.listener(|this, _, _, cx| this.create_key(cx))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&self.recovery_input)),
+                        )
+                        .child(
+                            Button::new("hub-key-import")
+                                .outline()
+                                .small()
+                                .disabled(self.busy)
+                                .label(t("hub_key_import"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.import_key(window, cx)),
+                                ),
+                        ),
+                );
+            }
+            card
+        });
 
         let jam_status = self.jam.read(cx).value().cloned().unwrap_or_default();
         let has_track = PlayerModel::global(cx).read(cx).track().is_some();
@@ -833,6 +1022,7 @@ impl Render for HubAccount {
 
         ui::section(t("hub_account"))
             .child(account_card)
+            .children(key_card)
             .children(jam_card)
             .child(url_row)
             .child(sync_row)

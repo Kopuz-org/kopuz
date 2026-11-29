@@ -116,6 +116,8 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
     let mut display_name = use_signal(String::new);
     let mut password = use_signal(String::new);
     let mut jam_invite = use_signal(String::new);
+    let mut recovery_input = use_signal(String::new);
+    let recovery_code = use_signal(|| None::<String>);
     let mut hub_url_input = use_signal(|| settings.read().hub.hub_url.clone());
 
     let mut status_res = hooks::hub::use_hub_status();
@@ -124,6 +126,7 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
     let mut passkeys_res = hooks::hub::use_hub_passkeys(status.signed_in);
     let mut jam_res = hooks::hub::use_jam_status();
     let mut sync_res = hooks::hub::use_hub_sync_status();
+    let mut key_res = hooks::hub::use_hub_account_key();
 
     use_effect(move || {
         let _ = done();
@@ -132,12 +135,14 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
         passkeys_res.restart();
         jam_res.restart();
         sync_res.restart();
+        key_res.restart();
     });
 
     let devices = devices_res.read().clone().unwrap_or_default();
     let passkeys = passkeys_res.read().clone().unwrap_or_default();
     let jam_status = jam_res.read().clone().unwrap_or_default();
     let sync_status = sync_res.read().clone().unwrap_or_default();
+    let key_status = key_res.read().clone().unwrap_or_default();
     let hub_cfg = settings.read().hub.clone();
 
     rsx! {
@@ -240,6 +245,63 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
                                     }
                                 }
                             }
+                            div { class: "space-y-2 pt-2 border-t border-white/10",
+                                div { class: "text-xs font-medium uppercase tracking-wider text-white/50",
+                                    "{i18n::t(\"hub_key_title\")}"
+                                }
+                                if key_status.present {
+                                    div { class: "flex items-center justify-between gap-3 py-1",
+                                        span { class: "text-xs text-white/60",
+                                            "{i18n::t_with(\"hub_key_fingerprint\", &[(\"fingerprint\", key_status.fingerprint.clone().into())])}"
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            onclick: move |_| hooks::hub::toggle_recovery_code(recovery_code),
+                                            if recovery_code.read().is_some() {
+                                                "{i18n::t(\"hub_key_hide\")}"
+                                            } else {
+                                                "{i18n::t(\"hub_key_show\")}"
+                                            }
+                                        }
+                                    }
+                                    if let Some(code) = recovery_code.read().clone() {
+                                        p { class: "text-xs text-white/60", "{i18n::t(\"hub_key_code_hint\")}" }
+                                        p { class: "font-mono text-sm text-white select-all break-all", "{code}" }
+                                    }
+                                } else {
+                                    p { class: "text-xs text-white/60", "{i18n::t(\"hub_key_missing\")}" }
+                                    div { class: "flex flex-wrap items-center gap-2",
+                                        button {
+                                            r#type: "button",
+                                            class: "app-button-tonal bg-white/15 hover:bg-white/25 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            disabled: busy(),
+                                            onclick: move |_| hooks::hub::create_account_key(busy, done),
+                                            "{i18n::t(\"hub_key_create\")}"
+                                        }
+                                        input {
+                                            r#type: "text",
+                                            class: "flex-1 min-w-[160px] bg-white/10 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white placeholder-white/40 font-mono",
+                                            placeholder: i18n::t("hub_key_code_placeholder"),
+                                            value: "{recovery_input}",
+                                            disabled: busy(),
+                                            oninput: move |evt| recovery_input.set(evt.value()),
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            disabled: busy() || recovery_input.read().trim().is_empty(),
+                                            onclick: move |_| {
+                                                let code = recovery_input.read().trim().to_string();
+                                                recovery_input.set(String::new());
+                                                hooks::hub::import_account_key(code, busy, done);
+                                            },
+                                            "{i18n::t(\"hub_key_import\")}"
+                                        }
+                                    }
+                                }
+                            }
+
                             div { class: "space-y-2 pt-2 border-t border-white/10",
                                 div { class: "text-xs font-medium uppercase tracking-wider text-white/50",
                                     "{i18n::t(\"hub_jam\")}"
@@ -430,6 +492,8 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
                             span { class: "text-xs text-white/50",
                                 if !hub_cfg.hub_sync_enabled {
                                     "{i18n::t(\"hub_sync_status_off\")}"
+                                } else if !key_status.present {
+                                    "{i18n::t(\"hub_key_needed\")}"
                                 } else if sync_status.syncing {
                                     "{i18n::t(\"hub_sync_status_syncing\")}"
                                 } else if sync_status.pending_ops > 0 {
