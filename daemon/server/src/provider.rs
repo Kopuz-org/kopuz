@@ -78,11 +78,29 @@ impl ProviderClient {
         }
         match self.service {
             MusicService::AudioCd => Err(SourceError::unsupported("audio CD sign-in")),
-            MusicService::Jellyfin
-            | MusicService::Subsonic
-            | MusicService::Custom
-            | MusicService::Clippsly
-            | MusicService::Plugin => {
+            MusicService::Jellyfin => {
+                let client = crate::jellyfin::JellyfinClient::new(
+                    &self.server_url,
+                    None,
+                    &self.device_id,
+                    None,
+                );
+                let (access_token, user_id) = client.login(username, password).await?;
+                Ok(AuthSession {
+                    access_token,
+                    user_id,
+                })
+            }
+            MusicService::Subsonic | MusicService::Custom => {
+                crate::subsonic::SubsonicClient::new(&self.server_url, username, password)
+                    .ping()
+                    .await?;
+                Ok(AuthSession {
+                    access_token: password.to_string(),
+                    user_id: username.to_string(),
+                })
+            }
+            MusicService::Clippsly | MusicService::Plugin => {
                 Err(SourceError::Backend("no plugin serves this service".into()))
             }
             MusicService::Nextcloud => {

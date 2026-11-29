@@ -30,11 +30,11 @@ fn sha(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn subsonic_component() -> &'static [u8] {
+fn bundled_component() -> &'static [u8] {
     bundled_plugins::all()
         .iter()
-        .find(|bundled| bundled.manifest.contains("id = \"subsonic\""))
-        .expect("the Subsonic plugin is bundled")
+        .find(|bundled| bundled.manifest.contains("id = \"clippsly\""))
+        .expect("the Clippsly plugin is bundled")
         .wasm
         .expect("it is a component")
 }
@@ -51,7 +51,7 @@ fn marketplace(dir: &Path) -> String {
     let manifest_path = dir.join("echo.toml");
     let component_path = dir.join("echo.wasm");
     std::fs::write(&manifest_path, MANIFEST).unwrap();
-    std::fs::write(&component_path, subsonic_component()).unwrap();
+    std::fs::write(&component_path, bundled_component()).unwrap();
     let index = serde_json::json!({
         "schema": 1,
         "plugins": [{
@@ -62,7 +62,7 @@ fn marketplace(dir: &Path) -> String {
             "services": ["echo-service"],
             "network": ["$server"],
             "manifest": { "url": format!("file://{}", manifest_path.display()), "sha256": sha(MANIFEST.as_bytes()) },
-            "component": { "url": format!("file://{}", component_path.display()), "sha256": sha(subsonic_component()) },
+            "component": { "url": format!("file://{}", component_path.display()), "sha256": sha(bundled_component()) },
         }],
     });
     let index_path = dir.join("index.json");
@@ -90,7 +90,7 @@ async fn an_extension_plugin_loads_yields_to_an_install_and_is_never_removed() {
     .unwrap();
     std::fs::write(
         mounted.join(plugin_host::COMPONENT_FILE),
-        subsonic_component(),
+        bundled_component(),
     )
     .unwrap();
     server::plugins::init(Some(plugins.clone()), vec![extensions.clone()]).await;

@@ -72,11 +72,11 @@ fn marketplace(
     format!("file://{}", index_path.display())
 }
 
-fn subsonic_component() -> &'static [u8] {
+fn bundled_component() -> &'static [u8] {
     bundled_plugins::all()
         .iter()
-        .find(|bundled| bundled.manifest.contains("id = \"subsonic\""))
-        .expect("the Subsonic plugin is bundled")
+        .find(|bundled| bundled.manifest.contains("id = \"clippsly\""))
+        .expect("the Clippsly plugin is bundled")
         .wasm
         .expect("it is a component")
 }
@@ -102,7 +102,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
         &temp("tampered"),
         "echo",
         MANIFEST,
-        subsonic_component(),
+        bundled_component(),
         Some(&"0".repeat(64)),
     ));
     let refused = tampered
@@ -117,7 +117,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
         &temp("impostor"),
         "subsonic",
         &MANIFEST.replace("id = \"echo\"", "id = \"subsonic\""),
-        subsonic_component(),
+        bundled_component(),
         None,
     ));
     assert!(impostor.install("subsonic", &shown()).await.is_err());
@@ -127,7 +127,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
         &temp("market"),
         "echo",
         MANIFEST,
-        subsonic_component(),
+        bundled_component(),
         None,
     ));
     let before = market.catalog().await;
@@ -163,7 +163,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
         &temp("usurper"),
         "aaa-echo",
         &MANIFEST.replacen("id = \"echo\"", "id = \"aaa-echo\"", 1),
-        subsonic_component(),
+        bundled_component(),
         None,
     ));
     let taken = usurper
@@ -182,7 +182,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
         &temp("republished"),
         "echo",
         MANIFEST,
-        subsonic_component(),
+        bundled_component(),
         Some(&"1".repeat(64)),
     ));
     let catalog = republished.catalog().await;
@@ -225,7 +225,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
     std::fs::write(by_hand.join(plugin_host::MANIFEST_FILE), MANIFEST).unwrap();
     std::fs::write(
         by_hand.join(plugin_host::COMPONENT_FILE),
-        subsonic_component(),
+        bundled_component(),
     )
     .unwrap();
     assert!(server::plugins::rescan().await);
@@ -242,7 +242,7 @@ async fn a_community_plugin_installs_offers_its_service_and_uninstalls() {
     let write = |dir: &Path, manifest: &str| {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(plugin_host::MANIFEST_FILE), manifest).unwrap();
-        std::fs::write(dir.join(plugin_host::COMPONENT_FILE), subsonic_component()).unwrap();
+        std::fs::write(dir.join(plugin_host::COMPONENT_FILE), bundled_component()).unwrap();
     };
     let older = plugins.join("z-echo");
     write(&older, MANIFEST);

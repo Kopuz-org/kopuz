@@ -1,7 +1,6 @@
-//! Streaming server backends for Kopuz: Nextcloud, YouTube Music, the plugin
-//! host that serves the rest (Jellyfin and Subsonic/Navidrome among them), and
-//! the local download queue manager, plus the stream sources and lyric
-//! providers they are read through.
+//! Streaming server backends for Kopuz: Jellyfin, Subsonic/Navidrome, Nextcloud,
+//! YouTube Music, the plugin host that serves the rest, and the local download
+//! queue manager, plus the stream sources and lyric providers they are read through.
 
 pub mod applemusic;
 pub mod artist_photo;
@@ -10,6 +9,7 @@ pub mod catalog;
 pub mod cookies;
 pub mod cover;
 pub mod download_queue;
+pub mod jellyfin;
 pub mod lyrics;
 pub mod musicbrainz;
 pub mod nextcloud;
@@ -23,6 +23,7 @@ pub mod source;
 pub mod sources;
 pub mod spotify;
 pub mod stream;
+pub mod subsonic;
 pub mod sync;
 pub mod youtube_download;
 pub mod ytmusic;

@@ -671,7 +671,7 @@ SQLX_OFFLINE=true cargo clippy --workspace --all-targets --release -- -D warning
 SQLX_OFFLINE=true cargo test -p kopuz-plugin-host
 SQLX_OFFLINE=true cargo test -p kopuz-server --test plugin_sources
 SQLX_OFFLINE=true cargo test -p kopuz-daemon --test plugin_market
-cargo test -p kopuz-plugin-subsonic -p kopuz-plugin-jellyfin -p kopuz-plugin-clippsly -p kopuz-plugin-soundcloud
+cargo test -p kopuz-plugin-clippsly -p kopuz-plugin-soundcloud
 ```
 
 A sandboxed packager that cannot run the nested cargo build of the official

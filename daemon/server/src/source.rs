@@ -14,6 +14,7 @@ use crate::sources::Sources;
 
 mod apple_music;
 mod audio_cd;
+mod jellyfin;
 mod local;
 mod native;
 mod nextcloud;
@@ -22,14 +23,17 @@ mod plugin;
 mod search;
 mod smb;
 mod spotify;
+mod subsonic;
 mod types;
 mod youtube_music;
 use apple_music::AppleMusicSource;
+use jellyfin::JellyfinSource;
 use local::LocalSource;
 use nextcloud::NextcloudSource;
 use offline::OfflineServerSource;
 use smb::SmbSource;
 use spotify::SpotifySource;
+use subsonic::SubsonicSource;
 pub use types::*;
 
 /// A plugin's error as a source error.

@@ -1,10 +1,13 @@
+//! Jellyfin REST API client.
+
 use std::collections::HashMap;
 use std::time::Duration;
 
-use kopuz_plugin_sdk::http::{Client, RequestBuilder, Response};
-use kopuz_plugin_sdk::{ReplayGain, SourceError};
+use config::ReplayGainInfo;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::source::SourceError;
 
 /// File-based playlists (e.g. `.m3u`) are indexed by Jellyfin with `MediaType` `Unknown` rather than `Audio`.
 const PLAYLIST_QUERY: &[(&str, &str)] = &[
@@ -131,7 +134,6 @@ pub struct MediaStream {
 }
 
 impl Item {
-    /// The file's audio stream, where Jellyfin states its sample rate and bit depth.
     fn audio_stream(&self) -> Option<&MediaStream> {
         self.media_sources
             .iter()
@@ -140,7 +142,6 @@ impl Item {
             .find(|stream| stream.kind.as_deref() == Some("Audio"))
     }
 
-    /// The sample rate in Hz, from the item or else its audio stream.
     pub fn audio_sample_rate(&self) -> Option<u32> {
         self.sample_rate
             .or_else(|| self.audio_stream().and_then(|stream| stream.sample_rate))
@@ -152,7 +153,6 @@ impl Item {
             .and_then(|bits| u8::try_from(bits).ok())
     }
 
-    /// Bits per second, from the item or else the file it plays.
     pub fn audio_bitrate(&self) -> Option<u32> {
         self.bitrate.or_else(|| {
             self.media_sources
@@ -164,11 +164,11 @@ impl Item {
 
     /// Jellyfin derives these from LUFS and publishes no peak, so clip
     /// prevention has nothing to work with on a Jellyfin-supplied gain.
-    pub fn replay_gain(&self) -> ReplayGain {
-        ReplayGain {
+    pub fn replay_gain(&self) -> ReplayGainInfo {
+        ReplayGainInfo {
             track_gain_db: self.normalization_gain.filter(|db| db.is_finite()),
             album_gain_db: self.album_normalization_gain.filter(|db| db.is_finite()),
-            ..ReplayGain::default()
+            ..ReplayGainInfo::default()
         }
     }
 
@@ -203,8 +203,9 @@ struct AlbumsResponse {
     items: Vec<AlbumItem>,
 }
 
-pub(crate) struct JellyfinClient {
-    http: Client,
+#[derive(Clone)]
+pub struct JellyfinClient {
+    http: reqwest::Client,
     base_url: String,
     device_id: String,
     user_id: Option<String>,
@@ -218,8 +219,12 @@ impl JellyfinClient {
         device_id: &str,
         user_id: Option<&str>,
     ) -> Self {
+        let http = utils::http::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| utils::http::client());
         Self {
-            http: Client::new().with_timeout(Duration::from_secs(10)),
+            http,
             base_url: base_url.trim_end_matches('/').to_string(),
             device_id: device_id.to_string(),
             user_id: user_id.filter(|id| !id.is_empty()).map(str::to_string),
@@ -241,7 +246,7 @@ impl JellyfinClient {
         self.access_token.as_deref()
     }
 
-    fn auth_header(&self, token: Option<&str>) -> String {
+    pub fn auth_header(&self, token: Option<&str>) -> String {
         let mut header = format!(
             "MediaBrowser Client=\"Kopuz\", Device=\"Kopuz\", DeviceId=\"{}\", Version=\"{APP_VERSION}\"",
             self.device_id
@@ -252,7 +257,11 @@ impl JellyfinClient {
         header
     }
 
-    fn authorized(&self, method: &str, path: &str) -> Result<RequestBuilder, SourceError> {
+    fn authorized(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<reqwest::RequestBuilder, SourceError> {
         let token = self.access_token.as_deref().ok_or(SourceError::Auth)?;
         Ok(self
             .http
@@ -260,16 +269,19 @@ impl JellyfinClient {
             .header("Authorization", self.auth_header(Some(token))))
     }
 
-    fn send(request: RequestBuilder, context: &str) -> Result<Response, SourceError> {
-        let response = request.send()?;
-        if response.is_success() {
+    async fn send(
+        request: reqwest::RequestBuilder,
+        context: &str,
+    ) -> Result<reqwest::Response, SourceError> {
+        let response = request.send().await.map_err(SourceError::from_request)?;
+        if response.status().is_success() {
             return Ok(response);
         }
         let status = response.status();
-        if matches!(status, 401 | 403) {
+        if matches!(status.as_u16(), 401 | 403) {
             return Err(SourceError::Auth);
         }
-        let text = response.text();
+        let text = response.text().await.unwrap_or_default();
         Err(SourceError::Backend(if text.is_empty() {
             format!("{context}: HTTP {status}")
         } else {
@@ -277,28 +289,36 @@ impl JellyfinClient {
         }))
     }
 
-    fn get<T: DeserializeOwned>(
+    async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, SourceError> {
         let response = Self::send(
-            self.authorized("GET", path)?.query(query),
+            self.authorized(reqwest::Method::GET, path)?.query(query),
             &format!("Request failed for {path}"),
-        )?;
+        )
+        .await?;
         response
             .json()
+            .await
             .map_err(|error| SourceError::Backend(error.to_string()))
     }
 
-    pub fn login(&self, username: &str, password: &str) -> Result<(String, String), SourceError> {
+    pub async fn login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<(String, String), SourceError> {
         let response = self
             .http
             .post(format!("{}/Users/AuthenticateByName", self.base_url))
             .header("Authorization", self.auth_header(None))
             .json(&LoginRequest { username, password })
-            .send()?;
-        if !response.is_success() {
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
+        if !response.status().is_success() {
             return Err(SourceError::from_status(
                 response.status(),
                 "Jellyfin login",
@@ -306,21 +326,23 @@ impl JellyfinClient {
         }
         let login: LoginResponse = response
             .json()
+            .await
             .map_err(|error| SourceError::Backend(error.to_string()))?;
         Ok((login.access_token, login.user.id))
     }
 
-    pub fn get_music_libraries(&self) -> Result<Vec<ViewItem>, SourceError> {
+    pub async fn get_music_libraries(&self) -> Result<Vec<ViewItem>, SourceError> {
         let path = format!("/Users/{}/Views", self.user_id()?);
         Ok(self
-            .get::<ViewItemsResponse>(&path, &[])?
+            .get::<ViewItemsResponse>(&path, &[])
+            .await?
             .items
             .into_iter()
             .filter(|view| view.collection_type.as_deref() == Some("music"))
             .collect())
     }
 
-    pub fn get_music_library_items_paginated(
+    pub async fn get_music_library_items_paginated(
         &self,
         parent_id: &str,
         start_index: usize,
@@ -337,10 +359,10 @@ impl JellyfinClient {
             ("StartIndex", start.as_str()),
             ("Limit", limit.as_str()),
         ];
-        Ok(self.get::<ItemsResponse>(&path, &query)?.items)
+        Ok(self.get::<ItemsResponse>(&path, &query).await?.items)
     }
 
-    pub fn get_albums_paginated(
+    pub async fn get_albums_paginated(
         &self,
         parent_id: &str,
         start_index: usize,
@@ -362,32 +384,35 @@ impl JellyfinClient {
             ("StartIndex", start.as_str()),
             ("Limit", limit.as_str()),
         ];
-        Ok(self.get::<AlbumsResponse>(&path, &query)?.items)
+        Ok(self.get::<AlbumsResponse>(&path, &query).await?.items)
     }
 
-    pub fn get_playlists(&self) -> Result<Vec<Item>, SourceError> {
+    pub async fn get_playlists(&self) -> Result<Vec<Item>, SourceError> {
         let path = format!("/Users/{}/Items", self.user_id()?);
-        Ok(self.get::<ItemsResponse>(&path, PLAYLIST_QUERY)?.items)
+        Ok(self
+            .get::<ItemsResponse>(&path, PLAYLIST_QUERY)
+            .await?
+            .items)
     }
 
-    pub fn get_playlist_items(&self, playlist_id: &str) -> Result<Vec<Item>, SourceError> {
+    pub async fn get_playlist_items(&self, playlist_id: &str) -> Result<Vec<Item>, SourceError> {
         let path = format!("/Playlists/{playlist_id}/Items");
         let fields = format!("{TRACK_FIELDS},PlaylistItemId");
         let query = [("UserId", self.user_id()?), ("Fields", fields.as_str())];
-        Ok(self.get::<ItemsResponse>(&path, &query)?.items)
+        Ok(self.get::<ItemsResponse>(&path, &query).await?.items)
     }
 
-    pub fn get_artists(&self) -> Result<Vec<Item>, SourceError> {
+    pub async fn get_artists(&self) -> Result<Vec<Item>, SourceError> {
         let path = format!("/Users/{}/Items", self.user_id()?);
         let query = [
             ("IncludeItemTypes", "MusicArtist"),
             ("Recursive", "true"),
             ("Fields", "ImageTags"),
         ];
-        Ok(self.get::<ItemsResponse>(&path, &query)?.items)
+        Ok(self.get::<ItemsResponse>(&path, &query).await?.items)
     }
 
-    pub fn get_favorite_items(&self) -> Result<Vec<Item>, SourceError> {
+    pub async fn get_favorite_items(&self) -> Result<Vec<Item>, SourceError> {
         let path = format!("/Users/{}/Items", self.user_id()?);
         let query = [
             ("Filters", "IsFavorite"),
@@ -398,7 +423,7 @@ impl JellyfinClient {
                 "DateCreated,MediaSources,ImageTags,Genres,ParentIndexNumber,IndexNumber,AlbumId,AlbumArtist,ProductionYear,Container",
             ),
         ];
-        Ok(self.get::<ItemsResponse>(&path, &query)?.items)
+        Ok(self.get::<ItemsResponse>(&path, &query).await?.items)
     }
 
     /// The progressive audio stream URL for one item, with the api_key inlined.
@@ -410,7 +435,11 @@ impl JellyfinClient {
         url
     }
 
-    pub fn create_playlist(&self, name: &str, item_ids: &[String]) -> Result<String, SourceError> {
+    pub async fn create_playlist(
+        &self,
+        name: &str,
+        item_ids: &[String],
+    ) -> Result<String, SourceError> {
         let body = CreatePlaylistRequest {
             name,
             user_id: self.user_id()?,
@@ -419,37 +448,54 @@ impl JellyfinClient {
             ids: item_ids.iter().map(String::as_str).collect(),
         };
         let response = Self::send(
-            self.authorized("POST", "/Playlists")?.json(&body),
+            self.authorized(reqwest::Method::POST, "/Playlists")?
+                .json(&body),
             "Failed to create playlist",
-        )?;
+        )
+        .await?;
         let created: PlaylistCreationResult = response
             .json()
+            .await
             .map_err(|error| SourceError::Backend(error.to_string()))?;
         Ok(created.id)
     }
 
-    pub fn add_to_playlist(&self, playlist_id: &str, item_id: &str) -> Result<(), SourceError> {
+    pub async fn add_to_playlist(
+        &self,
+        playlist_id: &str,
+        item_id: &str,
+    ) -> Result<(), SourceError> {
         let user_id = self.user_id()?;
         let response = self
-            .authorized("POST", &format!("/Playlists/{playlist_id}/Items"))?
+            .authorized(
+                reqwest::Method::POST,
+                &format!("/Playlists/{playlist_id}/Items"),
+            )?
             .query(&[("Ids", item_id), ("UserId", user_id)])
-            .send()?;
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
         status_only(&response, "Jellyfin: add item to playlist")
     }
 
-    pub fn remove_from_playlist(
+    pub async fn remove_from_playlist(
         &self,
         playlist_id: &str,
         entry_id: &str,
     ) -> Result<(), SourceError> {
         let response = self
-            .authorized("DELETE", &format!("/Playlists/{playlist_id}/Items"))?
+            .authorized(
+                reqwest::Method::DELETE,
+                &format!("/Playlists/{playlist_id}/Items"),
+            )?
             .query(&[("EntryIds", entry_id)])
-            .send()?;
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
         status_only(&response, "Jellyfin: remove item from playlist")
     }
 
-    pub fn move_playlist_item(
+    pub async fn move_playlist_item(
         &self,
         playlist_id: &str,
         entry_id: &str,
@@ -457,40 +503,51 @@ impl JellyfinClient {
     ) -> Result<(), SourceError> {
         let response = self
             .authorized(
-                "POST",
+                reqwest::Method::POST,
                 &format!("/Playlists/{playlist_id}/Items/{entry_id}/Move/{new_index}"),
             )?
             .header("Content-Length", "0")
-            .send()?;
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
         status_only(&response, "Jellyfin: move playlist item")
     }
 
-    pub fn set_playlist_image(
+    pub async fn set_playlist_image(
         &self,
         playlist_id: &str,
         image: &[u8],
         content_type: &str,
     ) -> Result<(), SourceError> {
         Self::send(
-            self.authorized("POST", &format!("/Items/{playlist_id}/Images/Primary"))?
-                .header("Content-Type", content_type)
-                .body(image.to_vec()),
+            self.authorized(
+                reqwest::Method::POST,
+                &format!("/Items/{playlist_id}/Images/Primary"),
+            )?
+            .header("Content-Type", content_type)
+            .body(image.to_vec()),
             "Failed to upload playlist image",
         )
+        .await
         .map(|_| ())
     }
 
-    fn report(
+    async fn report(
         &self,
         path: &str,
         body: &PlaybackProgressRequest<'_>,
         what: &str,
     ) -> Result<(), SourceError> {
-        let response = self.authorized("POST", path)?.json(body).send()?;
+        let response = self
+            .authorized(reqwest::Method::POST, path)?
+            .json(body)
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
         status_only(&response, what)
     }
 
-    pub fn report_playback_start(&self, item_id: &str) -> Result<(), SourceError> {
+    pub async fn report_playback_start(&self, item_id: &str) -> Result<(), SourceError> {
         self.report(
             "/Sessions/Playing",
             &PlaybackProgressRequest {
@@ -501,9 +558,10 @@ impl JellyfinClient {
             },
             "Jellyfin: report playback start",
         )
+        .await
     }
 
-    pub fn report_playback_progress(
+    pub async fn report_playback_progress(
         &self,
         item_id: &str,
         position_ticks: u64,
@@ -519,9 +577,10 @@ impl JellyfinClient {
             },
             "Jellyfin: report playback progress",
         )
+        .await
     }
 
-    pub fn report_playback_stopped(
+    pub async fn report_playback_stopped(
         &self,
         item_id: &str,
         position_ticks: u64,
@@ -536,28 +595,38 @@ impl JellyfinClient {
             },
             "Jellyfin: report playback stopped",
         )
+        .await
     }
 
     /// Validate the connection + token. Hits `GET /Users/Me` (token-gated, present
     /// on every Jellyfin) rather than `POST /Sessions/Ping`, which 404s on 10.11+.
-    pub fn ping(&self) -> Result<(), SourceError> {
-        Self::send(self.authorized("GET", "/Users/Me")?, "Ping failed").map(|_| ())
+    pub async fn ping(&self) -> Result<(), SourceError> {
+        Self::send(
+            self.authorized(reqwest::Method::GET, "/Users/Me")?,
+            "Ping failed",
+        )
+        .await
+        .map(|_| ())
     }
 
-    pub fn set_favorite(&self, item_id: &str, on: bool) -> Result<(), SourceError> {
+    pub async fn set_favorite(&self, item_id: &str, on: bool) -> Result<(), SourceError> {
         let path = format!("/Users/{}/FavoriteItems/{item_id}", self.user_id()?);
         let (method, what) = if on {
-            ("POST", "Jellyfin: mark favorite")
+            (reqwest::Method::POST, "Jellyfin: mark favorite")
         } else {
-            ("DELETE", "Jellyfin: unmark favorite")
+            (reqwest::Method::DELETE, "Jellyfin: unmark favorite")
         };
-        let response = self.authorized(method, &path)?.send()?;
+        let response = self
+            .authorized(method, &path)?
+            .send()
+            .await
+            .map_err(SourceError::from_request)?;
         status_only(&response, what)
     }
 }
 
-fn status_only(response: &Response, what: &str) -> Result<(), SourceError> {
-    if response.is_success() {
+fn status_only(response: &reqwest::Response, what: &str) -> Result<(), SourceError> {
+    if response.status().is_success() {
         Ok(())
     } else {
         Err(SourceError::from_status(response.status(), what))
@@ -584,7 +653,6 @@ mod tests {
         let gain = item.replay_gain();
         assert_eq!(gain.track_gain_db, Some(-7.5));
         assert_eq!(gain.album_gain_db, Some(-5.25));
-        // Jellyfin publishes no peaks, so clip prevention stays inert here.
         assert_eq!(gain.track_peak, None);
         assert_eq!(gain.album_peak, None);
     }
@@ -593,7 +661,7 @@ mod tests {
     fn an_item_from_an_older_server_reports_nothing() {
         let item: Item =
             serde_json::from_str(r#"{"Name": "T", "Id": "1", "Type": "Audio"}"#).unwrap();
-        assert_eq!(item.replay_gain(), ReplayGain::default());
+        assert_eq!(item.replay_gain(), ReplayGainInfo::default());
     }
 
     #[test]
