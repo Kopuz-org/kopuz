@@ -214,7 +214,18 @@ impl PlaylistService {
     }
 
     pub async fn rename(&self, id: &str, name: &str) -> Result<(), ApiError> {
-        self.active_source()
+        let source = self.active_source();
+        if source.capabilities().library_actions.playlist_details {
+            let details = server::source::PlaylistDetails {
+                name: Some(name.to_string()),
+                ..Default::default()
+            };
+            source
+                .edit_playlist(id, &details)
+                .await
+                .map_err(source_error)?;
+        }
+        source
             .upsert_playlist_meta(id, name, None, None)
             .await
             .map_err(source_error)?;
@@ -222,8 +233,7 @@ impl PlaylistService {
         Ok(())
     }
 
-    /// A name alone is a local rename. A description or privacy goes to the
-    /// source first, name and all.
+    /// Push edited details to the remote when supported, then mirror any rename locally.
     pub async fn edit(&self, id: &str, edit: PlaylistEdit) -> Result<(), ApiError> {
         use server::ytmusic::discover::Privacy;
         if edit.description.is_some() || edit.privacy.is_some() {
@@ -244,6 +254,14 @@ impl PlaylistService {
                 .edit_playlist(id, &details)
                 .await
                 .map_err(source_error)?;
+            if let Some(name) = edit.name {
+                source
+                    .upsert_playlist_meta(id, &name, None, None)
+                    .await
+                    .map_err(source_error)?;
+            }
+            self.session.invalidate(Table::Playlists);
+            return Ok(());
         }
         match edit.name {
             Some(name) => self.rename(id, &name).await,
