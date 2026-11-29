@@ -19,7 +19,8 @@ use crate::ytmusic::discover::{
 use super::{
     AlbumType, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
     LibraryActions, LibrarySnapshot, MediaSource, PlaylistDetails, PlaylistMeta, PlaylistOps,
-    RadioPage, RadioSeeds, RemoteAlbum, SourceError, StreamInfo, mirror_added, mirror_created,
+    RadioPage, RadioSeeds, RemoteAlbum, RemotePlayRecord, SourceError, StreamInfo, mirror_added,
+    mirror_created, parse_iso8601_unix,
 };
 
 /// Items per page while syncing.
@@ -312,6 +313,7 @@ impl MediaSource for JellyfinSource {
     ) -> Result<LibrarySnapshot, SourceError> {
         let mut albums = Vec::new();
         let mut tracks = Vec::new();
+        let mut play_history = Vec::new();
 
         for library in self.client.get_music_libraries().await? {
             let mut start = 0;
@@ -380,7 +382,22 @@ impl MediaSource for JellyfinSource {
                     break;
                 }
                 let count = items.len();
-                tracks.extend(items.into_iter().map(library_track));
+                for item in items {
+                    if let Some(user_data) = item.user_data.as_ref()
+                        && let Some(play_count) = user_data.play_count
+                        && play_count > 0
+                    {
+                        play_history.push(RemotePlayRecord {
+                            track_key: item.id.clone(),
+                            count: play_count,
+                            last_played_at: user_data
+                                .last_played_date
+                                .as_deref()
+                                .and_then(parse_iso8601_unix),
+                        });
+                    }
+                    tracks.push(library_track(item));
+                }
                 start += count;
                 if count < PAGE {
                     break;
@@ -394,6 +411,7 @@ impl MediaSource for JellyfinSource {
             tracks,
             artists,
             track_stats: Vec::new(),
+            play_history,
         })
     }
 
@@ -965,6 +983,13 @@ impl MediaSource for JellyfinSource {
             .report_playback_progress(item_id, position_ticks, is_paused)
             .await
     }
+
+    async fn push_play(&self, item_id: &str, played_at: Option<i64>) -> Result<bool, SourceError> {
+        self.client
+            .mark_played(raw_item_id(item_id), played_at)
+            .await?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -1225,5 +1250,66 @@ mod tests {
                 .as_str()
             )
         );
+    }
+
+    #[tokio::test]
+    async fn sync_extracts_play_history_and_push_play_marks_item_played() {
+        let (url, seen) = fake_jellyfin(HashMap::from([
+            (
+                "/Users/u1/Views",
+                (
+                    200,
+                    serde_json::json!({
+                        "Items": [{ "Id": "lib-1", "Name": "Music", "CollectionType": "music" }]
+                    })
+                    .to_string(),
+                ),
+            ),
+            (
+                "/Users/u1/Items",
+                (
+                    200,
+                    serde_json::json!({
+                        "Items": [{
+                            "Id": "tr-1",
+                            "Name": "Track One",
+                            "Album": "Album One",
+                            "AlbumId": "al-1",
+                            "Artists": ["Ada"],
+                            "RunTimeTicks": 1_800_000_000u64,
+                            "UserData": {
+                                "PlayCount": 7,
+                                "LastPlayedDate": "2025-03-14T15:09:26.0000000Z"
+                            }
+                        }]
+                    })
+                    .to_string(),
+                ),
+            ),
+            (
+                "/Artists",
+                (200, serde_json::json!({ "Items": [] }).to_string()),
+            ),
+            ("/Users/u1/PlayedItems/tr-1", (200, "{}".to_string())),
+        ]))
+        .await;
+        let source = source_for(&url).await;
+
+        let snapshot = source.fetch_library().await.expect("library");
+        assert_eq!(snapshot.play_history.len(), 1);
+        assert_eq!(snapshot.play_history[0].track_key, "tr-1");
+        assert_eq!(snapshot.play_history[0].count, 7);
+        assert_eq!(snapshot.play_history[0].last_played_at, Some(1_741_964_966));
+
+        let pushed = source
+            .push_play("tr-1", Some(1_741_964_966))
+            .await
+            .expect("push play");
+        assert!(pushed);
+
+        let requests = seen.lock().unwrap().clone();
+        assert!(requests.iter().any(|(method, target)| {
+            method == "POST" && target == "/Users/u1/PlayedItems/tr-1?datePlayed=20250314150926"
+        }));
     }
 }

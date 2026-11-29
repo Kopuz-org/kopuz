@@ -645,6 +645,17 @@ pub trait MediaSource: Send + Sync {
         Ok(())
     }
 
+    /// Push a completed play (optionally stamped with Unix seconds) back to
+    /// the server so remote activity history stays blended with local listens.
+    /// Returns `Ok(false)` when the source does not support play-history pushes.
+    async fn push_play(
+        &self,
+        _item_id: &str,
+        _played_at: Option<i64>,
+    ) -> Result<bool, SourceError> {
+        Ok(false)
+    }
+
     /// Keep the remote session warm (periodic ping). Default no-op; only remotes
     /// with sessions (Jellyfin) override.
     async fn keepalive(&self) -> Result<(), SourceError> {

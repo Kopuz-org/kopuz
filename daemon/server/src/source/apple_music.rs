@@ -300,6 +300,7 @@ impl MediaSource for AppleMusicSource {
             tracks,
             artists: Vec::new(),
             track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 

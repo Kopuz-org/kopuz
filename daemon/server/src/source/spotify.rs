@@ -188,6 +188,7 @@ impl MediaSource for SpotifySource {
             tracks,
             artists: Vec::new(),
             track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 

@@ -27,7 +27,7 @@ use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
     LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistDetails, PlaylistMeta,
     PlaylistOps, RadioPage, RadioSeeds, RadioStation, ReleaseKind, RemoteAlbum, RemotePlayQueue,
-    SourceError, StreamInfo, mirror_added, mirror_created,
+    RemotePlayRecord, SourceError, StreamInfo, mirror_added, mirror_created, parse_iso8601_unix,
 };
 
 /// How many neighbours a radio start asks for.
@@ -166,9 +166,10 @@ impl SubsonicSource {
         &self,
         album_fallbacks: &HashMap<String, (String, String, String)>,
         on_progress: &Arc<dyn Fn(String) + Send + Sync>,
-    ) -> Option<(Vec<Track>, Vec<db::ServerTrackStats>)> {
+    ) -> Option<(Vec<Track>, Vec<db::ServerTrackStats>, Vec<RemotePlayRecord>)> {
         let mut tracks = Vec::new();
         let mut track_stats = Vec::new();
+        let mut play_history = Vec::new();
         let mut seen = HashSet::new();
         let mut offset = 0;
         loop {
@@ -188,6 +189,9 @@ impl SubsonicSource {
                 if let Some(stats) = song_stats(&song) {
                     track_stats.push(stats);
                 }
+                if let Some(record) = song_play_record(&song) {
+                    play_history.push(record);
+                }
                 let fallback = song
                     .album_id
                     .as_deref()
@@ -201,7 +205,7 @@ impl SubsonicSource {
                 break;
             }
         }
-        (!tracks.is_empty()).then_some((tracks, track_stats))
+        (!tracks.is_empty()).then_some((tracks, track_stats, play_history))
     }
 }
 
@@ -214,6 +218,15 @@ fn song_stats(song: &SubsonicSong) -> Option<db::ServerTrackStats> {
     };
     (stats.play_count.is_some() || stats.last_played_at.is_some() || stats.rating.is_some())
         .then_some(stats)
+}
+
+fn song_play_record(song: &SubsonicSong) -> Option<RemotePlayRecord> {
+    let count = song.play_count.filter(|count| *count > 0)?;
+    Some(RemotePlayRecord {
+        track_key: song.id.clone(),
+        count: u64::from(count),
+        last_played_at: song.played.as_deref().and_then(parse_iso8601_unix),
+    })
 }
 
 /// The artists a song credits. An OpenSubsonic server lists them one by one, so
@@ -621,7 +634,7 @@ impl MediaSource for SubsonicSource {
             })
             .collect();
 
-        if let Some((tracks, track_stats)) = self
+        if let Some((tracks, track_stats, play_history)) = self
             .fetch_all_songs_via_search(&fallbacks, &on_progress)
             .await
         {
@@ -630,6 +643,7 @@ impl MediaSource for SubsonicSource {
                 tracks,
                 artists,
                 track_stats,
+                play_history,
             });
         }
 
@@ -657,6 +671,7 @@ impl MediaSource for SubsonicSource {
 
         let mut tracks = Vec::new();
         let mut track_stats = Vec::new();
+        let mut play_history = Vec::new();
         let mut seen = HashSet::new();
         for result in results {
             let (album_id, album_name, album_artist, songs) = result?;
@@ -666,6 +681,9 @@ impl MediaSource for SubsonicSource {
                 }
                 if let Some(stats) = song_stats(&song) {
                     track_stats.push(stats);
+                }
+                if let Some(record) = song_play_record(&song) {
+                    play_history.push(record);
                 }
                 let mut track = song_to_track(
                     self.service,
@@ -682,6 +700,7 @@ impl MediaSource for SubsonicSource {
             tracks,
             artists,
             track_stats,
+            play_history,
         })
     }
 
@@ -1262,6 +1281,12 @@ impl MediaSource for SubsonicSource {
     async fn scrobble(&self, item_id: &str) -> Result<(), SourceError> {
         self.client.scrobble(item_id, true).await
     }
+
+    async fn push_play(&self, item_id: &str, played_at: Option<i64>) -> Result<bool, SourceError> {
+        let time_ms = played_at.and_then(|secs| secs.checked_mul(1000));
+        self.client.scrobble_at(item_id, true, time_ms).await?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -1691,5 +1716,59 @@ mod tests {
             None
         );
         assert_eq!(bpm_of(serde_json::json!({ "id": "c", "title": "C" })), None);
+    }
+
+    #[tokio::test]
+    async fn sync_extracts_play_history_and_push_play_scrobbles_with_timestamp() {
+        let (url, seen) = fake_subsonic(HashMap::from([
+            (
+                "/rest/getArtists.view",
+                subsonic_ok(serde_json::json!({ "artists": { "index": [] } })),
+            ),
+            (
+                "/rest/getAlbumList2.view",
+                subsonic_ok(serde_json::json!({
+                    "albumList2": { "album": [{ "id": "al-1", "name": "One", "artist": "Ada" }] }
+                })),
+            ),
+            (
+                "/rest/search3.view",
+                subsonic_ok(serde_json::json!({
+                    "searchResult3": {
+                        "song": [{
+                            "id": "s-1",
+                            "title": "Track",
+                            "albumId": "al-1",
+                            "playCount": 4,
+                            "played": "2025-03-14T15:09:26Z"
+                        }]
+                    }
+                })),
+            ),
+            ("/rest/scrobble.view", subsonic_ok(serde_json::json!({}))),
+        ]))
+        .await;
+        let source = source_for(&url).await;
+
+        let snapshot = source.fetch_library().await.expect("library");
+        assert_eq!(snapshot.play_history.len(), 1);
+        assert_eq!(snapshot.play_history[0].track_key, "s-1");
+        assert_eq!(snapshot.play_history[0].count, 4);
+        assert_eq!(snapshot.play_history[0].last_played_at, Some(1_741_964_966));
+
+        let pushed = source
+            .push_play("s-1", Some(1_741_964_966))
+            .await
+            .expect("push play");
+        assert!(pushed);
+
+        let requests = seen.lock().unwrap().clone();
+        assert!(requests.iter().any(|(method, target, _)| {
+            method == "GET"
+                && target.starts_with("/rest/scrobble.view?")
+                && target.contains("id=s-1")
+                && target.contains("submission=true")
+                && target.contains("time=1741964966000")
+        }));
     }
 }
