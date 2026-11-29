@@ -5,15 +5,16 @@ use std::rc::Rc;
 
 use api::{ArtworkRef, ArtworkTarget};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Global, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window,
+    SharedString, Styled as _, Window, px,
 };
 use store::{Pictured, Target};
 
 use crate::format::t;
 use crate::icons;
+use gpui_kit::prelude::FluentBuilder as _;
 
 type Builder = Rc<dyn Fn(Target, PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
 
@@ -171,6 +172,53 @@ fn picture_items(popup: PopupMenu, picture: &Picture, cx: &App) -> PopupMenu {
         )
 }
 
+/// How wide a touch screen's menus open, so a finger-sized entry is not a sliver.
+pub const TOUCH_MENU_WIDTH: Pixels = px(240.);
+
+/// The glyph a touch screen's menu entry leads with.
+const TOUCH_GLYPH: Pixels = px(20.);
+
+/// A menu entry. The popup draws its own 26 px tall in small type, too small to hit with a finger,
+/// so a touch screen gets a row of its own as tall as a touch target.
+pub fn entry(
+    label: impl Into<SharedString>,
+    icon: Option<Icon>,
+    danger: bool,
+    cx: &App,
+) -> PopupMenuItem {
+    let label = label.into();
+    if crate::phone::is_touch(cx) {
+        return PopupMenuItem::element(move |_, cx| {
+            h_flex()
+                .items_center()
+                .h(crate::phone::TOUCH_TARGET)
+                .gap_3()
+                .text_size(crate::phone::ROW_TITLE)
+                .when(danger, |row| row.text_color(cx.theme().danger))
+                .children(icon.clone().map(|icon| icon.size(TOUCH_GLYPH)))
+                .child(label.clone())
+                .into_any_element()
+        });
+    }
+    let entry = match danger {
+        true => PopupMenuItem::element(move |_, cx| {
+            h_flex()
+                .text_color(cx.theme().danger)
+                .child(label.clone())
+                .into_any_element()
+        }),
+        false => PopupMenuItem::new(label),
+    };
+    let ink = danger.then(|| cx.theme().danger);
+    match icon {
+        Some(icon) => entry.icon(match ink {
+            Some(ink) => icon.text_color(ink),
+            None => icon,
+        }),
+        None => entry,
+    }
+}
+
 type OnPick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// One menu entry: a label, an optional glyph, and a danger colour for what takes something away.
@@ -210,23 +258,7 @@ impl MenuItem {
             danger,
             pick,
         } = self;
-        let entry = match danger {
-            true => PopupMenuItem::element(move |_, cx| {
-                h_flex()
-                    .text_color(cx.theme().danger)
-                    .child(label.clone())
-                    .into_any_element()
-            }),
-            false => PopupMenuItem::new(label),
-        };
-        let ink = danger.then(|| cx.theme().danger);
-        let entry = match icon {
-            Some(icon) => entry.icon(match ink {
-                Some(ink) => crate::icons::icon(icon).text_color(ink),
-                None => crate::icons::icon(icon),
-            }),
-            None => entry,
-        };
+        let entry = entry(label, icon.map(crate::icons::icon), danger, cx);
         match pick {
             Some(pick) => entry.on_click(move |event, window, cx| pick(event, window, cx)),
             None => entry,

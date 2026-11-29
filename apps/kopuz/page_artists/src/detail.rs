@@ -10,8 +10,8 @@ use components::album_collection::available_fields;
 use components::format::{t, t_with, total_duration};
 use components::track_sort::{Column, next_sort, sort_tracks};
 use components::{
-    AlbumCollection, DetailActions, DetailHeader, EmptyState, GridMode, Loading, Picture,
-    TrackActions, TrackHeader, TrackList, TrackListEvent, TrackListOptions, icons, menus,
+    AlbumCollection, DetailActions, DetailHeader, EmptyState, GridMode, HeaderLayout, Loading,
+    Picture, TrackActions, TrackHeader, TrackList, TrackListEvent, TrackListOptions, icons, menus,
 };
 use config::{AlbumSortField, AlbumViewMode, SortCriterion, SortDirection};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -20,8 +20,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, rems,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, px, rems,
 };
 use store::{
     ConfigModel, DownloadsModel, LayoutModel, Offline, Pictured, PlayerModel, Query, SourcesModel,
@@ -31,6 +31,8 @@ use store::{
 use crate::controls::{self, ViewModeKey};
 
 mod about;
+/// The photo on a phone, where the header stacks into a column above the listing.
+const PHONE_COVER: Pixels = px(128.);
 
 /// One artist from the library: tracks and albums.
 pub struct ArtistDetail {
@@ -59,6 +61,8 @@ pub struct ArtistDetail {
     similar: Option<Vec<SimilarArtist>>,
     asked_similar: Option<String>,
     _similar: Option<Task<()>>,
+    /// A phone's header folds into a slim bar once the rows scroll, so it stops covering them.
+    collapsed: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,8 +127,15 @@ impl ArtistDetail {
                 this.refresh_offline(cx);
                 cx.notify();
             }),
-            cx.observe(&PlayerModel::global(cx), |_, _, cx| cx.notify()),
+            PlayerModel::observe_now_playing(cx),
             cx.subscribe(&list, Self::on_list_event),
+            cx.observe(&list, |this, list, cx| {
+                let collapsed = components::phone::collapsed(list.read(cx).scrolled());
+                if collapsed != this.collapsed {
+                    this.collapsed = collapsed;
+                    cx.notify();
+                }
+            }),
         ];
         let plugin_panels = cx.new(|cx| {
             components::plugin_ui::PluginPanels::new(api::PanelTarget::Artist(key.clone()), cx)
@@ -152,6 +163,7 @@ impl ArtistDetail {
             similar: None,
             asked_similar: None,
             _similar: None,
+            collapsed: false,
             _subscriptions: subscriptions,
         }
     }
@@ -356,6 +368,9 @@ impl Render for ArtistDetail {
         };
         components::page()
             .gap_6()
+            .when(::theme::mobile::is_compact(cx), |page| {
+                page.px_4().pt_4().gap_3()
+            })
             .child(h_flex().w_full().justify_end().items_center().child(
                 controls::view_order_toggle(
                     albums_view,
@@ -395,6 +410,7 @@ impl ArtistDetail {
         let count = self.keys.len();
         let selecting = self.list.read(cx).is_selecting();
         let settled = self.tracks.read(cx).is_settled();
+        let compact = ::theme::mobile::is_compact(cx);
         let failure = self.tracks.read(cx).error().map(store::human);
         let body = if let Some(reason) = failure.filter(|_| count == 0) {
             EmptyState::failed(
@@ -415,7 +431,7 @@ impl ArtistDetail {
             v_flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.column_header(count, cx))
+                .when(!compact, |body| body.child(self.column_header(count, cx)))
                 .child(div().flex_1().min_h_0().child(self.list.clone()))
                 .into_any_element()
         };
@@ -424,7 +440,22 @@ impl ArtistDetail {
             .flex_1()
             .min_h_0()
             .gap_12()
-            .child(self.hero(cx))
+            .when(compact, |view| view.gap_4())
+            .child(match compact && self.collapsed {
+                true => {
+                    let keys = self.keys.clone();
+                    let artwork = self.artwork(cx);
+                    components::phone::slim_header(
+                        "artist-slim",
+                        self.name(cx),
+                        artwork.as_ref(),
+                        true,
+                        move |_, cx| commands::play_all(&keys, cx),
+                        cx,
+                    )
+                }
+                false => self.hero(cx),
+            })
             .children(self.plugin_section(cx))
             .child(body)
             .when(selecting, |view| view.child(self.selection_bar(cx)))
@@ -444,6 +475,9 @@ impl ArtistDetail {
         });
         DetailHeader::new(name)
             .round(true)
+            .when(::theme::mobile::is_compact(cx), |header| {
+                header.layout(HeaderLayout::Column).size(PHONE_COVER)
+            })
             .artwork(artwork.as_ref())
             .placeholder(icons::MIC)
             .cover_menu(menu, picture)
@@ -579,6 +613,7 @@ impl ArtistDetail {
             .flex_1()
             .min_h_0()
             .gap_12()
+            .when(::theme::mobile::is_compact(cx), |view| view.gap_4())
             .child(self.hero(cx))
             .children(self.plugin_section(cx))
             .child(

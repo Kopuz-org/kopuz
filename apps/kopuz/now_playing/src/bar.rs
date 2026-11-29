@@ -75,6 +75,9 @@ impl NowPlaying {
             (false, true) => SCRIM_INLINE,
             (false, false) => SCRIM_PLAIN,
         };
+        if theme::mobile::is_compact(cx) && self.presentation == crate::Presentation::Bar {
+            return self.render_compact_bar(scrim, window, cx);
+        }
 
         let skin = style::chrome();
         let floating = skin.pane_radius > px(0.);
@@ -230,7 +233,8 @@ impl NowPlaying {
                         .size(style::chrome().round_button * scale, UTILITY_GLYPH * scale),
                 )
             })
-            .when(room.mini, |row| {
+            // The mini player is a second window, and Android has only the one.
+            .when(room.mini && cfg!(not(target_os = "android")), |row| {
                 row.child(
                     utility("bar-mini", icons::COLLAPSE, scale)
                         .tooltip(t("mini_player"))
@@ -267,6 +271,9 @@ pub fn utility_metrics(cx: &App) -> (Pixels, Pixels) {
 
 /// The bar owns its height; the shell does not have to guess it.
 pub fn bar_height(cx: &App) -> Pixels {
+    if theme::mobile::is_compact(cx) {
+        return crate::phone::BAR_HEIGHT;
+    }
     style::chrome().player_height * store::layout(cx).player.size.scale()
 }
 

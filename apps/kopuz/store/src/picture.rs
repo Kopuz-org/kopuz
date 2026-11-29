@@ -203,7 +203,11 @@ fn save_dir() -> PathBuf {
 }
 
 /// Ask where to keep `target`'s full-size picture, then write its bytes there untouched.
+/// Android has no save dialog, so nothing happens there.
 pub fn save_picture(target: ArtworkTarget, pictured: Pictured, cx: &mut App) {
+    if cfg!(target_os = "android") {
+        return;
+    }
     let fetch = full_size(target, cx);
     cx.spawn(async move |cx| {
         let data = match fetch.await {
