@@ -69,11 +69,19 @@ async fn serve(hold: Option<Arc<tokio::sync::Semaphore>>) -> String {
     url
 }
 
-/// A library whose transition plugin plans nothing, and records every pair it is asked.
+/// A library whose transition plugin plans nothing, and records every pair
+/// it is asked; its first answer asks to be asked again after `again`.
 struct AudioLibrary {
     reads_audio: bool,
     asked: Pairs,
+    again: Again,
+    hold: Hold,
 }
+
+type Again = Arc<Mutex<Option<Duration>>>;
+
+/// Held by the plugin's first call until notified.
+type Hold = Arc<Mutex<Option<Arc<Notify>>>>;
 
 #[async_trait::async_trait]
 impl QueueMaterializer for AudioLibrary {
@@ -89,12 +97,19 @@ impl QueueMaterializer for AudioLibrary {
         &self,
         outgoing: &str,
         incoming: &str,
-    ) -> Option<crate::transition::TransitionPlan> {
+    ) -> crate::transition::TransitionAnswer {
         self.asked
             .lock()
             .expect("asked")
             .push((outgoing.into(), incoming.into()));
-        None
+        let hold = self.hold.lock().expect("hold").take();
+        if let Some(hold) = hold {
+            hold.notified().await;
+        }
+        crate::transition::TransitionAnswer {
+            plan: None,
+            again: self.again.lock().expect("again").take(),
+        }
     }
 }
 
@@ -156,6 +171,8 @@ impl Fetch for Download {
 struct Ahead {
     harness: Harness,
     asked: Pairs,
+    again: Again,
+    hold: Hold,
     ahead: MixAhead,
     cache: OfflineCache,
     _dir: tempfile::TempDir,
@@ -197,9 +214,13 @@ async fn ahead_harness_with(
         .with_mix_ahead(ahead.clone());
 
     let asked = Pairs::default();
+    let again = Again::default();
+    let hold = Hold::default();
     let library = AudioLibrary {
         reads_audio,
         asked: asked.clone(),
+        again: again.clone(),
+        hold: hold.clone(),
     };
     let mut services = PlaybackServices {
         offline,
@@ -243,6 +264,8 @@ async fn ahead_harness_with(
     Ahead {
         harness,
         asked,
+        again,
+        hold,
         ahead,
         cache,
         _dir: dir,
@@ -282,7 +305,8 @@ async fn play(setup: &Ahead, keys: &[&str]) {
 }
 
 #[tokio::test]
-async fn an_audio_plugin_is_asked_only_once_the_next_song_has_landed() {
+async fn an_audio_plugin_is_asked_at_once_and_again_once_the_next_song_has_landed() {
+    // At once for what needs no audio (a server's plan), again with the file.
     let gate = Arc::new(Notify::new());
     let fetcher = Download::gated(&gate);
     let setup = ahead_harness(true, 1, fetcher.clone(), None).await;
@@ -290,19 +314,44 @@ async fn an_audio_plugin_is_asked_only_once_the_next_song_has_landed() {
     play(&setup, &["track-0", "ytm-b"]).await;
     until("the download to start", || fetcher.asked() == ["ytm-b"]).await;
     settle().await;
-    assert!(setup.asked.lock().expect("asked").is_empty(), "no file yet");
+    assert_eq!(
+        *setup.asked.lock().expect("asked"),
+        [pair("track-0", "ytm-b")],
+        "asked before the file"
+    );
 
     gate.notify_one();
-    until("the pair to be asked", || {
-        !setup.asked.lock().expect("asked").is_empty()
+    until("the pair to be asked again", || {
+        setup.asked.lock().expect("asked").len() == 2
     })
     .await;
+    settle().await;
 
     assert_eq!(
         *setup.asked.lock().expect("asked"),
-        [pair("track-0", "ytm-b")]
+        [pair("track-0", "ytm-b"), pair("track-0", "ytm-b")]
     );
     assert!(setup.ahead.path("ytm-b").is_some());
+}
+
+#[tokio::test]
+async fn a_plugin_that_asks_to_be_asked_again_is() {
+    let fetcher = Download::open();
+    let setup = ahead_harness(false, 1, fetcher, None).await;
+    *setup.again.lock().expect("again") = Some(Duration::from_millis(50));
+
+    play(&setup, &["track-0", "ytm-b"]).await;
+    until("the pair to be asked again", || {
+        setup.asked.lock().expect("asked").len() == 2
+    })
+    .await;
+    settle().await;
+
+    // The second answer did not ask again, so that was the last.
+    assert_eq!(
+        *setup.asked.lock().expect("asked"),
+        [pair("track-0", "ytm-b"), pair("track-0", "ytm-b")]
+    );
 }
 
 #[tokio::test]
@@ -343,14 +392,14 @@ async fn the_offline_cache_fetching_the_song_spares_the_second_download() {
     let setup = ahead_harness(true, 1, fetcher.clone(), Some(cache_fetcher.clone())).await;
 
     play(&setup, &["track-0", "ytm-b"]).await;
-    until("the pair to be asked", || {
-        !setup.asked.lock().expect("asked").is_empty()
+    until("the pair to be asked with its file", || {
+        setup.asked.lock().expect("asked").len() == 2
     })
     .await;
 
     assert_eq!(
         *setup.asked.lock().expect("asked"),
-        [pair("track-0", "ytm-b")]
+        [pair("track-0", "ytm-b"), pair("track-0", "ytm-b")]
     );
     assert_eq!(cache_fetcher.asked(), ["ytm-b"]);
     assert!(setup.cache.contains("ytm-b"));
@@ -416,9 +465,10 @@ async fn a_failed_download_leaves_the_normal_path() {
     settle().await;
 
     assert!(setup.ahead.path("ytm-b").is_none());
-    assert!(
-        setup.asked.lock().expect("asked").is_empty(),
-        "no plan, the crossfade plays"
+    assert_eq!(
+        *setup.asked.lock().expect("asked"),
+        [pair("track-0", "ytm-b")],
+        "asked once, before the file; none comes, so not again"
     );
     assert_eq!(fetcher.asked(), ["ytm-b"], "not tried again");
 }
@@ -446,9 +496,10 @@ async fn the_first_streamed_song_becomes_a_copy_and_is_not_downloaded_again() {
     .await;
     past_a_quarter(&setup).await;
 
+    // Once at once, once with both files.
     assert_eq!(
         *setup.asked.lock().expect("asked"),
-        [pair("ytm-a", "ytm-b")]
+        [pair("ytm-a", "ytm-b"), pair("ytm-a", "ytm-b")]
     );
     assert!(setup.ahead.path("ytm-a").is_some());
     assert_eq!(fetcher.asked(), ["ytm-b"], "A came from its stream");
@@ -540,4 +591,50 @@ async fn a_stream_without_a_copy_is_fetched_only_after_the_next_song_has_its_fil
         *setup.asked.lock().expect("asked"),
         [pair("ytm-a", "ytm-b")]
     );
+}
+
+#[tokio::test]
+async fn an_ask_again_during_a_call_is_asked_once_it_answers() {
+    let hold = Arc::new(Notify::new());
+    let setup = ahead_harness(false, 1, Download::open(), None).await;
+    *setup.hold.lock().expect("hold") = Some(hold.clone());
+
+    play(&setup, &["track-0", "ytm-b"]).await;
+    until("the first ask", || {
+        setup.asked.lock().expect("asked").len() == 1
+    })
+    .await;
+    let _ = setup
+        .harness
+        .api
+        .session
+        .cmd_tx
+        .send(SessionCmd::MixAskAgain {
+            pair: pair("track-0", "ytm-b"),
+        });
+    settle().await;
+    hold.notify_one();
+
+    until("the pair to be asked again", || {
+        setup.asked.lock().expect("asked").len() == 2
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_plugin_change_asks_the_pair_again() {
+    let setup = ahead_harness(false, 1, Download::open(), None).await;
+
+    play(&setup, &["track-0", "ytm-b"]).await;
+    until("the first ask", || {
+        setup.asked.lock().expect("asked").len() == 1
+    })
+    .await;
+    settle().await;
+    setup.harness.api.session.invalidate(api::Table::Plugins);
+
+    until("the pair to be asked again", || {
+        setup.asked.lock().expect("asked").len() == 2
+    })
+    .await;
 }

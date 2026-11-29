@@ -629,27 +629,43 @@ impl PluginIntegrations {
         &self,
         outgoing: &wit::Song,
         incoming: &wit::Song,
-    ) -> Option<wit::TransitionPlan> {
+    ) -> crate::transition::TransitionAnswer {
         let providers = self.running().into_iter().filter(|integration| {
             spec(integration.plugin().manifest()).provides(manifest::Provide::Transitions)
         });
+        // The first whole plan wins; the soonest ask-again of the plugins asked counts.
+        let mut answer = crate::transition::TransitionAnswer::default();
         for integration in providers {
             let plugin = integration.plugin().id().to_string();
             match integration.transition(outgoing, incoming).await {
-                Ok(Ok(Some(plan))) => match plugin_host::transition::check(&plan) {
-                    Ok(()) => return Some(plan),
-                    Err(error) => {
-                        tracing::warn!(%plugin, %error, "a transition plugin's plan was not whole")
+                Ok(Ok(found)) => {
+                    let again = found
+                        .again_ms
+                        .map(|ms| std::time::Duration::from_millis(ms.into()));
+                    answer.again = match (answer.again, again) {
+                        (Some(held), Some(new)) => Some(held.min(new)),
+                        (held, new) => held.or(new),
+                    };
+                    let Some(plan) = found.plan else {
+                        continue;
+                    };
+                    match plugin_host::transition::check(&plan) {
+                        Ok(()) => {
+                            answer.plan = Some(plan.into());
+                            return answer;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%plugin, %error, "a transition plugin's plan was not whole")
+                        }
                     }
-                },
-                Ok(Ok(None)) => {}
+                }
                 Ok(Err(message)) => {
                     tracing::warn!(%plugin, %message, "a transition plugin failed")
                 }
                 Err(error) => tracing::warn!(%plugin, %error, "a transition plugin failed"),
             }
         }
-        None
+        answer
     }
 
     /// Whether a running plugin that provides transitions reads audio.

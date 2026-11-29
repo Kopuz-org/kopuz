@@ -684,6 +684,7 @@ async fn a_transition_plugin_plans_between_albums_and_leaves_one_album_alone() {
         .await
         .expect("ran")
         .expect("answered")
+        .plan
         .expect("a plan between albums");
     assert_eq!(
         plugin_host::transition::check(&plan),
@@ -701,7 +702,7 @@ async fn a_transition_plugin_plans_between_albums_and_leaves_one_album_alone() {
         .await
         .expect("ran");
     assert_eq!(
-        same,
+        same.map(|answer| answer.plan),
         Ok(None),
         "an album's tracks run into each other as they are"
     );

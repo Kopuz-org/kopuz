@@ -23,8 +23,11 @@ pub mod bindings {
 }
 
 pub use bindings::exports::kopuz::plugin::integration::{
-    ActionTarget, AudioFrame, Bands, Block, DeckCurves, FoundLyrics, NowPlaying, PanelAction,
-    PanelTarget, PlaybackEvent, Setting, Song, Started, TransitionPlan,
+    ActionTarget, AudioFrame, Block, FoundLyrics, NowPlaying, PanelAction, PanelTarget,
+    PlaybackEvent, Setting, Song, Started,
+};
+pub use bindings::kopuz::plugin::transitions::{
+    Bands, DeckCurves, TransitionAnswer, TransitionPlan,
 };
 
 use crate::Result;
@@ -123,17 +126,20 @@ pub trait Integration: Sized + 'static {
 
     /// How to go from `outgoing` into `incoming`, asked only when the
     /// manifest's `[integration]` provides `transitions`, once the next track
-    /// is known and about ten seconds before kopuz would start its crossfade.
-    /// A deck's curves share one length, the last sample held past their
-    /// end; [`TransitionPlan`] says what each one is. `Ok(None)` leaves
-    /// kopuz's own crossfade.
+    /// is known. A deck's curves share one length, the last sample held past
+    /// their end; [`TransitionPlan`] says what each one is. No plan leaves
+    /// kopuz's own crossfade; `again_ms` has kopuz ask once more after that
+    /// long, and a later plan replaces this one until the mix is under way.
     fn transition(
         &self,
         outgoing: Song,
         incoming: Song,
-    ) -> std::result::Result<Option<TransitionPlan>, String> {
+    ) -> std::result::Result<TransitionAnswer, String> {
         let _ = (outgoing, incoming);
-        Ok(None)
+        Ok(TransitionAnswer {
+            plan: None,
+            again_ms: None,
+        })
     }
 }
 
@@ -415,10 +421,8 @@ macro_rules! export_integration {
                 &self,
                 outgoing: $crate::integration::Song,
                 incoming: $crate::integration::Song,
-            ) -> ::std::result::Result<
-                ::std::option::Option<$crate::integration::TransitionPlan>,
-                ::std::string::String,
-            > {
+            ) -> ::std::result::Result<$crate::integration::TransitionAnswer, ::std::string::String>
+            {
                 $crate::integration::Integration::transition(&self.0, outgoing, incoming)
             }
         }

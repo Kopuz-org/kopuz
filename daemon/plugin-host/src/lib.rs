@@ -55,8 +55,11 @@ mod integration_bindings {
 pub mod wit {
     pub use crate::bindings::kopuz::plugin::types::*;
     pub use crate::integration_bindings::exports::kopuz::plugin::integration::{
-        ActionTarget, AudioFrame, Bands, Block, DeckCurves, FoundLyrics, NowPlaying, PanelAction,
-        PanelTarget, PlaybackEvent, Setting, Song, Started, TransitionPlan,
+        ActionTarget, AudioFrame, Block, FoundLyrics, NowPlaying, PanelAction, PanelTarget,
+        PlaybackEvent, Setting, Song, Started,
+    };
+    pub use crate::integration_bindings::kopuz::plugin::transitions::{
+        Bands, DeckCurves, TransitionAnswer, TransitionPlan,
     };
 
     pub mod playback {

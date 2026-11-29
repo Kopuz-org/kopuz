@@ -276,7 +276,11 @@ impl Session {
 
     /// The plan for mixing into the next track, while it can still be armed.
     fn pending_mix(&mut self) -> Option<(usize, PlannedMix)> {
-        if !self.can_arm_transition() || self.mixes.missed == Some(self.intent.token()) {
+        let token = self.intent.token();
+        if !self.can_arm_transition()
+            || self.mixes.missed == Some(token)
+            || self.mixes.late == Some(token)
+        {
             return None;
         }
         let (idx, pair) = self.mix_pair()?;
@@ -305,7 +309,7 @@ impl Session {
             MixArming::Wait => false,
             MixArming::Drop => {
                 tracing::info!(?position, start = ?mix.start, "the planned mix came too late; crossfading instead");
-                self.mixes.missed = Some(self.intent.token());
+                self.mixes.late = Some(self.intent.token());
                 false
             }
             MixArming::Arm => self.arm_mix(idx, mix),
