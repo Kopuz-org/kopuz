@@ -60,7 +60,7 @@ const CAPABILITIES: Capabilities = Capabilities {
     scan_folders: false,
     folders: false,
     browse_folders: false,
-    external_devices: false,
+    external_devices: true,
     browser_playback: false,
     accounts: false,
     sync: true,
@@ -229,28 +229,6 @@ fn song_play_record(song: &SubsonicSong) -> Option<RemotePlayRecord> {
     })
 }
 
-/// The artists a song credits. An OpenSubsonic server lists them one by one, so
-/// a collaboration files under each artist; a plain Subsonic server only names
-/// the joined `billed` string, which stays one credit.
-fn credits_of(song: &SubsonicSong, billed: &str) -> Vec<ArtistCredit> {
-    let listed: Vec<ArtistCredit> = song
-        .artists
-        .iter()
-        .filter(|artist| !artist.name.trim().is_empty())
-        .map(|artist| match artist.id.is_empty() {
-            true => ArtistCredit::unlinked(&artist.name),
-            false => ArtistCredit::linked(&artist.name, &artist.id),
-        })
-        .collect();
-    if !listed.is_empty() {
-        return listed;
-    }
-    match song.artist_id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => vec![ArtistCredit::linked(billed, id)],
-        None => vec![ArtistCredit::unlinked(billed)],
-    }
-}
-
 fn release_kind(types: &[String]) -> Option<ReleaseKind> {
     for raw in types {
         let lower = raw.to_ascii_lowercase();
@@ -290,11 +268,6 @@ fn album_item_id(stored: &str) -> &str {
         .unwrap_or(stored)
 }
 
-/// The tempo the server states for a song; OpenSubsonic sends 0 when unknown.
-fn tagged_bpm(song: &SubsonicSong) -> Option<f32> {
-    song.bpm.filter(|&bpm| bpm > 0).map(|bpm| bpm as f32)
-}
-
 /// A song as a track, its album and artist falling back to the album it was
 /// listed under when the song itself leaves them out.
 fn song_to_track(
@@ -302,57 +275,7 @@ fn song_to_track(
     song: SubsonicSong,
     album: Option<(&str, &str, &str)>,
 ) -> Track {
-    let (fallback_album_id, fallback_album, fallback_artist) = album.unwrap_or_default();
-    let album_id = match song.album_id.as_deref().filter(|id| !id.is_empty()) {
-        Some(id) => album_ref(service, id),
-        None => fallback_album_id.to_string(),
-    };
-    let artist = song
-        .artist
-        .clone()
-        .unwrap_or_else(|| fallback_artist.to_string());
-    let credits = credits_of(&song, &artist);
-    let bit_depth = song
-        .bit_depth
-        .and_then(|bits| u8::try_from(bits).ok())
-        .unwrap_or(0);
-    let bpm = tagged_bpm(&song);
-    let replay_gain = song.replay_gain();
-    let explicit = song.is_explicit();
-    let plays = song
-        .play_count
-        .filter(|count| *count > 0)
-        .map(|count| count.to_string());
-    let cover = Some(cover_ref(service, song.cover_art.as_deref()));
-    let artists = credits.iter().map(|credit| credit.name.clone()).collect();
-    Track {
-        id: TrackId::Server {
-            service,
-            item_id: song.id,
-        },
-        cover,
-        album_id,
-        title: song.title,
-        artist,
-        album: song.album.unwrap_or_else(|| fallback_album.to_string()),
-        duration: song.duration.unwrap_or(0),
-        khz: song.sampling_rate.unwrap_or(0),
-        bitrate: song.bit_rate.unwrap_or(0).min(u16::MAX as u32) as u16,
-        bit_depth,
-        bpm,
-        track_number: song.track,
-        disc_number: song.disc_number,
-        musicbrainz_release_id: None,
-        musicbrainz_recording_id: song.music_brainz_id,
-        musicbrainz_track_id: None,
-        playlist_item_id: None,
-        artists,
-        credits,
-        replay_gain,
-        explicit,
-        plays,
-        counterpart: None,
-    }
+    crate::subsonic::song_to_track(service, song, album)
 }
 
 fn playlist_meta(service: MusicService, playlist: SubsonicPlaylist) -> PlaylistMeta {
@@ -1296,6 +1219,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+    use crate::subsonic::credits_of;
 
     fn subsonic_ok(data: serde_json::Value) -> (u16, String) {
         let mut response = serde_json::json!({
@@ -1705,7 +1629,7 @@ mod tests {
     fn an_open_subsonic_song_reports_its_bpm_unless_it_is_zero_or_missing() {
         let bpm_of = |song: serde_json::Value| {
             let song: SubsonicSong = serde_json::from_value(song).expect("valid song");
-            tagged_bpm(&song)
+            crate::subsonic::tagged_bpm(&song)
         };
         assert_eq!(
             bpm_of(serde_json::json!({ "id": "a", "title": "A", "bpm": 128 })),

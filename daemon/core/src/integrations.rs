@@ -70,19 +70,88 @@ async fn next_state(
     }
 }
 
+fn jellyfin_client(sources: &server::sources::Sources) -> Option<server::jellyfin::JellyfinClient> {
+    let server = sources.server.as_ref()?;
+    if server.service != config::MusicService::Jellyfin {
+        return None;
+    }
+    let token = server.access_token.as_deref().filter(|t| !t.is_empty())?;
+    Some(server::jellyfin::JellyfinClient::new(
+        &server.url,
+        Some(token),
+        &sources.device_id,
+        server.user_id.as_deref(),
+    ))
+}
+
+async fn jellyfin_playback_report(
+    session: &SessionHandle,
+    state: &PlayerState,
+    item_id: String,
+    position_ms: u64,
+    is_paused: bool,
+) -> server::jellyfin::PlaybackStateReport {
+    let mirror = session.queue_mirror().await;
+    let total = mirror.tracks.len();
+    let mut now_playing_queue = Vec::new();
+    let mut playlist_item_id = None;
+    if total > 0 {
+        // Send up to 50 Jellyfin queue entries centered around the active
+        // track so Jellyfin Web enables Next/Previous and shows the queue.
+        let pos = mirror.position.min(total - 1);
+        let start = pos.saturating_sub(10);
+        let end = (start + 50).min(total);
+        for idx in start..end {
+            let track = &mirror.tracks[idx];
+            if let reader::TrackId::Server {
+                service: config::MusicService::Jellyfin,
+                item_id: ref id,
+            } = track.id
+            {
+                let entry_id = format!("playlistItem{idx}");
+                if idx == pos {
+                    playlist_item_id = Some(entry_id.clone());
+                }
+                now_playing_queue.push(server::jellyfin::QueueItemPayload {
+                    id: id.clone(),
+                    playlist_item_id: entry_id,
+                });
+            }
+        }
+    }
+    let repeat_mode = match state.queue.loop_mode {
+        api::LoopMode::Queue => "RepeatAll",
+        api::LoopMode::Track => "RepeatOne",
+        api::LoopMode::None => "RepeatNone",
+    };
+    server::jellyfin::PlaybackStateReport {
+        item_id,
+        position_ticks: position_ms.saturating_mul(10_000),
+        is_paused,
+        volume_level: Some((state.volume.clamp(0.0, 1.0) * 100.0).round() as u32),
+        is_muted: Some(state.muted),
+        repeat_mode: Some(repeat_mode),
+        playlist_item_id,
+        now_playing_queue,
+    }
+}
+
 /// Jellyfin session reporting: keepalive while a Jellyfin track is loaded,
 /// start/stop on track change, progress every 5 s and on play/pause flips.
-/// Deviation from the pump, per the resource budget: the 30 s keepalive only
-/// runs while a Jellyfin session exists instead of forever.
+/// Builds the Jellyfin client from `sources` on demand so switching to
+/// Jellyfin after startup reports playback (and queue state for remote
+/// controls) without restarting the daemon, and stays quiet while playback is
+/// delegated to another remote device.
 pub fn spawn_jellyfin_reporter(
     session: &SessionHandle,
-    source: server::source::ActiveSource,
+    _db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
+    let session = session.clone();
     let offline = session.offline().clone();
     tokio::spawn(async move {
-        let mut last_id: Option<String> = None;
+        let mut last: Option<(String, Arc<server::jellyfin::JellyfinClient>)> = None;
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut was_playing = false;
         let mut ticks_until_keepalive = 0u32;
@@ -104,7 +173,7 @@ pub fn spawn_jellyfin_reporter(
                     let Some(state) = state else { break };
                     let Some(state) = state else { continue };
                     let received = Instant::now();
-                    let current_id = jellyfin_configured
+                    let current_id = (jellyfin_configured && state.external.is_none())
                         .then(|| {
                             state
                                 .track
@@ -116,58 +185,78 @@ pub fn spawn_jellyfin_reporter(
                     let playing = state.phase == Phase::Playing;
                     let position_ms = interpolated_ms(&state, received);
 
-                    if current_id != last_id {
-                        if let Some(old) = last_id.take() {
-                            let source = source.clone();
+                    if current_id.as_deref() != last.as_ref().map(|(id, _)| id.as_str()) {
+                        if let Some((old, old_client)) = last.take() {
                             let ticks = last_state
                                 .as_ref()
                                 .map(|(state, received)| interpolated_ms(state, *received))
                                 .unwrap_or_default()
                                 * 10_000;
                             tokio::spawn(async move {
-                                let _ = source.report_playback_stopped(&old, ticks).await;
+                                let _ = old_client.report_playback_stopped(&old, ticks).await;
                             });
                         }
-                        if let Some(new) = current_id.clone() {
-                            let source = source.clone();
-                            tokio::spawn(async move {
-                                let _ = source.report_playback_start(&new).await;
-                            });
+                        if let Some(new) = current_id {
+                            let client = jellyfin_client(&sources.borrow()).map(Arc::new);
+                            if let Some(client) = client {
+                                let start_client = client.clone();
+                                let payload = jellyfin_playback_report(
+                                    &session,
+                                    &state,
+                                    new.clone(),
+                                    position_ms,
+                                    !playing,
+                                )
+                                .await;
+                                tokio::spawn(async move {
+                                    let _ = start_client.report_playback_start_full(&payload).await;
+                                });
+                                last = Some((new, client));
+                            }
                         }
-                        last_id = current_id.clone();
                         ticks_until_keepalive = 0;
                     } else if playing != was_playing
-                        && let Some(id) = current_id.clone()
+                        && let Some((id, client)) = last.as_ref()
                     {
-                        let source = source.clone();
-                        let ticks = position_ms * 10_000;
+                        let client = client.clone();
+                        let payload = jellyfin_playback_report(
+                            &session,
+                            &state,
+                            id.clone(),
+                            position_ms,
+                            !playing,
+                        )
+                        .await;
                         tokio::spawn(async move {
-                            let _ = source
-                                .report_playback_progress(&id, ticks, !playing)
-                                .await;
+                            let _ = client.report_playback_progress_full(&payload).await;
                         });
                     }
                     was_playing = playing;
                     last_state = Some((state, received));
                 }
-                _ = report.tick(), if jellyfin_configured && last_id.is_some() => {
-                    let Some(id) = last_id.clone() else { continue };
-                    let position_ms = last_state
-                        .as_ref()
-                        .map(|(state, received)| interpolated_ms(state, *received))
-                        .unwrap_or_default();
+                _ = report.tick(), if jellyfin_configured && last.is_some() => {
+                    let Some((id, client)) = last.clone() else { continue };
+                    let (state_snap, position_ms) = match last_state.as_ref() {
+                        Some((state, received)) => (state.as_ref().clone(), interpolated_ms(state, *received)),
+                        None => (session.state(), 0),
+                    };
                     let paused = !was_playing;
-                    let progress_source = source.clone();
+                    let progress_client = client.clone();
+                    let payload = jellyfin_playback_report(
+                        &session,
+                        &state_snap,
+                        id,
+                        position_ms,
+                        paused,
+                    )
+                    .await;
                     tokio::spawn(async move {
-                        let _ = progress_source
-                            .report_playback_progress(&id, position_ms * 10_000, paused)
-                            .await;
+                        let _ = progress_client.report_playback_progress_full(&payload).await;
                     });
                     if ticks_until_keepalive == 0 {
                         ticks_until_keepalive = JELLYFIN_KEEPALIVE_TICKS;
-                        let source = source.clone();
                         tokio::spawn(async move {
-                            let _ = source.keepalive().await;
+                            let _ = client.ping().await;
                         });
                     }
                     ticks_until_keepalive -= 1;

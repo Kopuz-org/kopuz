@@ -1137,11 +1137,25 @@ impl Session {
         // is playing; while an integration owns playback they go to it, since
         // the engine has nothing to act on. Toggle resolves here because only
         // the daemon knows the current phase.
-        // Next and previous are the queue's, whoever is playing: an
-        // integration holds one track and knows nothing about what follows it.
-        if self.external.is_some()
-            && !matches!(command, PlayerCommand::Next | PlayerCommand::Previous)
-        {
+        // Next and previous stay with Kopuz's queue when it owns a multi-track
+        // queue matching what is playing, and otherwise forward to a remote
+        // player that manages its own queue (such as a Jellyfin session).
+        let forward_to_external = if let Some(ext) = self.external.as_ref() {
+            if matches!(command, PlayerCommand::Next | PlayerCommand::Previous) {
+                let local_queue_drives = self.model.len() > 1
+                    && self.model.current_track().is_some_and(|local| {
+                        ext.track
+                            .as_ref()
+                            .is_none_or(|remote| remote.id.key() == local.id.key())
+                    });
+                ext.player.has_remote_queue() && !local_queue_drives
+            } else {
+                true
+            }
+        } else {
+            false
+        };
+        if forward_to_external {
             let command = match command {
                 PlayerCommand::Toggle if self.phase == ApiPhase::Playing => PlayerCommand::Pause,
                 PlayerCommand::Toggle => PlayerCommand::Play,
@@ -1819,7 +1833,11 @@ impl Session {
         if self.settings.playback.back_behavior == config::BackBehavior::RewindThenPrev
             && self.displayed_position().as_secs() > 3
         {
-            let _ = self.seek(0, state_tx);
+            if self.external.is_some() {
+                self.dispatch_external(PlayerCommand::Seek { position_ms: 0 });
+            } else {
+                let _ = self.seek(0, state_tx);
+            }
             return Ok(());
         }
 
@@ -2161,11 +2179,11 @@ impl Session {
                 PlayerCommand::Play => player.resume().await,
                 PlayerCommand::Pause => player.pause().await,
                 PlayerCommand::Stop => player.stop().await,
+                PlayerCommand::Next => player.next().await,
+                PlayerCommand::Previous => player.previous().await,
                 PlayerCommand::Seek { position_ms } => player.seek(position_ms).await,
                 PlayerCommand::SetVolume { volume } => player.set_volume(volume).await,
-                PlayerCommand::Next
-                | PlayerCommand::Previous
-                | PlayerCommand::Toggle
+                PlayerCommand::Toggle
                 | PlayerCommand::SetMuted { .. }
                 | PlayerCommand::SetSpeed { .. }
                 | PlayerCommand::SetMode { .. }
