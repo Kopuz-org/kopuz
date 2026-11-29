@@ -2214,4 +2214,87 @@ impl api::HubApi for GrpcApi {
             .map_err(wire_error)?;
         Ok(())
     }
+
+    async fn jam_status(&self) -> Result<api::JamStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_jam_status(Request::new(proto::GetJamStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_status_from_proto(&resp))
+    }
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: api::JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<api::JamRoomState, ApiError> {
+        let resp = self
+            .client()
+            .jam_create(Request::new(proto::JamCreateRequest {
+                name,
+                policy: convert::jam_policy_to_proto(policy) as i32,
+                seed_current_queue,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_room_from_proto(&resp))
+    }
+
+    async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {
+        let resp = self
+            .client()
+            .jam_join(Request::new(proto::JamJoinRequest { invite_code }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_room_from_proto(&resp))
+    }
+
+    async fn jam_leave(&self) -> Result<(), ApiError> {
+        self.client()
+            .jam_leave(Request::new(proto::JamLeaveRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError> {
+        self.client()
+            .jam_set_playback(Request::new(proto::JamSetPlaybackRequest {
+                current_index,
+                playing,
+                position_ms,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError> {
+        self.client()
+            .jam_enqueue(Request::new(proto::JamEnqueueRequest {
+                track_keys,
+                play_next,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError> {
+        self.client()
+            .jam_remove_track(Request::new(proto::JamRemoveTrackRequest { entry_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
 }

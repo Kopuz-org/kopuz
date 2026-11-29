@@ -1,6 +1,6 @@
-//! App-wide mirror of the daemon's Kopuzer hub sign-in status.
+//! App-wide mirror of the daemon's Kopuzer hub sign-in and Jam room status.
 
-use api::{HubStatus, Table};
+use api::{HubStatus, JamStatus, Table};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use link::Link;
 
@@ -8,6 +8,7 @@ use crate::{Invalidation, TablesChanged};
 
 pub struct HubModel {
     status: HubStatus,
+    jam: JamStatus,
     _fetch: Option<Task<()>>,
     _invalidation: Subscription,
 }
@@ -26,6 +27,7 @@ impl HubModel {
         });
         let mut model = Self {
             status: HubStatus::default(),
+            jam: JamStatus::default(),
             _fetch: None,
             _invalidation: sub,
         };
@@ -37,17 +39,26 @@ impl HubModel {
         &self.status
     }
 
+    pub fn jam(&self) -> &JamStatus {
+        &self.jam
+    }
+
     pub fn signed_in(&self) -> bool {
         self.status.signed_in
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let call = Link::global(cx).call(|api| async move { api.hub_status().await });
+        let call = Link::global(cx).call(|api| async move {
+            let status = api.hub_status().await?;
+            let jam = api.jam_status().await.unwrap_or_default();
+            Ok((status, jam))
+        });
         self._fetch = Some(cx.spawn(async move |this, cx| match call.await {
-            Ok(status) => {
+            Ok((status, jam)) => {
                 this.update(cx, |this, cx| {
-                    if this.status != status {
+                    if this.status != status || this.jam != jam {
                         this.status = status;
+                        this.jam = jam;
                         crate::notify(cx);
                     }
                 })

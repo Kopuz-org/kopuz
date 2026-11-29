@@ -115,22 +115,26 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
     let mut email = use_signal(String::new);
     let mut display_name = use_signal(String::new);
     let mut password = use_signal(String::new);
+    let mut jam_invite = use_signal(String::new);
     let mut hub_url_input = use_signal(|| settings.read().hub.hub_url.clone());
 
     let mut status_res = hooks::hub::use_hub_status();
     let status = status_res.read().clone().unwrap_or_default();
     let mut devices_res = hooks::hub::use_hub_devices(status.signed_in);
     let mut passkeys_res = hooks::hub::use_hub_passkeys(status.signed_in);
+    let mut jam_res = hooks::hub::use_jam_status();
 
     use_effect(move || {
         let _ = done();
         status_res.restart();
         devices_res.restart();
         passkeys_res.restart();
+        jam_res.restart();
     });
 
     let devices = devices_res.read().clone().unwrap_or_default();
     let passkeys = passkeys_res.read().clone().unwrap_or_default();
+    let jam_status = jam_res.read().clone().unwrap_or_default();
     let hub_cfg = settings.read().hub.clone();
 
     rsx! {
@@ -229,6 +233,60 @@ fn HubAccountSection(settings: Signal<Settings>) -> Element {
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                            div { class: "space-y-2 pt-2 border-t border-white/10",
+                                div { class: "text-xs font-medium uppercase tracking-wider text-white/50",
+                                    "{i18n::t(\"hub_jam\")}"
+                                }
+                                p { class: "text-xs text-white/60", "{i18n::t(\"hub_jam_description\")}" }
+                                if let Some(err) = jam_status.last_error.clone() {
+                                    p { class: "text-xs text-red-400", "{err}" }
+                                }
+                                if let Some(room) = jam_status.active.clone() {
+                                    div { class: "flex items-center justify-between gap-3 py-1",
+                                        div {
+                                            div { class: "text-sm text-white", "{room.name}" }
+                                            div { class: "text-xs text-white/60",
+                                                "{room.invite_code} · {room.invite_url}"
+                                            }
+                                            div { class: "text-xs text-white/50 mt-0.5",
+                                                "{i18n::t(\"hub_jam_members\")}: {room.members.len()} · {i18n::t(\"hub_jam_queue\")}: {room.playback.queue.len()}"
+                                            }
+                                        }
+                                        button {
+                                            class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            onclick: move |_| hooks::hub::jam_leave(done),
+                                            "{i18n::t(\"hub_jam_leave\")}"
+                                        }
+                                    }
+                                } else {
+                                    div { class: "flex flex-wrap items-center gap-2",
+                                        button {
+                                            class: "app-button-tonal bg-white/15 hover:bg-white/25 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            disabled: busy(),
+                                            onclick: move |_| hooks::hub::jam_create(busy, done),
+                                            "{i18n::t(\"hub_jam_start\")}"
+                                        }
+                                        input {
+                                            r#type: "text",
+                                            class: "flex-1 min-w-[160px] bg-white/10 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white placeholder-white/40",
+                                            placeholder: i18n::t("hub_jam_invite_code"),
+                                            value: "{jam_invite}",
+                                            disabled: busy(),
+                                            oninput: move |evt| jam_invite.set(evt.value()),
+                                        }
+                                        button {
+                                            class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                            disabled: busy() || jam_invite.read().trim().is_empty(),
+                                            onclick: move |_| {
+                                                let code = jam_invite.read().trim().to_string();
+                                                jam_invite.set(String::new());
+                                                hooks::hub::jam_join(code, busy, done);
+                                            },
+                                            "{i18n::t(\"hub_jam_join\")}"
                                         }
                                     }
                                 }

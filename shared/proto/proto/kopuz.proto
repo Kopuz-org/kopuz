@@ -190,6 +190,14 @@ service Kopuz {
   rpc HubListDevices(HubListDevicesRequest) returns (HubDeviceList);
   rpc HubRevokeDevice(HubRevokeDeviceRequest) returns (Unit);
 
+  rpc GetJamStatus(GetJamStatusRequest) returns (JamStatus);
+  rpc JamCreate(JamCreateRequest) returns (JamRoomState);
+  rpc JamJoin(JamJoinRequest) returns (JamRoomState);
+  rpc JamLeave(JamLeaveRequest) returns (Unit);
+  rpc JamSetPlayback(JamSetPlaybackRequest) returns (Unit);
+  rpc JamEnqueue(JamEnqueueRequest) returns (Unit);
+  rpc JamRemoveTrack(JamRemoveTrackRequest) returns (Unit);
+
   rpc GetArtwork(ArtworkRequest) returns (stream ArtworkChunk);
   rpc GetVideo(VideoRequest) returns (VideoChunk);
 }
@@ -3177,5 +3185,97 @@ message HubStatus {
   string hub_url = 2;
   string device_id = 3;
   optional HubUserProfile user = 4;
+}
+
+// ---------------- Kopuzer hub Listen-Together Jam ----------------
+
+enum JamControlPolicy {
+  JAM_CONTROL_POLICY_UNSPECIFIED = 0;
+  JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE = 1;
+  JAM_CONTROL_POLICY_EVERYONE = 2;
+  JAM_CONTROL_POLICY_HOST_ONLY = 3;
+}
+
+message JamSourceHint {
+  string service = 1;
+  string key = 2;
+}
+
+message JamTrackInfo {
+  string entry_id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint64 duration_ms = 5;
+  string musicbrainz_recording_id = 6;
+  string isrc = 7;
+  repeated JamSourceHint source_hints = 8;
+  string added_by_user_id = 9;
+  string added_by_name = 10;
+}
+
+message JamMemberInfo {
+  string user_id = 1;
+  string display_name = 2;
+  string device_id = 3;
+  bool is_host = 4;
+  int64 joined_at_unix_ms = 5;
+}
+
+message JamPlaybackInfo {
+  uint64 rev = 1;
+  uint32 current_index = 2;
+  bool playing = 3;
+  int64 anchor_server_ms = 4;
+  uint64 anchor_position_ms = 5;
+  repeated JamTrackInfo queue = 6;
+}
+
+message JamRoomState {
+  string room_id = 1;
+  string invite_code = 2;
+  string name = 3;
+  string host_user_id = 4;
+  JamControlPolicy policy = 5;
+  JamPlaybackInfo playback = 6;
+  repeated JamMemberInfo members = 7;
+  int64 created_at_unix_ms = 8;
+  bool is_host = 9;
+  int64 clock_offset_ms = 10;
+  string invite_url = 11;
+}
+
+message JamStatus {
+  optional JamRoomState active = 1;
+  bool connected = 2;
+  optional string last_error = 3;
+}
+
+message GetJamStatusRequest {}
+message JamLeaveRequest {}
+
+message JamCreateRequest {
+  string name = 1;
+  JamControlPolicy policy = 2;
+  bool seed_current_queue = 3;
+}
+
+message JamJoinRequest {
+  string invite_code = 1;
+}
+
+message JamSetPlaybackRequest {
+  uint32 current_index = 1;
+  bool playing = 2;
+  uint64 position_ms = 3;
+}
+
+message JamEnqueueRequest {
+  repeated string track_keys = 1;
+  bool play_next = 2;
+}
+
+message JamRemoveTrackRequest {
+  string entry_id = 1;
 }
 

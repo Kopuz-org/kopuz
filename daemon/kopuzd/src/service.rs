@@ -2456,6 +2456,88 @@ impl Kopuz for KopuzGrpc {
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
     }
+
+    async fn get_jam_status(
+        &self,
+        _request: Request<proto::GetJamStatusRequest>,
+    ) -> Result<Response<proto::JamStatus>, Status> {
+        let status = self.0.api.jam_status().await.map_err(failed)?;
+        Ok(Response::new(convert::jam_status_to_proto(&status)))
+    }
+
+    async fn jam_create(
+        &self,
+        request: Request<proto::JamCreateRequest>,
+    ) -> Result<Response<proto::JamRoomState>, Status> {
+        let req = request.into_inner();
+        let policy = convert::jam_policy_from_proto(req.policy);
+        let room = self
+            .0
+            .api
+            .jam_create(req.name, policy, req.seed_current_queue)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_join(
+        &self,
+        request: Request<proto::JamJoinRequest>,
+    ) -> Result<Response<proto::JamRoomState>, Status> {
+        let room = self
+            .0
+            .api
+            .jam_join(request.into_inner().invite_code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_leave(
+        &self,
+        _request: Request<proto::JamLeaveRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0.api.jam_leave().await.map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_set_playback(
+        &self,
+        request: Request<proto::JamSetPlaybackRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let req = request.into_inner();
+        self.0
+            .api
+            .jam_set_playback(req.current_index, req.playing, req.position_ms)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_enqueue(
+        &self,
+        request: Request<proto::JamEnqueueRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let req = request.into_inner();
+        self.0
+            .api
+            .jam_enqueue(req.track_keys, req.play_next)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_remove_track(
+        &self,
+        request: Request<proto::JamRemoveTrackRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0
+            .api
+            .jam_remove_track(request.into_inner().entry_id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
 }
 
 /// The channel the daemon serves on: a Unix socket, or on Windows a named

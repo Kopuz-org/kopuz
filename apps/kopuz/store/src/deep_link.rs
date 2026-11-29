@@ -47,6 +47,8 @@ pub enum DeepLink {
     /// Add one track to the end of the queue.
     Queue(String),
     AddSource(SourceOffer),
+    /// Join a Kopuzer Listen-Together Jam room by invite code.
+    JoinJam(String),
 }
 
 /// The part after `kopuz://`, for a link addressed to this app.
@@ -94,6 +96,12 @@ pub fn parse(text: &str) -> Option<DeepLink> {
             _ => return None,
         }),
         ("queue", ["track", key]) => DeepLink::Queue(key.to_string()),
+        ("jam", [code])
+            if (4..=16).contains(&code.len())
+                && code.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            DeepLink::JoinJam(code.to_ascii_uppercase())
+        }
         ("add-source", [service]) => {
             let mut offer = SourceOffer {
                 service: service.to_string(),
@@ -134,6 +142,16 @@ pub fn open(link: DeepLink, window: &mut Window, cx: &mut App) {
         }
         DeepLink::Queue(key) => actions::append(vec![key], cx),
         DeepLink::AddSource(offer) => crate::ADD_SOURCE_OFFER.open(offer, window, cx),
+        DeepLink::JoinJam(code) => {
+            let call =
+                crate::Link::global(cx).call(move |api| async move { api.jam_join(code).await });
+            cx.spawn(async move |cx| {
+                if let Err(error) = call.await {
+                    cx.update(|cx| crate::Notices::failed(&error, cx));
+                }
+            })
+            .detach();
+        }
     }
 }
 
@@ -225,5 +243,10 @@ mod tests {
         assert!(!is_listen("kopuz://jellyfin/x"));
         assert!(!is_listen("https://kopuz.moe/j#1"));
         assert_eq!(parse("kopuz://j/1/ytmusic/p0/abc"), None);
+        assert_eq!(
+            parse("kopuz://jam/abc234"),
+            Some(DeepLink::JoinJam("ABC234".into()))
+        );
+        assert_eq!(parse("kopuz://jam/ab"), None);
     }
 }

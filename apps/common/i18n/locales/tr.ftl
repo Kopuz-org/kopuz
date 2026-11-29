@@ -1335,3 +1335,15 @@ hub_no_passkeys = Kayıtlı geçiş anahtarı yok
 hub_no_devices = Kayıtlı cihaz yok
 hub_switch_to_register = Hesabın yok mu? Oluştur
 hub_switch_to_login = Zaten hesabın var mı? Giriş yap
+
+hub_jam = Jam
+hub_jam_description = Farklı müzik kaynaklarında bile arkadaşlarınızla senkronize müzik dinleyin.
+hub_jam_start = Jam Başlat
+hub_jam_join = Jam'e Katıl
+hub_jam_leave = Jam'den Ayrıl
+hub_jam_invite_code = Davet kodu veya bağlantısı
+hub_jam_copy_invite = Davet bağlantısını kopyala
+hub_jam_invite_copied = Jam davet bağlantısı kopyalandı
+hub_jam_members = Dinleyiciler
+hub_jam_queue = Jam sırası
+hub_jam_add_current = Çalan parçayı ekle

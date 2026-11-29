@@ -1,6 +1,9 @@
 //! Kopuz Account (Kopuzer hub) settings card under Connectivity.
 
-use api::{HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, NoticeLevel, Table};
+use api::{
+    HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, JamControlPolicy, JamStatus,
+    NoticeLevel, Table,
+};
 use components::ErrorBanner;
 use components::format::{t, t_with};
 use components::settings::{SettingRow, toggle_row};
@@ -11,11 +14,11 @@ use gpui_kit::component::input::{Input, InputContentType, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled, Subscription, Window, div,
+    App, AppContext as _, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled, Subscription, Window, div,
 };
 use link::Link;
-use store::{ConfigModel, Notice, Notices, Query};
+use store::{ConfigModel, Notice, Notices, PlayerModel, Query};
 
 use crate::ui;
 
@@ -31,10 +34,12 @@ pub struct HubAccount {
     status: Entity<Query<HubStatus>>,
     devices: Entity<Query<Vec<HubDeviceInfo>>>,
     passkeys: Entity<Query<Vec<HubPasskeyInfo>>>,
+    jam: Entity<Query<JamStatus>>,
     hub_url: Entity<InputState>,
     email: Entity<InputState>,
     password: Entity<InputState>,
     display_name: Entity<InputState>,
+    jam_invite: Entity<InputState>,
     register_mode: bool,
     busy: bool,
     error: Option<SharedString>,
@@ -55,6 +60,8 @@ impl HubAccount {
         let password = cx.new(|cx| InputState::new(window, cx).placeholder(t("password")));
         let display_name =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_display_name")));
+        let jam_invite =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_jam_invite_code")));
 
         let status = cx.new(|cx| {
             Query::new(
@@ -89,11 +96,20 @@ impl HubAccount {
                 cx,
             )
         });
+        let jam = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move { api.jam_status().await },
+                cx,
+            )
+        });
 
         let subscriptions = vec![
             cx.observe(&status, |_, _, cx| cx.notify()),
             cx.observe(&devices, |_, _, cx| cx.notify()),
             cx.observe(&passkeys, |_, _, cx| cx.notify()),
+            cx.observe(&jam, |_, _, cx| cx.notify()),
+            cx.observe(&PlayerModel::global(cx), |_, _, cx| cx.notify()),
             cx.observe_in(&config, window, |this, config, window, cx| {
                 let url = config.read(cx).config().hub.hub_url.clone();
                 if url != this.last_hub_url {
@@ -110,10 +126,12 @@ impl HubAccount {
             status,
             devices,
             passkeys,
+            jam,
             hub_url,
             email,
             password,
             display_name,
+            jam_invite,
             register_mode: false,
             busy: false,
             error: None,
@@ -126,6 +144,105 @@ impl HubAccount {
         self.status.update(cx, |q, cx| q.refresh(cx));
         self.devices.update(cx, |q, cx| q.refresh(cx));
         self.passkeys.update(cx, |q, cx| q.refresh(cx));
+        self.jam.update(cx, |q, cx| q.refresh(cx));
+    }
+
+    fn start_jam(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let call = Link::global(cx).call(|api| async move {
+            api.jam_create(
+                String::new(),
+                JamControlPolicy::HostTransportSharedQueue,
+                true,
+            )
+            .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if let Err(error) = result {
+                    this.error = Some(store::human(&error));
+                } else {
+                    this.refresh(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn join_jam(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let code = self.jam_invite.read(cx).value().trim().to_string();
+        if code.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let call = Link::global(cx).call(move |api| async move { api.jam_join(code).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(_) => {
+                        this.jam_invite
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(store::human(&error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn leave_jam(&mut self, cx: &mut Context<Self>) {
+        let call = Link::global(cx).call(|api| async move { api.jam_leave().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    Notices::failed(&error, cx);
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn add_current_to_jam(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = PlayerModel::global(cx)
+            .read(cx)
+            .track()
+            .map(|t| t.key.clone())
+        else {
+            return;
+        };
+        let call = Link::global(cx)
+            .call(move |api| async move { api.jam_enqueue(vec![key], false).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    Notices::failed(&error, cx);
+                }
+                this.refresh(cx);
+            });
+        })
+        .detach();
     }
 
     fn save_hub_url(&mut self, cx: &mut Context<Self>) {
@@ -512,8 +629,141 @@ impl Render for HubAccount {
                 self.signed_out_view(cx).into_any_element()
             });
 
+        let jam_status = self.jam.read(cx).value().cloned().unwrap_or_default();
+        let has_track = PlayerModel::global(cx).read(cx).track().is_some();
+        let jam_card = status.signed_in.then(|| {
+            let mut card = ui::card(cx)
+                .child(ui::label(t("hub_jam")))
+                .child(ui::hint(t("hub_jam_description"), cx));
+            if let Some(err) = jam_status.last_error.clone() {
+                card = card.child(ErrorBanner::new(SharedString::from(err)));
+            }
+            if let Some(room) = jam_status.active {
+                let invite_url = room.invite_url.clone();
+                let members_summary = room
+                    .members
+                    .iter()
+                    .map(|m| m.display_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                card = card
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .child(ui::label(SharedString::from(room.name.clone())))
+                                    .child(ui::hint(
+                                        SharedString::from(format!(
+                                            "{} · {}",
+                                            room.invite_code, room.invite_url
+                                        )),
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("hub-jam-copy")
+                                            .outline()
+                                            .small()
+                                            .label(t("hub_jam_copy_invite"))
+                                            .on_click(move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    invite_url.clone(),
+                                                ));
+                                                Notices::push(
+                                                    Notice::new(
+                                                        NoticeLevel::Info,
+                                                        t("hub_jam_invite_copied"),
+                                                    ),
+                                                    cx,
+                                                );
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("hub-jam-leave")
+                                            .outline()
+                                            .small()
+                                            .label(t("hub_jam_leave"))
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.leave_jam(cx)),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .child(ui::hint(
+                        SharedString::from(format!(
+                            "{}: {} ({})",
+                            t("hub_jam_members"),
+                            room.members.len(),
+                            members_summary
+                        )),
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(ui::hint(
+                                SharedString::from(format!(
+                                    "{}: {}",
+                                    t("hub_jam_queue"),
+                                    room.playback.queue.len()
+                                )),
+                                cx,
+                            ))
+                            .child(
+                                Button::new("hub-jam-add-current")
+                                    .outline()
+                                    .small()
+                                    .disabled(!has_track)
+                                    .label(t("hub_jam_add_current"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.add_current_to_jam(cx)),
+                                    ),
+                            ),
+                    );
+            } else {
+                card = card.child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            Button::new("hub-jam-start")
+                                .custom(style::soft_button(cx.theme().foreground, cx))
+                                .small()
+                                .disabled(self.busy)
+                                .label(t("hub_jam_start"))
+                                .on_click(cx.listener(|this, _, _, cx| this.start_jam(cx))),
+                        )
+                        .child(div().flex_1().min_w_0().child(Input::new(&self.jam_invite)))
+                        .child(
+                            Button::new("hub-jam-join")
+                                .outline()
+                                .small()
+                                .disabled(self.busy)
+                                .label(t("hub_jam_join"))
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.join_jam(window, cx)),
+                                ),
+                        ),
+                );
+            }
+            card
+        });
+
         ui::section(t("hub_account"))
             .child(account_card)
+            .children(jam_card)
             .child(url_row)
             .child(sync_row)
             .child(remote_row)

@@ -134,3 +134,64 @@ pub fn delete_passkey(passkey_id: String, mut done: Signal<u64>) {
         }
     });
 }
+
+pub fn use_jam_status() -> Resource<api::JamStatus> {
+    let api = use_api();
+    let gens = use_generations();
+    use_resource(move || {
+        let _ = gens.generation(Table::Hub);
+        let api = api.clone();
+        async move { api.jam_status().await.unwrap_or_default() }
+    })
+}
+
+pub fn jam_create(mut busy: Signal<bool>, mut done: Signal<u64>) {
+    let api = consume_api();
+    busy.set(true);
+    spawn(async move {
+        match api
+            .jam_create(
+                String::new(),
+                api::JamControlPolicy::HostTransportSharedQueue,
+                true,
+            )
+            .await
+        {
+            Ok(_) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+        busy.set(false);
+    });
+}
+
+pub fn jam_join(invite_code: String, mut busy: Signal<bool>, mut done: Signal<u64>) {
+    let api = consume_api();
+    busy.set(true);
+    spawn(async move {
+        match api.jam_join(invite_code).await {
+            Ok(_) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+        busy.set(false);
+    });
+}
+
+pub fn jam_leave(mut done: Signal<u64>) {
+    let api = consume_api();
+    spawn(async move {
+        match api.jam_leave().await {
+            Ok(()) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+    });
+}
+
+pub fn jam_enqueue_track(key: String, mut done: Signal<u64>) {
+    let api = consume_api();
+    spawn(async move {
+        match api.jam_enqueue(vec![key], false).await {
+            Ok(()) => done += 1,
+            Err(error) => toast_api_error(&error),
+        }
+    });
+}
