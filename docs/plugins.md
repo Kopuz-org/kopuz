@@ -127,6 +127,15 @@ Capabilities default to off. The keys mirror the daemon's: `sync`,
 `daemon/plugin-host/src/manifest.rs`. A misspelled key is an error, not a
 silently disabled feature.
 
+An integration whose call kopuz times tightly, such as a transition, can
+start a slow request with `RequestBuilder::start` and take its answer with
+`Pending::collect` in a later call; until then `collect` hands the request
+back, and dropping the `Pending` stops it. A plugin has at most eight such
+requests at a time, each held to its `network` list as any other, given at
+most five minutes and an answer of at most 16 MiB; they stop when its
+instance closes. A source plugin's calls may run on different instances, so
+it collects within the same call. These imports are new in API `0.2`.
+
 A `network` entry is a host name, not an address. A name is checked where it
 resolves; an address listed there would reach whatever it names without that
 check, so the manifest is refused. `$server` covers the configured server,

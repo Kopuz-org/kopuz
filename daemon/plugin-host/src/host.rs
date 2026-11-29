@@ -22,6 +22,18 @@ const MAX_MEMORY_BYTES: usize = 1280 * 1024 * 1024;
 
 const MAX_CONNECTIONS: usize = 8;
 
+/// Background requests a plugin may have at once, answered or not.
+const MAX_BACKGROUND: usize = 8;
+
+/// An answer held between calls lives outside the plugin's memory limit, so
+/// it is kept far smaller than one `send` reads during its call.
+const MAX_BACKGROUND_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// A background request outlives any call, so its own timeout is bounded.
+const MAX_BACKGROUND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+type HttpAnswer = Result<http::Response, http::HttpError>;
+
 const MAX_READ_BYTES: usize = 64 * 1024;
 
 /// How long the person has to finish a sign-in in their browser.
@@ -56,6 +68,7 @@ pub(crate) struct State {
     pub(crate) decryptions: HashMap<String, Decryption>,
     connections: HashMap<u32, tokio::net::TcpStream>,
     next_connection: u32,
+    background: Background,
     /// Set only for `login`.
     opener: Option<Opener>,
     /// Set only for an integration the host runs.
@@ -97,6 +110,7 @@ impl State {
             decryptions: HashMap::new(),
             connections: HashMap::new(),
             next_connection: 0,
+            background: Background::default(),
             opener: None,
             bridge: None,
         }
@@ -247,8 +261,12 @@ fn host_of(url: &str) -> Option<String> {
         .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
 }
 
-impl http::Host for State {
-    async fn send(&mut self, request: http::Request) -> Result<http::Response, http::HttpError> {
+impl State {
+    /// `request` as the host sends it, with its host, or why it may not go out.
+    fn prepare(
+        &self,
+        request: http::Request,
+    ) -> Result<(reqwest::RequestBuilder, String), http::HttpError> {
         let url = reqwest::Url::parse(&request.url)
             .map_err(|error| http::HttpError::Other(format!("invalid URL: {error}")))?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -281,33 +299,110 @@ impl http::Host for State {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let mut response = builder.send().await.map_err(|error| {
-            tracing::debug!(plugin = %self.plugin_id, %host, error = %format!("{error:#}"), "plugin request failed");
+        Ok((builder, host))
+    }
+}
+
+/// Sends `builder` and reads the whole answer.
+async fn fetch(
+    builder: reqwest::RequestBuilder,
+    plugin_id: Arc<str>,
+    host: String,
+    max_body: usize,
+) -> HttpAnswer {
+    let mut response = builder.send().await.map_err(|error| {
+            tracing::debug!(plugin = %plugin_id, %host, error = %format!("{error:#}"), "plugin request failed");
             request_error(error)
         })?;
 
-        let status = response.status().as_u16();
-        let headers = response
-            .headers()
-            .iter()
-            .filter_map(|(name, value)| {
-                Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
-            })
-            .collect();
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-            if body.len() + chunk.len() > MAX_BODY_BYTES {
-                return Err(http::HttpError::Other(
-                    "the response body is too large".to_string(),
-                ));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(http::Response {
-            status,
-            headers,
-            body,
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
         })
+        .collect();
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        if body.len() + chunk.len() > max_body {
+            return Err(http::HttpError::Other(
+                "the response body is too large".to_string(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(http::Response {
+        status,
+        headers,
+        body,
+    })
+}
+
+impl http::Host for State {
+    async fn send(&mut self, request: http::Request) -> HttpAnswer {
+        let (builder, host) = self.prepare(request)?;
+        fetch(builder, Arc::clone(&self.plugin_id), host, MAX_BODY_BYTES).await
+    }
+
+    async fn start(&mut self, request: http::Request) -> Result<u64, http::HttpError> {
+        let timeout = timeout_of(request.timeout_ms).min(MAX_BACKGROUND_TIMEOUT);
+        if self.background.tasks.len() >= MAX_BACKGROUND {
+            return Err(http::HttpError::Other(format!(
+                "at most {MAX_BACKGROUND} background requests at a time"
+            )));
+        }
+        let (builder, host) = self.prepare(request)?;
+        // Builder timeouts override: the later one set wins.
+        let builder = builder.timeout(timeout);
+
+        let id = self.background.next;
+        self.background.next += 1;
+        let plugin_id = Arc::clone(&self.plugin_id);
+        let task = tokio::spawn(fetch(builder, plugin_id, host, MAX_BACKGROUND_BODY_BYTES));
+        self.background.tasks.insert(id, task);
+        Ok(id)
+    }
+
+    async fn collect(&mut self, id: u64) -> Option<HttpAnswer> {
+        let Some(task) = self.background.tasks.get(&id) else {
+            return Some(Err(http::HttpError::Other(format!(
+                "no background request {id}"
+            ))));
+        };
+        if !task.is_finished() {
+            return None;
+        }
+
+        let task = self.background.tasks.remove(&id)?;
+        let answer = task.await.unwrap_or_else(|error| {
+            Err(http::HttpError::Other(format!(
+                "the request stopped: {error}"
+            )))
+        });
+        Some(answer)
+    }
+
+    async fn discard(&mut self, id: u64) {
+        if let Some(task) = self.background.tasks.remove(&id) {
+            task.abort();
+        }
+    }
+}
+
+/// Requests a plugin started and has not collected; dropped with its
+/// instance, which stops those still running.
+#[derive(Default)]
+struct Background {
+    tasks: HashMap<u64, tokio::task::JoinHandle<HttpAnswer>>,
+    next: u64,
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        for task in self.tasks.values() {
+            task.abort();
+        }
     }
 }
 
@@ -757,6 +852,154 @@ mod tests {
             state.sign_in(url.into(), 18898, "/login".into()).await.ok(),
             Some("/login?code=abc&state=1".to_string())
         );
+    }
+
+    /// A server on this machine that answers its one request with 204 once
+    /// `release` fires.
+    async fn held_server() -> (u16, tokio::sync::oneshot::Sender<()>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let (release, held) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            let _ = held.await;
+            let answer = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+            stream.write_all(answer).await.expect("write");
+        });
+        (port, release)
+    }
+
+    fn get(url: String) -> http::Request {
+        http::Request {
+            method: "GET".into(),
+            url,
+            headers: Vec::new(),
+            body: None,
+            timeout_ms: Some(5000),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_background_request_is_collected_once_it_is_answered() {
+        use http::Host as _;
+        let (port, release) = held_server().await;
+        let url = format!("http://127.0.0.1:{port}/slow");
+        let mut state = state(&["$server"], &url);
+
+        let id = state
+            .start(get(url))
+            .await
+            .expect("the server may be reached");
+        assert!(state.collect(id).await.is_none(), "still running");
+
+        release.send(()).expect("the server waits");
+        let answer = loop {
+            if let Some(answer) = state.collect(id).await {
+                break answer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(answer.expect("answered").status, 204);
+        assert!(matches!(
+            state.collect(id).await,
+            Some(Err(http::HttpError::Other(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_background_request_is_held_to_the_manifest_and_a_limit() {
+        use http::Host as _;
+        let mut state = state(&["$server"], "http://127.0.0.1:9");
+        assert!(matches!(
+            state.start(get("https://evil.example/".into())).await,
+            Err(http::HttpError::Denied(_))
+        ));
+
+        let mut held = Vec::new();
+        for _ in 0..MAX_BACKGROUND {
+            let (port, release) = held_server().await;
+            let url = format!("http://127.0.0.1:{port}/");
+            state.start(get(url)).await.expect("under the limit");
+            held.push(release);
+        }
+        assert!(matches!(
+            state.start(get("http://127.0.0.1:9/".into())).await,
+            Err(http::HttpError::Other(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_background_answer_past_its_cap_is_refused() {
+        use http::Host as _;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            let length = MAX_BACKGROUND_BODY_BYTES + 1;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&vec![0; length]).await;
+        });
+        let url = format!("http://127.0.0.1:{port}/big");
+        let mut state = state(&["$server"], &url);
+
+        let id = state
+            .start(get(url))
+            .await
+            .expect("the server may be reached");
+        let answer = loop {
+            if let Some(answer) = state.collect(id).await {
+                break answer;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert!(
+            matches!(answer, Err(http::HttpError::Other(_))),
+            "{:?}",
+            answer.map(|r| r.status)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_discarded_request_gives_its_place_back() {
+        use http::Host as _;
+        let mut state = state(&["$server"], "http://127.0.0.1:9");
+        let mut held = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_BACKGROUND {
+            let (port, release) = held_server().await;
+            ids.push(
+                state
+                    .start(get(format!("http://127.0.0.1:{port}/")))
+                    .await
+                    .expect("under the limit"),
+            );
+            held.push(release);
+        }
+
+        state.discard(ids[0]).await;
+        let (port, release) = held_server().await;
+        held.push(release);
+        assert!(
+            state
+                .start(get(format!("http://127.0.0.1:{port}/")))
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            state.collect(ids[0]).await,
+            Some(Err(http::HttpError::Other(_)))
+        ));
     }
 
     #[tokio::test]
