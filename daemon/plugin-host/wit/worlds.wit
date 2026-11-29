@@ -1,4 +1,5 @@
-package kopuz:plugin@0.1.0;
+// 0.2 changed while only in nightlies: a component built before that must be rebuilt, its manifest still saying "0.2".
+package kopuz:plugin@0.2.0;
 
 world source-plugin {
     import http;

@@ -81,6 +81,10 @@ impl MediaSource for SmbSource {
             explicit_flags: false,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: LibraryActions::NONE,
         }
     }
@@ -188,11 +192,12 @@ impl MediaSource for SmbSource {
     async fn open_stream(
         &self,
         item_id: &str,
+        _: config::StreamQuality,
         progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
+    ) -> Result<super::Opened, SourceError> {
         let mut stream = self.connect().await?.open(item_id).await?;
         stream.set_progress(progress);
-        Ok(Some(Box::new(stream)))
+        Ok(super::Opened::Native(Box::new(stream)))
     }
 
     async fn fetch_missing_covers(

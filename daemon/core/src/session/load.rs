@@ -2,6 +2,7 @@
 //! task, and the engine handoff. Extracted from the session actor.
 
 use super::*;
+use server::source::Opened;
 
 impl Session {
     /// Two-phase load pipeline. Classification is mutation-free except stale
@@ -718,27 +719,33 @@ impl ClassifiedLoad {
 
         let mut duration_secs = None;
         let mut bitrate = None;
-        let native_stream = match &source {
+        let opened = match &source {
             ClassifiedSource::Remote {
                 stream_ref,
                 source: Some(source),
             } => {
                 if let ResolvedStreamRef::Pending(item_id) = ResolvedStreamRef::parse(stream_ref) {
                     source
-                        .open_stream(item_id, buffer_progress.clone())
+                        .open_stream(item_id, self.stream_quality, buffer_progress.clone())
                         .await
                         .map_err(|error| LoadFailure::from_source(self.token, &error))?
                 } else {
-                    None
+                    Opened::Unopened
                 }
             }
-            _ => None,
+            _ => Opened::Unopened,
         };
-        let source = match native_stream {
-            Some(stream) => ClassifiedSource::Factory(Box::new(move || {
+        // A stream the source resolved while opening is not asked for again.
+        let mut resolved = None;
+        let source = match opened {
+            Opened::Native(stream) => ClassifiedSource::Factory(Box::new(move || {
                 Ok(player::decoder::from_stream(stream))
             })),
-            None => source,
+            Opened::Resolved(info) => {
+                resolved = Some(info);
+                source
+            }
+            Opened::Unopened => source,
         };
         let mut loudness_db = None;
         let factory: SourceFactory = match source {
@@ -760,15 +767,22 @@ impl ClassifiedLoad {
                         let source = source.as_ref().ok_or_else(|| {
                             std::io::Error::other("no active source for cache fallback")
                         })?;
-                        if let Some(stream) = rt_handle
-                            .block_on(source.open_stream(&item_id, buffer_progress.clone()))
-                            .map_err(source_io_error)?
-                        {
-                            return Ok(player::decoder::from_stream(stream));
-                        }
-                        let info = rt_handle
-                            .block_on(source.resolve_stream(&item_id, quality))
+                        let opened = rt_handle
+                            .block_on(source.open_stream(
+                                &item_id,
+                                quality,
+                                buffer_progress.clone(),
+                            ))
                             .map_err(source_io_error)?;
+                        let info = match opened {
+                            Opened::Native(stream) => {
+                                return Ok(player::decoder::from_stream(stream));
+                            }
+                            Opened::Resolved(info) => info,
+                            Opened::Unopened => rt_handle
+                                .block_on(source.resolve_stream(&item_id, quality))
+                                .map_err(source_io_error)?,
+                        };
                         network_factory(
                             NetworkStream {
                                 url: info.url,
@@ -794,13 +808,16 @@ impl ClassifiedLoad {
                                 code: api::ErrorCode::Internal,
                                 message: "no active source for remote track".to_string(),
                             })?;
-                            let info = source
-                                .resolve_stream(item_id, self.stream_quality)
-                                .await
-                                .map_err(|error| {
+                            let info = match resolved.take() {
+                                Some(info) => info,
+                                None => source
+                                    .resolve_stream(item_id, self.stream_quality)
+                                    .await
+                                    .map_err(|error| {
                                     tracing::error!(error = %error, "stream URL resolve failed");
                                     LoadFailure::from_source(self.token, &error)
-                                })?;
+                                })?,
+                            };
                             duration_secs = info.duration_secs;
                             bitrate = info.bitrate;
                             loudness_db = info.loudness_db;
