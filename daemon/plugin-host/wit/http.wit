@@ -22,4 +22,18 @@ interface http {
     }
 
     send: func(request: request) -> result<response, http-error>;
+
+    /// Starts `request` in the background and returns its id at once, for a
+    /// call too short to wait for the answer. Checked as `send` is; at most 8
+    /// run or wait to be collected at a time, each for at most 5 minutes and
+    /// with an answer of at most 16 MiB. They stop when the plugin's instance
+    /// closes.
+    start: func(request: request) -> result<u64, http-error>;
+
+    /// The answer of a started request: none while it runs. It is returned
+    /// once; after that, as for an id never started, the answer is `other`.
+    collect: func(id: u64) -> option<result<response, http-error>>;
+
+    /// Stops a started request, or drops its answer, and frees its place.
+    discard: func(id: u64);
 }
