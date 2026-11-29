@@ -10,6 +10,7 @@ pub mod db_reactivity;
 pub mod downloader;
 pub mod downloads;
 pub mod favorites;
+pub mod hub;
 pub mod integrations;
 pub mod jobs;
 pub mod library_actions;

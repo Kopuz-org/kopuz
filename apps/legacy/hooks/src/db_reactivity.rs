@@ -18,9 +18,10 @@ pub enum Table {
     Stations = 7,
     Artists = 8,
     Plugins = 9,
+    Hub = 10,
 }
 
-const N: usize = 10;
+const N: usize = 11;
 
 /// One monotonically-increasing counter per [`Table`], plus a dirty bitset the
 /// flusher drains. `Copy` (just `Signal`s inside), so it's cheap to pass around
@@ -76,6 +77,7 @@ impl Generations {
 pub fn use_generations_provider() -> Generations {
     let gens = Generations {
         counters: [
+            use_signal(|| 0u64),
             use_signal(|| 0u64),
             use_signal(|| 0u64),
             use_signal(|| 0u64),

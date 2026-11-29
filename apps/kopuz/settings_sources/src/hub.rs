@@ -1,0 +1,521 @@
+//! Kopuz Account (Kopuzer hub) settings card under Connectivity.
+
+use api::{HubDeviceInfo, HubOauthProvider, HubPasskeyInfo, HubStatus, NoticeLevel, Table};
+use components::ErrorBanner;
+use components::format::{t, t_with};
+use components::settings::{SettingRow, toggle_row};
+use components::style;
+use config::{HubEdit, SettingsEdit};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputContentType, InputState};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
+    Styled, Subscription, Window, div,
+};
+use link::Link;
+use store::{ConfigModel, Notice, Notices, Query};
+
+use crate::ui;
+
+fn provider_name(provider: HubOauthProvider) -> &'static str {
+    match provider {
+        HubOauthProvider::Google => "Google",
+        HubOauthProvider::Apple => "Apple",
+        HubOauthProvider::Facebook => "Facebook",
+    }
+}
+
+pub struct HubAccount {
+    status: Entity<Query<HubStatus>>,
+    devices: Entity<Query<Vec<HubDeviceInfo>>>,
+    passkeys: Entity<Query<Vec<HubPasskeyInfo>>>,
+    hub_url: Entity<InputState>,
+    email: Entity<InputState>,
+    password: Entity<InputState>,
+    display_name: Entity<InputState>,
+    register_mode: bool,
+    busy: bool,
+    error: Option<SharedString>,
+    last_hub_url: String,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl HubAccount {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let config = ConfigModel::global(cx);
+        let initial_url = config.read(cx).config().hub.hub_url.clone();
+        let hub_url = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder(config::DEFAULT_HUB_URL);
+            input.set_value(initial_url.clone(), window, cx);
+            input
+        });
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_email")));
+        let password = cx.new(|cx| InputState::new(window, cx).placeholder(t("password")));
+        let display_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("hub_display_name")));
+
+        let status = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move { api.hub_status().await },
+                cx,
+            )
+        });
+        let devices = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move {
+                    if api.hub_status().await?.signed_in {
+                        api.hub_list_devices().await
+                    } else {
+                        Ok(Vec::new())
+                    }
+                },
+                cx,
+            )
+        });
+        let passkeys = cx.new(|cx| {
+            Query::new(
+                &[Table::Hub],
+                |api| async move {
+                    if api.hub_status().await?.signed_in {
+                        api.hub_list_passkeys().await
+                    } else {
+                        Ok(Vec::new())
+                    }
+                },
+                cx,
+            )
+        });
+
+        let subscriptions = vec![
+            cx.observe(&status, |_, _, cx| cx.notify()),
+            cx.observe(&devices, |_, _, cx| cx.notify()),
+            cx.observe(&passkeys, |_, _, cx| cx.notify()),
+            cx.observe_in(&config, window, |this, config, window, cx| {
+                let url = config.read(cx).config().hub.hub_url.clone();
+                if url != this.last_hub_url {
+                    this.last_hub_url = url.clone();
+                    this.hub_url
+                        .update(cx, |state, cx| state.set_value(url, window, cx));
+                    this.refresh(cx);
+                }
+                cx.notify();
+            }),
+        ];
+
+        Self {
+            status,
+            devices,
+            passkeys,
+            hub_url,
+            email,
+            password,
+            display_name,
+            register_mode: false,
+            busy: false,
+            error: None,
+            last_hub_url: initial_url,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn refresh(&self, cx: &mut App) {
+        self.status.update(cx, |q, cx| q.refresh(cx));
+        self.devices.update(cx, |q, cx| q.refresh(cx));
+        self.passkeys.update(cx, |q, cx| q.refresh(cx));
+    }
+
+    fn save_hub_url(&mut self, cx: &mut Context<Self>) {
+        let value = self.hub_url.read(cx).value().trim().to_string();
+        if value.is_empty() {
+            return;
+        }
+        ConfigModel::edit(cx, SettingsEdit::Hub(HubEdit::HubUrl(value)));
+    }
+
+    fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let email = self.email.read(cx).value().trim().to_string();
+        let password = self.password.read(cx).value().to_string();
+        let display_name = self.display_name.read(cx).value().trim().to_string();
+        let register = self.register_mode;
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+
+        let call = Link::global(cx).call(move |api| async move {
+            if register {
+                api.hub_register(email, password, display_name).await
+            } else {
+                api.hub_login(email, password).await
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = call.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(_) => {
+                        this.password
+                            .update(cx, |state, cx| state.set_value("", window, cx));
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(SharedString::from(store::human(&error).to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn oauth_login(&mut self, provider: HubOauthProvider, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+
+        let call =
+            Link::global(cx).call(move |api| async move { api.hub_oauth_login(provider).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(auth) => {
+                        if auth.linked_existing_account {
+                            Notices::push(
+                                Notice::new(NoticeLevel::Info, t("hub_linked_existing_account")),
+                                cx,
+                            );
+                        }
+                        this.refresh(cx);
+                    }
+                    Err(error) => {
+                        this.error = Some(SharedString::from(store::human(&error).to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn logout(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+
+        let call = Link::global(cx).call(|api| async move { api.hub_logout().await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => this.refresh(cx),
+                    Err(error) => Notices::failed(&error, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn revoke_device(&mut self, device_id: String, cx: &mut Context<Self>) {
+        let call =
+            Link::global(cx).call(move |api| async move { api.hub_revoke_device(device_id).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.refresh(cx),
+                Err(error) => Notices::failed(&error, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn delete_passkey(&mut self, passkey_id: String, cx: &mut Context<Self>) {
+        let call = Link::global(cx)
+            .call(move |api| async move { api.hub_delete_passkey(passkey_id).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.refresh(cx),
+                Err(error) => Notices::failed(&error, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.busy;
+        let register = self.register_mode;
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(Input::new(&self.email).disabled(busy))
+            .when(register, |form| {
+                form.child(Input::new(&self.display_name).disabled(busy))
+            })
+            .child(
+                Input::new(&self.password)
+                    .content_type(InputContentType::Password)
+                    .mask_toggle()
+                    .disabled(busy),
+            )
+            .when_some(self.error.clone(), |form, message| {
+                form.child(ErrorBanner::new(message))
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        Button::new("hub-toggle-mode")
+                            .ghost()
+                            .small()
+                            .disabled(busy)
+                            .label(if register {
+                                t("hub_switch_to_login")
+                            } else {
+                                t("hub_switch_to_register")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.register_mode = !this.register_mode;
+                                this.error = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("hub-submit-password")
+                            .primary()
+                            .small()
+                            .loading(busy)
+                            .disabled(busy)
+                            .label(if busy {
+                                t("hub_signing_in")
+                            } else if register {
+                                t("hub_create_account")
+                            } else {
+                                t("hub_sign_in")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.submit_password(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                h_flex().w_full().gap_2().flex_wrap().children(
+                    [
+                        HubOauthProvider::Google,
+                        HubOauthProvider::Apple,
+                        HubOauthProvider::Facebook,
+                    ]
+                    .into_iter()
+                    .map(|provider| {
+                        let name = provider_name(provider);
+                        Button::new(SharedString::from(format!("hub-oauth-{name}")))
+                            .custom(style::soft_button(cx.theme().foreground, cx))
+                            .small()
+                            .disabled(busy)
+                            .label(t_with("hub_continue_with", &[("provider", name.into())]))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.oauth_login(provider, cx);
+                            }))
+                    }),
+                ),
+            )
+    }
+
+    fn signed_in_view(&self, status: &HubStatus, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.busy;
+        let user = status.user.clone().unwrap_or_default();
+        let heading = if user.display_name.is_empty() {
+            user.email.clone()
+        } else {
+            user.display_name.clone()
+        };
+        let devices = self.devices.read(cx).value().cloned().unwrap_or_default();
+        let passkeys = self.passkeys.read(cx).value().cloned().unwrap_or_default();
+
+        v_flex()
+            .w_full()
+            .gap_4()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(ui::label(SharedString::from(heading)))
+                            .when(!user.email.is_empty(), |col| {
+                                col.child(ui::hint(SharedString::from(user.email.clone()), cx))
+                            }),
+                    )
+                    .child(
+                        Button::new("hub-sign-out")
+                            .outline()
+                            .small()
+                            .disabled(busy)
+                            .label(t("hub_sign_out"))
+                            .on_click(cx.listener(|this, _, _, cx| this.logout(cx))),
+                    ),
+            )
+            .when(!user.linked_identities.is_empty(), |panel| {
+                let names = user
+                    .linked_identities
+                    .iter()
+                    .map(|id| provider_name(id.provider))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                panel.child(ui::hint(
+                    SharedString::from(format!("{}: {names}", t("hub_linked_accounts"))),
+                    cx,
+                ))
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(ui::label(t("hub_devices")))
+                    .when(devices.is_empty(), |list| {
+                        list.child(ui::hint(t("hub_no_devices"), cx))
+                    })
+                    .children(devices.into_iter().map(|device| {
+                        let id = device.device_id.clone();
+                        let subtitle = if device.is_current {
+                            format!("{} · {}", device.platform, t("hub_this_device"))
+                        } else {
+                            device.platform.clone()
+                        };
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .child(ui::label(SharedString::from(device.name)))
+                                    .child(ui::hint(SharedString::from(subtitle), cx)),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("hub-revoke-{id}")))
+                                    .outline()
+                                    .small()
+                                    .label(t("hub_revoke_device"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.revoke_device(id.clone(), cx);
+                                    })),
+                            )
+                    })),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(ui::label(t("hub_passkeys")))
+                    .when(passkeys.is_empty(), |list| {
+                        list.child(ui::hint(t("hub_no_passkeys"), cx))
+                    })
+                    .children(passkeys.into_iter().map(|passkey| {
+                        let id = passkey.id.clone();
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(ui::label(SharedString::from(passkey.name)))
+                            .child(
+                                Button::new(SharedString::from(format!("hub-del-pk-{id}")))
+                                    .outline()
+                                    .small()
+                                    .label(t("delete"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.delete_passkey(id.clone(), cx);
+                                    })),
+                            )
+                    })),
+            )
+    }
+}
+
+impl Render for HubAccount {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = ConfigModel::global(cx).read(cx);
+        let hub_cfg = cfg.config().hub.clone();
+        let url_locked = cfg.is_locked("hub_url");
+        let status = self.status.read(cx).value().cloned().unwrap_or_default();
+
+        let url_row = SettingRow::new(t("hub_server_url"))
+            .bind("hub_url", cx)
+            .description(t("hub_server_url_description"))
+            .stacked()
+            .control(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.hub_url).disabled(url_locked)),
+                    )
+                    .child(
+                        Button::new("hub-save-url")
+                            .custom(style::soft_button(cx.theme().foreground, cx))
+                            .small()
+                            .disabled(url_locked)
+                            .label(t("save"))
+                            .on_click(cx.listener(|this, _, _, cx| this.save_hub_url(cx))),
+                    ),
+            );
+
+        let sync_row = toggle_row(
+            "hub_sync_enabled",
+            t("hub_sync_enabled"),
+            hub_cfg.hub_sync_enabled,
+            ConfigModel::writer(|on| SettingsEdit::Hub(HubEdit::HubSyncEnabled(on))),
+        )
+        .bind("hub_sync_enabled", cx);
+
+        let remote_row = toggle_row(
+            "hub_remote_control_enabled",
+            t("hub_remote_control_enabled"),
+            hub_cfg.hub_remote_control_enabled,
+            ConfigModel::writer(|on| SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(on))),
+        )
+        .bind("hub_remote_control_enabled", cx);
+
+        let account_card = ui::card(cx)
+            .child(ui::hint(t("hub_account_description"), cx))
+            .child(if status.signed_in {
+                self.signed_in_view(&status, cx).into_any_element()
+            } else {
+                self.signed_out_view(cx).into_any_element()
+            });
+
+        ui::section(t("hub_account"))
+            .child(account_card)
+            .child(url_row)
+            .child(sync_row)
+            .child(remote_row)
+    }
+}

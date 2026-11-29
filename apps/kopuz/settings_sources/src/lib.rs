@@ -2,6 +2,7 @@
 
 pub mod add_source;
 pub mod folders;
+pub mod hub;
 pub mod integrations;
 mod login;
 mod offer;
@@ -20,6 +21,7 @@ use gpui_kit::{
     Render, SharedString, Styled, Window,
 };
 
+use hub::HubAccount;
 use integrations::Integrations;
 use offline_cache::OfflineCache;
 use registries::RadioRegistries;
@@ -38,6 +40,7 @@ pub fn register(cx: &mut gpui_kit::App) {
 pub struct SourceSettings {
     sources: Entity<Sources>,
     registries: Entity<RadioRegistries>,
+    hub: Entity<HubAccount>,
     integrations: Entity<Integrations>,
     offline_cache: Entity<OfflineCache>,
     section: Option<SharedString>,
@@ -48,6 +51,7 @@ impl SourceSettings {
         Self {
             sources: cx.new(|cx| Sources::new(window, cx)),
             registries: cx.new(|cx| RadioRegistries::new(window, cx)),
+            hub: cx.new(|cx| HubAccount::new(window, cx)),
             integrations: cx.new(|cx| Integrations::new(window, cx)),
             offline_cache: cx.new(|cx| OfflineCache::new(window, cx)),
             section: None,
@@ -86,6 +90,9 @@ impl Render for SourceSettings {
             })
             .when(self.shows("library"), |panel| {
                 panel.child(self.registries.clone())
+            })
+            .when(self.shows("connectivity"), |panel| {
+                panel.child(self.hub.clone())
             })
             .when(self.shows("connectivity"), |panel| {
                 panel.child(self.integrations.clone())

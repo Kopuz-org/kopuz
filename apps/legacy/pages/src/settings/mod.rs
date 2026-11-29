@@ -972,7 +972,7 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
                     div { class: "mt-6", PluginsSection {} }
                 }
                 if active_category() == SettingsCategory::Connectivity {
-                    ConnectivitySection {}
+                    ConnectivitySection { settings }
                 }
                 if active_category() == SettingsCategory::Downloads {
                     DownloadsSection { settings }

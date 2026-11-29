@@ -4,8 +4,8 @@ use components::settings_items::{
     StreamQualitySelector, ToggleSetting,
 };
 use config::{
-    LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit, ReplayGainMode,
-    Settings, SettingsEdit,
+    HubEdit, LYRICS_OFFSET_LIMIT_MS, LibraryEdit, LyricsEdit, OfflineQuality, PlaybackEdit,
+    ReplayGainMode, Settings, SettingsEdit,
 };
 use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
@@ -59,7 +59,7 @@ fn offers_exclusive(devices: &[api::OutputDevice], playback: &config::Playback) 
 }
 
 #[component]
-pub(super) fn ConnectivitySection() -> Element {
+pub(super) fn ConnectivitySection(settings: Signal<Settings>) -> Element {
     let changed = use_signal(|| 0u64);
     let mut integrations = hooks::integrations::use_integrations();
     use_effect(move || {
@@ -72,24 +72,317 @@ pub(super) fn ConnectivitySection() -> Element {
         .offline_mode
         .is_on();
     rsx! {
-        SettingsSection { title: i18n::t("connectivity").to_string(),
+        div { class: "space-y-6",
+            HubAccountSection { settings }
+            SettingsSection { title: i18n::t("connectivity").to_string(),
+                p { class: "px-5 py-2.5 text-sm text-white/60 text-pretty",
+                    "{i18n::t(\"offline_mode_description\")}"
+                }
+                SettingItem {
+                    title: i18n::t("offline_mode").to_string(),
+                    control: rsx! {
+                        ToggleSetting {
+                            enabled: offline,
+                            on_change: move |on: bool| {
+                                let done = i18n::t(if on { "offline_mode_on" } else { "offline_mode_off" });
+                                hooks::sources::set_offline_mode(on, done);
+                            },
+                        }
+                    }
+                }
+                for integration in listed.into_iter() {
+                    IntegrationRows { key: "{integration.id}", integration, changed }
+                }
+            }
+        }
+    }
+}
+
+fn hub_provider_name(provider: api::HubOauthProvider) -> &'static str {
+    match provider {
+        api::HubOauthProvider::Google => "Google",
+        api::HubOauthProvider::Apple => "Apple",
+        api::HubOauthProvider::Facebook => "Facebook",
+    }
+}
+
+#[component]
+fn HubAccountSection(settings: Signal<Settings>) -> Element {
+    let edits = hooks::settings::use_settings();
+    let done = use_signal(|| 0u64);
+    let busy = use_signal(|| false);
+    let mut register_mode = use_signal(|| false);
+    let mut email = use_signal(String::new);
+    let mut display_name = use_signal(String::new);
+    let mut password = use_signal(String::new);
+    let mut hub_url_input = use_signal(|| settings.read().hub.hub_url.clone());
+
+    let mut status_res = hooks::hub::use_hub_status();
+    let status = status_res.read().clone().unwrap_or_default();
+    let mut devices_res = hooks::hub::use_hub_devices(status.signed_in);
+    let mut passkeys_res = hooks::hub::use_hub_passkeys(status.signed_in);
+
+    use_effect(move || {
+        let _ = done();
+        status_res.restart();
+        devices_res.restart();
+        passkeys_res.restart();
+    });
+
+    let devices = devices_res.read().clone().unwrap_or_default();
+    let passkeys = passkeys_res.read().clone().unwrap_or_default();
+    let hub_cfg = settings.read().hub.clone();
+
+    rsx! {
+        SettingsSection { title: i18n::t("hub_account").to_string(),
             p { class: "px-5 py-2.5 text-sm text-white/60 text-pretty",
-                "{i18n::t(\"offline_mode_description\")}"
+                "{i18n::t(\"hub_account_description\")}"
+            }
+            if status.signed_in {
+                {
+                    let user = status.user.clone().unwrap_or_default();
+                    let heading = if user.display_name.is_empty() {
+                        user.email.clone()
+                    } else {
+                        user.display_name.clone()
+                    };
+                    let linked_names = user
+                        .linked_identities
+                        .iter()
+                        .map(|id| hub_provider_name(id.provider))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    rsx! {
+                        div { class: "px-5 py-3 space-y-4",
+                            div { class: "flex items-center justify-between gap-3",
+                                div {
+                                    div { class: "text-sm font-medium text-white", "{heading}" }
+                                    if !user.email.is_empty() {
+                                        div { class: "text-xs text-white/60", "{user.email}" }
+                                    }
+                                    if !linked_names.is_empty() {
+                                        div { class: "text-xs text-white/50 mt-1",
+                                            "{i18n::t(\"hub_linked_accounts\")}: {linked_names}"
+                                        }
+                                    }
+                                }
+                                button {
+                                    class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-sm transition-colors",
+                                    disabled: busy(),
+                                    onclick: move |_| hooks::hub::logout(busy, done),
+                                    "{i18n::t(\"hub_sign_out\")}"
+                                }
+                            }
+                            div { class: "space-y-2",
+                                div { class: "text-xs font-medium uppercase tracking-wider text-white/50",
+                                    "{i18n::t(\"hub_devices\")}"
+                                }
+                                if devices.is_empty() {
+                                    p { class: "text-xs text-white/50", "{i18n::t(\"hub_no_devices\")}" }
+                                } else {
+                                    for device in devices.into_iter() {
+                                        {
+                                            let dev_id = device.device_id.clone();
+                                            let subtitle = if device.is_current {
+                                                format!("{} · {}", device.platform, i18n::t("hub_this_device"))
+                                            } else {
+                                                device.platform.clone()
+                                            };
+                                            rsx! {
+                                                div {
+                                                    key: "{device.device_id}",
+                                                    class: "flex items-center justify-between gap-3 py-1",
+                                                    div {
+                                                        div { class: "text-sm text-white", "{device.name}" }
+                                                        div { class: "text-xs text-white/60", "{subtitle}" }
+                                                    }
+                                                    button {
+                                                        class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg text-xs transition-colors",
+                                                        onclick: move |_| hooks::hub::revoke_device(dev_id.clone(), done),
+                                                        "{i18n::t(\"hub_revoke_device\")}"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            div { class: "space-y-2",
+                                div { class: "text-xs font-medium uppercase tracking-wider text-white/50",
+                                    "{i18n::t(\"hub_passkeys\")}"
+                                }
+                                if passkeys.is_empty() {
+                                    p { class: "text-xs text-white/50", "{i18n::t(\"hub_no_passkeys\")}" }
+                                } else {
+                                    for passkey in passkeys.into_iter() {
+                                        {
+                                            let pk_id = passkey.id.clone();
+                                            rsx! {
+                                                div {
+                                                    key: "{passkey.id}",
+                                                    class: "flex items-center justify-between gap-3 py-1",
+                                                    div { class: "text-sm text-white", "{passkey.name}" }
+                                                    button {
+                                                        class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg text-xs transition-colors",
+                                                        onclick: move |_| hooks::hub::delete_passkey(pk_id.clone(), done),
+                                                        "{i18n::t(\"delete\")}"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                div { class: "px-5 py-3 space-y-3",
+                    input {
+                        r#type: "email",
+                        class: "w-full bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-white/40",
+                        placeholder: i18n::t("hub_email"),
+                        value: "{email}",
+                        disabled: busy(),
+                        oninput: move |evt| email.set(evt.value()),
+                    }
+                    if register_mode() {
+                        input {
+                            r#type: "text",
+                            class: "w-full bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-white/40",
+                            placeholder: i18n::t("hub_display_name"),
+                            value: "{display_name}",
+                            disabled: busy(),
+                            oninput: move |evt| display_name.set(evt.value()),
+                        }
+                    }
+                    input {
+                        r#type: "password",
+                        class: "w-full bg-white/10 border border-white/10 rounded-xl px-3 py-2 text-sm text-white placeholder-white/40",
+                        placeholder: i18n::t("password"),
+                        value: "{password}",
+                        disabled: busy(),
+                        oninput: move |evt| password.set(evt.value()),
+                    }
+                    div { class: "flex items-center justify-between gap-2 flex-wrap",
+                        button {
+                            r#type: "button",
+                            class: "text-xs text-white/60 hover:text-white transition-colors",
+                            disabled: busy(),
+                            onclick: move |_| register_mode.toggle(),
+                            if register_mode() {
+                                "{i18n::t(\"hub_switch_to_login\")}"
+                            } else {
+                                "{i18n::t(\"hub_switch_to_register\")}"
+                            }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "app-button-primary px-4 py-2 rounded-xl text-sm font-medium",
+                            disabled: busy(),
+                            onclick: move |_| {
+                                let e = email();
+                                let p = password();
+                                let d = display_name();
+                                password.set(String::new());
+                                if register_mode() {
+                                    hooks::hub::register_password(e, p, d, busy, done);
+                                } else {
+                                    hooks::hub::login_password(e, p, busy, done);
+                                }
+                            },
+                            if busy() {
+                                "{i18n::t(\"hub_signing_in\")}"
+                            } else if register_mode() {
+                                "{i18n::t(\"hub_create_account\")}"
+                            } else {
+                                "{i18n::t(\"hub_sign_in\")}"
+                            }
+                        }
+                    }
+                    div { class: "flex items-center gap-2 flex-wrap pt-1",
+                        for provider in [
+                            api::HubOauthProvider::Google,
+                            api::HubOauthProvider::Apple,
+                            api::HubOauthProvider::Facebook,
+                        ] {
+                            {
+                                let name = hub_provider_name(provider);
+                                let label = i18n::t_with("hub_continue_with", &[("provider", name.into())]);
+                                rsx! {
+                                    button {
+                                        key: "{name}",
+                                        r#type: "button",
+                                        class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-xs transition-colors",
+                                        disabled: busy(),
+                                        onclick: move |_| {
+                                            hooks::hub::login_oauth(
+                                                provider,
+                                                i18n::t("hub_linked_existing_account"),
+                                                busy,
+                                                done,
+                                            );
+                                        },
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "px-5 pt-2 text-xs text-white/60 text-pretty",
+                "{i18n::t(\"hub_server_url_description\")}"
             }
             SettingItem {
-                title: i18n::t("offline_mode").to_string(),
+                title: i18n::t("hub_server_url").to_string(),
+                config_key: "hub_url",
+                control: rsx! {
+                    div { class: "flex items-center gap-2",
+                        input {
+                            r#type: "url",
+                            class: "bg-white/10 border border-white/10 rounded-xl px-3 py-1.5 text-sm text-white w-56",
+                            placeholder: config::DEFAULT_HUB_URL,
+                            value: "{hub_url_input}",
+                            oninput: move |evt| hub_url_input.set(evt.value()),
+                        }
+                        button {
+                            r#type: "button",
+                            class: "app-button-tonal bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-xl text-sm transition-colors",
+                            onclick: move |_| {
+                                let url = hub_url_input().trim().to_string();
+                                if !url.is_empty() {
+                                    edits.edit(SettingsEdit::Hub(HubEdit::HubUrl(url)));
+                                }
+                            },
+                            "{i18n::t(\"save\")}"
+                        }
+                    }
+                }
+            }
+            SettingItem {
+                title: i18n::t("hub_sync_enabled").to_string(),
+                config_key: "hub_sync_enabled",
                 control: rsx! {
                     ToggleSetting {
-                        enabled: offline,
+                        enabled: hub_cfg.hub_sync_enabled,
                         on_change: move |on: bool| {
-                            let done = i18n::t(if on { "offline_mode_on" } else { "offline_mode_off" });
-                            hooks::sources::set_offline_mode(on, done);
+                            edits.edit(SettingsEdit::Hub(HubEdit::HubSyncEnabled(on)));
                         },
                     }
                 }
             }
-            for integration in listed.into_iter() {
-                IntegrationRows { key: "{integration.id}", integration, changed }
+            SettingItem {
+                title: i18n::t("hub_remote_control_enabled").to_string(),
+                config_key: "hub_remote_control_enabled",
+                control: rsx! {
+                    ToggleSetting {
+                        enabled: hub_cfg.hub_remote_control_enabled,
+                        on_change: move |on: bool| {
+                            edits.edit(SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(on)));
+                        },
+                    }
+                }
             }
         }
     }

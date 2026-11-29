@@ -860,6 +860,7 @@ fn App() -> Element {
                                     api::Table::Stations => Some(Table::Stations),
                                     api::Table::Artists => Some(Table::Artists),
                                     api::Table::Plugins => Some(Table::Plugins),
+                                    api::Table::Hub => Some(Table::Hub),
                                     _ => None,
                                 };
                                 if let Some(table) = mapped {

@@ -6901,6 +6901,7 @@ dependencies = [
  "kopuz-config",
  "kopuz-db",
  "kopuz-discord-presence",
+ "kopuz-hub-proto",
  "kopuz-player",
  "kopuz-plugin-host",
  "kopuz-radio",
@@ -6917,6 +6918,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "tokio",
+ "tokio-stream",
  "tracing",
  "uuid 1.23.5",
  "webbrowser",
@@ -6975,6 +6977,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "kopuz-hub-proto"
+version = "1.0.1"
+dependencies = [
+ "prost",
+ "protox",
+ "tonic",
+ "tonic-build",
 ]
 
 [[package]]
@@ -11700,6 +11712,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b92b125634d9b795e7beca796cc790df15a7fb38323bf3196fda83292d06b1f"
 dependencies = [
  "aws-lc-rs",
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -14163,13 +14176,16 @@ dependencies = [
  "percent-encoding",
  "pin-project",
  "prost",
+ "rustls-pemfile",
  "socket2 0.5.10",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower 0.4.13",
  "tower-layer",
  "tower-service",
  "tracing",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
