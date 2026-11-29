@@ -25,9 +25,10 @@ use crate::ytmusic::discover::{
 
 use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckStep, FavoritesSync,
-    LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed, PlaylistDetails, PlaylistMeta,
-    PlaylistOps, RadioPage, RadioSeeds, RadioStation, ReleaseKind, RemoteAlbum, RemotePlayQueue,
-    RemotePlayRecord, SourceError, StreamInfo, mirror_added, mirror_created, parse_iso8601_unix,
+    LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed, Opened, PlaylistDetails,
+    PlaylistMeta, PlaylistOps, RadioPage, RadioSeeds, RadioStation, ReleaseKind, RemoteAlbum,
+    RemotePlayQueue, RemotePlayRecord, SourceError, StreamInfo, mirror_added, mirror_created,
+    parse_iso8601_unix,
 };
 
 /// How many neighbours a radio start asks for.
@@ -1050,7 +1051,8 @@ impl MediaSource for SubsonicSource {
         let image = [info.large_image_url, info.medium_image_url]
             .into_iter()
             .flatten()
-            .find(|url| !url.is_empty());
+            .find(|url| !url.is_empty())
+            .map(|url| format!("directurl:{url}"));
         Ok(Some(ArtistInfo {
             biography,
             image,
@@ -1076,6 +1078,19 @@ impl MediaSource for SubsonicSource {
                 homepage: station.home_page_url.filter(|url| !url.is_empty()),
             })
             .collect())
+    }
+
+    // The stream URL is built locally, so resolving here saves the load a second call
+    // and hands it a bad base as an error rather than as Unopened.
+    async fn open_stream(
+        &self,
+        item_id: &str,
+        quality: StreamQuality,
+        _progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
+    ) -> Result<Opened, SourceError> {
+        self.resolve_stream(item_id, quality)
+            .await
+            .map(Opened::Resolved)
     }
 
     async fn resolve_stream(
