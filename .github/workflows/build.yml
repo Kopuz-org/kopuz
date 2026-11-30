@@ -90,9 +90,20 @@ jobs:
           cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
 
   # Pull requests only check; master pushes and nightlies do the builds, linking and packaging.
+  # Each system evaluates on its own runner: the pinned app sources are built during evaluation, and a Linux
+  # runner cannot build the aarch64-darwin one.
   pr-nix-eval:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-latest
+          - system: aarch64-darwin
+            os: macos-latest
+    name: pr-nix-eval (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
 
     steps:
       # The flake builds the frontend submodules.
@@ -105,11 +116,9 @@ jobs:
       # Evaluation alone catches a broken flake or a file missing from a package's source.
       - name: Evaluate the Nix packages and dev shells
         run: |
-          for system in x86_64-linux aarch64-darwin; do
-            for output in checks devShells; do
-              nix eval --raw ".#$output.$system.default.drvPath"
-              echo
-            done
+          for output in checks devShells; do
+            nix eval --raw ".#$output.${{ matrix.system }}.default.drvPath"
+            echo
           done
 
   pr-clippy:
