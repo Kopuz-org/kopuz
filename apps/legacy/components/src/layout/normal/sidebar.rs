@@ -12,7 +12,6 @@ struct SidebarItem {
     icon: &'static str,
 }
 
-#[cfg(not(target_os = "android"))]
 const TOP_MENU: &[SidebarItem] = &[
     SidebarItem {
         key: "home",
@@ -71,60 +70,6 @@ const TOP_MENU: &[SidebarItem] = &[
     },
 ];
 
-#[cfg(target_os = "android")]
-const TOP_MENU: &[SidebarItem] = &[
-    SidebarItem {
-        key: "home",
-        route: Route::Home,
-        icon: "fa-solid fa-house",
-    },
-    SidebarItem {
-        key: "search",
-        route: Route::Search,
-        icon: "fa-solid fa-magnifying-glass",
-    },
-    SidebarItem {
-        key: "discover",
-        route: Route::Discover,
-        icon: "fa-solid fa-compass",
-    },
-    SidebarItem {
-        key: "library",
-        route: Route::Library,
-        icon: "fa-solid fa-book",
-    },
-    SidebarItem {
-        key: "albums",
-        route: Route::Album,
-        icon: "fa-solid fa-music",
-    },
-    SidebarItem {
-        key: "artists",
-        route: Route::Artist,
-        icon: "fa-solid fa-user",
-    },
-    SidebarItem {
-        key: "playlists",
-        route: Route::Playlists,
-        icon: "fa-solid fa-list",
-    },
-    SidebarItem {
-        key: "favorites",
-        route: Route::Favorites,
-        icon: "fa-solid fa-heart",
-    },
-    SidebarItem {
-        key: "radio",
-        route: Route::Radio,
-        icon: "fa-solid fa-radio",
-    },
-    SidebarItem {
-        key: "activity",
-        route: Route::Activity,
-        icon: "fa-solid fa-chart-simple",
-    },
-];
-
 const BOTTOM_MENU: &[SidebarItem] = &[SidebarItem {
     key: "settings",
     route: Route::Settings,
@@ -139,30 +84,10 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
     let mut is_collapsed = use_signal(|| false);
     let mut is_resizing = use_signal(|| false);
 
-    let is_android = cfg!(target_os = "android");
-    let form_factor = crate::form_factor::use_form_factor();
-    let drawer = is_android && !form_factor.is_tablet();
-    use_effect(move || {
-        if is_android && form_factor.is_tablet() {
-            is_collapsed.set(!form_factor.is_wide());
-        }
-    });
-    let fallback_collapse = use_signal(|| true);
-    let mut mobile_collapsed = try_consume_context::<crate::sidebar::SidebarCollapsed>()
-        .map(|c| c.0)
-        .unwrap_or(fallback_collapse);
-
     let current_width = if *is_collapsed.read() {
         72
     } else {
         *width.read()
-    };
-
-    let mut drawer_swipe = crate::gestures::use_swipe();
-    let mut on_drawer_swipe = move |evt: TouchEvent| {
-        if drawer_swipe.finish(&evt) == Some(crate::gestures::SwipeDirection::Left) {
-            mobile_collapsed.set(true);
-        }
     };
 
     let onmousemove = move |evt: MouseEvent| {
@@ -208,32 +133,16 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
             }
         }
         items.retain(|item| item.route != Route::Discover || has_discover());
-        items.retain(|item| !drawer || !crate::tabbar::is_tab_route(item.route));
         items
     };
 
     let _item_count = ordered_items.len();
     let order_len = prefs.read().sidebar_order.len();
 
-    let root_class = if is_android {
-        "h-full bg-(--surface-chrome)/97 text-slate-400 flex flex-col flex-shrink-0 select-none relative border-r border-white/10 overflow-hidden transition-all duration-300 ease-out".to_string()
-    } else {
-        format!(
-            "h-full bg-black/40 text-slate-400 flex flex-col flex-shrink-0 select-none relative {border_side} border-white/5 {extra_padding}"
-        )
-    };
-    let root_style = if is_android && !drawer {
-        format!("position: relative; z-index: auto; height: 100%; width: {current_width}px;")
-    } else if is_android {
-        if *mobile_collapsed.read() {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 0px;".to_string()
-        } else {
-            "position: fixed; left: 0; top: 0; z-index: 100; height: 100%; width: 280px;"
-                .to_string()
-        }
-    } else {
-        format!("width: {current_width}px")
-    };
+    let root_class = format!(
+        "h-full bg-black/40 text-slate-400 flex flex-col flex-shrink-0 select-none relative {border_side} border-white/5 {extra_padding}"
+    );
+    let root_style = format!("width: {current_width}px");
 
     rsx! {
         if *is_resizing.read() {
@@ -244,41 +153,9 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
             }
         }
 
-        if drawer && !*mobile_collapsed.read() {
-            div {
-                class: "fixed inset-0 bg-black/80 backdrop-blur-[2px] z-[90]",
-                onclick: move |_| mobile_collapsed.set(true),
-                ontouchstart: move |evt| drawer_swipe.start(&evt),
-                ontouchmove: move |evt| drawer_swipe.update(&evt),
-                ontouchend: on_drawer_swipe,
-                ontouchcancel: move |_| drawer_swipe.reset(),
-            }
-        }
-
         div {
             class: "app-sidebar {root_class}",
             style: "{root_style}",
-            ontouchstart: move |evt| if drawer { drawer_swipe.start(&evt) },
-            ontouchmove: move |evt| if drawer { drawer_swipe.update(&evt) },
-            ontouchend: move |evt| if drawer { on_drawer_swipe(evt) },
-            ontouchcancel: move |_| drawer_swipe.reset(),
-
-            if drawer {
-                div {
-                    class: "flex items-center justify-between px-5 border-b border-white/5 bg-white/5 shrink-0",
-                    style: "padding-top: max(env(safe-area-inset-top), 16px); padding-bottom: 16px;",
-                    h2 {
-                        class: "text-base font-bold tracking-widest text-white/90 uppercase",
-                        style: "font-family: 'JetBrains Mono', monospace;",
-                        "KOPUZ"
-                    }
-                    button {
-                        class: "p-2 rounded-xl bg-white/10 text-white active:scale-95 transition-all flex items-center justify-center border border-white/10 w-9 h-9",
-                        onclick: move |_| mobile_collapsed.set(true),
-                        i { class: "fa-solid fa-xmark text-base" }
-                    }
-                }
-            }
 
             if cfg!(target_os = "macos") {
                 div {
@@ -310,10 +187,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             is_rtl,
                             can_move_up: idx > 0 && idx < order_len,
                             can_move_down: idx + 1 < order_len,
-                            onclick: move |_| {
-                                props.on_navigate.call(item.route);
-                                if drawer { mobile_collapsed.set(true); }
-                            },
+                            onclick: move |_| props.on_navigate.call(item.route),
                             on_move_up: move |_| {
                                 let mut order = prefs.peek().sidebar_order.clone();
                                 if idx > 0 {
@@ -330,10 +204,8 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             },
                         }
                     }
-                    if !drawer {
-                        div { class: "h-px bg-white/5 my-4 mx-3" }
-                    }
-                    for item in BOTTOM_MENU.iter().filter(|item| !drawer || !crate::tabbar::is_tab_route(item.route)) {
+                    div { class: "h-px bg-white/5 my-4 mx-3" }
+                    for item in BOTTOM_MENU.iter() {
                         SidebarLink {
                             item: item.clone(),
                             collapsed: is_collapsed,
@@ -341,31 +213,24 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
                             is_rtl,
                             can_move_up: false,
                             can_move_down: false,
-                            onclick: move |_| {
-                                props.on_navigate.call(item.route);
-                                if drawer { mobile_collapsed.set(true); }
-                            },
+                            onclick: move |_| props.on_navigate.call(item.route),
                             on_move_up: move |_| {},
                             on_move_down: move |_| {},
                         }
                     }
                     if !*is_collapsed.read() {
-                        SidebarPlaylists {
-                            on_open: move |_| {
-                                if drawer { mobile_collapsed.set(true); }
-                            },
-                        }
+                        SidebarPlaylists {}
                     }
                 }
             }
 
-            if !is_android && !is_rtl {
+            if !is_rtl {
                 div {
                     class: "absolute top-0 right-0 w-2 h-full cursor-col-resize group/handle z-50",
                     onmousedown: move |_| is_resizing.set(true),
                     div { class: "absolute inset-y-0 right-0 w-px bg-white/0 group-hover/handle:bg-white/10 transition-colors" }
                 }
-            } else if !is_android {
+            } else {
                 div {
                     class: "absolute top-0 left-0 w-2 h-full cursor-col-resize group/handle z-50",
                     onmousedown: move |_| is_resizing.set(true),
@@ -378,7 +243,7 @@ pub fn SidebarNormal(props: SidebarProps) -> Element {
 
 /// The active source's playlists, so one opens in a click instead of going through the Playlists page.
 #[component]
-fn SidebarPlaylists(on_open: EventHandler<()>) -> Element {
+fn SidebarPlaylists() -> Element {
     let nav = use_context::<crate::NavigationController>();
     let mut prefs = hooks::ui_prefs::use_ui_prefs();
     let catalog = hooks::use_db_queries::use_playlists();
@@ -434,7 +299,6 @@ fn SidebarPlaylists(on_open: EventHandler<()>) -> Element {
                                 let mut route = nav.current_route;
                                 selected.set(Some(id.clone()));
                                 route.set(Route::Playlists);
-                                on_open.call(());
                             },
                             i { class: "fa-solid fa-list text-xs opacity-60 shrink-0" }
                             span { class: "truncate", "{playlist.name}" }

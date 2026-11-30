@@ -86,21 +86,14 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
     } else {
         COLUMNS_NORMAL
     };
-    let column_gap = if cfg!(target_os = "android") {
-        "0.5rem"
-    } else {
-        "1.5rem"
-    };
+    let column_gap = "1.5rem";
 
     let scroll_stat = use_signal(|| 0.0_f64);
     let container_height = use_signal(|| 0.0_f64);
     const ITEM_HEIGHT: f64 = 56.0;
 
-    let lead_height = use_signal(|| 0.0_f64);
-    let hero_scrolls = crate::showcase::use_hero_scrolls(!props.tracks.is_empty());
-
     let scroll_info = crate::virtual_scroll::use_virtual_scroll(
-        crate::showcase::list_scroll(*scroll_stat.read(), *lead_height.read(), hero_scrolls),
+        *scroll_stat.read(),
         *container_height.read(),
         sorted_track_pairs.len(),
         ITEM_HEIGHT,
@@ -119,8 +112,8 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
 
     let hero = rsx! {
              div {
-                 class: if cfg!(target_os = "android") { "showcase-hero flex flex-col items-center text-center gap-4 mb-6 shrink-0 tablet:flex-row tablet:flex-wrap tablet:items-end tablet:text-start tablet:gap-8 tablet:mb-8" } else { "showcase-hero flex flex-col md:flex-row md:flex-wrap items-end gap-8 mb-12 shrink-0" },
-                 div { class: if cfg!(target_os = "android") { "showcase-cover w-44 h-44 tablet:w-56 tablet:h-56 rounded-xl bg-stone-800 overflow-hidden relative flex-shrink-0" } else { "showcase-cover w-64 h-64 rounded-xl bg-stone-800 overflow-hidden relative flex-shrink-0" },
+                 class: "showcase-hero flex flex-col md:flex-row md:flex-wrap items-end gap-8 mb-12 shrink-0",
+                 div { class: "showcase-cover w-64 h-64 rounded-xl bg-stone-800 overflow-hidden relative flex-shrink-0",
                      if let Some(url) = &props.cover_url {
                          img { src: "{url.as_ref()}", class: "w-full h-full object-cover" }
                      } else {
@@ -152,8 +145,8 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                              h5 { class: "text-sm font-bold text-white/60 mb-2", "{props.description}" }
                          }
                      }
-                     h1 { class: if cfg!(target_os = "android") { "showcase-title text-3xl tablet:text-5xl font-semibold tracking-tight text-white mb-3 tablet:mb-4 break-words line-clamp-3" } else { "showcase-title text-5xl md:text-7xl font-semibold tracking-tight text-white mb-6 break-words line-clamp-3" }, "{props.name}" }
-                     div { class: if cfg!(target_os = "android") { "flex items-center justify-center tablet:justify-start gap-4 text-slate-400" } else { "flex items-center gap-6 text-slate-400" },
+                     h1 { class: "showcase-title text-5xl md:text-7xl font-semibold tracking-tight text-white mb-6 break-words line-clamp-3", "{props.name}" }
+                     div { class: "flex items-center gap-6 text-slate-400",
                          {
                             let count = props.tracks.len();
                             let song_text = i18n::t_with("showcase_song_count", &[("count", count.into())]);
@@ -251,13 +244,11 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
             }
         }
     };
-    let (hero_top, header_top, lead) =
-        crate::showcase::place_hero(hero, header, lead_height, hero_scrolls);
 
     rsx! {
          div {
              class: "select-none flex-1 min-h-0 flex flex-col w-full",
-             {hero_top}
+             {hero}
 
              div { class: "flex-1 min-h-0 flex flex-col w-full",
                  if props.tracks.is_empty() {
@@ -266,7 +257,7 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                          p { class: "text-lg", "{i18n::t(\"no_songs_here\")}" }
                      }
                  } else {
-                     {header_top}
+                     {header}
                      div { class: "flex-1 min-h-0 w-full flex flex-col overflow-hidden",
                      crate::virtual_scroll::VirtualScrollView {
                          id: "normal-showcase-scroll".to_string(),
@@ -277,7 +268,6 @@ pub fn ShowcaseNormal(props: ShowcaseProps) -> Element {
                          saved_scroll: 0.0,
                          top_pad: scroll_info.top_pad,
                          bottom_pad: scroll_info.bottom_pad,
-                         lead,
                          for (display_idx, (track, idx)) in sorted_track_pairs.iter().enumerate().skip(scroll_info.start_index).take(scroll_info.items_to_render) {
                          {
                              let idx = *idx;

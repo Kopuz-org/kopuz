@@ -13,13 +13,10 @@
 //! byte range at a time from the daemon, since a video element seeks by range
 //! and the stream URL is signed for the daemon's session.
 
-#[cfg(not(target_os = "android"))]
 use tracing::Instrument;
 
-#[cfg(not(target_os = "android"))]
 use dioxus::desktop::RequestAsyncResponder;
 
-#[cfg(not(target_os = "android"))]
 fn mime_for_path(file_path: &str) -> &'static str {
     let extension = std::path::Path::new(file_path)
         .extension()
@@ -46,7 +43,6 @@ fn mime_for_path(file_path: &str) -> &'static str {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 pub fn serve(uri: http::Uri, range: Option<String>, responder: RequestAsyncResponder) {
     fn resp(
         status: u16,
@@ -152,7 +148,6 @@ pub fn serve(uri: http::Uri, range: Option<String>, responder: RequestAsyncRespo
 
 /// One range of the music video `query`'s `track=` names, for the custom
 /// protocol and for Linux's loopback route alike.
-#[cfg(not(target_os = "android"))]
 pub(crate) async fn video(query: &str, range: Option<&str>) -> http::Response<Vec<u8>> {
     fn resp(status: u16, headers: &[(&str, &str)], body: Vec<u8>) -> http::Response<Vec<u8>> {
         let mut builder = http::Response::builder().status(status);
@@ -205,7 +200,6 @@ pub(crate) async fn video(query: &str, range: Option<&str>) -> http::Response<Ve
 }
 
 /// The track a `video?track=` query names.
-#[cfg(not(target_os = "android"))]
 pub(crate) fn video_key(query: &str) -> Option<String> {
     query
         .split('&')
@@ -219,7 +213,6 @@ pub(crate) fn video_key(query: &str) -> Option<String> {
 
 /// Video ranges, read ahead a block at a time. AVFoundation reads a few KB per request,
 /// and each would otherwise be a daemon call and a googlevideo fetch.
-#[cfg(not(target_os = "android"))]
 pub(crate) mod video_blocks {
     use std::collections::VecDeque;
     use std::sync::{Arc, LazyLock, Mutex};
@@ -311,7 +304,6 @@ pub(crate) mod video_blocks {
 
 /// The first range of a `Range: bytes=` header, as a start and an inclusive
 /// end. Suffix ranges are not something a video element sends.
-#[cfg(not(target_os = "android"))]
 pub(crate) fn byte_range(header: &str) -> Option<(u64, Option<u64>)> {
     let (start, end) = header
         .trim()
@@ -355,7 +347,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn android_and_desktop_urls_resolve_every_artwork_entity() {
+    fn artwork_urls_resolve_every_artwork_entity() {
         for origin in [
             "http://127.0.0.1:49152/session/api",
             "artwork://dioxus.localhost/api",
@@ -378,7 +370,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "android"))]
     fn a_small_read_is_answered_from_its_block() {
         let block = api::VideoChunk {
             content_type: "video/mp4".into(),
@@ -398,7 +389,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "android"))]
     fn a_video_element_range_reads_as_start_and_end() {
         assert_eq!(byte_range("bytes=0-1"), Some((0, Some(1))));
         assert_eq!(byte_range("bytes=1048576-"), Some((1_048_576, None)));
@@ -409,7 +399,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "android"))]
     fn artwork_mime_preserves_common_formats() {
         assert_eq!(mime_for_path("/covers/art.png"), "image/png");
         assert_eq!(mime_for_path("/covers/art.WEBP"), "image/webp");

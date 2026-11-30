@@ -162,19 +162,18 @@ pub(super) fn SettingsNavigation(
                     label_tilt: "56.25deg",
                     on_select,
                 }
-                if !cfg!(target_os = "android") {
-                    SettingsFanItem {
-                        category: SettingsCategory::Tools,
-                        selected,
-                        label: SettingsCategory::Tools.title(),
-                        icon: "fa-screwdriver-wrench",
-                        angle: "78.75deg",
-                        label_x: "12.92%",
-                        label_y: "32.49%",
-                        label_tilt: "78.75deg",
-                        on_select,
-                    }
+                SettingsFanItem {
+                    category: SettingsCategory::Tools,
+                    selected,
+                    label: SettingsCategory::Tools.title(),
+                    icon: "fa-screwdriver-wrench",
+                    angle: "78.75deg",
+                    label_x: "12.92%",
+                    label_y: "32.49%",
+                    label_tilt: "78.75deg",
+                    on_select,
                 }
+
             }
         }
     }

@@ -48,9 +48,8 @@ pub fn Album(
 
             if album_id.read().is_empty() {
                 div { class: "flex-1 min-h-0 flex flex-col",
-                    if !cfg!(target_os = "android") {
-                        h1 { class: "text-3xl font-semibold tracking-tight text-white mb-6 shrink-0", "{i18n::t(\"all_albums\")}" }
-                    }
+                    h1 { class: "text-3xl font-semibold tracking-tight text-white mb-6 shrink-0", "{i18n::t(\"all_albums\")}" }
+
 
                     AlbumGrid {
                         album_id,
@@ -492,7 +491,6 @@ fn AlbumDetail(
                 on_cover_click: cap.edit_tags.then(|| EventHandler::new(move |_| {
                     let aid = aid_cover.clone();
                     let _ = &aid;
-                    #[cfg(not(target_os = "android"))]
                     spawn(async move {
                         let Some(file) = rfd::AsyncFileDialog::new()
                             .add_filter("Images", &["jpg", "jpeg", "png", "webp"])
@@ -623,11 +621,10 @@ fn RemoteAlbumDetail(
 
     rsx! {
         div { class: "w-full max-w-[1600px] mx-auto select-none flex-1 min-h-0 flex flex-col",
-            if !cfg!(target_os = "android") {
-                components::back_button::BackButton {
-                    on_click: move |_| on_close.call(()),
-                }
+            components::back_button::BackButton {
+                on_click: move |_| on_close.call(()),
             }
+
 
             div { class: "flex-1 min-h-0 flex flex-col md:flex-row gap-10 overflow-hidden",
 

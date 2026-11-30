@@ -11,14 +11,14 @@
 #                   android/kopuz-app/AndroidManifest.xml) as build/kopuz-gpui-app.apk;
 #                   default: the spike (kopuz-mobile-spike) as build/kopuz-gpui-spike.apk
 #
-# The kopuz app takes the workspace version, with the versionCode the legacy app's build.rs packs
-# from it, so it updates a legacy install, and the legacy app's logo as its launcher icon. It is
+# The kopuz app takes the workspace version, with the versionCode the legacy app packed from it,
+# so it updates a legacy install, and the legacy app's logo as its launcher icon. It is
 # signed with KOPUZ_ANDROID_KEYSTORE (KOPUZ_ANDROID_KEYSTORE_PASSWORD, KOPUZ_ANDROID_KEY_ALIAS,
 # KOPUZ_ANDROID_KEY_PASSWORD, which defaults to the store password) when that is set, and with
 # build/debug.keystore otherwise.
 #
 # An app with a java/ directory gets classes.dex: its Java, the Kotlin its kotlin-sources.txt lists
-# (repo-relative: the legacy app's media session, playback service and sign-in WebView, a stand-in
+# (repo-relative: player's media session, playback service and sign-in WebView, a stand-in
 # for its activity, and a test copy of its rustls-platform-verifier classes that accepts an
 # undetermined revocation status), its res/ as moe.kopuz.kopuz.R, and the kotlin-stdlib they need (KOTLIN_STDLIB, else
 # 2.0.21 from Maven Central kept in build/, else the Gradle cache's oldest). kotlinc comes from PATH,
@@ -98,7 +98,7 @@ mkdir -p "$STAGE/lib/arm64-v8a"
 JAVA_OUT="$BUILD/$NAME-java"
 rm -rf "$JAVA_OUT"
 
-# The legacy build.rs packing: major*10000 + minor*100 + patch, and a pre-release of x.y.0 takes the
+# The packing the legacy app shipped with: major*10000 + minor*100 + patch, and a pre-release of x.y.0 takes the
 # code just below it, so every release installs over the one before.
 version_code() {
     echo "$1" | awk -F- '{
@@ -135,7 +135,7 @@ if [ -d "$RES_DIR" ]; then
     "$AAPT2" compile --dir "$RES_DIR" -o "$BUILD/$NAME-res.zip"
     set -- "$@" "$BUILD/$NAME-res.zip"
 fi
-# The shared Kotlin from apps/legacy reads its resources as moe.kopuz.kopuz.R.
+# The shared Kotlin from daemon/player reads its resources as moe.kopuz.kopuz.R.
 [ -d "$ANDROID_DIR/java" ] && set -- "$@" --java "$JAVA_OUT/gen" --custom-package moe.kopuz.kopuz
 "$AAPT2" "$@"
 

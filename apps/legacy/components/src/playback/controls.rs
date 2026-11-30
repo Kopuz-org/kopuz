@@ -340,11 +340,6 @@ pub fn SeekSlider(
     let is_loading = *ctrl.is_loading.read();
     let buffered_ranges = ctrl.buffered_ranges.read().clone();
     let can_seek = !no_length && !is_loading;
-    // A fingertip hides the 12px thumb and gives no sense of where a drag will
-    // land, so on touch a time bubble rides above it while held. main.css grows
-    // the thumb and the input's hit area from the same `seek-dragging` class.
-    let touch_dragging = cfg!(target_os = "android") && seek.dragging;
-
     match variant {
         ControlsVariant::Fullscreen => rsx! {
             div {
@@ -356,9 +351,8 @@ pub fn SeekSlider(
                     span { class: "playback-time text-xs text-white/70 font-mono", style: "width: 50px; text-align: left;", "{fmt_time(display_progress)}" }
                     div {
                         class: format!(
-                            "playback-seek flex-1 h-5 {} {} relative group",
+                            "playback-seek flex-1 h-5 {} relative group",
                             if can_seek { "cursor-pointer" } else { "" },
-                            if touch_dragging { "seek-dragging" } else { "" },
                         ),
                         style: "--seek-progress: {progress_percent}%;",
                         div { class: "playback-seek-track absolute inset-x-0 top-2 h-1 bg-white/20 rounded-full" }
@@ -375,19 +369,9 @@ pub fn SeekSlider(
                         }
                         if !is_loading {
                             div {
-                                class: if cfg!(target_os = "android") {
-                                    "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none"
-                                } else {
-                                    "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
-                                },
+                                class: "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
+                            ,
                                 style: "left: calc({progress_percent}% - 6px);"
-                            }
-                        }
-                        if touch_dragging {
-                            div {
-                                class: "playback-seek-bubble absolute bottom-full mb-2 px-2 py-1 rounded-md bg-white text-black text-xs font-mono font-semibold pointer-events-none shadow-lg",
-                                style: "left: {progress_percent}%; transform: translateX(-50%);",
-                                "{fmt_time(display_progress)}"
                             }
                         }
                         input {
@@ -471,11 +455,8 @@ pub fn VolumeSlider(
                         style: "width: {volume_percent}%;"
                     }
                     div {
-                        class: if cfg!(target_os = "android") {
-                            "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none"
-                        } else {
-                            "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
-                        },
+                        class: "playback-seek-handle absolute top-1 w-3 h-3 bg-white rounded-full pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity"
+                    ,
                         style: "left: calc({volume_percent}% - 6px);"
                     }
                     input {

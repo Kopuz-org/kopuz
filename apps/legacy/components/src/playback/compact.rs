@@ -109,7 +109,6 @@ pub fn CompactPlayer() -> Element {
                 if macos_top { "pt-[22px]" } else { "" },
             ),
             onmousedown: move |_| {
-                #[cfg(not(target_os = "android"))]
                 dioxus::desktop::window().drag();
             },
 

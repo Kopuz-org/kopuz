@@ -210,20 +210,10 @@ pub fn FavoritesBody(
         .all(|(track, _)| selected_tracks.read().contains(&track.key));
 
     rsx! {
-        if is_selection_mode() {
-            components::BackDismiss {
-                background: true,
-                on_back: move |_| {
-                    is_selection_mode.set(false);
-                    selected_tracks.write().clear();
-                },
-            }
-        }
         div {
             class: "flex-1 min-h-0 flex flex-col",
             if *show_playlist_modal.read() {
                 PlaylistModal {
-                    on_back: move |_| show_playlist_modal.set(false),
                     on_close: move |_| {
                         show_playlist_modal.set(false);
                         if is_selection_mode() {
@@ -449,7 +439,7 @@ pub fn FavoritesBody(
                 Header { is_vaxry, is_album: false, sort_state: Some(sort_state) }
                 VirtualScrollView {
                     id: "favorites-scroll".to_string(),
-                    class: if cfg!(target_os = "android") { "flex-1 overflow-y-auto overflow-x-hidden pb-20".to_string() } else { "flex-1 overflow-y-auto pb-20".to_string() },
+                    class: "flex-1 overflow-y-auto pb-20".to_string(),
                     scroll_stat,
                     container_height,
                     item_height: ITEM_HEIGHT,

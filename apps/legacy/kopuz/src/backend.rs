@@ -52,20 +52,6 @@ pub fn start(args: CoreArgs) -> Result<&'static Core, String> {
                         return;
                     }
                 };
-                #[cfg(target_os = "android")]
-                {
-                    let endpoint = match crate::artwork_http::start(core.api.clone()).await {
-                        Ok(endpoint) => endpoint,
-                        Err(error) => {
-                            let _ = ready_tx.send(Err(format!("artwork server: {error}")));
-                            return;
-                        }
-                    };
-                    if let Err(error) = utils::set_artwork_endpoint(endpoint) {
-                        let _ = ready_tx.send(Err(error));
-                        return;
-                    }
-                }
                 #[cfg(target_os = "linux")]
                 {
                     let endpoint = match crate::video_http::start().await {
@@ -103,14 +89,12 @@ pub fn start(args: CoreArgs) -> Result<&'static Core, String> {
 /// UI is already attached in-process, so a socket that cannot be bound or
 /// stops serving costs external clients, not playback: the core stays up on
 /// this runtime either way.
-#[cfg(not(target_os = "android"))]
 async fn serve_socket(core: &Core) {
     tokio::join!(serve_unix_socket(core), serve_tcp(core));
     std::future::pending::<()>().await;
 }
 
 /// Serve the core on the TCP address the settings name, if any, for clients that cannot reach the local socket.
-#[cfg(not(target_os = "android"))]
 async fn serve_tcp(core: &Core) {
     let Some(address) = kopuzd::configured_listen(core).await else {
         return;
@@ -125,7 +109,6 @@ async fn serve_tcp(core: &Core) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 async fn serve_unix_socket(core: &Core) {
     match kopuzd::default_socket_path() {
         Some(socket) => match kopuzd::listen(core, &socket) {
@@ -145,7 +128,6 @@ async fn serve_unix_socket(core: &Core) {
 }
 
 /// The socket this process bound, while it still serves it.
-#[cfg(not(target_os = "android"))]
 fn bound_socket() -> std::sync::MutexGuard<'static, Option<std::path::PathBuf>> {
     static BOUND: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
     BOUND
@@ -154,7 +136,6 @@ fn bound_socket() -> std::sync::MutexGuard<'static, Option<std::path::PathBuf>> 
 }
 
 /// The process exits without unwinding the core thread, so the listener never drops and its path has to be unlinked here; a named pipe leaves no file.
-#[cfg(not(target_os = "android"))]
 fn release_socket() {
     if let Some(path) = bound_socket().take()
         && cfg!(unix)
@@ -163,15 +144,6 @@ fn release_socket() {
     {
         tracing::warn!(%error, path = %path.display(), "could not remove the daemon socket");
     }
-}
-
-/// Android hosts the core without serving it: `kopuzd` is a desktop-only
-/// dependency, and nothing on the device attaches to the app's core the way
-/// `kopuzctl` does. The thread still parks here, because the runtime it owns
-/// has to outlive every service the core spawned on it.
-#[cfg(target_os = "android")]
-async fn serve_socket(_core: &Core) {
-    std::future::pending::<()>().await;
 }
 
 pub fn core() -> Option<&'static Core> {
@@ -207,7 +179,6 @@ pub fn shutdown() {
         });
     });
     let _ = flush.join();
-    #[cfg(not(target_os = "android"))]
     release_socket();
 }
 

@@ -143,7 +143,6 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     };
 
     let pick_cover = move |_| {
-        #[cfg(not(target_os = "android"))]
         spawn(async move {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
@@ -170,7 +169,6 @@ pub fn MetadataModal(props: MetadataModalProps) -> Element {
     };
 
     rsx! {
-        crate::BackDismiss { on_back: move |_| props.on_close.call(()) }
         div {
             class: "fixed inset-0 bg-black/80 flex items-center justify-center z-50",
             onclick: move |_| props.on_close.call(()),

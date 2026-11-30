@@ -216,11 +216,10 @@ pub fn Artist(
             div {
                 class: page_container_class,
                 div { class: "relative flex-1 min-h-0 flex flex-col w-full max-w-[1600px] mx-auto",
-                    if !cfg!(target_os = "android") {
-                        components::back_button::BackButton {
-                            on_click: move |_| nav_ctrl.go_back(),
-                        }
+                    components::back_button::BackButton {
+                        on_click: move |_| nav_ctrl.go_back(),
                     }
+
                     div { class: "py-12 px-6 md:px-10 text-rose-400 text-sm", "{error}" }
                 }
             }
@@ -236,23 +235,13 @@ pub fn Artist(
     };
 
     rsx! {
-        if is_selection_mode() {
-            components::BackDismiss {
-                background: true,
-                on_back: move |_| {
-                    is_selection_mode.set(false);
-                    selected_tracks.write().clear();
-                },
-            }
-        }
         div {
             class: page_container_class,
 
             if !detail_open {
                 div { class: "flex-1 min-h-0 flex flex-col",
-                    if !cfg!(target_os = "android") {
-                        h1 { class: "text-3xl font-semibold tracking-tight text-white mb-6 shrink-0", "{i18n::t(\"artists\")}" }
-                    }
+                    h1 { class: "text-3xl font-semibold tracking-tight text-white mb-6 shrink-0", "{i18n::t(\"artists\")}" }
+
                     div { class: "flex items-center justify-end gap-2 mb-4 shrink-0",
                         ViewModeToggle { mode: artists_view_mode }
                         SortControl {
@@ -311,17 +300,15 @@ pub fn Artist(
                 }
             } else {
                 div { class: "relative flex-1 min-h-0 flex flex-col w-full max-w-[1600px] mx-auto",
-                    if !cfg!(target_os = "android") {
-                        components::back_button::BackButton {
-                            on_click: move |_| nav_ctrl.go_back(),
-                        }
+                    components::back_button::BackButton {
+                        on_click: move |_| nav_ctrl.go_back(),
                     }
+
                     div { class: "relative flex-1 min-h-0 flex flex-col",
 
                         if *show_playlist_modal.read() {
                             PlaylistModal {
                                 overlay_class: Some("absolute inset-0 bg-black/80 flex items-center justify-center z-50".to_string()),
-                                on_back: move |_| show_playlist_modal.set(false),
                                 on_close: move |_| {
                                     show_playlist_modal.set(false);
                                     is_selection_mode.set(false);
@@ -536,7 +523,6 @@ pub fn Artist(
                                 tracks: artist_tracks(),
 
                                 on_cover_click: move |_| {
-                                    #[cfg(not(target_os = "android"))]
                                     {
                                         let Some(artist) = open_artist.peek().clone() else {
                                             return;

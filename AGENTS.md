@@ -34,7 +34,7 @@ Run clippy (debug + release), fmt, and the tests covering your change before eac
   prepare.
 - **Crate wall:** the frontend crates (`hooks`, `pages`, `components`) reach
   the daemon through `api` and nothing else. They do not depend on `db`,
-  `daemon`, `server`, `reader` or (off Android) `player`: no database handle,
+  `daemon`, `server`, `reader` or `player`: no database handle,
   no domain model, no media source, no credentials, no system integration. A
   feature that needs one of those is a daemon service with an API method, not a
   hook. Pages render the wire rows themselves — `api::TrackInfo`,
@@ -94,14 +94,13 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
   on `shared/`; each app (`apps/cli`, `apps/legacy/`, `apps/kopuz/`) on `shared/` and
   `apps/common/`, never on `daemon/` or another app. The one exception, listed
-  in the script: the Dioxus app hosts the daemon in-process and drives `player`
-  on Android.
+  in the script: the Dioxus app hosts the daemon in-process.
 
 A bare `cargo build` / `cargo test` covers the default members (everything but
 the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
 
 - `apps/legacy/kopuz` — the legacy Dioxus app, package and binary `kopuz-legacy`
-  (entry `main.rs`, `build.rs` font/asset embedding + Android packaging). Hosts
+  (entry `main.rs`, `build.rs` font/asset embedding). Hosts
   the daemon core in-process.
 - `shared/api` — the client-facing trait and its wire types; `shared/proto` —
   the gRPC schema; `apps/common/client` — the same trait over a socket.
@@ -121,7 +120,7 @@ the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
   patched gpui platform crate, applied through the root `[patch.crates-io]`.
 - `daemon/player` audio · `daemon/radio` · `daemon/scrobble` · `daemon/discord-presence`
   · `apps/common/i18n` · `shared/utils` (`CoverUrl`, image-URL builders; frontend utilities do not link SQLite).
-- `apps/legacy/kopuz/android-src/` — Kotlin media-session classes its `build.rs` copies into the Android build.
+- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the GPUI Android app.
 - `packaging/` (flatpak / AUR / nix) · `scripts/` (codegen + vendor helpers).
 
 ## Issues and PRs

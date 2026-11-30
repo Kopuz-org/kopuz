@@ -28,12 +28,10 @@ pub mod toast;
 pub mod ui_prefs;
 pub mod use_db_queries;
 pub mod use_player_controller;
-pub mod use_player_task;
 pub mod use_search_data;
 
 pub use api::{consume_api, use_api};
 pub use use_player_controller::*;
-pub use use_player_task::*;
 pub use use_search_data::*;
 
 // The query types the UI composes, re-exported here (the query layer) so

@@ -1,4 +1,4 @@
-//! Material color roles from the desktop wallpaper or Android's system palette.
+//! Material color roles from the desktop wallpaper.
 
 use std::collections::BTreeMap;
 
@@ -12,9 +12,6 @@ use material_colors::{
 };
 use utils::color::Color;
 
-#[cfg(any(target_os = "android", test))]
-mod android;
-#[cfg(not(target_os = "android"))]
 mod desktop;
 
 const SELECTOR: &str = ".theme-system[data-ui-style]";
@@ -113,20 +110,14 @@ pub fn SystemColors(settings: Signal<Settings>, artwork: Signal<Option<Vec<Color
     use_resource(move || {
         let enabled = enabled();
         async move {
-            #[cfg(target_os = "android")]
-            android::set_enabled(enabled);
             // macOS gives no reliable read of the wallpaper on screen, so there
             // System colors follows the album art (the fallback below).
             if !enabled || cfg!(target_os = "macos") {
                 system_css.set(None);
                 return;
             }
-            #[cfg(not(target_os = "android"))]
             let mut wallpaper = desktop::Wallpaper::default();
             loop {
-                #[cfg(target_os = "android")]
-                let next = android::read().await;
-                #[cfg(not(target_os = "android"))]
                 let next = {
                     let path = desktop::wallpaper_path().await;
                     let live_path = settings.peek().ui.live_theme_path.clone();

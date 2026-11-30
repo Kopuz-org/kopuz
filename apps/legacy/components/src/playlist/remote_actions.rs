@@ -87,7 +87,6 @@ pub fn RemotePlaylistMenu(
             actions,
             is_open: open(),
             aria_label: i18n::t_with("more_actions_for", &[("name", name.clone().into())]),
-            title: name.clone(),
             icon: "fa-solid fa-ellipsis".to_string(),
             button_class: "w-14! h-14! text-xl!".to_string(),
             anchor: "left".to_string(),
@@ -145,7 +144,6 @@ pub fn RemotePlaylistMenu(
                 };
                 let id = playlist_id.clone();
                 rsx! {
-                    crate::BackDismiss { on_back: move |_| confirming.set(false) }
                     div {
                         class: "overlay",
                         onclick: move |_| confirming.set(false),
@@ -208,7 +206,6 @@ fn EditDetailsPopup(
         (PlaylistPrivacy::Private, "playlist_privacy_private"),
     ];
     rsx! {
-        crate::BackDismiss { on_back: move |_| on_close.call(()) }
         div {
             class: "overlay",
             onclick: move |_| on_close.call(()),

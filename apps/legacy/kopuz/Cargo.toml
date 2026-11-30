@@ -20,8 +20,7 @@ category = "public.app-category.music"
 [package.metadata.bundle.macos]
 info_plist_path = "Info.plist"
 
-# Desktop only. Android uses the mobile renderer, logs to logcat, and has no Discord IPC.
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[dependencies]
 dioxus = { workspace = true, features = ["desktop"] }
 tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
@@ -31,19 +30,6 @@ webbrowser = { workspace = true }
 kopuzd = { workspace = true }
 client = { workspace = true }
 wallpaper = { version = "3.2", default-features = false }
-
-[target.'cfg(target_os = "android")'.dependencies]
-dioxus = { workspace = true, features = ["mobile"] }
-axum = { version = "0.7.9", default-features = false, features = ["http1", "tokio"] }
-# reqwest's rustls stack verifies certificates through the Android trust store,
-# which panics on first use unless it is handed a JVM + Context at startup.
-# Pinned to the jni that rustls-platform-verifier itself builds against, which is
-# not the workspace one (see the note there).
-rustls-platform-verifier = "0.7"
-jni = "0.22"
-ndk-context = { workspace = true }
-
-[dependencies]
 api = { workspace = true }
 futures-util = { workspace = true }
 daemon = { workspace = true }
@@ -111,10 +97,8 @@ windows = { workspace = true, features = [
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winres = { workspace = true }
 
-# image: generate Android launcher icons from assets/logo.png.
 # base64: inline the vendored woff2 fonts into the bundled CSS as data: URIs.
 [build-dependencies]
-image = { workspace = true }
 base64 = "0.22"
 
 [features]
@@ -122,6 +106,3 @@ default = []
 
 [dev-dependencies]
 tempfile = { workspace = true }
-axum = { version = "0.7.9", default-features = false, features = ["http1", "tokio"] }
-async-trait = { workspace = true }
-tower = { workspace = true }

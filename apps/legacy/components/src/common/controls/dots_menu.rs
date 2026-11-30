@@ -17,17 +17,6 @@ pub fn open_at_pointer(evt: &Event<MouseData>) {
     }
 }
 
-/// Close the open menu or option sheet through its own backdrop, reporting
-/// whether there was one, so Android's back gesture dismisses it first.
-pub async fn close_open_sheet() -> bool {
-    document::eval(
-        "const b = document.querySelector('.dots-menu-backdrop, .app-select-sheet-backdrop'); if (b) { b.click(); return true; } return false;",
-    )
-    .join::<bool>()
-    .await
-    .unwrap_or(false)
-}
-
 fn take_context_point() -> Option<(f64, f64)> {
     CONTEXT_POINT.lock().ok().and_then(|mut slot| slot.take())
 }
@@ -79,11 +68,6 @@ pub struct DotsMenuProps {
     pub icon: String,
     /// Accessible name for the icon-only trigger.
     pub aria_label: String,
-    /// Heading for the Android action sheet.
-    #[props(default)]
-    pub title: String,
-    #[props(default)]
-    pub subtitle: String,
 }
 
 /// The panel measures itself pinned to the viewport origin, because `left`/`right`
@@ -101,9 +85,7 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
         "w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 text-slate-400 hover:text-white transition-colors {}",
         props.button_class
     );
-    let sheet = cfg!(target_os = "android");
     let panel_style = match *panel_geometry.read() {
-        _ if sheet => String::new(),
         Some((left, top, width, height)) => format!(
             "position: fixed; left: clamp(8px, {left}px, calc(100vw - {width}px - 8px)); top: clamp(8px, {top}px, calc(100vh - {height}px - 8px)); visibility: visible;"
         ),
@@ -148,7 +130,7 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
 
             if props.is_open {
                 div {
-                    class: if sheet { "fixed inset-0 dots-menu-backdrop bg-black/60" } else { "fixed inset-0 dots-menu-backdrop" },
+                    class: "fixed inset-0 dots-menu-backdrop",
                     aria_hidden: "true",
                     onclick: move |evt| {
                         evt.stop_propagation();
@@ -157,11 +139,8 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
                 }
 
                 div {
-                    class: if sheet {
-                        "flex flex-col dots-menu-panel dots-menu-sheet kopuz-sheet-in"
-                    } else {
-                        "w-auto flex flex-col bg-neutral-900 border border-white/10 rounded-lg dots-menu-panel py-1 shadow-xl"
-                    },
+                    class: "w-auto flex flex-col bg-neutral-900 border border-white/10 rounded-lg dots-menu-panel py-1 shadow-xl"
+                ,
                     style: "{panel_style}",
                     role: "menu",
                     tabindex: "-1",
@@ -175,12 +154,6 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
                             let placement = placement.clone();
                             let pointer = take_context_point();
                             async move {
-                                if sheet {
-                                    if pointer.is_some() {
-                                        let _ = panel_evt.set_focus(true).await;
-                                    }
-                                    return;
-                                }
                                 let Ok(panel_rect) = panel_evt.get_client_rect().await else {
                                     return;
                                 };
@@ -220,14 +193,6 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
                     },
                     onclick: move |evt| evt.stop_propagation(),
 
-                    if sheet && !props.title.is_empty() {
-                        div { class: "dots-menu-sheet-heading",
-                            span { class: "truncate text-white font-medium", "{props.title}" }
-                            if !props.subtitle.is_empty() {
-                                span { class: "truncate text-xs text-white/50", "{props.subtitle}" }
-                            }
-                        }
-                    }
 
                     for (idx, action) in props.actions.iter().enumerate() {
                         {
@@ -244,11 +209,8 @@ pub fn DotsMenu(props: DotsMenuProps) -> Element {
                                     key: "{idx}",
                                     r#type: "button",
                                     role: "menuitem",
-                                    class: if sheet {
-                                        "dots-menu-sheet-item {text_color}"
-                                    } else {
-                                        "px-4 py-2 text-sm cursor-pointer {text_color} hover:bg-white/10 flex items-center gap-2 transition-colors whitespace-nowrap"
-                                    },
+                                    class: "px-4 py-2 text-sm cursor-pointer {text_color} hover:bg-white/10 flex items-center gap-2 transition-colors whitespace-nowrap"
+                                ,
                                     onclick: move |_| {
                                         panel_geometry.set(None);
                                         props.on_action.call(idx);

@@ -1,9 +1,9 @@
 spikes/gpui-mobile/android/kopuz-app/kotlin/org/rustls/platformverifier/CertificateVerifier.kt
 spikes/gpui-mobile/android/kopuz-app/kotlin/org/rustls/platformverifier/BuildConfig.kt
 spikes/gpui-mobile/android/kopuz-app/kotlin/dev/dioxus/main/MainActivity.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/LoginActivity.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MediaSessionHelper.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MusicService.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MediaReceiver.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/KopuzBrowserService.kt
-apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/CallerValidator.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/LoginActivity.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/MediaSessionHelper.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/MusicService.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/MediaReceiver.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/KopuzBrowserService.kt
+daemon/player/android-src/java/moe/kopuz/kopuz/CallerValidator.kt

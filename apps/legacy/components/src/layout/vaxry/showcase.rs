@@ -62,20 +62,12 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
     let scroll_stat = use_signal(|| 0.0_f64);
     let container_height = use_signal(|| 0.0_f64);
     /// A vaxry `TrackRow` is `py-1.5` around an `h-8` cell — 44px, not the 56px
-    /// the normal skin uses. Android drops the grid for the shared `h-14` phone
-    /// row instead. Misstating this drifts the spacer pads out of step with the
-    /// real rows as you scroll.
-    const ITEM_HEIGHT: f64 = if cfg!(target_os = "android") {
-        56.0
-    } else {
-        44.0
-    };
-
-    let lead_height = use_signal(|| 0.0_f64);
-    let hero_scrolls = crate::showcase::use_hero_scrolls(!props.tracks.is_empty());
+    /// the normal skin uses. Misstating this drifts the spacer pads out of step
+    /// with the real rows as you scroll.
+    const ITEM_HEIGHT: f64 = 44.0;
 
     let scroll_info = crate::virtual_scroll::use_virtual_scroll(
-        crate::showcase::list_scroll(*scroll_stat.read(), *lead_height.read(), hero_scrolls),
+        *scroll_stat.read(),
         *container_height.read(),
         sorted_track_pairs.len(),
         ITEM_HEIGHT,
@@ -94,12 +86,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
         }
     }
 
-    let phone = cfg!(target_os = "android");
-    let cover_size = if phone {
-        "w-32 h-32 tablet:w-44 tablet:h-44"
-    } else {
-        "w-44 h-44"
-    };
+    let cover_size = "w-44 h-44";
     let cover_cursor = if props.on_cover_click.is_some() {
         "cursor-pointer transition-[filter] hover:brightness-110 active:brightness-95"
     } else {
@@ -107,7 +94,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
     };
 
     let hero = rsx! {
-            div { class: if phone { "flex flex-col items-center text-center gap-3 mb-3 px-4 pt-2 shrink-0 tablet:flex-row tablet:items-end tablet:text-start tablet:gap-6 tablet:mb-6 tablet:px-6 tablet:pt-4" } else { "flex items-end gap-6 mb-8 px-6 pt-6 shrink-0" },
+            div { class: "flex items-end gap-6 mb-8 px-6 pt-6 shrink-0",
                 div {
                     class: "{cover_size} rounded-xl overflow-hidden shrink-0 shadow-2xl bg-white/5 {cover_cursor}",
                     style: "box-shadow: 0 20px 60px rgba(0,0,0,0.6);",
@@ -131,7 +118,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
                     }
                 }
 
-                div { class: if phone { "flex flex-col items-center tablet:items-start gap-1 w-full min-w-0" } else { "flex flex-col gap-1 pb-1 min-w-0" },
+                div { class: "flex flex-col gap-1 pb-1 min-w-0",
                     if !props.description.is_empty() {
                         if let Some(on_description_click) = props.on_description_click {
                             button {
@@ -148,7 +135,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
                             }
                         }
                     }
-                    h1 { class: if phone { "text-2xl tablet:text-4xl font-semibold tracking-tight text-white line-clamp-2 mb-1" } else { "text-4xl font-semibold tracking-tight text-white truncate mb-1" }, "{props.name}" }
+                    h1 { class: "text-4xl font-semibold tracking-tight text-white truncate mb-1", "{props.name}" }
                     p {
                         class: "text-sm mb-3",
                         style: "color: var(--color-white); opacity: 0.45;",
@@ -163,7 +150,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
                         }
                     }
 
-                    div { class: if phone { "flex items-center justify-center tablet:justify-start gap-2 flex-wrap" } else { "flex items-center gap-2 flex-wrap" },
+                    div { class: "flex items-center gap-2 flex-wrap",
                         if !props.tracks.is_empty() {
                             button {
                                 class: "inline-flex items-center justify-center gap-2 h-9 px-5 rounded-full text-sm font-semibold text-white transition-opacity hover:opacity-90 active:scale-95",
@@ -245,12 +232,10 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
             }
         }
     };
-    let (hero_top, header_top, lead) =
-        crate::showcase::place_hero(hero, header, lead_height, hero_scrolls);
 
     rsx! {
         div { class: "w-full max-w-[1600px] mx-auto select-none flex-1 min-h-0 flex flex-col",
-            {hero_top}
+            {hero}
 
             if props.tracks.is_empty() {
                 div { class: "flex flex-col items-center justify-center py-16 gap-3",
@@ -265,7 +250,7 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
                     }
                 }
             } else {
-                {header_top}
+                {header}
 
                 div { class: "flex-1 min-h-0 w-full flex flex-col overflow-hidden",
                     crate::virtual_scroll::VirtualScrollView {
@@ -277,7 +262,6 @@ pub fn ShowcaseVaxry(props: ShowcaseProps) -> Element {
                         saved_scroll: 0.0,
                         top_pad: scroll_info.top_pad,
                         bottom_pad: scroll_info.bottom_pad,
-                        lead,
                         for (display_idx, (track, idx)) in sorted_track_pairs
                             .iter()
                             .enumerate()

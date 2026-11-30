@@ -1,10 +1,9 @@
 use components::{
     CoverArtBackground, QuickSearch, bottombar::Bottombar, compact_player::CompactPlayer,
     download_overlay::DownloadOverlay, external_devices::ExternalDevicesPanel,
-    fullscreen::Fullscreen, rightbar::Rightbar, sidebar::Sidebar, tabbar::TabBar,
-    titlebar::ResizeHandles, titlebar::Titlebar,
+    fullscreen::Fullscreen, rightbar::Rightbar, sidebar::Sidebar, titlebar::ResizeHandles,
+    titlebar::Titlebar,
 };
-#[cfg(not(target_os = "android"))]
 use dioxus::desktop::tao::dpi::LogicalSize;
 #[cfg(target_os = "macos")]
 use dioxus::desktop::tao::platform::macos::WindowBuilderExtMacOS;
@@ -23,20 +22,15 @@ use webkit2gtk::{SettingsExt, WebViewExt};
 use windows::Win32::Foundation::HWND;
 
 mod app_lifecycle;
-#[cfg(any(target_os = "android", test))]
-mod artwork_http;
 mod artwork_protocol;
 mod backend;
-#[cfg(not(target_os = "android"))]
 mod chrome_trace;
 mod debug_panel;
 mod desktop_shell;
-#[cfg(not(target_os = "android"))]
 mod exit_flush;
 mod logging;
 mod material3;
 mod static_assets;
-#[cfg(not(target_os = "android"))]
 mod ui_profile;
 mod updates;
 #[cfg(target_os = "linux")]
@@ -124,50 +118,11 @@ fn WindowsToolbarIconAssets() -> Element {
     rsx! {}
 }
 
-/// Hand the Android trust store to rustls before anything opens a TLS
-/// connection. `rustls-platform-verifier` panics on first verification if it was
-/// never given a JVM and Context, which takes down the first sync or cover fetch.
-///
-/// Failing here is not recoverable — every HTTPS request would abort the process
-/// later, somewhere far less legible — so the caller stops startup instead.
-#[cfg(target_os = "android")]
-fn init_android_tls() -> Result<(), String> {
-    let ctx = ndk_context::android_context();
-    if ctx.vm().is_null() || ctx.context().is_null() {
-        return Err("no android JVM or Context on the ndk context".to_string());
-    }
-    // `::jni` — `dioxus::prelude::*` re-exports its own, older `jni`, and a glob
-    // import shadows the extern prelude.
-    //
-    // SAFETY: wry's activity populates ndk_context before `main` runs, and both
-    // handles stay valid for the lifetime of the process.
-    let vm = unsafe { ::jni::JavaVM::from_raw(ctx.vm().cast()) };
-    let raw_context = ctx.context().cast();
-    vm.attach_current_thread(|env| {
-        // SAFETY: `raw_context` is the Activity's global Context reference.
-        let context = unsafe { ::jni::objects::JObject::from_raw(env, raw_context) };
-        rustls_platform_verifier::android::init_with_env(env, context)
-    })
-    .map_err(|e: ::jni::errors::Error| e.to_string())
-}
-
-/// The element whose scroll position each page keeps. Android scrolls an inner
-/// container so the top bar stays put; desktop scrolls the shell itself.
-const PAGE_SCROLLER_ID: &str = if cfg!(target_os = "android") {
-    "android-page-scroll"
-} else {
-    "main-scroll-area"
-};
+/// The element whose scroll position each page keeps.
+const PAGE_SCROLLER_ID: &str = "main-scroll-area";
 
 fn main() -> std::process::ExitCode {
     // Core startup can fail before Dioxus installs its logger at launch.
-    #[cfg(target_os = "android")]
-    dioxus::logger::initialize_default();
-
-    #[cfg(target_os = "android")]
-    if let Err(e) = init_android_tls() {
-        panic!("android certificate verifier failed to initialize: {e}");
-    }
 
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_FORCE_VBLANK_TIMER").is_none() {
@@ -177,7 +132,6 @@ fn main() -> std::process::ExitCode {
 
     hooks::toast::describe_errors_with(components::forms::error_text);
 
-    #[cfg(not(target_os = "android"))]
     {
         let log_dir = config::flavor::project_dirs()
             .map(|dirs| dirs.cache_dir().join("logs"))
@@ -296,70 +250,6 @@ fn main() -> std::process::ExitCode {
             .launch(App);
     }
 
-    #[cfg(target_os = "android")]
-    {
-        // JNI media session + classloader cache. Player::new() also calls this (idempotent
-        // OnceLock), but doing it up front means the session exists before first playback.
-        player::systemint::init();
-
-        // `App` reads the core out of `backend` while it renders, so it has to
-        // exist before the UI launches, exactly as on desktop. Only the socket
-        // is desktop-only; the core itself is what every hook reads through.
-        if let Err(error) = backend::start(daemon::boot::CoreArgs::default()) {
-            tracing::error!(%error, "the daemon core failed to start");
-            return std::process::ExitCode::FAILURE;
-        }
-
-        /// Dioxus gates all task polling on the webview acknowledging the previous
-        /// edit batch, and the stock interpreter only sends that ack from a
-        /// `requestAnimationFrame` callback — which Chromium suspends while the
-        /// activity is backgrounded. One render after backgrounding, the ack never
-        /// arrives, `poll_edits_flushed` stays pending forever, and every future in
-        /// the app stalls (no queue advance, notification taps pile up undelivered).
-        /// This script rebinds the edit path to apply batches and ack immediately —
-        /// the interpreter's own headless behavior. The counter stops a stale rAF
-        /// callback from acking twice, which would release the next batch before the
-        /// DOM had it.
-        const APPLY_EDITS_WITHOUT_RAF: &str = r#"<script>
-(function () {
-    var attempts = 0;
-    function patch() {
-        var i = window.interpreter;
-        if (!i || !i.rafEdits || !i.markEditsFinished) {
-            attempts += 1;
-            if (attempts > 600) {
-                console.error("kopuz: interpreter never appeared; edit-ack patch not applied");
-                return;
-            }
-            setTimeout(patch, 50);
-            return;
-        }
-        var pending = 0;
-        var mark = i.markEditsFinished.bind(i);
-        i.markEditsFinished = function () {
-            if (pending > 0) {
-                pending -= 1;
-                mark();
-            }
-        };
-        i.rafEdits = function (bytes) {
-            pending += 1;
-            i.enqueueBytes(bytes);
-            i.flushQueuedBytes();
-            i.markEditsFinished();
-        };
-    }
-    patch();
-})();
-</script>"#;
-
-        let config = dioxus::mobile::Config::new()
-            .with_custom_head(static_assets::head() + APPLY_EDITS_WITHOUT_RAF)
-            .with_background_color((0, 0, 0, 255));
-
-        dioxus::LaunchBuilder::mobile().with_cfg(config).launch(App);
-    }
-
     std::process::ExitCode::SUCCESS
 }
 
@@ -386,9 +276,6 @@ fn App() -> Element {
     // first would leave the final queue/config persists (and any failure
     // warnings) out of latest.log and the trace.
 
-    #[cfg(target_os = "android")]
-    app_lifecycle::use_webview_script_engine();
-
     #[cfg(target_os = "linux")]
     use_hook(|| {
         let webview = dioxus::desktop::window().webview.webview();
@@ -412,28 +299,11 @@ fn App() -> Element {
     // section (an element id) instead of restoring its last scroll position.
     let settings_anchor: Signal<Option<String>> = use_signal(|| None);
     let cache_dir = use_memo(move || {
-        // Android: external/ProjectDirs paths aren't writable; use the app-internal files
-        // dir (getFilesDir via JNI) so saves don't fail with EACCES.
-        #[cfg(target_os = "android")]
-        {
-            let mut path = player::systemint::get_files_dir()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| std::path::PathBuf::from("."))
-                .join("cache");
-            if std::fs::create_dir_all(&path).is_err() {
-                path = std::path::PathBuf::from("./cache");
-                let _ = std::fs::create_dir_all(&path);
-            }
-            path
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let path = config::flavor::project_dirs()
-                .map(|dirs| dirs.cache_dir().to_path_buf())
-                .unwrap_or_else(|| std::path::Path::new("./cache").to_path_buf());
-            let _ = std::fs::create_dir_all(&path);
-            path
-        }
+        let path = config::flavor::project_dirs()
+            .map(|dirs| dirs.cache_dir().to_path_buf())
+            .unwrap_or_else(|| std::path::Path::new("./cache").to_path_buf());
+        let _ = std::fs::create_dir_all(&path);
+        path
     });
     // ROOT-owned: detached tasks (download workers, close-flush) read/write
     // these after the spawning page — and in principle this component — is
@@ -489,7 +359,6 @@ fn App() -> Element {
     let mut palette = use_signal(|| Option::<Vec<utils::color::Color>>::None);
     // Edits made over defaults born of a failed load are never sent, so they cannot overwrite real settings.
     let mut config_loaded_ok = use_signal(|| false);
-    #[cfg(not(target_os = "android"))]
     let close_hides_window = use_signal(|| false);
 
     // tao calls process::exit() after CloseRequested, killing the debounced
@@ -500,7 +369,6 @@ fn App() -> Element {
     // flush silently never ran. Signals are peeked here (not Send), the
     // joined thread does the blocking DB work. Idempotent across
     // CloseRequested/LoopDestroyed.
-    #[cfg(not(target_os = "android"))]
     dioxus::desktop::use_wry_event_handler(move |event, _| {
         use dioxus::desktop::tao::event::{Event, WindowEvent};
         let shutting_down = matches!(event, Event::LoopDestroyed)
@@ -521,7 +389,6 @@ fn App() -> Element {
         }
     });
     // `window().close()` (the title bar's ×, the tray's Quit) tears the window down without a CloseRequested event.
-    #[cfg(not(target_os = "android"))]
     use_drop(exit_flush::finish_with_stashed);
 
     #[cfg(target_os = "macos")]
@@ -654,12 +521,10 @@ fn App() -> Element {
         );
     });
 
-    #[cfg(not(target_os = "android"))]
     use_effect(move || {
         let unsent = config_loaded_ok().then(|| settings_handle.unsent_tracked());
         exit_flush::stash_config(unsent.unwrap_or_default());
     });
-    #[cfg(not(target_os = "android"))]
     use_effect(move || exit_flush::stash_prefs(ui_prefs.unsent_tracked()));
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -688,7 +553,6 @@ fn App() -> Element {
     // Library/playlists/favorites have no save loops anymore — every mutation
     // commits as a targeted write at the call site and bumps a generation.
 
-    #[cfg(not(target_os = "android"))]
     {
         use dioxus::desktop::trayicon::TrayIcon;
         use dioxus::desktop::{WindowCloseBehaviour, window};
@@ -946,14 +810,7 @@ fn App() -> Element {
     ));
     provide_context(scroll_positions);
     provide_context(components::source_switcher::SettingsAnchor(settings_anchor));
-    let mut settings_subpage = use_signal(|| None::<&'static str>);
-    provide_context(components::tabbar::SettingsSubpage(settings_subpage));
     provide_context(pages::settings::OpenCategory(use_signal(Default::default)));
-    use_effect(move || {
-        if *current_route.read() != Route::Settings && settings_subpage.peek().is_some() {
-            settings_subpage.set(None);
-        }
-    });
     let mut nav_history = use_signal(Vec::<components::NavSnapshot>::new);
     let mut nav_restoring = use_signal(|| false);
     let mut nav_last = use_signal(|| None::<components::NavSnapshot>);
@@ -1016,37 +873,7 @@ fn App() -> Element {
         }
     });
 
-    // Sidebar collapse state. On Android the sidebar is an overlay drawer that
-    // starts collapsed and is toggled by the mobile header hamburger; the
-    // Sidebar component reads this from context.
-    let mut is_sidebar_collapsed = use_signal(|| cfg!(target_os = "android"));
-    use_context_provider(|| components::sidebar::SidebarCollapsed(is_sidebar_collapsed));
-    let form_factor = components::form_factor::use_form_factor_provider();
-    use_effect(move || {
-        if form_factor.is_tablet() {
-            is_sidebar_collapsed.set(true);
-        }
-    });
-
-    // Only an edge swipe opens the drawer; horizontal scrolling and sliders
-    // elsewhere on the page must not turn into navigation gestures.
-    let mut open_swipe = components::gestures::use_swipe();
-    let on_open_swipe = move |evt: TouchEvent| {
-        let from_edge = open_swipe
-            .origin()
-            .is_some_and(|(x, _)| (0.0..=24.0).contains(&x));
-        if open_swipe.finish(&evt) == Some(components::gestures::SwipeDirection::Right)
-            && from_edge
-            && cfg!(target_os = "android")
-            && !form_factor.is_tablet()
-            && *is_sidebar_collapsed.peek()
-        {
-            is_sidebar_collapsed.set(false);
-        }
-    };
-
     use_context_provider(|| components::CompactMode(compact_mode));
-    #[cfg(not(target_os = "android"))]
     {
         let mut saved_window_size = use_signal(|| None::<LogicalSize<f64>>);
         use_effect(move || {
@@ -1079,8 +906,6 @@ fn App() -> Element {
             }
         });
     }
-
-    hooks::use_player_task(ctrl);
 
     // Inject CSS for all custom themes reactively
     let custom_themes_css = use_memo(move || {
@@ -1220,7 +1045,6 @@ fn App() -> Element {
                         updates::InstallProgress::Ready => {
                             update_progress.set(Some(state));
                             // The helper waits for this process to exit before it installs.
-                            #[cfg(not(target_os = "android"))]
                             {
                                 let mut close_hides_window = close_hides_window;
                                 close_hides_window.set(false);
@@ -1275,43 +1099,6 @@ fn App() -> Element {
 
     let reduce_animations = use_memo(move || settings.read().ui.reduce_animations);
     let mut show_quick_search = use_signal(|| false);
-    #[cfg(target_os = "android")]
-    use_future(move || async move {
-        let mut is_devices_open = is_devices_open;
-        let mut is_rightbar_open = is_rightbar_open;
-        let mut settings_subpage = settings_subpage;
-        loop {
-            player::systemint::wait_back_pressed().await;
-            if components::dots_menu::close_open_sheet().await {
-                continue;
-            }
-            if components::back_stack::dismiss_top() {
-                continue;
-            }
-            if *show_quick_search.peek() {
-                show_quick_search.set(false);
-            } else if *is_devices_open.peek() {
-                is_devices_open.set(false);
-            } else if *is_rightbar_open.peek() {
-                is_rightbar_open.set(false);
-            } else if *is_fullscreen.peek() {
-                is_fullscreen.set(false);
-            } else if !*is_sidebar_collapsed.peek() {
-                is_sidebar_collapsed.set(true);
-            } else if components::back_stack::dismiss_background() {
-                // Selection mode lives in the page, under everything above.
-            } else if *current_route.peek() == Route::Settings && settings_subpage.peek().is_some()
-            {
-                settings_subpage.set(None);
-            } else if !nav_history.peek().is_empty() {
-                nav_ctrl.go_back();
-            } else {
-                // Finishing the activity destroys Wry's native runtime; keep
-                // playback and the existing WebView alive when leaving the root.
-                player::systemint::move_task_to_back();
-            }
-        }
-    });
     let quick_search_source = hooks::use_db_queries::use_active_source();
     use_effect(move || {
         if !*show_quick_search.read() {
@@ -1362,16 +1149,9 @@ fn App() -> Element {
             key: "{language}",
             id: "app-root",
             class: "relative z-0 flex flex-col h-screen text-white select-none overflow-x-hidden {theme_class}",
-            // The activity draws edge to edge, so inset the whole column once here
-            // instead of per element. `fixed` overlays escape it and carry their own.
-            style: if cfg!(target_os = "android") {
-                format!("{} padding-top: env(safe-area-inset-top);", background_style)
-            } else {
-                background_style.to_string()
-            },
+            style: background_style.to_string(),
             dir: "{dir}",
-            "data-platform": if cfg!(target_os = "android") { "android" } else { "desktop" },
-            "data-form-factor": if form_factor.is_tablet() { "tablet" } else { "phone" },
+            "data-platform": "desktop",
             "data-ui-style": settings.read().ui.ui_style.as_str(),
             "data-reduce-animations": "{reduce_animations}",
             tabindex: "0",
@@ -1538,18 +1318,15 @@ fn App() -> Element {
                                     }
                                 }
                             }
-                            if !cfg!(target_os = "android") && matches!(update_progress_state, None | Some(updates::InstallProgress::Failed)) {
+                            if matches!(update_progress_state, None | Some(updates::InstallProgress::Failed)) {
                                 button {
                                     class: "ml-2 text-xs underline opacity-80 hover:opacity-100 transition-opacity",
                                     onclick: {
                                         let release_url = update.release_url.clone();
                                         move |_| {
-                                            #[cfg(not(target_os = "android"))]
                                             if let Err(e) = webbrowser::open(&release_url) {
                                                 tracing::error!("Failed to open release page: {}", e);
                                             }
-                                            #[cfg(target_os = "android")]
-                                            let _ = &release_url;
                                         }
                                     },
                                     "{i18n::t(\"view_release\")}"
@@ -1585,10 +1362,6 @@ fn App() -> Element {
             }
             div {
                 class: "app-content {content_row_class}",
-                ontouchstart: move |evt| open_swipe.start(&evt),
-                ontouchmove: move |evt| open_swipe.update(&evt),
-                ontouchend: on_open_swipe,
-                ontouchcancel: move |_| open_swipe.reset(),
                 Sidebar {
                     current_route,
                     on_navigate: move |route| {
@@ -1603,84 +1376,10 @@ fn App() -> Element {
                 }
                 div {
                     id: "main-scroll-area",
-                    class: if cfg!(target_os = "android") { "flex-1 min-h-0 flex flex-col overflow-hidden relative" } else { "flex-1 overflow-y-auto" },
+                    class: "flex-1 overflow-y-auto",
                     onscroll: move |evt| save_page_scroll(evt.scroll_top()),
 
-                    if cfg!(target_os = "android") {
-                        {
-                            let is_details = match *current_route.read() {
-                                Route::Album => !selected_album_id.read().is_empty(),
-                                Route::Artist => selected_artist.read().is_some(),
-                                Route::Playlists => selected_playlist_id.read().is_some(),
-                                Route::Browse => true,
-                                _ => false,
-                            };
-                            let settings_title = (*current_route.read() == Route::Settings)
-                                .then(|| *settings_subpage.read())
-                                .flatten()
-                                .map(i18n::t);
-                            let page_title = match *current_route.read() {
-                                Route::Home => i18n::t("home"),
-                                Route::Search => i18n::t("search"),
-                                Route::Library => i18n::t("library"),
-                                Route::Album => if is_details { i18n::t("album") } else { i18n::t("albums") },
-                                Route::Artist => if is_details { i18n::t("artist") } else { i18n::t("artists") },
-                                Route::Playlists => i18n::t("playlists"),
-                                Route::Favorites => i18n::t("favorites"),
-                                Route::Discover | Route::DiscoverPlaylist | Route::Browse => i18n::t("discover"),
-                                Route::Radio => i18n::t("radio"),
-                                Route::Activity => i18n::t("activity"),
-                                Route::Settings => settings_title.clone().unwrap_or_else(|| i18n::t("settings")),
-                                #[cfg(not(target_os = "android"))]
-                                Route::Downloader | Route::ThemeEditor => i18n::t("home"),
-                            };
-                            let has_image_background = settings.read().background.cover_art_background
-                                || !settings.read().background.custom_background_path.is_empty();
-                            rsx! {
-                                div { class: if has_image_background { "app-topbar shrink-0 z-[60] bg-black/30 backdrop-blur-xl border-b border-white/5 flex items-center h-11 px-3" } else { "app-topbar shrink-0 z-[60] bg-black/60 backdrop-blur-2xl border-b border-white/5 flex items-center h-11 px-3 shadow-xl" },
-                                    if is_details {
-                                        button {
-                                            class: "app-icon-button w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 text-white active:scale-95 transition-all border border-white/10",
-                                            aria_label: i18n::t("go_back"),
-                                            onclick: move |_| nav_ctrl.go_back(),
-                                            i { class: "fa-solid fa-arrow-left text-lg" }
-                                        }
-                                    } else if settings_title.is_some() {
-                                        button {
-                                            class: "app-icon-button w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 text-white active:scale-95 transition-all border border-white/10",
-                                            aria_label: i18n::t("go_back"),
-                                            onclick: move |_| settings_subpage.set(None),
-                                            i { class: "fa-solid fa-arrow-left text-lg" }
-                                        }
-                                    } else if !form_factor.is_tablet() {
-                                        button {
-                                            class: "app-icon-button w-10 h-10 flex items-center justify-center rounded-xl bg-white/5 text-white active:scale-95 transition-all border border-white/10",
-                                            onclick: move |_| is_sidebar_collapsed.toggle(),
-                                            i { class: "fa-solid fa-bars text-lg" }
-                                        }
-                                    }
-                                    div { class: if is_details || settings_title.is_some() || !form_factor.is_tablet() { "flex-1 flex justify-center pr-10" } else { "flex-1 flex justify-center" },
-                                        h2 {
-                                            class: "app-topbar-title text-[13px] font-black tracking-[0.2em] text-white/90 uppercase",
-                                            style: if settings.read().ui.ui_style != config::UiStyle::Material3 { "font-family: 'kopuz-custom-font', 'JetBrains Mono', monospace;" },
-                                            "{page_title}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // On Android the page scrolls here, under the fixed top bar,
-                    // so this is where the position is saved and restored.
-                    div {
-                        id: if cfg!(target_os = "android") { PAGE_SCROLLER_ID },
-                        class: if cfg!(target_os = "android") { "relative flex-1 min-h-0 overflow-y-auto" } else { "contents" },
-                        onscroll: move |evt| {
-                            if cfg!(target_os = "android") {
-                                save_page_scroll(evt.scroll_top());
-                            }
-                        },
+                    div { class: "contents",
                     match *current_route.read() {
                         Route::Home => rsx! {
                             pages::home::Home {
@@ -1900,10 +1599,8 @@ fn App() -> Element {
                                 settings: settings,
                             }
                         },
-                        #[cfg(not(target_os = "android"))]
                         Route::Downloader => rsx! { pages::downloader::DownloaderPage {} },
                         Route::Settings => rsx! { pages::settings::Settings { settings } },
-                        #[cfg(not(target_os = "android"))]
                         Route::ThemeEditor => rsx! { pages::theme_editor::ThemeEditorPage { settings } },
                     }
                     }
@@ -1987,20 +1684,6 @@ fn App() -> Element {
                     volume: volume,
                     is_rightbar_open: is_rightbar_open,
                     is_devices_open: is_devices_open,
-                }
-            }
-            if cfg!(target_os = "android") && !form_factor.is_tablet() {
-                TabBar {
-                    current_route,
-                    on_navigate: move |route| {
-                        if route == Route::Album {
-                            selected_album_id.set(String::new());
-                        }
-                        if route == Route::Artist {
-                            selected_artist.set(None);
-                        }
-                        current_route.set(route);
-                    },
                 }
             }
         }

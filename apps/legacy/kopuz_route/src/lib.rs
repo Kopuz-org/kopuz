@@ -17,10 +17,8 @@ pub enum Route {
     Activity,
     Radio,
 
-    #[cfg(not(target_os = "android"))]
     Downloader,
     Settings,
-    #[cfg(not(target_os = "android"))]
     ThemeEditor,
 }
 
