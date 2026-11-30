@@ -2,22 +2,15 @@
 
 // Android hosts the daemon core in-process (`init_in_process`): no kopuzd to spawn, and no relay socket.
 #[cfg(not(target_os = "android"))]
-mod daemon_process;
-#[cfg(not(target_os = "android"))]
 pub mod relay;
-// Only `is_older` is reached on Android, where no daemon of this app's own is ever replaced.
-#[cfg_attr(target_os = "android", allow(dead_code))]
-mod replace;
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::task::Poll;
 use std::time::Duration;
-#[cfg(not(target_os = "android"))]
-use std::time::Instant;
 
 use api::{ApiError, ApiEvent, KopuzApi};
 use futures::StreamExt as _;
@@ -27,17 +20,9 @@ pub use api;
 pub use client::Address;
 pub use client::default_socket_path;
 #[cfg(not(target_os = "android"))]
-pub use daemon_process::run_daemon_flag;
+pub use client::launch::run_daemon_flag;
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
-/// How many times the app starts its own kopuzd before giving up and crashing.
-#[cfg(not(target_os = "android"))]
-const START_TRIES: u32 = 3;
-/// A kopuzd still alive but silent this long is stuck, not slow.
-#[cfg(not(target_os = "android"))]
-const START_WAIT: Duration = Duration::from_secs(60);
-#[cfg(not(target_os = "android"))]
-const START_POLL: Duration = Duration::from_millis(250);
 /// A daemon this slow to say what state it is in is wedged, however it holds the socket.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -316,7 +301,7 @@ impl Connection {
                     let probe = link.probe(|api| async move { api.player_state().await });
                     if let Err(error) = probe.await {
                         let own = link.own_socket.clone();
-                        let blocked = own.as_deref().is_some_and(socket_taken);
+                        let blocked = own.as_deref().is_some_and(client::launch::socket_taken);
                         let start = own.filter(|_| !blocked);
                         let unreachable = ConnectionStatus::Unreachable(error);
                         if this
@@ -333,7 +318,7 @@ impl Connection {
                         }
                         #[cfg(not(target_os = "android"))]
                         if let Some(socket) = start {
-                            start_daemon(&link, &socket, cx).await;
+                            start_daemon(&link, socket).await;
                             continue;
                         }
                         #[cfg(target_os = "android")]
@@ -351,7 +336,10 @@ impl Connection {
                         .map_or(api::WIRE_REVISION, |status| status.proto_revision);
                     let outdated = status.as_ref().is_some_and(|status| {
                         status.proto_revision < api::WIRE_REVISION
-                            || replace::is_older(&status.version)
+                            || client::launch::older_than(
+                                &status.version,
+                                utils::build_info::VERSION,
+                            )
                     });
                     if let Some(socket) = link.own_socket.clone().filter(|_| outdated && !replaced)
                     {
@@ -365,7 +353,7 @@ impl Connection {
                             return;
                         }
                         #[cfg(not(target_os = "android"))]
-                        if replace::stop_daemon(&socket, cx).await {
+                        if stop_daemon(&link, socket).await {
                             continue;
                         }
                         #[cfg(target_os = "android")]
@@ -472,53 +460,34 @@ impl Connection {
     }
 }
 
-/// Start kopuzd until it answers, up to [`START_TRIES`] times, then panic so the crash report says why.
+/// Start kopuzd until it answers, then panic so the crash report says why it never did.
 #[cfg(not(target_os = "android"))]
-async fn start_daemon(link: &Link, socket: &Path, cx: &mut AsyncApp) {
-    let mut reason = String::new();
-    for attempt in 1..=START_TRIES {
-        if attempt > 1 {
-            cx.background_executor().timer(RETRY_INTERVAL).await;
+async fn start_daemon(link: &Link, socket: PathBuf) {
+    let answers = {
+        let link = link.clone();
+        move || {
+            let link = link.clone();
+            async move { link.answers().await }
         }
-        // Another app or a service manager may have started one meanwhile.
-        if link.answers().await {
-            return;
-        }
-        let mut child = match daemon_process::spawn_daemon(socket) {
-            Ok(child) => child,
-            Err(error) => {
-                reason = format!("could not run kopuzd: {error}");
-                tracing::warn!(attempt, %reason, "kopuzd did not start");
-                continue;
-            }
-        };
-        let spawned = Instant::now();
-        loop {
-            cx.background_executor().timer(START_POLL).await;
-            if link.answers().await {
-                tracing::info!(attempt, "started kopuzd");
-                return;
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    reason = format!("kopuzd exited with {status}");
-                    break;
-                }
-                // Alive but silent: killing it could cut a migration short, and a second one would only fail to bind.
-                Ok(None) if spawned.elapsed() >= START_WAIT => panic!(
-                    "kopuzd started but did not answer within {} seconds",
-                    START_WAIT.as_secs()
-                ),
-                Ok(None) => {}
-                Err(error) => {
-                    reason = format!("could not watch kopuzd: {error}");
-                    break;
-                }
-            }
-        }
-        tracing::warn!(attempt, %reason, "kopuzd did not start");
+    };
+    match link
+        .runtime
+        .spawn(client::launch::start(socket, answers))
+        .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => panic!("{reason}"),
+        Err(error) => panic!("starting kopuzd aborted: {error}"),
     }
-    panic!("kopuzd did not start after {START_TRIES} tries: {reason}");
+}
+
+/// Stop the older kopuzd on this app's own socket; false when it could not be.
+#[cfg(not(target_os = "android"))]
+async fn stop_daemon(link: &Link, socket: PathBuf) -> bool {
+    link.runtime
+        .spawn(client::launch::stop(socket))
+        .await
+        .unwrap_or(false)
 }
 
 /// Wait out [`RETRY_INTERVAL`], or less if "Retry now" is pressed during it; presses from before the wait do not count.
@@ -526,26 +495,6 @@ async fn wait_or_retry(retries: &mut futures::channel::mpsc::UnboundedReceiver<(
     while retries.try_recv().is_ok() {}
     let timer = cx.background_executor().timer(RETRY_INTERVAL);
     futures::future::select(Box::pin(timer), Box::pin(retries.next())).await;
-}
-
-/// Something accepts connections on `socket`, so a kopuzd started there could not bind it.
-#[cfg(unix)]
-fn socket_taken(socket: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(socket).is_ok()
-}
-
-/// Opening a named pipe connects to it; a busy one is held all the same.
-#[cfg(windows)]
-fn socket_taken(pipe: &Path) -> bool {
-    const ERROR_PIPE_BUSY: i32 = 231;
-    match std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(pipe)
-    {
-        Ok(_) => true,
-        Err(error) => error.raw_os_error() == Some(ERROR_PIPE_BUSY),
-    }
 }
 
 /// Subscribe on the link's runtime and forward into a channel GPUI can poll.
@@ -566,20 +515,6 @@ fn relay_events(link: &Link) -> futures::channel::mpsc::UnboundedReceiver<ApiEve
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(unix)]
-    #[test]
-    fn a_socket_is_taken_only_while_something_listens_on_it() {
-        let socket = std::env::temp_dir().join(format!("kopuz-taken-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&socket);
-        assert!(!socket_taken(&socket));
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        assert!(socket_taken(&socket));
-        drop(listener);
-        // A file left behind by a daemon that died is not a daemon.
-        assert!(!socket_taken(&socket));
-        std::fs::remove_file(&socket).unwrap();
-    }
 
     /// The banner reads this to say which of the two is the stale one.
     fn older(status: &ConnectionStatus) -> Option<bool> {
