@@ -12,6 +12,7 @@ mod artwork;
 mod catalog;
 mod error;
 mod events;
+mod hub;
 mod jobs;
 mod library;
 mod mutations;
@@ -37,6 +38,10 @@ pub use error::{ApiError, ErrorBody, ErrorCode, ErrorReason};
 pub use events::{
     ApiEvent, JobKind, JobProgress, NetworkStatus, NoticeLevel, OfflineCacheStatus, OfflineMode,
     SourceState, Table,
+};
+pub use hub::{
+    HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider,
+    HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -788,6 +793,69 @@ pub trait PluginApi: Send + Sync {
     ) -> Result<Vec<PanelBlock>, ApiError>;
 }
 
+/// Kopuzer hub account authentication, passkeys, and linked devices.
+#[async_trait::async_trait]
+pub trait HubApi: Send + Sync {
+    async fn hub_status(&self) -> Result<HubStatus, ApiError>;
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_login(&self, email: String, password: String) -> Result<HubAuthResult, ApiError>;
+
+    /// Desktop browser OAuth flow with PKCE and a local loopback callback handled by the daemon.
+    async fn hub_oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<HubOauthStart, ApiError>;
+
+    async fn hub_complete_oauth(
+        &self,
+        request: HubOauthCompleteRequest,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<HubPasskeyChallenge, ApiError>;
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<HubPasskeyInfo, ApiError>;
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<HubPasskeyChallenge, ApiError>;
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<HubPasskeyInfo>, ApiError>;
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError>;
+
+    async fn hub_logout(&self) -> Result<(), ApiError>;
+
+    async fn hub_list_devices(&self) -> Result<Vec<HubDeviceInfo>, ApiError>;
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError>;
+}
+
 /// Subscribe to the state stream. Every subscriber gets every event from the
 /// moment of subscription; a snapshot fetch plus this stream is the complete
 /// synchronization story.
@@ -810,6 +878,7 @@ pub trait KopuzApi:
     + ConfigApi
     + PrefsApi
     + PluginApi
+    + HubApi
     + EventApi
     + Send
     + Sync
@@ -826,6 +895,7 @@ impl<T> KopuzApi for T where
         + ConfigApi
         + PrefsApi
         + PluginApi
+        + HubApi
         + EventApi
         + Send
         + Sync
@@ -837,8 +907,8 @@ impl<T> KopuzApi for T where
 /// `dyn KopuzApi` -- a method is only callable with its own trait in scope.
 pub mod prelude {
     pub use super::{
-        ArtworkApi, ConfigApi, EventApi, JobApi, KopuzApi, LibraryApi, PlayerApi, PlaylistApi,
-        PluginApi, PrefsApi, SourceApi,
+        ArtworkApi, ConfigApi, EventApi, HubApi, JobApi, KopuzApi, LibraryApi, PlayerApi,
+        PlaylistApi, PluginApi, PrefsApi, SourceApi,
     };
 }
 

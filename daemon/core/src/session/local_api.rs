@@ -23,6 +23,7 @@ pub struct LocalApi {
     pub(super) mutations: Option<Arc<crate::mutations::MutationService>>,
     pub(super) sources: Option<Arc<crate::sources::SourceService>>,
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
+    pub(super) hub: Option<Arc<crate::hub::HubService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
     pub(super) external_controllers:
         HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
@@ -75,6 +76,7 @@ impl LocalApi {
             mutations: None,
             sources: None,
             integrations: None,
+            hub: None,
             downloader: None,
             external_controllers: HashMap::new(),
             video: None,
@@ -100,6 +102,17 @@ impl LocalApi {
     pub fn with_prefs(mut self, prefs: Arc<crate::prefs::PrefsService>) -> Self {
         self.prefs = Some(prefs);
         self
+    }
+
+    pub fn with_hub(mut self, hub: Arc<crate::hub::HubService>) -> Self {
+        self.hub = Some(hub);
+        self
+    }
+
+    fn hub(&self) -> Result<&crate::hub::HubService, ApiError> {
+        self.hub
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without a hub service"))
     }
 
     fn prefs(&self) -> Result<&crate::prefs::PrefsService, ApiError> {
@@ -1362,6 +1375,110 @@ impl api::SourceApi for LocalApi {
         self.integrations()?
             .connect_from_browser(&id, &profile)
             .await
+    }
+}
+
+#[async_trait::async_trait]
+impl api::HubApi for LocalApi {
+    async fn hub_status(&self) -> Result<api::HubStatus, ApiError> {
+        self.hub()?.status().await
+    }
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.register(email, password, display_name).await
+    }
+
+    async fn hub_login(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.login(email, password).await
+    }
+
+    async fn hub_oauth_login(
+        &self,
+        provider: api::HubOauthProvider,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.oauth_login(provider).await
+    }
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: api::HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<api::HubOauthStart, ApiError> {
+        self.hub()?
+            .begin_oauth(provider, redirect_uri, code_challenge)
+            .await
+    }
+
+    async fn hub_complete_oauth(
+        &self,
+        request: api::HubOauthCompleteRequest,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.complete_oauth(request).await
+    }
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        self.hub()?.begin_passkey_registration(passkey_name).await
+    }
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<api::HubPasskeyInfo, ApiError> {
+        self.hub()?
+            .finish_passkey_registration(challenge_id, passkey_name, credential_json)
+            .await
+    }
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        self.hub()?.begin_passkey_login(email).await
+    }
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?
+            .finish_passkey_login(challenge_id, credential_json)
+            .await
+    }
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<api::HubPasskeyInfo>, ApiError> {
+        self.hub()?.list_passkeys().await
+    }
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError> {
+        self.hub()?.delete_passkey(passkey_id).await
+    }
+
+    async fn hub_logout(&self) -> Result<(), ApiError> {
+        self.hub()?.logout().await
+    }
+
+    async fn hub_list_devices(&self) -> Result<Vec<api::HubDeviceInfo>, ApiError> {
+        self.hub()?.list_devices().await
+    }
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError> {
+        self.hub()?.revoke_device(device_id).await
     }
 }
 

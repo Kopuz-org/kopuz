@@ -2012,3 +2012,208 @@ impl api::SourceApi for GrpcApi {
         Ok(convert::integration_info_from_proto(info.get_ref()))
     }
 }
+
+#[async_trait::async_trait]
+impl api::HubApi for GrpcApi {
+    async fn hub_status(&self) -> Result<api::HubStatus, ApiError> {
+        let status = self
+            .client()
+            .get_hub_status(Request::new(proto::GetHubStatusRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_status_from_proto(status.get_ref()))
+    }
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_register(Request::new(proto::HubRegisterRequest {
+                email,
+                password,
+                display_name,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_login(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_login(Request::new(proto::HubLoginRequest { email, password }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_oauth_login(
+        &self,
+        provider: api::HubOauthProvider,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_oauth_login(Request::new(proto::HubOauthLoginRequest {
+                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: api::HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<api::HubOauthStart, ApiError> {
+        let start = self
+            .client()
+            .hub_begin_oauth(Request::new(proto::HubBeginOauthRequest {
+                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
+                redirect_uri,
+                code_challenge,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_oauth_start_from_proto(start.get_ref()))
+    }
+
+    async fn hub_complete_oauth(
+        &self,
+        request: api::HubOauthCompleteRequest,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_complete_oauth(Request::new(convert::hub_oauth_complete_to_proto(&request)))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        let challenge = self
+            .client()
+            .hub_begin_passkey_registration(Request::new(
+                proto::HubBeginPasskeyRegistrationRequest { passkey_name },
+            ))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_challenge_from_proto(
+            challenge.get_ref(),
+        ))
+    }
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<api::HubPasskeyInfo, ApiError> {
+        let info = self
+            .client()
+            .hub_finish_passkey_registration(Request::new(
+                proto::HubFinishPasskeyRegistrationRequest {
+                    challenge_id,
+                    passkey_name,
+                    credential_json,
+                },
+            ))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_info_from_proto(info.get_ref()))
+    }
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        let challenge = self
+            .client()
+            .hub_begin_passkey_login(Request::new(proto::HubBeginPasskeyLoginRequest { email }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_challenge_from_proto(
+            challenge.get_ref(),
+        ))
+    }
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_finish_passkey_login(Request::new(proto::HubFinishPasskeyLoginRequest {
+                challenge_id,
+                credential_json,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<api::HubPasskeyInfo>, ApiError> {
+        let list = self
+            .client()
+            .hub_list_passkeys(Request::new(proto::HubListPasskeysRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(list
+            .get_ref()
+            .passkeys
+            .iter()
+            .map(convert::hub_passkey_info_from_proto)
+            .collect())
+    }
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError> {
+        self.client()
+            .hub_delete_passkey(Request::new(proto::HubDeletePasskeyRequest { passkey_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn hub_logout(&self) -> Result<(), ApiError> {
+        self.client()
+            .hub_logout(Request::new(proto::HubLogoutRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn hub_list_devices(&self) -> Result<Vec<api::HubDeviceInfo>, ApiError> {
+        let list = self
+            .client()
+            .hub_list_devices(Request::new(proto::HubListDevicesRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(list
+            .get_ref()
+            .devices
+            .iter()
+            .map(convert::hub_device_info_from_proto)
+            .collect())
+    }
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError> {
+        self.client()
+            .hub_revoke_device(Request::new(proto::HubRevokeDeviceRequest { device_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+}
