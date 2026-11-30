@@ -8,11 +8,14 @@ only kopuz frontend for Android (it also covers macOS).
 
 There are now two APKs, and neither needs a host daemon:
 
-- **The real kopuz GPUI app** (`kopuz-android/`, package `moe.kopuz.gpuiapp`, launcher label
-  "Kopuz (GPUI)"). It is `apps/kopuz/app` itself, with its real views, theme, components and
-  navigation, running through gpui-pre-mobile with the kopuz daemon core in-process. The layout is
-  adapted for touch screens. Build it with `scripts/build-apk.sh --app kopuz`, which writes
-  `build/kopuz-gpui-app.apk`, then install it with `adb install -r build/kopuz-gpui-app.apk`.
+- **Kopuz for Android** (`kopuz-android/`, package `moe.kopuz.kopuz`, launcher label "Kopuz"). It
+  is `apps/kopuz/app` itself, with its real views, theme, components and navigation, running through
+  gpui-pre-mobile with the kopuz daemon core in-process. The layout is adapted for touch screens. It
+  is the Android app releases ship: it takes over the legacy app's package id and library, so it
+  updates an existing install in place, and it serves Android Auto. Build it with
+  `scripts/build-apk.sh --app kopuz`, which writes `build/kopuz-gpui-app.apk` (signed with the
+  release key when `KOPUZ_ANDROID_KEYSTORE` is set), then install it with
+  `adb install -r build/kopuz-gpui-app.apk`.
 - **The minimal spike** (package `moe.kopuz.gpuispike`), built with `scripts/build-apk.sh`. It now
   also runs the daemon core in-process: the database and settings live in the app's files directory,
   and an empty library stays empty until a source is configured. Its header shows Connecting… / Reconnecting in Ns… /

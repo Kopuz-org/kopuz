@@ -1,4 +1,4 @@
-# Android toolchain environment for the GPUI mobile spike (POSIX sh, macOS).
+# Android toolchain environment for the GPUI mobile spike (POSIX sh, macOS or Linux).
 #
 #   . spikes/gpui-mobile/scripts/env.sh     # source it; status is 1 when a path is missing
 #   sh spikes/gpui-mobile/scripts/env.sh    # run it to print what it sets
@@ -18,7 +18,12 @@
 RUST_TARGET=aarch64-linux-android
 ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
 ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+# The NDK ships one prebuilt toolchain per host; macOS keeps the x86_64 name on Apple silicon too.
+case $(uname -s) in
+    Linux) kopuz_env_host=linux-x86_64 ;;
+    *) kopuz_env_host=darwin-x86_64 ;;
+esac
+NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$kopuz_env_host/bin"
 ANDROID_CC="$NDK_BIN/aarch64-linux-android$ANDROID_API-clang"
 ANDROID_CXX="$NDK_BIN/aarch64-linux-android$ANDROID_API-clang++"
 ANDROID_AR="$NDK_BIN/llvm-ar"
@@ -76,7 +81,7 @@ case "$0:${ZSH_EVAL_CONTEXT:-}" in
         done
         ;;
 esac
-unset kopuz_env_path kopuz_env_var
+unset kopuz_env_path kopuz_env_var kopuz_env_host
 
 # Last command: the status a caller of `. env.sh` sees.
 [ "$kopuz_env_ok" = 1 ]

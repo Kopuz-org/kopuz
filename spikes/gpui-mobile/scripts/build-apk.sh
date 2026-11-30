@@ -11,6 +11,12 @@
 #                   android/kopuz-app/AndroidManifest.xml) as build/kopuz-gpui-app.apk;
 #                   default: the spike (kopuz-mobile-spike) as build/kopuz-gpui-spike.apk
 #
+# The kopuz app takes the workspace version, with the versionCode the legacy app's build.rs packs
+# from it, so it updates a legacy install, and the legacy app's logo as its launcher icon. It is
+# signed with KOPUZ_ANDROID_KEYSTORE (KOPUZ_ANDROID_KEYSTORE_PASSWORD, KOPUZ_ANDROID_KEY_ALIAS,
+# KOPUZ_ANDROID_KEY_PASSWORD, which defaults to the store password) when that is set, and with
+# build/debug.keystore otherwise.
+#
 # An app with a java/ directory gets classes.dex: its Java, the Kotlin its kotlin-sources.txt lists
 # (repo-relative: the legacy app's media session, playback service and sign-in WebView, a stand-in
 # for its activity, and a test copy of its rustls-platform-verifier classes that accepts an
@@ -21,6 +27,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 SPIKE_DIR=$(dirname -- "$SCRIPT_DIR")
+REPO=$(dirname -- "$(dirname -- "$SPIKE_DIR")")
 . "$SCRIPT_DIR/env.sh"
 
 profile=release
@@ -33,7 +40,7 @@ while [ $# -gt 0 ]; do
         --package-only) package_only=1 ;;
         --app) shift; app=${1:-} ;;
         --app=*) app=${1#--app=} ;;
-        -h | --help) sed -n '2,19p' "$0"; exit 0 ;;
+        -h | --help) sed -n '2,25p' "$0"; exit 0 ;;
         *) echo "build-apk.sh: unknown argument $1" >&2; exit 2 ;;
     esac
     shift
@@ -91,12 +98,41 @@ mkdir -p "$STAGE/lib/arm64-v8a"
 JAVA_OUT="$BUILD/$NAME-java"
 rm -rf "$JAVA_OUT"
 
+# The legacy build.rs packing: major*10000 + minor*100 + patch, and a pre-release of x.y.0 takes the
+# code just below it, so every release installs over the one before.
+version_code() {
+    echo "$1" | awk -F- '{
+        n = split($1, part, ".")
+        code = part[1] * 10000 + part[2] * 100 + part[3]
+        if (part[2] >= 100 || part[3] >= 99) { print "minor must stay below 100 and patch below 99" > "/dev/stderr"; exit 1 }
+        if (NF > 1) {
+            if (part[3] != 0 || code == 0) { print "only a .0 release can have pre-releases" > "/dev/stderr"; exit 1 }
+            code -= 1
+        }
+        print code
+    }'
+}
+
 set -- link -o "$UNSIGNED" -I "$PLATFORM_JAR" \
     --manifest "$ANDROID_DIR/AndroidManifest.xml" \
     --min-sdk-version "$ANDROID_API" --target-sdk-version "${PLATFORM#android-}"
 [ "$profile" = debug ] && set -- "$@" --debug-mode
-if [ -d "$ANDROID_DIR/res" ]; then
-    "$AAPT2" compile --dir "$ANDROID_DIR/res" -o "$BUILD/$NAME-res.zip"
+RES_DIR="$ANDROID_DIR/res"
+if [ "$app" = kopuz ]; then
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$REPO/Cargo.toml" | head -n 1)
+    [ -n "$version" ] || { echo "build-apk.sh: no version in $REPO/Cargo.toml" >&2; exit 1; }
+    code=$(version_code "$version") || { echo "build-apk.sh: $version has no android versionCode" >&2; exit 1; }
+    echo "== version $version ($code)"
+    set -- "$@" --version-name "$version" --version-code "$code"
+    # The launcher icon is the legacy app's logo; the launcher scales it to each density.
+    RES_DIR="$BUILD/$NAME-res"
+    rm -rf "$RES_DIR"
+    cp -R "$ANDROID_DIR/res" "$RES_DIR"
+    mkdir -p "$RES_DIR/mipmap-xxxhdpi"
+    cp "$REPO/apps/legacy/kopuz/assets/logo.png" "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
+fi
+if [ -d "$RES_DIR" ]; then
+    "$AAPT2" compile --dir "$RES_DIR" -o "$BUILD/$NAME-res.zip"
     set -- "$@" "$BUILD/$NAME-res.zip"
 fi
 # The shared Kotlin from apps/legacy reads its resources as moe.kopuz.kopuz.R.
@@ -117,7 +153,6 @@ if [ -d "$ANDROID_DIR/java" ]; then
     find "$ANDROID_DIR/java" "$JAVA_OUT/gen" -name '*.java' >"$JAVA_OUT/sources.txt"
     # Kotlin first, reading the Java sources: each side calls into the other.
     if [ -f "$ANDROID_DIR/kotlin-sources.txt" ]; then
-        REPO=$(dirname -- "$(dirname -- "$SPIKE_DIR")")
         sed "s|^|$REPO/|" "$ANDROID_DIR/kotlin-sources.txt" >"$JAVA_OUT/kotlin-sources.txt"
         cat "$JAVA_OUT/sources.txt" >>"$JAVA_OUT/kotlin-sources.txt"
         if command -v kotlinc >/dev/null 2>&1; then
@@ -144,15 +179,27 @@ fi
 "$ZIPALIGN" -f -P 16 4 "$UNSIGNED" "$ALIGNED"
 "$ZIPALIGN" -c -P 16 4 "$ALIGNED"
 
-if [ ! -f "$KEYSTORE" ]; then
-    echo "== new debug keystore $KEYSTORE"
-    keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype PKCS12 \
-        -storepass android -keypass android -alias androiddebugkey \
-        -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Android Debug,O=Android,C=US"
+if [ "$app" = kopuz ] && [ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]; then
+    echo "== release key $KOPUZ_ANDROID_KEYSTORE"
+    : "${KOPUZ_ANDROID_KEYSTORE_PASSWORD:?set with KOPUZ_ANDROID_KEYSTORE}"
+    : "${KOPUZ_ANDROID_KEY_ALIAS:?set with KOPUZ_ANDROID_KEYSTORE}"
+    # Through the environment, so the passwords never show up in a process list.
+    KOPUZ_ANDROID_KEY_PASSWORD=${KOPUZ_ANDROID_KEY_PASSWORD:-$KOPUZ_ANDROID_KEYSTORE_PASSWORD}
+    export KOPUZ_ANDROID_KEYSTORE_PASSWORD KOPUZ_ANDROID_KEY_PASSWORD
+    "$APKSIGNER" sign --ks "$KOPUZ_ANDROID_KEYSTORE" \
+        --ks-pass env:KOPUZ_ANDROID_KEYSTORE_PASSWORD --key-pass env:KOPUZ_ANDROID_KEY_PASSWORD \
+        --ks-key-alias "$KOPUZ_ANDROID_KEY_ALIAS" --out "$APK" "$ALIGNED"
+else
+    if [ ! -f "$KEYSTORE" ]; then
+        echo "== new debug keystore $KEYSTORE"
+        keytool -genkeypair -noprompt -keystore "$KEYSTORE" -storetype PKCS12 \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+    fi
+    "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
+        --ks-key-alias androiddebugkey --out "$APK" "$ALIGNED"
 fi
-"$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-    --ks-key-alias androiddebugkey --out "$APK" "$ALIGNED"
 "$APKSIGNER" verify --min-sdk-version "$ANDROID_API" "$APK"
 rm -rf "$STAGE" "$UNSIGNED" "$ALIGNED"
 

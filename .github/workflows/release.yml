@@ -648,14 +648,14 @@ jobs:
 
   android:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
+    # The Android app is the GPUI one (spikes/gpui-mobile/kopuz-android), under the package id
+    # and signing key the legacy app shipped with, so it updates existing installs.
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
-    # 24.04, not 22.04: the binstall'd dx is built against glibc 2.39, and an
-    # APK has no host-glibc compatibility concerns (unlike the Linux job).
     runs-on: ubuntu-24.04
 
     # The signing secrets are scoped to the three steps that need them (guard,
-    # decode, APK build) instead of the whole job, so the toolchain-install and
-    # npm steps never see them. The `secrets` context is not available in step
+    # decode, APK build) instead of the whole job, so the toolchain-install
+    # steps never see them. The `secrets` context is not available in step
     # `if` expressions, so the decode gate reads this job-level boolean, which
     # carries no secret material.
     env:
@@ -673,21 +673,27 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      # The app is its own Cargo workspace, with its own lockfile and target dir.
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/gpui-mobile
 
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@e00d2c94cc0067b77737821097a62d91c0301baa # v1.21.1
+      # build-apk.sh compiles the shared Kotlin (media session, playback service, Android Auto)
+      # with kotlinc, which the runner does not carry.
+      - name: Install the Kotlin compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kotlinc.zip" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
 
-      - name: Install dioxus-cli
-        run: cargo binstall dioxus-cli@0.7.9 -y --force --disable-strategies compile
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css --content './apps/legacy/kopuz/**/*.rs,./apps/legacy/components/**/*.rs,./apps/legacy/pages/**/*.rs,./apps/legacy/hooks/**/*.rs,./daemon/player/**/*.rs,./daemon/reader/**/*.rs'
+      - name: Install the Android platform the app links against
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null
 
       - name: Read and verify version
         id: version
@@ -731,14 +737,25 @@ jobs:
       # ANDROID_NDK_LATEST_HOME is a runner machine variable, invisible to the
       # `env` expression context — it only resolves as a shell expansion here.
       - name: Build the release APK
+        shell: bash
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           KOPUZ_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KOPUZ_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KOPUZ_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          export NDK_HOME="$ANDROID_NDK_HOME"
-          ./packaging/android/build-apk.sh
+          set -euo pipefail
+          export ANDROID_NDK_VERSION="$(basename "${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}")"
+          export BUILD_TOOLS_VERSION="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          spikes/gpui-mobile/scripts/build-apk.sh --app kopuz --release
+
+          # Without the project key (forks, pull requests) build-apk.sh signs with a throwaway
+          # debug key; the name says so, so such a build is never mistaken for a release.
+          suffix=""
+          [[ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]] || suffix="-debug"
+          mkdir -p target/android
+          cp spikes/gpui-mobile/build/kopuz-gpui-app.apk \
+            "target/android/kopuz-${VERSION}-arm64-v8a${suffix}.apk"
 
       - name: Create Android checksum
         shell: bash
