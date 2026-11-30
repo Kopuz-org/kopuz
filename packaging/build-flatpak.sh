@@ -14,7 +14,9 @@ rm -f ~/.local/share/applications/moe.kopuz.kopuz.desktop
 update-desktop-database ~/.local/share/applications || true
 
 echo "[1/3] Init submodules..."
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+# The Flatpak manifests follow their own repo; the frontends stay at the commits this checkout pins.
+git submodule update --remote packaging/flatpak
 
 
 echo "[2/3] Build Flatpak..."

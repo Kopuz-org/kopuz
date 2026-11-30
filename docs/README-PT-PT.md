@@ -207,7 +207,8 @@ manifesto fonte:
 ```bash
 git clone https://github.com/temidaradev/kopuz
 cd kopuz
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+git submodule update --remote packaging/flatpak
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/moe.kopuz.kopuz.json
 flatpak run moe.kopuz.kopuz
 ```
@@ -317,7 +318,7 @@ cd kopuz
 npm install
 
 # Serve project with Dioxus CLI
-dx serve --package kopuz-legacy
+just serve
 ```
 
 ### macOS
