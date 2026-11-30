@@ -119,6 +119,11 @@ jobs:
           while IFS=$'\t' read -r dir id deb title; do
             echo "::group::${id}"
             dpkg-deb -x "dist/${deb}" "${dir}/payload"
+            # Kopuz Legacy's .deb leaves the daemon to the kopuz package; its sandbox carries that kopuzd.
+            if [[ "$id" == moe.kopuz.legacy ]]; then
+              dpkg-deb -x "dist/kopuz_${version}-1_amd64.deb" "$RUNNER_TEMP/kopuz-payload"
+              install -Dm755 "$RUNNER_TEMP/kopuz-payload/usr/bin/kopuzd" "${dir}/payload/usr/bin/kopuzd"
+            fi
             flatpak-builder --user --force-clean --disable-rofiles-fuse \
               --default-branch=stable --gpg-sign="$GPG_KEY" --repo=repo \
               --subject="${title} ${version}" \

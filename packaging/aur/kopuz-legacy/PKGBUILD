@@ -2,11 +2,13 @@
 pkgname=kopuz-legacy
 pkgver=0.22.0
 pkgrel=1
-pkgdesc="The legacy Dioxus interface of the Kopuz music player, with the daemon built in"
+pkgdesc="The legacy Dioxus interface of the Kopuz music player"
 arch=('x86_64')
 url="https://kopuz.moe"
 license=('EUPL-1.2')
+# The daemon it attaches to, from kopuz or kopuz-bin.
 depends=(
+    'kopuzd'
     'webkit2gtk-4.1'
     'gtk3'
     'libsoup3'

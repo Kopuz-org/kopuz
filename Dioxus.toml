@@ -11,13 +11,18 @@ publisher = "temidaradev"
 icon = ["assets/app.ico", "assets/logo.png"]
 category = "public.app-category.music"
 targets = ["macos", "dmg", "nsis", "msi"]
+# kopuzd, staged by the macOS and Windows release jobs as <name>-<target triple> and installed
+# beside the app, where it looks for the daemon. dx skips a missing one, so only the platform's
+# own lands. Linux packages leave it out: the kopuz package already ships /usr/bin/kopuzd.
+external_bin = ["target/sidecar/kopuzd", "target/sidecar/kopuzd.exe"]
 
 [bundle.macos]
 info_plist_path = "Info.plist"
 
 # dx writes these as both the .deb's Depends and the .rpm's Requires, so only names both share.
+# kopuzd comes from the kopuz package, which provides it.
 [bundle.deb]
-depends = ["ca-certificates"]
+depends = ["ca-certificates", "kopuzd"]
 
 # The desktop builds make room for the GPUI app as moe.kopuz.kopuz; Android keeps it.
 [macos]
