@@ -60,14 +60,14 @@ Library, playlists, favorites, and settings are stored in a local **SQLite**
 database (`kopuz.db`); the UI reads it live so changes show up immediately. Each
 media source carries its own credentials and its own favorites.
 
-The player itself is a daemon: it owns the library, the audio engine, the media
-sources and their credentials, and everything that touches the system. The
-window is a client of it, and so is anything else you write — the contract is
-one gRPC schema on a local socket, documented in [docs/api.md](docs/api.md).
-`kopuzd` runs the same core with no window. Use [`kopuzctl`](docs/cli.md) to
-control playback, configure sources, and start library jobs from a terminal or
-script. Other apps and web pages can open a page, a search or a track in Kopuz
-with a [`kopuz://` link](docs/protocol.md).
+The player itself is a daemon, `kopuzd`: it owns the library, the audio engine,
+the media sources and their credentials, and everything that touches the system.
+Both apps are clients of it, and so is anything else you write. The contract is
+one gRPC schema on a local socket, documented in [docs/api.md](docs/api.md). An
+app starts its own `kopuzd` when none is running. Use [`kopuzctl`](docs/cli.md)
+to control playback, configure sources, and start library jobs from a terminal
+or script. Other apps and web pages can open a page, a search or a track in
+Kopuz with a [`kopuz://` link](docs/protocol.md).
 
 ## Features
 
@@ -177,8 +177,10 @@ with a [`kopuz://` link](docs/protocol.md).
 
 Every desktop release has two apps. **Kopuz** is the native GPUI app; its
 packages also install `kopuzd`, the music daemon it starts and talks to, and
-`kopuzctl`. **Kopuz Legacy** is the previous Dioxus interface with the daemon
-built in. Both read the same library and settings. On the
+`kopuzctl`. **Kopuz Legacy** is the previous Dioxus interface; it runs on the
+same `kopuzd`, which its AppImage, macOS app, Windows installer and Flatpak
+carry and its `.deb`, `.rpm` and AUR package take from the Kopuz package. Both
+read the same library and settings. On the
 [releases page](https://github.com/Kopuz-org/kopuz/releases) Kopuz is
 `Kopuz_<version>_…` / `kopuz_<version>-1_amd64.deb`, and Kopuz Legacy is
 `Kopuz-Legacy-<version>-…` / `kopuz-legacy_<version>_amd64.deb`. Android ships
@@ -492,7 +494,7 @@ instead.
 
 The Android `versionCode` is derived from the crate version as
 `major * 10000 + minor * 100 + patch`, so bumping `version` in `Cargo.toml` is
-all an update needs. Minor and patch have to stay below 100 — past that the
+all an update needs. Minor and patch have to stay below 100: past that the
 fields would collide, and the build stops rather than emit a duplicate code.
 
 `packaging/fdroid/moe.kopuz.kopuz.yml` is the build recipe to submit to
@@ -561,22 +563,52 @@ sudo zypper install rust cargo cmake pkg-config libopus-devel alsa-devel xdotool
 cargo install --locked dioxus-cli
 ```
 
+#### Repositories and releases
+
+Kopuz lives in three repositories:
+
+| Repository                                                | What it holds                                                                           |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [kopuz](https://github.com/Kopuz-org/kopuz)               | `kopuzd`, `kopuzctl`, the shared crates both apps build against, packaging and releases |
+| [kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui)     | The GPUI app, desktop and Android, as the `apps/kopuz` submodule                        |
+| [kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy) | The Dioxus app, as the `apps/legacy` submodule                                          |
+
+A change to an app is a pull request in its own repository, built and checked
+there against kopuz `master`. It ships once kopuz's submodule points at it:
+commit the new submodule commit in kopuz.
+
+Kopuz has one version, the one in this repository's `Cargo.toml`. The apps say
+`0.0.0` and never carry their own. A tag on kopuz builds and publishes every
+package, as before: `scripts/pin-frontend.sh` builds each app against the tagged
+kopuz and stamps its version into it, and the release attaches a source tarball
+with the submodules, which the AUR source packages and the Nix packages build
+from.
+
 #### Developing Kopuz
 
-Clone the repository and start the Dioxus development server:
+Clone the repository with its submodules and start the legacy app on a debug
+daemon of its own:
 
 ```bash
-git clone https://github.com/Kopuz-org/kopuz
+git clone --recurse-submodules https://github.com/Kopuz-org/kopuz
 cd kopuz
-npm ci
+(cd apps/legacy && npm ci)
 just serve
 ```
 
+After a pull that moves a submodule, run
+`git submodule update --init
+--recursive`. `just gpui run` builds and starts the
+GPUI app the same way, and `just daemon` runs the headless daemon. Inside an
+app's own checkout, its `justfile` finds kopuz beside it (or in `KOPUZ_DIR`) and
+builds against it.
+
 Debug builds use a separate `kopuz-debug.db`. Set `KOPUZ_DB_PATH` to override
-its location. Run the headless daemon with `just daemon`.
+its location.
 
 Build release packages with `just build`. Cargo manifests and `Cargo.lock` are
-the dependency source of truth for all workspace crates.
+the dependency source of truth for all workspace crates; each app has its own
+`Cargo.lock` in its repository.
 
 Run tests, lint both build profiles, and check formatting:
 
@@ -596,12 +628,7 @@ npm ci
 just tailwind
 ```
 
-Dioxus also generates desktop installers and mobile projects:
-
-```bash
-just build
-just ios-build-sim
-```
+Dioxus also bundles the legacy app's desktop installers with `just build`.
 
 ### macOS
 
@@ -616,7 +643,7 @@ xattr -d com.apple.quarantine /Applications/Kopuz.app
 
 Your scanned library, playlists, favorites, and runtime state live in a single
 **SQLite** database, `kopuz.db`, in the config directory. Settings are mirrored
-to a human-editable `settings.toml` next to it — hand-edits (and hjem-managed
+to a human-editable `settings.toml` next to it. Hand-edits (and hjem-managed
 values, see the hjem section above) apply on the next launch. Album art and
 downloaded tracks stay on disk in the cache directory. (Debug builds use a
 separate `kopuz-debug.db` and `settings-debug.toml` so `dx serve` never touches
@@ -971,7 +998,8 @@ longer than needed.
 
 ## Tech Stack
 
-- **Dioxus**: UI Framework
+- **GPUI**: UI framework of the Kopuz app
+- **Dioxus**: UI framework of Kopuz Legacy
 - **Symphonia**: Audio decoding library
 - **Cpal**: Audio I/O library
 - **Lofty**: Metadata parsing
@@ -982,7 +1010,7 @@ longer than needed.
 
 Copyright (c) 2026 Temidaradev and the Kopuz contributors
 
-Licensed under the EUPL — see [LICENSE](LICENSE) for the full text of the
+Licensed under the EUPL. See [LICENSE](LICENSE) for the full text of the
 European Union Public Licence v. 1.2. The source code is available at
 <https://github.com/Kopuz-org/kopuz>.
 
