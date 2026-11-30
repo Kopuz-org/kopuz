@@ -70,7 +70,9 @@ If you use direnv:
 $ direnv allow
 ```
 
-For non-Nix systems, follow the dependency list in `README.md`. You will need a
+For non-Nix systems, follow the dependency list on the
+[Building from Source](https://github.com/Kopuz-org/kopuz/wiki/Building-from-Source)
+wiki page. You will need a
 Rust toolchain matching `rust-toolchain.toml`, Dioxus CLI 0.7.x, Node/npm for
 Tailwind generation, and the platform libraries used by the desktop shell.
 

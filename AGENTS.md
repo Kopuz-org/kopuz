@@ -4,7 +4,8 @@ A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust + Dioxus
 music player; one Cargo workspace holds the daemon, laid out by layer under
 `shared/`, `daemon/` and `apps/`, and its two frontends are submodules with
 workspaces of their own (see Directory Structure). See
-`CONTRIBUTING.md` for the human process and `README.md` for platform setup.
+`CONTRIBUTING.md` for the human process and the
+[wiki](https://github.com/Kopuz-org/kopuz/wiki) for platform setup.
 
 ## Commands
 
