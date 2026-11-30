@@ -1,7 +1,6 @@
 //! The daemon handle every hook reads through.
 //!
-//! Provided once by the app; whether it is a `LocalApi` over an in-process
-//! core or a `GrpcApi` over a socket is not something a hook can tell.
+//! Provided once by the app: a `GrpcApi` over the daemon's socket.
 
 use std::sync::Arc;
 

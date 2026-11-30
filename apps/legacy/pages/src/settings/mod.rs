@@ -23,7 +23,6 @@ use config::{
 };
 use dioxus::prelude::*;
 
-use crate::DebugPanel;
 use hooks::use_player_controller::PlayerController;
 
 /// The sources section, which Manage sources opens Settings at.
@@ -949,11 +948,6 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
             if active_category() == SettingsCategory::Tools {
                 div { class: "space-y-8",
                     {logs_section(settings)}
-                    // The app fills this in debug builds; it is the only
-                    // crate that still holds a write-capable database.
-                    if let Some(panel) = try_consume_context::<DebugPanel>() {
-                        {(panel.0)()}
-                    }
                 }
             }
         }

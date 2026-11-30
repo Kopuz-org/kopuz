@@ -74,14 +74,13 @@ pub fn persist_on_fresh_thread(
     .join();
 }
 
-/// Persist unsent edits, flush the core, drop its socket and close the logs; whichever exit path arrives first runs it and the rest wait.
+/// Persist unsent edits and close the logs; whichever exit path arrives first runs it and the rest wait.
 pub fn finish(edits: Option<Vec<config::SettingsEdit>>, prefs: Option<Vec<api::PrefEntry>>) {
     static FINISHED: Mutex<bool> = Mutex::new(false);
     run_once(&FINISHED, || {
-        if crate::backend::core().is_some() {
+        if crate::backend::attached() {
             persist_on_fresh_thread(edits, prefs);
         }
-        crate::backend::shutdown();
         crate::logging::shutdown();
     });
 }

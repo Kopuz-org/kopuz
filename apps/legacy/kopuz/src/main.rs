@@ -14,7 +14,6 @@ use dioxus::desktop::wry::WebViewExtUnix;
 use dioxus::prelude::*;
 use kopuz_route::Route;
 use std::path::PathBuf;
-use std::sync::Arc;
 use tracing::Instrument;
 #[cfg(target_os = "linux")]
 use webkit2gtk::{SettingsExt, WebViewExt};
@@ -25,7 +24,6 @@ mod app_lifecycle;
 mod artwork_protocol;
 mod backend;
 mod chrome_trace;
-mod debug_panel;
 mod desktop_shell;
 mod exit_flush;
 mod logging;
@@ -122,11 +120,15 @@ fn WindowsToolbarIconAssets() -> Element {
 const PAGE_SCROLLER_ID: &str = "main-scroll-area";
 
 fn main() -> std::process::ExitCode {
-    // Core startup can fail before Dioxus installs its logger at launch.
+    // Inside an AppImage the launcher starts kopuzd by running the image with this flag.
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(code) = client::launch::run_daemon_flag(&argv) {
+        std::process::exit(code);
+    }
 
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_FORCE_VBLANK_TIMER").is_none() {
-        // SAFETY: first statement of main, before any thread is spawned.
+        // SAFETY: still at the top of main, before any thread is spawned.
         unsafe { std::env::set_var("WEBKIT_FORCE_VBLANK_TIMER", "1") };
     }
 
@@ -138,25 +140,18 @@ fn main() -> std::process::ExitCode {
             .unwrap_or_else(|| std::path::PathBuf::from("logs"));
         let _ = std::fs::create_dir_all(&log_dir);
 
-        // Before the core, so what it warns about while booting -- a source
-        // that would not load, a bus name already taken, the socket -- lands in
-        // the log instead of being lost. The chrome trace is the one part that
-        // has to wait: whether it is wanted lives in the library.
+        // Before attaching, so a daemon that will not start or answer says why in the log.
+        // The chrome trace is the one part that has to wait: whether it is wanted is a setting.
         logging::init(&log_dir);
-        let core = match backend::start(backend::core_args(std::env::args().skip(1))) {
-            Ok(core) => core,
+        let started = match backend::start(backend::args(std::env::args().skip(1))) {
+            Ok(started) => started,
             Err(error) => {
-                tracing::error!(%error, "the daemon core failed to start");
+                tracing::error!(%error, "could not attach to the daemon");
                 return std::process::ExitCode::FAILURE;
             }
         };
-        if core.settings.system.tracing_enabled {
+        if started.settings.system.tracing_enabled {
             logging::enable_trace(&log_dir);
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            player::systemint::init();
         }
 
         let mut window = dioxus::desktop::WindowBuilder::new()
@@ -178,7 +173,7 @@ fn main() -> std::process::ExitCode {
 
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
-            let initial_titlebar_mode = core.settings.ui.titlebar_mode;
+            let initial_titlebar_mode = started.settings.ui.titlebar_mode;
             window = window.with_decorations(initial_titlebar_mode == config::TitlebarMode::System);
         }
 
@@ -309,14 +304,8 @@ fn App() -> Element {
     // these after the spawning page — and in principle this component — is
     // gone; owning them at ROOT keeps Dioxus's cross-scope lint honest.
     let settings = use_hook(|| Signal::new_in_scope(config::Settings::default(), ScopeId::ROOT));
-    let core = backend::core().expect("core started in main before launch");
     // The one seam every hook and page reads through.
-    use_context_provider(|| core.api.clone() as Arc<dyn api::KopuzApi>);
-    // The settings page renders this; only the app can supply it, since only
-    // the app holds the core's write-capable database handle.
-    use_context_provider(|| pages::DebugPanel(debug_panel::debug_db_section));
-    #[cfg(debug_assertions)]
-    use_context_provider(|| core.db.clone());
+    use_context_provider(backend::api);
     hooks::db_reactivity::use_generations_provider();
     // Edits reach the daemon through this, which also says which keys a managed file pins.
     let settings_handle = hooks::settings::use_settings_provider(settings);
@@ -332,11 +321,6 @@ fn App() -> Element {
     #[allow(unused_variables)]
     let cover_cache = use_memo(move || cache_dir().join("covers"));
     let _ = std::fs::create_dir_all(cover_cache());
-
-    // The core is already running: main built it before the window existed,
-    // because the tracing subscriber and the titlebar come out of its config.
-    let session = core.session.clone();
-    let favorites_service = core.favorites.clone();
 
     let mut scan_current_file = use_signal(|| Option::<String>::None);
     let current_playing = use_signal(|| 0);
@@ -442,7 +426,7 @@ fn App() -> Element {
     let mut did_check_updates = use_signal(|| false);
     let mut update_progress: Signal<Option<updates::InstallProgress>> = use_signal(|| None);
     let mut ctrl = hooks::use_player_controller(
-        core.api.clone() as Arc<dyn api::KopuzApi>,
+        backend::api(),
         is_playing,
         queue,
         current_queue_index,
@@ -532,13 +516,6 @@ fn App() -> Element {
         let mode = settings.read().ui.titlebar_mode;
         let win = dioxus::desktop::window();
         win.set_decorations(mode == config::TitlebarMode::System);
-    });
-
-    // The daemon set SMTC up before this window existed; move it onto the
-    // window so media controls and taskbar buttons belong to the app.
-    #[cfg(target_os = "windows")]
-    use_hook(|| {
-        player::systemint::attach_window(dioxus::desktop::window().window.hwnd() as isize);
     });
 
     #[cfg(target_os = "windows")]
@@ -669,13 +646,12 @@ fn App() -> Element {
 
     let (is_offline, network_status) = app_lifecycle::use_offline_mode(network_banner);
 
-    let favorites_for_load = favorites_service.clone();
     use_hook(move || {
         {
             let api = backend::api();
 
             spawn(async move {
-                // The core restored the queue before the window existed, so the settings are all that is left to pull up.
+                // The daemon restored the queue before the window existed, so the settings are all that is left to pull up.
                 match api
                     .config()
                     .instrument(tracing::info_span!("startup.load_config"))
@@ -692,8 +668,6 @@ fn App() -> Element {
                 }
 
                 initial_load_done.set(true);
-                // Pending offline likes push now, not on the first multi-minute reconcile interval.
-                favorites_for_load.nudge_activate();
             }.instrument(tracing::info_span!("startup.load")));
         }
     });
@@ -701,60 +675,54 @@ fn App() -> Element {
     // Feed daemon events back into the UI: library invalidations re-run the
     // query hooks, and scan job progress drives the scan indicator.
     {
-        let session = session.clone();
         let gens = gens_for_albums;
         use_future(move || {
-            let session = session.clone();
             async move {
-                use tokio::sync::broadcast::error::RecvError;
-                let mut rx = session.subscribe();
-                loop {
-                    match rx.recv().await {
-                        Ok(event) => match event {
-                            api::ApiEvent::LibraryInvalidated { table, .. } => {
-                                use hooks::db_reactivity::Table;
-                                let mapped = match table {
-                                    api::Table::Tracks => Some(Table::Tracks),
-                                    api::Table::Albums => Some(Table::Albums),
-                                    api::Table::Playlists => Some(Table::Playlists),
-                                    api::Table::Favorites => Some(Table::Favorites),
-                                    api::Table::Folders => Some(Table::Folders),
-                                    api::Table::Servers => Some(Table::Servers),
-                                    api::Table::Recents => Some(Table::Recents),
-                                    api::Table::Stations => Some(Table::Stations),
-                                    api::Table::Artists => Some(Table::Artists),
-                                    api::Table::Plugins => Some(Table::Plugins),
-                                    _ => None,
-                                };
-                                if let Some(table) = mapped {
-                                    gens.bump_coalesced(table);
-                                }
+                use futures_util::StreamExt as _;
+                // The stream reattaches on its own and says so with a Resync.
+                let mut events = backend::api().events();
+                while let Some(event) = events.next().await {
+                    match event {
+                        api::ApiEvent::LibraryInvalidated { table, .. } => {
+                            use hooks::db_reactivity::Table;
+                            let mapped = match table {
+                                api::Table::Tracks => Some(Table::Tracks),
+                                api::Table::Albums => Some(Table::Albums),
+                                api::Table::Playlists => Some(Table::Playlists),
+                                api::Table::Favorites => Some(Table::Favorites),
+                                api::Table::Folders => Some(Table::Folders),
+                                api::Table::Servers => Some(Table::Servers),
+                                api::Table::Recents => Some(Table::Recents),
+                                api::Table::Stations => Some(Table::Stations),
+                                api::Table::Artists => Some(Table::Artists),
+                                api::Table::Plugins => Some(Table::Plugins),
+                                _ => None,
+                            };
+                            if let Some(table) = mapped {
+                                gens.bump_coalesced(table);
                             }
-                            api::ApiEvent::JobProgress(progress)
-                                if progress.kind == api::JobKind::Scan =>
-                            {
-                                scan_current_file
-                                    .set(Some(progress.message.unwrap_or(progress.phase)));
+                        }
+                        api::ApiEvent::JobProgress(progress)
+                            if progress.kind == api::JobKind::Scan =>
+                        {
+                            scan_current_file.set(Some(progress.message.unwrap_or(progress.phase)));
+                        }
+                        api::ApiEvent::JobFinished { kind, error, .. } => {
+                            if kind == api::JobKind::Scan {
+                                scan_current_file.set(None);
                             }
-                            api::ApiEvent::JobFinished { kind, error, .. } => {
-                                if kind == api::JobKind::Scan {
-                                    scan_current_file.set(None);
-                                }
-                                hooks::jobs::say_failure(error.as_ref());
-                            }
-                            api::ApiEvent::ConfigChanged { .. } => settings_handle.reload(),
-                            api::ApiEvent::FrontendPrefsChanged { frontend, .. }
-                                if frontend == hooks::ui_prefs::FRONTEND =>
-                            {
-                                ui_prefs.reload();
-                            }
-                            api::ApiEvent::Resync => {
-                                resync(gens, settings_handle, ui_prefs);
-                            }
-                            _ => {}
-                        },
-                        Err(RecvError::Lagged(_)) => resync(gens, settings_handle, ui_prefs),
-                        Err(RecvError::Closed) => break,
+                            hooks::jobs::say_failure(error.as_ref());
+                        }
+                        api::ApiEvent::ConfigChanged { .. } => settings_handle.reload(),
+                        api::ApiEvent::FrontendPrefsChanged { frontend, .. }
+                            if frontend == hooks::ui_prefs::FRONTEND =>
+                        {
+                            ui_prefs.reload();
+                        }
+                        api::ApiEvent::Resync => {
+                            resync(gens, settings_handle, ui_prefs);
+                        }
+                        _ => {}
                     }
                 }
             }

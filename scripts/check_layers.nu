@@ -10,13 +10,7 @@ const ALLOWED = {
 
 # Every edge that crosses a layer on purpose. An entry nothing uses fails the check too.
 const EXCEPTIONS = [
-  # The Dioxus app hosts the daemon core in-process and serves it on the socket.
   [from to kind target];
-  [apps/legacy/kopuz daemon/core normal null]
-  [apps/legacy/kopuz daemon/db normal null]
-  [apps/legacy/kopuz daemon/server normal null]
-  [apps/legacy/kopuz daemon/player normal null]
-  [apps/legacy/kopuz daemon/kopuzd normal null]
   # The daemon's contract tests talk to it through the real client and CLI.
   [daemon/kopuzd apps/common/client dev null]
   [daemon/kopuzd apps/cli dev null]
