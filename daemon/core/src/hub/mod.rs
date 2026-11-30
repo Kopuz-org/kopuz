@@ -8,6 +8,7 @@
 pub(crate) mod crypto;
 pub(crate) mod jam;
 pub(crate) mod remote;
+pub(crate) mod sync;
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -98,6 +99,10 @@ impl HubService {
                 .borrow()
                 .hub
                 .hub_remote_control_enabled
+    }
+
+    pub(crate) fn is_sync_enabled(&self) -> bool {
+        self.is_signed_in() && self.session.settings_watch().borrow().hub.hub_sync_enabled
     }
 
     pub(crate) fn current_user_id(&self) -> Option<String> {

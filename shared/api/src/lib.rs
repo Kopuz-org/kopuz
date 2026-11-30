@@ -41,7 +41,7 @@ pub use events::{
 };
 pub use hub::{
     HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider,
-    HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile,
+    HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus, HubUserProfile,
     JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus, JamTrackInfo,
 };
 pub use jobs::{
@@ -879,6 +879,10 @@ pub trait HubApi: Send + Sync {
     async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError>;
 
     async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError>;
+
+    async fn hub_sync_status(&self) -> Result<HubSyncStatus, ApiError>;
+
+    async fn hub_sync_now(&self) -> Result<HubSyncStatus, ApiError>;
 }
 
 /// Subscribe to the state stream. Every subscriber gets every event from the
