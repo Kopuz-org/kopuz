@@ -64,6 +64,21 @@
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false"
             android:exported="false" />
+        <!-- Android Auto and Automotive's media center: browse the library, play from the car. It
+             checks each caller's signing key in onGetRoot, so it can be exported. -->
+        <service
+            android:name="moe.kopuz.kopuz.KopuzBrowserService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@drawable/kopuz_ic_notification" />
         <!-- The notification's buttons. -->
         <receiver
             android:name="moe.kopuz.kopuz.MediaReceiver"

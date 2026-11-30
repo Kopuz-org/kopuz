@@ -5,3 +5,5 @@ apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/LoginActivity.kt
 apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MediaSessionHelper.kt
 apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MusicService.kt
 apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/MediaReceiver.kt
+apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/KopuzBrowserService.kt
+apps/legacy/kopuz/android-src/java/moe/kopuz/kopuz/CallerValidator.kt
