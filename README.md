@@ -1,6 +1,6 @@
 <!--markdownlint-disable MD013 MD033 MD041 -->
 <div align="center">
-  <img src="apps/legacy/kopuz/assets/banner.png" alt="Kopuz Logo" height="300"/>
+  <img src="data/banner.png" alt="Kopuz Logo" height="300"/>
   <h1>Kopuz</h1>
   <p>
     Kopuz is a modern, lightweight, music player application built with Rust
