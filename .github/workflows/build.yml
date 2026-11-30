@@ -34,6 +34,10 @@ jobs:
       - name: Check the shared, daemon and apps layer boundaries
         run: nix shell nixpkgs#nushell --command nu scripts/check_layers.nu
 
+      # A `github:` flake fetch builds the apps from flake.lock, a clone from the submodules: they must agree.
+      - name: Check flake.lock pins the apps at their submodule commits
+        run: scripts/flake-apps.sh check
+
       # The comparison needs a master to read; a shallow checkout carries none.
       - name: Fetch master for the wire comparison
         run: git fetch --depth=1 origin master
