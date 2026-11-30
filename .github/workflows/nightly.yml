@@ -32,7 +32,7 @@ jobs:
 
           version="$(
             cargo metadata --no-deps --format-version 1 |
-              jq -r '.packages[] | select(.name == "kopuz") | .version'
+              jq -r '.packages[] | select(.name == "kopuz-kopuzd") | .version'
           )"
           head="$(git rev-parse HEAD)"
 
