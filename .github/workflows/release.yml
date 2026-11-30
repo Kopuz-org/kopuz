@@ -57,6 +57,10 @@ jobs:
       - name: Build Linux application
         run: dx build --release --platform desktop --package kopuz-legacy --locked
 
+      # The app attaches to kopuzd; the AppImage carries its own, the .deb and .rpm depend on kopuz's.
+      - name: Build the daemon
+        run: cargo build --release --locked -p kopuz-kopuzd
+
       - name: Prepare AppDir
         run: |
           mkdir -p AppDir/usr/bin
@@ -64,6 +68,7 @@ jobs:
           mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
 
           cp target/dx/kopuz-legacy/release/linux/app/kopuz-legacy AppDir/usr/bin/kopuz-legacy
+          cp target/release/kopuzd AppDir/usr/bin/kopuzd
           cp data/moe.kopuz.legacy.desktop AppDir/usr/share/applications/
           cp apps/legacy/kopuz/assets/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/moe.kopuz.legacy.png
 
@@ -310,8 +315,21 @@ jobs:
         shell: bash
         run: bash scripts/release-version.sh
 
+      # dx bundles it beside the app (Dioxus.toml's external_bin), where the app looks for the daemon.
+      - name: Build and stage the daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p kopuz-kopuzd
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p target/sidecar
+          cp target/release/kopuzd "target/sidecar/kopuzd-${triple}"
+
       - name: Bundle macOS application
         run: dx bundle --release --platform desktop --package kopuz-legacy --package-types macos --out-dir dist --locked
+
+      - name: Check the bundle carries the daemon
+        run: test -x dist/KopuzLegacy.app/Contents/MacOS/kopuzd
 
       - name: Set bundle version and apply ad-hoc signature
         env:
@@ -319,6 +337,7 @@ jobs:
         run: |
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" dist/KopuzLegacy.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" dist/KopuzLegacy.app/Contents/Info.plist
+          codesign --force --sign - dist/KopuzLegacy.app/Contents/MacOS/kopuzd
           codesign --force --sign - dist/KopuzLegacy.app/Contents/MacOS/kopuz-legacy
           codesign --force --deep --sign - dist/KopuzLegacy.app
           codesign --verify --deep --strict --verbose=2 dist/KopuzLegacy.app
@@ -489,6 +508,16 @@ jobs:
           else
             bash scripts/release-version.sh
           fi
+
+      # dx installs it beside the app (Dioxus.toml's external_bin), where the app looks for the daemon.
+      - name: Build and stage the daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p kopuz-kopuzd
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p target/sidecar
+          cp target/release/kopuzd.exe "target/sidecar/kopuzd.exe-${triple}"
 
       - name: Build EXE and MSI installers
         shell: pwsh

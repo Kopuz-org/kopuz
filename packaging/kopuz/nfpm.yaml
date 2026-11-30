@@ -11,6 +11,9 @@ description: A modern, lightweight music player, with the kopuzd daemon it runs 
 vendor: Kopuz
 homepage: https://kopuz.moe
 license: EUPL-1.2
+# Kopuz Legacy runs on the same daemon, and depends on it by this name.
+provides:
+  - kopuzd
 
 contents:
   - src: target/release/kopuz

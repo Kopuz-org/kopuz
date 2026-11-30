@@ -7,18 +7,19 @@ default:
 tailwind:
     npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css
 
+# The app on a debug kopuzd and a socket of its own, never the daemon serving the real library.
 serve: tailwind
-    dx serve --package kopuz-legacy
+    scripts/with-dev-daemon.sh dx serve --package kopuz-legacy
 
 build: tailwind
     dx build --package kopuz-legacy --release
     @echo ""
     @echo "Build complete!"
 
-# The app, hosting the daemon core and serving it on the socket. Extra flags
-# reach cargo, so `just run --release` builds and runs it released.
+# The app on its own debug kopuzd, as `serve` runs it. Extra flags reach cargo,
+# so `just run --release` builds the app released.
 run *FLAGS: tailwind
-    cargo run {{FLAGS}} -p kopuz-legacy
+    scripts/with-dev-daemon.sh cargo run {{FLAGS}} -p kopuz-legacy
 
 daemon *FLAGS:
     cargo run {{FLAGS}} -p kopuz-kopuzd --bin kopuzd
@@ -32,7 +33,7 @@ plugin-market:
     nu scripts/plugin_market.nu
 
 serve-market: plugin-market tailwind
-    KOPUZ_PLUGIN_INDEX="file://{{justfile_directory()}}/target/plugin-market/index.json" dx serve --package kopuz-legacy
+    KOPUZ_PLUGIN_INDEX="file://{{justfile_directory()}}/target/plugin-market/index.json" scripts/with-dev-daemon.sh dx serve --package kopuz-legacy
 
 run-release: build
     target/dx/kopuz-legacy/release/linux/app/kopuz-legacy

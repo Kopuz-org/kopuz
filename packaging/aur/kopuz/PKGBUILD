@@ -6,6 +6,8 @@ pkgdesc="A modern music player, with the kopuzd daemon it runs on"
 arch=('x86_64')
 url="https://kopuz.moe"
 license=('EUPL-1.2')
+# Kopuz Legacy runs on the same daemon, and depends on it by this name.
+provides=('kopuzd')
 depends=(
     'ca-certificates'
     'alsa-lib'

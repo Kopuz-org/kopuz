@@ -78,9 +78,10 @@ let
       ;
     strictDeps = true;
     doCheck = false;
-    # Linux gets kopuzd and kopuzctl from packaging/nix/kopuz.nix; Darwin has no GPUI package, so they stay here.
+    # The app attaches to kopuzd, so it is built here too. Linux gets kopuzctl from packaging/nix/kopuz.nix;
+    # Darwin has no GPUI package, so it stays here.
     cargoExtraArgs =
-      "--locked -p kopuz-legacy" + lib.optionalString stdenv.isDarwin " -p kopuz-ctl -p kopuz-kopuzd";
+      "--locked -p kopuz-legacy -p kopuz-kopuzd" + lib.optionalString stdenv.isDarwin " -p kopuz-ctl";
 
     # On commonArgs so both the deps-only and final derivations see it.
     RUSTY_V8_ARCHIVE = librustyV8;
@@ -142,7 +143,7 @@ craneLib.mkCargoDerivation (
       ''}
 
       dx build --release --platform desktop -p kopuz-legacy --offline --frozen
-      ${lib.optionalString stdenv.isDarwin "cargo build --release --offline --frozen -p kopuz-ctl -p kopuz-kopuzd"}
+      cargo build --release --offline --frozen -p kopuz-kopuzd${lib.optionalString stdenv.isDarwin " -p kopuz-ctl"}
     '';
 
     installPhase = ''
@@ -154,6 +155,8 @@ craneLib.mkCargoDerivation (
         if stdenv.isLinux then
           ''
             cp -r target/dx/kopuz-legacy/release/linux/app/* $out/bin/
+            # Not in bin/, where it would collide with the kopuz package's; the wrapper points the app at it.
+            install -Dm755 target/release/kopuzd $out/libexec/kopuz-legacy/kopuzd
 
             install -Dm644 data/moe.kopuz.legacy.desktop \
               $out/share/applications/moe.kopuz.legacy.desktop
@@ -168,6 +171,8 @@ craneLib.mkCargoDerivation (
             cp -r target/dx/kopuz-legacy/release/macos/KopuzLegacy.app $out/bin/kopuz-legacy.app
             macBin=$(find $out/bin/kopuz-legacy.app/Contents/MacOS -maxdepth 1 -type f | head -1)
             ln -s "$macBin" $out/bin/kopuz-legacy
+            # Beside the app's real binary, where it looks for the daemon.
+            install -m755 target/release/kopuzd $out/bin/kopuz-legacy.app/Contents/MacOS/kopuzd
             install -m755 target/release/kopuzctl target/release/kopuzd $out/bin/
           ''
       }
@@ -179,6 +184,7 @@ craneLib.mkCargoDerivation (
       wrapProgram $out/bin/kopuz-legacy \
         "''${gappsWrapperArgs[@]}" \
         --chdir $out/bin \
+        --set-default KOPUZD $out/libexec/kopuz-legacy/kopuzd \
         --prefix PATH : ${lib.makeBinPath [ ffmpeg ]} \
         --prefix LD_LIBRARY_PATH : ${
           lib.makeLibraryPath [
@@ -190,7 +196,7 @@ craneLib.mkCargoDerivation (
     '';
 
     meta = {
-      description = "The legacy Dioxus interface of the Kopuz music player, with the daemon built in";
+      description = "The legacy Dioxus interface of the Kopuz music player";
       homepage = "https://kopuz.moe";
       license = lib.licenses.eupl12;
       maintainers = with lib.maintainers; [
