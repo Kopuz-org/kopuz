@@ -113,7 +113,8 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
 - **Spotify**: Your saved tracks, albums, and playlists, a **Discover** page,
   search, and scrobbling, with playback through Spotify's official Web Playback
   SDK or any **Spotify Connect** device you own. Needs Premium and a one-time
-  app setup. See [Spotify Setup](#spotify-setup).
+  app setup, or the Spotify Premium plugin with a browser sign-in. See
+  [Spotify Setup](#spotify-setup).
 - **SMB / NAS**: Add an SMB 2/3 share or subfolder as a music library, with
   embedded tags, cover art, and seekable playback without mounting the share.
   See [SMB setup and validation](docs/smb.md).
@@ -733,273 +734,35 @@ playlists, and like/unlike. Removing the source cleans up its isolated profile.
 
 ## Spotify Setup
 
-Spotify works differently from every other backend in Kopuz, so it needs a bit
-of one-time setup. Kopuz talks to the official Web API for your library, and the
-audio itself is played by Spotify's official Web Playback SDK running in a
-browser on your machine. Kopuz drives that player and shows everything in its
-own UI, but it never touches the audio stream, and it never asks for your
-password.
+There are two ways to bring Spotify into Kopuz, and both need Premium:
 
-### Before you start
+- **The built-in source**: your saved tracks, albums and playlists, a Discover
+  page and search, played through Spotify's Web Playback SDK or any Spotify
+  Connect device. It needs a Spotify app of your own; the one-time setup, what
+  you get and what Spotify limits are in [docs/spotify.md](docs/spotify.md).
+- **The Spotify Premium plugin**: install it from **Settings → Library →
+  Plugins** and sign in through Spotify's own page in your browser, with no app
+  of your own. Your library, liked songs and playlists play in Kopuz's own audio
+  engine. See
+  [kopuz-plugin-spotify](https://github.com/FormalSnake/kopuz-plugin-spotify).
 
-You need three things:
-
-- **Spotify Premium.** The Web Playback SDK refuses to stream on free accounts.
-  Browsing your library still works without Premium, playback does not.
-- **Your own Spotify client.** Kopuz does not ship a Client ID, you create one
-  in about two minutes and paste it in.
-- **A supported browser installed.** Chrome, Edge, Brave, Chromium, Vivaldi,
-  Helium or Safari on macOS. Firefox is not usable here: the SDK has a
-  long-standing bug in Firefox where playback dies a few seconds in, so Kopuz
-  will not pick it.
-
-  > [!NOTE]
-  > To use the Spotify backend with Helium, you need to place the Widevine files
-  > in the correct location. See
-  > [here](https://github.com/imputnet/helium/issues/116#issuecomment-3668370766)
-  > for more information. On NixOS using
-  > [hjem](https://github.com/feel-co/hjem), this can be done by adding
-  >
-  > ```nix
-  > hjem.users.your-username = {
-  >   xdg.config.files."net.imput.helium/WidevineCdm/latest-component-updated-widevine-cdm".text = ''
-  >     {"Path":"${pkgs.widevine-cdm}/share/google/chrome/WidevineCdm"}
-  >   '';
-  > };
-  > ```
-  >
-  > to your configuration.
-
-### 1. Create your Spotify app
-
-1. Open
-   [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard)
-   and log in with the account you want to listen with.
-2. Click **Create app**. Name and description can be anything, they are only
-   shown to you.
-3. In **Redirect URIs**, add exactly this, no trailing slash:
-
-   ```text
-   http://127.0.0.1:8898/callback
-   ```
-
-   Spotify compares this string character by character, so a typo here is the
-   single most common reason sign-in fails.
-
-4. Under **Which API/SDKs are you planning to use?**, tick both **Web API** and
-   **Web Playback SDK**.
-5. Save, then open the app's **Settings** and copy the **Client ID**. You never
-   need the Client Secret, Kopuz uses PKCE instead.
-6. Go to the app's **User Management** and add the display name and email of
-   every Spotify account that will sign in, including your own.
-
-> [!IMPORTANT]
-> A freshly created app is in Spotify's **Development Mode**. That means at most
-> five listed users can sign in, the app owner needs Premium, and some API
-> surfaces are restricted (see [What Spotify limits](#what-spotify-limits)
-> below). This is Spotify's policy, not a Kopuz limitation.
-
-### 2. Add the source in Kopuz
-
-Go to **Settings → Media servers → Add → Spotify**, paste your Client ID into
-the **Spotify Client ID** field, and save.
-
-Kopuz opens Spotify's consent page in your default browser. Approve it, and the
-redirect comes back to a small listener Kopuz runs on `127.0.0.1:8898` just for
-those few seconds. Make sure nothing else is sitting on port 8898 while you sign
-in. After that the source is ready, and Kopuz refreshes the token on its own
-from then on.
-
-### 3. Playing music
-
-There are two places your music can come out, and you can switch between them
-whenever you like.
-
-**The in-app player (default).** The first time you hit play, Kopuz opens a
-small player tab in a supported browser. That tab is doing the actual playing,
-because DRM playback only works in a real browser. Leave it open in the
-background and forget about it. Everything is still controlled from Kopuz:
-play/pause, seek, volume, next/previous, your queue, and your system media keys.
-The tab closes itself when you quit Kopuz.
-
-Browsers block sound until you interact with a page, so if the very first track
-sits there doing nothing, click once anywhere in that tab. Kopuz waits for that
-and then starts the track.
-
-**A Spotify Connect device.** The device button in the bottom bar lists whatever
-Spotify Connect targets you have around: your phone, the desktop app, a speaker,
-a TV. Pick one and Kopuz sends playback straight there, with no browser tab
-involved at all. Progress, play state, and the current track stay in sync in
-Kopuz, and your OS media widget follows along too. Pick **kopuz (this app)** to
-come back to the in-app player.
-
-### Settings worth knowing
-
-Both of these live on the Spotify row under **Settings → Media servers**:
-
-- **Spotify playback browser.** Which browser gets the player tab. **Automatic**
-  picks the first supported one it finds installed.
-- **Spotify playback device.** What Kopuz should do when Spotify is already
-  playing somewhere else as Kopuz starts up. **Other device** (the default)
-  means Kopuz adopts that session and just syncs to it instead of yanking
-  playback away from it. **This app** means Kopuz always plays locally.
-
-### What you get
-
-Saved tracks show up as favorites, saved albums as your library, and your
-playlists are browsable. There is a **Discover** page with On repeat, Jump back
-in, and All-time favorites, search across tracks/albums/artists, liking and
-unliking, and scrobbling to Libre.fm and ListenBrainz like any other source.
-
-### What Spotify limits
-
-Most of the rough edges here come from Spotify's Development Mode, not from
-Kopuz:
-
-- **Search returns at most ten results per type.** Development Mode apps get a
-  hard cap on the search endpoint.
-- **Playlists are read-only.** You can browse and play them, but creating and
-  editing playlists is not available for Spotify sources.
-- **Playlists you only follow may look empty.** Spotify only exposes the tracks
-  of playlists you own or collaborate on. Editorial playlists (Discover Weekly,
-  Release Radar, and friends) are off limits to third-party apps entirely.
-- **No downloads, no tag editing, no radio** for Spotify tracks.
-- **No equalizer, crossfade, or gapless** on Spotify audio. The browser owns
-  that audio pipeline, so Kopuz's own audio features do not apply to it.
-
-### Troubleshooting
-
-- **"Spotify playback needs Chrome, Edge, Brave, Chromium, Vivaldi, Helium, or
-  Safari"** means none of those were found. Install one, then pick it under
-  **Settings → Media servers**.
-- **Sign-in never completes.** Check the redirect URI on your Spotify app
-  character by character, and make sure nothing else is using port 8898.
-- **Sign-in is refused for a friend's account.** Add them under **User
-  Management** on your app first. Development Mode allows five users total.
-- **Auth errors after the app has been closed for a while.** Kopuz refreshes the
-  token on startup, so give it a moment. If it sticks, remove the Spotify source
-  and add it again.
-- **The Discover page is empty.** If you signed in before updating Kopuz, your
-  token may predate the scopes Discover needs. Sign out and back in.
-- **A track plays in the tab but Kopuz looks frozen**, or the other way around.
-  Closing the player tab by hand disconnects the device. Press play again in
-  Kopuz and it will open a fresh one.
+> [!NOTE]
+> Since 27 November 2025, Spotify only accepts HTTPS redirect URIs or a loopback
+> IP such as `http://127.0.0.1`, and refuses `localhost`. Kopuz signs in with
+> the authorization code flow and PKCE on `http://127.0.0.1:8898/callback`,
+> which Spotify still allows. Register it exactly like that: an app set up with
+> `localhost` will not sign in.
+> ([Spotify's notice](https://developer.spotify.com/blog/2025-10-14-reminder-oauth-migration-27-nov-2025))
 
 ## Logs & Debugging
 
-Kopuz logs through [`tracing`](https://docs.rs/tracing). Most of this is
-reachable from the app itself - **Settings → Logs** has **Open logs folder**,
-**Export logs**, and an **Enable Performance Tracing** toggle - so users never
-need a terminal to send a useful report.
-
-### Where the files live
-
-All files sit in the logs directory (the **Open logs folder** button jumps
-straight here):
-
-- Linux: `~/.cache/kopuz/logs/`
-- macOS: `~/Library/Caches/moe.kopuz.kopuz/logs/`
-- Windows: `%LOCALAPPDATA%\kopuz\kopuz\cache\logs\`
-
-| File                    | What it is                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `latest.log`            | The current session. Span timing + events; the live log.                                         |
-| `kopuz-<timestamp>.log` | Previous sessions, archived on startup (last 10 kept). A restart never erases the run before it. |
-| `crash-<timestamp>.txt` | Written **only on a crash** (Rust panic): message, backtrace, recent log tail, app/OS version.   |
-| `kopuz-trace.json`      | Performance trace - only when tracing is enabled (see below). Overwritten each run.              |
-
-Timestamps are UTC `YYYY-MM-DD_HH-MM-SS`, so the files sort chronologically.
-
-### Triage cheat-sheet
-
-**App crashed →** a `crash-<timestamp>.txt` is generated automatically. Ask the
-user for **Settings → Logs → Export logs** (bundles `latest.log` + the newest
-crash report into one file), or **Open logs folder** and grab the newest
-`crash-*.txt`.
-
-**Performance issue (freeze / slow load / stutter) →** ask the user to:
-
-1. **Settings → Logs → enable "Performance Tracing"**, then **restart** the app
-   (the toggle warns about this - the trace recorder is set up once at startup).
-2. Reproduce the slow action.
-3. **Quit the app** (this flushes the trace cleanly).
-4. **Settings → Logs → Open logs folder** and send `kopuz-trace.json` (or
-   **Export logs**).
-
-Open the trace at [speedscope.app](https://speedscope.app) or
-[ui.perfetto.dev](https://ui.perfetto.dev). Critical paths (YouTube stream
-resolve, browse/search/pagination, mix radio, library scan, downloads, playback
-transitions, per-component renders) are instrumented as named spans, and
-worker-thread work nests under the action that launched it, so the trace shows
-exactly where time goes. Turn it back off afterward - it adds overhead and grows
-the trace file during long sessions.
-
-### Power-user env vars
-
-Log **verbosity** is controlled by env vars for terminal runs:
-
-```bash
-# Verbose (debug-level) logs for a session
-KOPUZ_DEBUG=1 kopuz
-
-# Fine-grained, per-module (overrides KOPUZ_DEBUG); standard tracing directive syntax
-KOPUZ_LOG="server::ytmusic=trace,kopuz=debug" kopuz
-
-# Deep render-tree profiling: Dioxus's own per-component render/diff spans
-# (enable the trace toggle in Settings first; this just controls what's recorded)
-KOPUZ_LOG="info,dioxus_core=trace" kopuz
-```
-
-`RUST_LOG` works too; `KOPUZ_LOG` takes precedence.
-
-The **performance trace** is enabled only via **Settings → Logs → Enable
-Performance Tracing** (then restart) - there's no env var for it; the UI is the
-single source of truth. Off by default → zero overhead.
-
-> Debug builds add a **Trigger crash** button in Settings → Logs to exercise the
-> crash-report path. It's compiled out of release builds.
+Where the logs live, what to attach to a bug report and the debug environment
+variables are in [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Optimization
 
-Kopuz is built to feel snappy even with large libraries. Here's what we do under
-the hood:
-
-- **Skip what's already indexed** - the scanner keeps a `HashSet` of every path
-  it's already seen, so rescans only process new files. If you have 10,000
-  tracks, and then add 5 new ones, Kopuz will not re-read the other 9995. This
-  makes a huge difference, especially on HDDs.
-
-- **Parallel startup loading** - on launch, library, config, playlists, and
-  favorites all load in parallel with `tokio::join!`. Before this change,
-  everything loaded sequentially and you'd stare at a blank window for a bit.
-  Now it's near-instant.
-
-- **Album art caching** - cover images get extracted once and saved to disk
-  (`~/.cache/kopuz/covers/` on Linux, `~/Library/Caches/` on macOS). We also
-  cache the macOS now-playing artwork object in memory so it doesn't re-decode
-  the image every time the progress bar updates.
-
-- **Lazy loading images** - album covers in search results, track rows, and
-  genre views all use `loading="lazy"` so we're not loading hundreds of images
-  at once when you scroll through a big library.
-
-- **Non-blocking I/O** - all the heavy stuff (metadata parsing, file scanning,
-  saving library state) runs on `spawn_blocking` threads so the UI never
-  freezes. The main thread stays responsive even during a full library scan.
-
-- **Smarter sorting** - we use `sort_by_cached_key` instead of regular
-  `sort_by_key` for library views, which avoids recalculating the sort key (like
-  `.to_lowercase()`) on every comparison. Small thing perhaps, but it adds up
-  with thousands of tracks.
-
-- **HTTP caching for artwork** - the custom `artwork://` protocol serves images
-  with `Cache-Control: public, max-age=31536000` so the Webview doesn't
-  re-request covers it already has.
-
-Overall, these changes brought the rescan time down _significantly_ and the app
-feels much more responsive, especially with libraries over 5000 tracks. Memory
-usage stays reasonable too since we're not holding decoded images in memory
-longer than needed.
+How Kopuz stays quick with large libraries is in
+[docs/performance.md](docs/performance.md).
 
 ## Tech Stack
 
