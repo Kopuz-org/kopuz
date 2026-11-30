@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 
 const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Kopuz-org/kopuz/releases/latest";
 
+/// The Kopuz release this build belongs to, which kopuz-utils carries.
 /// `KOPUZ_UPDATE_PRETEND_VERSION` overrides it to exercise the updater against
 /// the published release; release CI never sets it.
 const CURRENT_VERSION: &str = match option_env!("KOPUZ_UPDATE_PRETEND_VERSION") {
     Some(version) => version,
-    None => env!("CARGO_PKG_VERSION"),
+    None => utils::build_info::VERSION,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +108,7 @@ fn is_newer_version(current: &str, candidate: &str) -> bool {
 
 fn http_client(timeout: std::time::Duration) -> Option<reqwest::Client> {
     utils::http::builder()
-        .user_agent(format!("kopuz/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("kopuz/{}", utils::build_info::VERSION))
         .timeout(timeout)
         .build()
         .ok()

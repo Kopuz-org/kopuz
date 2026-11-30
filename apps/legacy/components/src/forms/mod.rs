@@ -64,18 +64,13 @@ mod tests {
 
     #[test]
     fn every_reason_and_code_has_a_message_in_the_baseline_locale() {
-        let baseline = include_str!("../../../../common/i18n/locales/en.ftl");
+        // Every locale falls back to en.ftl, so a key only comes back as itself when en.ftl lacks it.
         let keys = api::ErrorReason::ALL
             .iter()
             .map(|reason| reason.message_key())
             .chain(api::ErrorCode::ALL.iter().map(|code| code.message_key()));
         for key in keys {
-            assert!(
-                baseline
-                    .lines()
-                    .any(|line| line.starts_with(&format!("{key} ="))),
-                "{key} is missing from en.ftl"
-            );
+            assert_ne!(i18n::t(key), key, "{key} is missing from en.ftl");
         }
     }
 }
