@@ -33,57 +33,80 @@
 </div>
 
 Kopuz puts your music folder, your Jellyfin or Subsonic server, SMB shares,
-audio CDs, YouTube Music, SoundCloud and Spotify into one library. Under the
-hood it is two parts: `kopuzd`, a small daemon that owns the library and plays
-the audio, and an app that talks to it. You can also drive it from a terminal
-with [`kopuzctl`](docs/cli.md).
+audio CDs, YouTube Music, SoundCloud and Spotify into one library, with one
+queue, one search and one set of playlists. It runs on Linux, macOS, Windows and
+Android.
 
 ## Features
 
-|              |                                                                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Sources**  | Local folders, Jellyfin, Subsonic and Navidrome, [SMB shares](docs/smb.md), audio CDs, YouTube Music, SoundCloud, Spotify, Clippsly |
-| **Library**  | Artists, albums, genres, playlists, favorites synced to your server, play counts, instant search                                    |
-| **Playback** | 10-band equalizer, crossfade, synced lyrics, mix radio, mono and channel swap                                                       |
-| **Desktop**  | System media controls on Linux, macOS and Windows, tray, mini player, Discord status                                                |
-| **Looks**    | Themes, your own theme and font, [matugen and pywal colors](docs/matugen-pywal.md), reduced motion                                  |
-| **Extras**   | ListenBrainz scrobbling, YouTube downloads, [plugins](docs/plugins.md), 28 languages                                                |
-| **Control**  | [`kopuzctl`](docs/cli.md), a [gRPC API](docs/api.md) and [`kopuz://` links](docs/protocol.md)                                       |
+| Area            | What you get                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| **Your files**  | Local folders, [SMB shares](docs/smb.md) and audio CDs, with tags, cover art and fast rescans      |
+| **Your server** | Jellyfin and Subsonic or Navidrome, with favorites and playlists synced to the server              |
+| **Streaming**   | YouTube Music (signed in or anonymous), SoundCloud, Spotify Premium, Clippsly                      |
+| **Listening**   | Synced lyrics, a 10-band equalizer, crossfade, channel modes and mix radio from any track          |
+| **Offline**     | Download tracks, rip CDs to FLAC, and save YouTube links as tagged files in your library           |
+| **Desktop**     | Media keys and Now Playing on Linux, macOS and Windows, a tray icon, a mini player, Discord status |
+| **Phone**       | The same app on Android, with Android Auto in the car                                              |
+| **Looks**       | Themes, your own theme and font, [matugen and pywal colors](docs/matugen-pywal.md)                 |
+| **Extras**      | ListenBrainz scrobbling, play counts, [plugins](docs/plugins.md), 28 languages                     |
 
 Every feature, with the details, is in the [feature list](docs/features.md).
 
+## How it works
+
+Kopuz is two parts. `kopuzd` is a small daemon that owns your library, your
+accounts and the audio. The app you see talks to it over a local socket, and
+starts it when it is not running. Because the daemon does the work, you can also
+drive it from a terminal with [`kopuzctl`](docs/cli.md), from your own code
+through its [gRPC API](docs/api.md), or from a web page with a
+[`kopuz://` link](docs/protocol.md).
+
+Each release has two apps on the same daemon: **Kopuz**, the native one, and
+**Kopuz Legacy**, the previous Dioxus interface. They share your library and
+settings.
+
 ## Install
 
-| Where           | How                                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Flatpak         | `flatpak install flathub moe.kopuz.kopuz`                                                                           |
-| Arch (AUR)      | `paru -S kopuz` (or `kopuz-bin`)                                                                                    |
-| macOS           | `brew install --cask --no-quarantine kopuz-org/tap/kopuz`                                                           |
-| Nix             | `nix run github:Kopuz-org/kopuz`                                                                                    |
-| Android         | [Google Play](https://play.google.com/store/apps/details?id=moe.kopuz.kopuz), or the APK from releases              |
-| Everything else | AppImage, `.deb`, `.rpm` and Windows installers on the [releases page](https://github.com/Kopuz-org/kopuz/releases) |
+| Where          | How                                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------- |
+| Flatpak        | `flatpak install flathub moe.kopuz.kopuz`                                                                     |
+| Arch (AUR)     | `paru -S kopuz`, or `kopuz-bin` for the prebuilt one                                                          |
+| Debian, Fedora | `.deb` and `.rpm` on the [releases page](https://github.com/Kopuz-org/kopuz/releases)                         |
+| Other Linux    | The AppImage on the releases page                                                                             |
+| macOS          | `brew install --cask --no-quarantine kopuz-org/tap/kopuz`                                                     |
+| Windows        | The installer on the releases page                                                                            |
+| Android        | [Google Play](https://play.google.com/store/apps/details?id=moe.kopuz.kopuz), or the APK on the releases page |
+| Nix            | `nix run github:Kopuz-org/kopuz`                                                                              |
 
-To get the prebuilt Nix package instead of compiling it, add the cache:
+On NixOS, add the flake and the binary cache, so you download Kopuz instead of
+building it:
 
 ```nix
+# flake.nix
+inputs.kopuz.url = "github:Kopuz-org/kopuz";
+
+# configuration.nix
 nix.settings = {
   substituters = [ "https://kopuz.cachix.org" ];
   trusted-public-keys = [ "kopuz.cachix.org-1:J2X3AnAYhKTJW5S3aCLoA1ckonQXVNZMQvhZA0YAufw=" ];
 };
+environment.systemPackages = [ inputs.kopuz.packages.${pkgs.stdenv.hostPlatform.system}.default ];
 ```
 
-Each release has two apps on the same `kopuzd`: **Kopuz**, the native one, and
-**Kopuz Legacy**, the previous Dioxus interface. They share your library and
-settings.
-
-The [install guide](docs/install.md) covers the NixOS flake and hjem, audio CDs,
-AppImage quirks, building the Android app and where Kopuz keeps its files.
+The [install guide](docs/install.md) has the rest: managing settings with hjem,
+audio CD libraries, AppImage quirks, building the Android app, and where Kopuz
+keeps its files.
 
 ## Sources
 
-Local folders, Jellyfin and Subsonic are added from the sources page in
-Settings. YouTube Music, SoundCloud and Spotify need a one-time setup, explained
-in [setting up streaming sources](docs/sources.md).
+| Source                                 | How to add it                                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Local folders, Jellyfin, Subsonic, SMB | The sources page in Settings                                                                            |
+| Audio CDs                              | Insert the disc; Kopuz asks whether to play it ([needs libcdio](docs/install.md#audio-cds))             |
+| YouTube Music                          | Sign in once through your browser, or use it anonymously ([setup](docs/sources.md#youtube-music-setup)) |
+| SoundCloud                             | Sign in once through your browser ([setup](docs/sources.md#soundcloud-setup))                           |
+| Spotify                                | Premium and a Spotify app of your own ([setup](docs/sources.md#spotify-setup))                          |
 
 ## Building
 
@@ -94,12 +117,25 @@ cd kopuz
 just serve
 ```
 
-The apps live in their own repositories,
-[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and
+`just serve` starts the legacy app on a debug daemon of its own, and
+`just gpui run` does the same for the native app. The apps live in their own
+repositories, [kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and
 [kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy), as submodules here.
-[Developing Kopuz](docs/development.md) has the dependencies for each distro,
-how the three repositories release together, and the checks to run. When
-something goes wrong, see [logs and debugging](docs/troubleshooting.md).
+
+## Documentation
+
+- [Install guide](docs/install.md): every platform, NixOS and hjem, audio CDs,
+  Android builds
+- [Streaming sources](docs/sources.md): YouTube Music, SoundCloud and Spotify
+  setup
+- [Feature list](docs/features.md): everything Kopuz does, in detail
+- [Developing Kopuz](docs/development.md): dependencies, the three repositories,
+  releases
+- [Logs and debugging](docs/troubleshooting.md): where logs live and what to
+  send with a bug
+- [`kopuzctl`](docs/cli.md), [API](docs/api.md),
+  [`kopuz://` links](docs/protocol.md), [plugins](docs/plugins.md),
+  [SMB](docs/smb.md), [matugen and pywal](docs/matugen-pywal.md)
 
 ## About the Name
 
