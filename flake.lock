@@ -18,11 +18,11 @@
     "kopuz-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1796063537,
-        "narHash": "sha256-9ch2AbZGwKQB7ydAQGgcJnHuH9GtAfOQ1ZnNh7K1+2c=",
+        "lastModified": 1796075618,
+        "narHash": "sha256-TZFwNlktS48asruL7i4Rdxo9WzvJa8ixPp3PNP+/9b4=",
         "owner": "Kopuz-org",
         "repo": "kopuz-gpui",
-        "rev": "27f1e8c4064aa3ac85ff7dc7c28301400ca0e966",
+        "rev": "b45aa5ecaa41fb05237b1ecc737003fb8904546e",
         "type": "github"
       },
       "original": {
@@ -34,11 +34,11 @@
     "kopuz-legacy": {
       "flake": false,
       "locked": {
-        "lastModified": 1796063540,
-        "narHash": "sha256-VaqfVqVBWzY3cdS539cM15vJWC8+h4UAPzCymICyoB4=",
+        "lastModified": 1796075623,
+        "narHash": "sha256-PzNaT5nz7h1Zv41SRwLj4b0s+zN2OU/BekTmsScw8WM=",
         "owner": "Kopuz-org",
         "repo": "kopuz-legacy",
-        "rev": "4ec59a0303655aa7d9ef6cc3ba1a6405e56dcc24",
+        "rev": "5b41c19b8e71c2aa3538ea05504aa1937b3832ab",
         "type": "github"
       },
       "original": {
