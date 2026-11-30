@@ -3511,6 +3511,7 @@ dependencies = [
 name = "kopuz-daemon"
 version = "1.0.1"
 dependencies = [
+ "aes-gcm 0.11.0",
  "async-trait",
  "base64",
  "directories",

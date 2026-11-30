@@ -24,6 +24,7 @@ pub struct LocalApi {
     pub(super) sources: Option<Arc<crate::sources::SourceService>>,
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
     pub(super) hub: Option<Arc<crate::hub::HubService>>,
+    pub(super) hub_remote: Option<Arc<crate::hub::remote::HubRemoteSink>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
     pub(super) external_controllers:
         HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
@@ -77,6 +78,7 @@ impl LocalApi {
             sources: None,
             integrations: None,
             hub: None,
+            hub_remote: None,
             downloader: None,
             external_controllers: HashMap::new(),
             video: None,
@@ -257,6 +259,11 @@ impl LocalApi {
         self.downloader
             .as_deref()
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a downloader"))
+    }
+
+    pub fn with_hub_remote(mut self, remote: Arc<crate::hub::remote::HubRemoteSink>) -> Self {
+        self.hub_remote = Some(remote);
+        self
     }
 
     pub fn with_external_controller(
@@ -491,7 +498,41 @@ impl api::PlayerApi for LocalApi {
         &self,
         source_id: String,
     ) -> Result<Vec<api::ExternalDevice>, ApiError> {
-        self.external_sink(&source_id).await?.devices().await
+        use crate::external::ExternalDeviceController as _;
+
+        let mut devices = Vec::new();
+        let source_result = match self.external_sink(&source_id).await {
+            Ok(sink) => match sink.devices().await {
+                Ok(found) => {
+                    devices.extend(found);
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+
+        let hub_available = self
+            .hub_remote
+            .as_ref()
+            .is_some_and(|remote| remote.is_available());
+        if hub_available && let Some(hub_remote) = &self.hub_remote {
+            match hub_remote.devices().await {
+                Ok(found) => {
+                    devices.extend(found);
+                    return Ok(devices);
+                }
+                Err(error) => {
+                    if source_result.is_ok() {
+                        tracing::debug!(%error, "could not list Kopuzer hub online devices");
+                        return Ok(devices);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+
+        source_result.map(|()| devices)
     }
 
     async fn select_external_device(
@@ -499,10 +540,55 @@ impl api::PlayerApi for LocalApi {
         source_id: String,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
-        self.external_sink(&source_id)
-            .await?
-            .select_device(device_id)
-            .await
+        use crate::external::ExternalDeviceController as _;
+
+        match device_id {
+            None => {
+                let mut handled = false;
+                if let Some(hub_remote) = &self.hub_remote
+                    && hub_remote.is_selected()
+                {
+                    hub_remote.select_device(None).await?;
+                    handled = true;
+                }
+                match self.external_sink(&source_id).await {
+                    Ok(sink) => {
+                        sink.select_device(None).await?;
+                        Ok(())
+                    }
+                    Err(_) if handled => Ok(()),
+                    Err(error) => {
+                        if let Some(hub_remote) = &self.hub_remote
+                            && hub_remote.is_available()
+                        {
+                            hub_remote.select_device(None).await
+                        } else {
+                            Err(error)
+                        }
+                    }
+                }
+            }
+            Some(id) if id.starts_with(crate::hub::remote::HUB_DEVICE_PREFIX) => {
+                let hub_remote = self.hub_remote.as_ref().ok_or_else(|| {
+                    ApiError::unsupported("this daemon runs without Kopuzer hub remote control")
+                })?;
+                if let Ok(sink) = self.external_sink(&source_id).await {
+                    let _ = sink.select_device(None).await;
+                }
+                hub_remote.select_device(Some(id)).await
+            }
+            Some(id) => {
+                if let Some(hub_remote) = &self.hub_remote
+                    && hub_remote.is_selected()
+                {
+                    let _ = hub_remote.select_device(None).await;
+                }
+                self.external_sink(&source_id)
+                    .await?
+                    .select_device(Some(id))
+                    .await
+            }
+        }
     }
 
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
