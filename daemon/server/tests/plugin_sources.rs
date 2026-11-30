@@ -408,7 +408,7 @@ async fn a_sync_reports_the_servers_play_stats() {
     );
 }
 #[tokio::test(flavor = "multi_thread")]
-async fn artist_info_comes_back_as_plain_text_with_a_stored_image_ref() {
+async fn artist_info_comes_back_as_plain_text_with_the_servers_image() {
     let mut routes = subsonic_library();
     routes.insert(
         "/rest/getArtistInfo2.view",
@@ -439,10 +439,8 @@ async fn artist_info_comes_back_as_plain_text_with_a_stored_image_ref() {
     assert_eq!(info.similar.len(), 1);
     assert_eq!(info.similar[0].name, "Boris");
     assert_eq!(info.similar[0].id.as_deref(), Some("ar-2"));
-    assert_eq!(
-        info.image.as_deref(),
-        Some("directurl:https://img.test/large.jpg")
-    );
+    // The native source hands the server's URL on as it is; a cover ref reads it the same as `directurl:`.
+    assert_eq!(info.image.as_deref(), Some("https://img.test/large.jpg"));
 
     let asked = server
         .requests()
@@ -590,7 +588,7 @@ async fn an_artist_mix_reads_the_artists_albums() {
     routes.insert(
         "/rest/getArtist.view",
         subsonic_ok(serde_json::json!({
-            "artist": { "id": "ar-1", "album": [{ "id": "al-1", "name": "First" }] }
+            "artist": { "id": "ar-1", "name": "Ada", "album": [{ "id": "al-1", "name": "First" }] }
         })),
     );
     routes.insert(
@@ -733,6 +731,38 @@ async fn a_failed_extension_probe_is_asked_again() {
     assert!(page.is_ok(), "the probe is retried, got {:?}", page.err());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_answers_it_has_no_extensions_is_asked_once() {
+    // A plain Subsonic server answers the probe with an error of its own rather than a list.
+    let mut routes = subsonic_library();
+    routes.insert(
+        "/rest/getOpenSubsonicExtensions.view",
+        (
+            200,
+            serde_json::json!({ "subsonic-response": {
+                "status": "failed", "version": "1.16.1",
+                "error": { "code": 70, "message": "Not found" }
+            } })
+            .to_string(),
+        ),
+    );
+    let server = FakeServer::start(routes).await;
+    let db = db::init(&unique_db()).await.unwrap();
+    let (sources, active) = sources_for(MusicService::Subsonic, &server.url);
+    let src = source::resolve(db, &sources, &active);
+
+    for _ in 0..2 {
+        let err = src.sonic_path("s-1", "s-2", 25).await.unwrap_err();
+        assert!(matches!(err, SourceError::Unsupported(_)), "{err:?}");
+    }
+    let probes = server
+        .requests()
+        .iter()
+        .filter(|r| r.starts_with("/rest/getOpenSubsonicExtensions.view"))
+        .count();
+    assert_eq!(probes, 1, "the server's answer is kept");
+}
+
 fn mix_routes(extension: bool) -> HashMap<&'static str, (u16, String)> {
     let mut routes = subsonic_library();
     let advertised = if extension {
@@ -779,13 +809,14 @@ fn every_built_in_service_has_a_plugin() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_resolve_is_returned_not_retried_by_the_load() {
-    // The Subsonic plugin cannot build a stream URL from this base, so its resolve fails.
+    // The server has no stream for the track, so the Clippsly plugin's resolve fails.
+    let server = FakeServer::start(HashMap::new()).await;
     let db = db::init(&unique_db()).await.unwrap();
-    let (sources, active) = sources_for(MusicService::Subsonic, "http://[bad");
+    let (sources, active) = sources_for(MusicService::Clippsly, &server.url);
     let src = source::resolve(db, &sources, &active);
 
     let opened = src
-        .open_stream("s-1", config::StreamQuality::High, None)
+        .open_stream("7", config::StreamQuality::High, None)
         .await;
     assert!(
         opened.is_err(),
@@ -796,6 +827,30 @@ async fn a_failed_resolve_is_returned_not_retried_by_the_load() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plain_stream_comes_back_resolved_so_the_load_asks_once() {
+    let server = FakeServer::start(HashMap::from([(
+        "/v1/tracks/7/stream",
+        (
+            200,
+            serde_json::json!({ "stream": { "url": "/media/7.mp3", "bitrate": 320 } }).to_string(),
+        ),
+    )]))
+    .await;
+    let db = db::init(&unique_db()).await.unwrap();
+    let (sources, active) = sources_for(MusicService::Clippsly, &server.url);
+    let src = source::resolve(db, &sources, &active);
+
+    let opened = src
+        .open_stream("7", config::StreamQuality::High, None)
+        .await;
+    let Ok(server::source::Opened::Resolved(info)) = opened else {
+        panic!("expected the resolved stream, got {:?}", opened.err());
+    };
+    assert_eq!(info.url, format!("{}/media/7.mp3", server.url));
+    assert_eq!(server.requests().len(), 1, "resolved once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subsonic_stream_is_left_to_the_load_to_resolve() {
     let db = db::init(&unique_db()).await.unwrap();
     let (sources, active) = sources_for(MusicService::Subsonic, "http://music.test");
     let src = source::resolve(db, &sources, &active);
@@ -803,8 +858,10 @@ async fn a_plain_stream_comes_back_resolved_so_the_load_asks_once() {
     let opened = src
         .open_stream("s-1", config::StreamQuality::High, None)
         .await;
-    let Ok(server::source::Opened::Resolved(info)) = opened else {
-        panic!("expected the resolved stream, got {:?}", opened.err());
-    };
+    assert!(matches!(opened, Ok(server::source::Opened::Unopened)));
+    let info = src
+        .resolve_stream("s-1", config::StreamQuality::High)
+        .await
+        .expect("a stream URL");
     assert!(info.url.contains("/rest/stream.view"), "{}", info.url);
 }
