@@ -62,7 +62,11 @@ fn export_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Android has no save dialog, so the export does nothing there.
 fn export(cx: &mut App) {
+    if cfg!(target_os = "android") {
+        return;
+    }
     let prompt = cx.prompt_for_new_path(&export_dir(), Some(EXPORT_NAME));
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(dest))) = prompt.await else {

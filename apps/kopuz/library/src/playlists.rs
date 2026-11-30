@@ -129,6 +129,24 @@ impl Library {
     }
 }
 
+/// The same two as a phone's more-menu items, in the same order and doing the same.
+pub(crate) fn playlist_actions(cx: &App) -> Vec<crate::bar::MenuAction> {
+    let mut actions = Vec::new();
+    if SourcesModel::global(cx).read(cx).capabilities().folders {
+        actions.push(crate::bar::MenuAction::new(
+            icons::FOLDER,
+            t("new_folder"),
+            new_folder,
+        ));
+    }
+    actions.push(crate::bar::MenuAction::new(
+        icons::PLUS,
+        t("add_playlist"),
+        open_add_playlist,
+    ));
+    actions
+}
+
 /// Ask for the new folder's name first; an empty answer makes nothing.
 pub(crate) fn new_folder(window: &mut Window, cx: &mut App) {
     components::dialogs::open_rename(

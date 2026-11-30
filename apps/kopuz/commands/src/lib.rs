@@ -180,6 +180,11 @@ fn build_menu_with(
     run: Option<Runner>,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    if components::phone::is_touch(cx) {
+        menu = menu
+            .min_w(components::menus::TOUCH_MENU_WIDTH)
+            .scrollable(true);
+    }
     let mut previous: Option<Section> = None;
     for command in all() {
         if command.section == Section::Hidden || !command.is_available(&target, cx) {

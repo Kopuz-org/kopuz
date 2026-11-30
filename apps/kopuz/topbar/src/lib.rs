@@ -3,6 +3,7 @@
 mod bounds;
 pub mod frame;
 mod offline;
+pub mod phone;
 mod settings;
 mod switcher;
 mod tabs;
@@ -100,6 +101,8 @@ pub struct TopBar {
     controls_up_top: bool,
     activity: Option<AnyView>,
     rail: Option<AnyView>,
+    /// What the activity slot adds to a phone header's overflow menu, where its buttons have no room.
+    phone_entries: Option<phone::MenuEntries>,
     compact: bool,
     compact_below: Pixels,
     _subscriptions: Vec<Subscription>,
@@ -138,6 +141,7 @@ impl TopBar {
             rail: None,
             compact: false,
             compact_below: COMPACT_BELOW,
+            phone_entries: None,
             _subscriptions: subscriptions,
         };
         this.reread(cx);
@@ -186,6 +190,16 @@ impl TopBar {
                 .clone()
                 .map(|view| view.cached(gpui_kit::StyleRefinement::default().size_full())),
         )
+    }
+
+    /// The entries the activity slot puts in a phone header's overflow menu; unused off a phone.
+    pub fn set_phone_entries(
+        &mut self,
+        entries: Option<phone::MenuEntries>,
+        cx: &mut Context<Self>,
+    ) {
+        self.phone_entries = entries;
+        cx.notify();
     }
 
     fn reread(&mut self, cx: &App) {
@@ -376,7 +390,8 @@ impl TopBar {
     /// The palette's doorway: it looks like a field, and clicking it opens the palette.
     fn search(&self, cx: &App) -> AnyElement {
         let shortcut = commands::keystroke_for("app.palette", cx)
-            .and_then(|held| gpui_kit::Keystroke::parse(&held).ok());
+            .and_then(|held| gpui_kit::Keystroke::parse(&held).ok())
+            .filter(|_| !theme::mobile::is_touch(cx));
         SearchTrigger::new("nav-search", t("search_placeholder"))
             .on_open(|_, cx| store::Chrome::open_quick_search(cx))
             .shortcut(shortcut)
@@ -465,6 +480,9 @@ impl TopBar {
 impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timing = profile::render("topbar");
+        if theme::mobile::is_compact(cx) {
+            return phone::header(self.activity.clone(), self.phone_entries.clone(), cx);
+        }
         let artists_remote = store::SourcesModel::global(cx)
             .read(cx)
             .capabilities()

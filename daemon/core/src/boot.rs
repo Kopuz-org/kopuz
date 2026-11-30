@@ -390,6 +390,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations));
     crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations));
     crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations));
+    #[cfg(target_os = "android")]
+    crate::android_auto::spawn(api.clone());
 
     Ok(Core {
         api,
