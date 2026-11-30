@@ -1,5 +1,6 @@
 //! The phone's chrome, drawn only under the Android host: a slim header over the page and a tab
-//! bar under the player bar, each reaching into the safe area it borders.
+//! bar under the player bar, each reaching into the safe area it borders. A tablet trades the tab
+//! bar for a rail down the left edge, as the legacy app's tablet layout did with its sidebar.
 
 use std::rc::Rc;
 
@@ -32,12 +33,27 @@ const PILL_TINT: f32 = 0.18;
 const HEADER_GLYPH: Pixels = px(20.);
 const MENU_GLYPH: Pixels = px(16.);
 const MENU_WIDTH: Pixels = px(220.);
+/// Material's navigation rail: glyph over label, upright.
+const RAIL_WIDTH: Pixels = px(80.);
+/// Sideways there is room for the label beside the glyph.
+const RAIL_WIDE_WIDTH: Pixels = px(220.);
+const RAIL_ITEM_HEIGHT: Pixels = px(72.);
+const RAIL_WIDE_ITEM_HEIGHT: Pixels = px(56.);
+
+/// Where a destination's button sits.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    TabBar,
+    Rail,
+    WideRail,
+}
 
 /// What a phone header's overflow menu takes from elsewhere: the status cluster's lists, which have no
 /// buttons of their own on a phone.
 pub type MenuEntries = Rc<dyn Fn(PopupMenu, &App) -> PopupMenu>;
 
-/// The nav's visible destinations in its order: those that take a tab, then those the overflow menu holds.
+/// The nav's visible destinations in its order: those that take a tab, then those the overflow menu
+/// holds. A tablet's rail has room for all of them.
 fn split(cx: &App) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut tabs: Vec<&'static str> = store::layout(cx)
         .nav
@@ -50,7 +66,10 @@ fn split(cx: &App) -> (Vec<&'static str>, Vec<&'static str>) {
                 .find(|d| *d == name)
         })
         .collect();
-    let rest = tabs.split_off(DESTINATION_TABS.min(tabs.len()));
+    let rest = match theme::mobile::is_tablet(cx) {
+        true => Vec::new(),
+        false => tabs.split_off(DESTINATION_TABS.min(tabs.len())),
+    };
     (tabs, rest)
 }
 
@@ -97,12 +116,17 @@ pub(crate) fn header(
         let roots: Vec<&'static str> = tab_names.iter().chain(&rest).copied().collect();
         navigator.can_go_back() && !at_root(navigator.current(), &roots)
     };
+    // A tablet's rail already keeps clear of the left edge.
+    let lead = match theme::mobile::is_tablet(cx) {
+        true => px(0.),
+        false => insets.left,
+    };
     h_flex()
         .w_full()
         .h(HEADER_HEIGHT + insets.top)
         .flex_shrink_0()
         .pt(insets.top)
-        .pl(insets.left)
+        .pl(lead)
         .pr(insets.right)
         .bg(style::black(SCRIM, cx))
         .border_b_1()
@@ -240,6 +264,7 @@ pub fn tab_bar(cx: &App) -> AnyElement {
             t(tabs::label(name)),
             lit == Some(name),
             route,
+            Place::TabBar,
             cx,
         ))
     });
@@ -260,6 +285,65 @@ pub fn tab_bar(cx: &App) -> AnyElement {
             t("settings"),
             settings,
             Route::Settings { section: None },
+            Place::TabBar,
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// A tablet's navigation: every destination down the left edge, Settings at its foot, reaching into
+/// the safe areas above, below and to the left. Upright it is a slim rail of glyphs over labels;
+/// sideways, labels beside the glyphs.
+pub fn side_rail(cx: &App) -> AnyElement {
+    let insets = theme::mobile::safe_insets(cx);
+    let place = match theme::mobile::is_wide(cx) {
+        true => Place::WideRail,
+        false => Place::Rail,
+    };
+    let width = match place {
+        Place::WideRail => RAIL_WIDE_WIDTH,
+        _ => RAIL_WIDTH,
+    };
+    let (destinations, _) = split(cx);
+    let (lit, settings) = current(cx);
+    let tabs = destinations.into_iter().filter_map(|name| {
+        let route = Route::destination(name)?;
+        Some(tab(
+            name,
+            tabs::icon(name),
+            t(tabs::label(name)),
+            lit == Some(name),
+            route,
+            place,
+            cx,
+        ))
+    });
+    v_flex()
+        .id("tablet-rail")
+        .h_full()
+        .w(width + insets.left)
+        .flex_shrink_0()
+        .pt(insets.top + px(8.))
+        .pb(insets.bottom + px(8.))
+        .pl(insets.left)
+        .bg(style::black(SCRIM, cx))
+        .border_r_1()
+        .border_color(style::white(style::BORDER_SOFT, cx))
+        .child(
+            v_flex()
+                .id("tablet-rail-destinations")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(tabs),
+        )
+        .child(tab(
+            "settings",
+            icons::SETTINGS,
+            t("settings"),
+            settings,
+            Route::Settings { section: None },
+            place,
             cx,
         ))
         .into_any_element()
@@ -271,6 +355,7 @@ fn tab(
     label: SharedString,
     lit: bool,
     route: Route,
+    place: Place,
     cx: &App,
 ) -> impl IntoElement {
     let ink = match lit {
@@ -281,33 +366,57 @@ fn tab(
         true => cx.theme().primary,
         false => ink,
     };
-    v_flex()
-        .id(SharedString::from(format!("phone-tab-{name}")))
-        .flex_1()
-        .min_w(TOUCH_TARGET)
-        .h_full()
+    let pill = div()
+        .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
-        .gap_1()
-        .cursor_pointer()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(PILL_WIDTH)
-                .h(PILL_HEIGHT)
-                .rounded_full()
-                .when(lit, |pill| pill.bg(cx.theme().primary.opacity(PILL_TINT)))
-                .child(icons::icon(glyph).size(TAB_GLYPH).text_color(glyph_ink)),
-        )
-        .child(
-            div()
-                .text_size(TAB_LABEL)
-                .text_color(ink)
-                .when(lit, |label| label.font_weight(FontWeight::SEMIBOLD))
-                .child(label),
-        )
+        .w(PILL_WIDTH)
+        .h(PILL_HEIGHT)
+        .rounded_full()
+        .when(lit, |pill| pill.bg(cx.theme().primary.opacity(PILL_TINT)))
+        .child(icons::icon(glyph).size(TAB_GLYPH).text_color(glyph_ink));
+    let label = div()
+        .text_color(ink)
+        .truncate()
+        .when(lit, |label| label.font_weight(FontWeight::SEMIBOLD))
+        .child(label);
+    let id = SharedString::from(format!("phone-tab-{name}"));
+    let item = match place {
+        Place::TabBar => v_flex()
+            .id(id)
+            .flex_1()
+            .min_w(TOUCH_TARGET)
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(pill)
+            .child(label.text_size(TAB_LABEL)),
+        Place::Rail => v_flex()
+            .id(id)
+            .w_full()
+            .h(RAIL_ITEM_HEIGHT)
+            .flex_shrink_0()
+            .px_1()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(pill)
+            .child(label.max_w_full().text_size(TAB_LABEL)),
+        // The pill keeps its place at the left, so the glyphs line up as they do upright.
+        Place::WideRail => h_flex()
+            .id(id)
+            .w_full()
+            .h(RAIL_WIDE_ITEM_HEIGHT)
+            .flex_shrink_0()
+            .px_3()
+            .items_center()
+            .gap_3()
+            .child(pill)
+            .child(label.flex_1().min_w_0().text_sm()),
+    };
+    item.cursor_pointer()
         .on_click(move |_, _, cx| Navigator::navigate(route.clone(), cx))
 }
 

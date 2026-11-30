@@ -1,6 +1,7 @@
 //! The phone layout's measures, for the components and pages that draw a compact form.
 //!
-//! Only read behind [`is_compact`], which is true under the Android host alone, so desktop never sees them.
+//! Only read behind [`is_compact`], which is true under the Android host alone, so desktop never sees them;
+//! [`is_tablet`] marks the touch layouts with a tablet's room.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,7 +17,7 @@ use gpui_kit::{
 
 use crate::{icons, style};
 
-pub use theme::mobile::{TOUCH_TARGET, is_compact, is_touch};
+pub use theme::mobile::{TOUCH_TARGET, is_compact, is_tablet, is_touch, is_wide};
 
 /// A page's title on a phone, where the desktop's `text-3xl` would take a third of the width.
 pub const TITLE: Pixels = px(22.);

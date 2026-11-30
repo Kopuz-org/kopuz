@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use store::layout::SheetTab;
 use store::{Chrome, PlayerModel, actions};
-use theme::mobile::{TOUCH_TARGET, safe_insets};
+use theme::mobile::{TOUCH_TARGET, is_tablet, is_wide, safe_insets};
 
 use crate::NowPlaying;
 use crate::meta::{crossfade, playing_from, track_picture};
@@ -31,6 +31,9 @@ const GLYPH: Pixels = px(20.);
 const CLOSE_GLYPH: Pixels = px(24.);
 /// The player's side margin, inside the safe area.
 const GUTTER: Pixels = px(20.);
+/// How wide the player's column grows on a tablet, as the legacy app capped it: past this the
+/// artwork would crowd the controls off a sideways screen, and the transport would stretch.
+const TABLET_COLUMN: Pixels = px(640.);
 /// What the player keeps besides the artwork: header, title, marks, seek, transport, volume and the tab row.
 const CONTROLS_HEIGHT: Pixels = px(470.);
 const MIN_ARTWORK: Pixels = px(120.);
@@ -210,6 +213,8 @@ impl NowPlaying {
     }
 
     /// The full-screen player inside the sheet's surface: header, artwork or a tab, then the controls.
+    /// On a tablet that column is capped and centred; sideways, the tab stands beside it instead of
+    /// taking the artwork's place.
     pub(crate) fn render_phone_sheet(
         &mut self,
         swap: &SwapFrame,
@@ -254,7 +259,13 @@ impl NowPlaying {
             ));
         let header = on_pan(header, self.sheet_pan_listener(false, cx), cx);
 
-        let body = match self.phone_tab {
+        // Sideways the queue shows beside the artwork until another tab is picked.
+        let beside = is_wide(cx).then(|| self.phone_tab.unwrap_or_default());
+        let in_place = match beside {
+            Some(_) => None,
+            None => self.phone_tab,
+        };
+        let body = match in_place {
             None => {
                 let stage = self.phone_stage(track.as_ref(), swap, window, cx);
                 on_pan(
@@ -309,6 +320,34 @@ impl NowPlaying {
             .child(self.volume_control(true, cx).scale(volume_scale))
             .child(self.phone_tabs(accent, cx));
 
+        let column = v_flex()
+            .h_full()
+            .min_w_0()
+            .gap_3()
+            .child(body)
+            .child(controls);
+        let column = match is_tablet(cx) {
+            true => column.flex_1().max_w(TABLET_COLUMN),
+            false => column.w_full(),
+        };
+        let stage = h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .justify_center()
+            .gap(GUTTER * 2.)
+            .child(column);
+        let stage = match beside {
+            Some(tab) => stage.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.tab_body(tab, window, cx)),
+            ),
+            None => stage,
+        };
+
         v_flex()
             .size_full()
             .pt(insets.top)
@@ -317,8 +356,7 @@ impl NowPlaying {
             .pr(insets.right + GUTTER)
             .gap_3()
             .child(header)
-            .child(body)
-            .child(controls)
+            .child(stage)
             .into_any_element()
     }
 
@@ -418,10 +456,15 @@ impl NowPlaying {
             .child(marks)
     }
 
-    /// Where else it can play, and the queue and lyrics, each shown in place of the artwork until tapped again.
+    /// Where else it can play, and the queue and lyrics, each shown in place of the artwork until tapped
+    /// again. Sideways on a tablet one of them is always beside the artwork, so a tap only switches it.
     fn phone_tabs(&self, accent: Hsla, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let devices = self.devices_button(accent, cx);
-        let showing = self.phone_tab;
+        let wide = is_wide(cx);
+        let showing = match wide {
+            true => Some(self.phone_tab.unwrap_or_default()),
+            false => self.phone_tab,
+        };
         let tab = |id: &'static str, glyph: &'static str, tip: &'static str, tab: SheetTab| {
             IconButton::new(id, glyph)
                 .size(TOUCH_TARGET)
@@ -430,7 +473,10 @@ impl NowPlaying {
                 .accent(accent)
                 .tooltip(t(tip))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.phone_tab = (this.phone_tab != Some(tab)).then_some(tab);
+                    this.phone_tab = match wide {
+                        true => Some(tab),
+                        false => (this.phone_tab != Some(tab)).then_some(tab),
+                    };
                     cx.notify();
                 }))
         };

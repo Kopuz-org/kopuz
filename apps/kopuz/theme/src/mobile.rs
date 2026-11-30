@@ -22,19 +22,61 @@ pub struct Insets {
     pub right: Pixels,
 }
 
+/// Android's `sw600dp` line: a window whose shorter side reaches this is a tablet's.
+pub const TABLET_MIN_SIDE: Pixels = px(600.);
+
+/// How much room the window gives the touch layout. Measured on the window, not the screen, so a
+/// tablet in split screen that leaves the app a phone's width gets the phone's layout.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FormFactor {
+    /// Bottom tab bar, one pane.
+    #[default]
+    Phone,
+    /// A permanent navigation rail in place of the tab bar, and wider pages.
+    Tablet,
+    /// A tablet held sideways: the rail shows its labels, and the player puts its queue or
+    /// lyrics beside the artwork.
+    WideTablet,
+}
+
+impl FormFactor {
+    /// The form factor of a window `width` by `height`, in logical pixels (dp on Android).
+    pub fn of(width: Pixels, height: Pixels) -> Self {
+        match (width.min(height) >= TABLET_MIN_SIDE, width > height) {
+            (false, _) => Self::Phone,
+            (true, false) => Self::Tablet,
+            (true, true) => Self::WideTablet,
+        }
+    }
+}
+
 /// Present only when the app runs on a phone; the Android host installs it and keeps the insets current.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Mobile {
     pub insets: Insets,
     /// The soft keyboard's height from the window's bottom edge; zero while it is hidden.
     pub keyboard: Pixels,
+    pub form_factor: FormFactor,
 }
 
 impl Global for Mobile {}
 
-/// Whether the phone layout applies: true only under the Android host.
+/// Whether the touch layout applies, on a phone or a tablet: true only under the Android host.
+/// [`is_tablet`] tells the two apart where their layouts differ.
 pub fn is_compact(cx: &App) -> bool {
     cx.has_global::<Mobile>()
+}
+
+/// Whether the touch layout has a tablet's room: a navigation rail instead of the tab bar.
+pub fn is_tablet(cx: &App) -> bool {
+    cx.try_global::<Mobile>()
+        .is_some_and(|mobile| mobile.form_factor != FormFactor::Phone)
+}
+
+/// Whether that tablet is held sideways, with room for two panes side by side.
+pub fn is_wide(cx: &App) -> bool {
+    cx.try_global::<Mobile>()
+        .is_some_and(|mobile| mobile.form_factor == FormFactor::WideTablet)
 }
 
 /// Whether input is touch, so keyboard-shortcut hints and hover-only affordances hide.
@@ -59,11 +101,13 @@ pub fn keyboard(cx: &App) -> Pixels {
 }
 
 /// What the tab bar takes from the window's bottom edge on a phone, the gesture bar's inset included;
-/// zero on desktop. Whatever sits above the tab bar, or rises from the bottom, clears this much.
+/// on a tablet, which has a rail instead, the gesture bar's inset alone; zero on desktop. Whatever sits
+/// above the tab bar, or rises from the bottom, clears this much.
 pub fn bottom_chrome(cx: &App) -> Pixels {
-    match is_compact(cx) {
-        true => TAB_BAR_HEIGHT + safe_insets(cx).bottom,
-        false => px(0.),
+    match (is_compact(cx), is_tablet(cx)) {
+        (true, false) => TAB_BAR_HEIGHT + safe_insets(cx).bottom,
+        (true, true) => safe_insets(cx).bottom,
+        (false, _) => px(0.),
     }
 }
 
@@ -94,5 +138,26 @@ pub fn set_host(host: Host, cx: &mut App) {
 pub fn minimize(cx: &App) {
     if let Some(host) = cx.try_global::<Host>() {
         (host.minimize)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FormFactor, px};
+
+    #[test]
+    fn a_window_is_a_tablet_from_the_sw600dp_line() {
+        // Phones, either way up.
+        assert_eq!(FormFactor::of(px(412.), px(915.)), FormFactor::Phone);
+        assert_eq!(FormFactor::of(px(915.), px(412.)), FormFactor::Phone);
+        // A tablet upright, and sideways.
+        assert_eq!(FormFactor::of(px(800.), px(1280.)), FormFactor::Tablet);
+        assert_eq!(FormFactor::of(px(1280.), px(800.)), FormFactor::WideTablet);
+        // Exactly on the line counts, as `sw600dp` does.
+        assert_eq!(FormFactor::of(px(600.), px(960.)), FormFactor::Tablet);
+        // A tablet split down the middle leaves each app a phone's width.
+        assert_eq!(FormFactor::of(px(400.), px(800.)), FormFactor::Phone);
+        // An unfolded foldable is about square: a tablet, upright.
+        assert_eq!(FormFactor::of(px(673.), px(841.)), FormFactor::Tablet);
     }
 }

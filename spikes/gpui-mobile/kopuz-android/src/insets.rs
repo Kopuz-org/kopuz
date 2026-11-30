@@ -1,5 +1,6 @@
 //! What the app's phone layout (`theme::mobile`) follows from the system: the safe-area insets, the
-//! soft keyboard's height, and the IME being closed with back.
+//! soft keyboard's height, the window's form factor (phone or tablet, which rotation and split
+//! screen change), and the IME being closed with back.
 //!
 //! gpui-pre-mobile updates the platform window's insets from the activity's content rect on
 //! `InitWindow` and `WindowResized`, after it has fired GPUI's resize callback, so a GPUI bounds
@@ -18,14 +19,14 @@ use std::time::Duration;
 use gpui::{AnyWindowHandle, App, Pixels, px};
 use gpui_mobile::android::jni;
 use gpui_mobile::android::window::AndroidWindow;
-use theme::mobile::{Host, Insets, Mobile};
+use theme::mobile::{FormFactor, Host, Insets, Mobile};
 
 /// Short enough that the layout keeps pace with the keyboard sliding in.
 const TICK: Duration = Duration::from_millis(50);
 
-/// The platform window's safe-area insets and the keyboard's height, in logical pixels. Some phones
-/// shrink the content rect for the keyboard, which makes it the bottom inset too; then the bottom is
-/// `resting`, the system bars' inset last seen with the keyboard down.
+/// The platform window's safe-area insets, the keyboard's height and its form factor, in logical
+/// pixels. Some phones shrink the content rect for the keyboard, which makes it the bottom inset
+/// too; then the bottom is `resting`, the system bars' inset last seen with the keyboard down.
 fn read(window: Option<&AndroidWindow>, resting: &mut Pixels) -> Mobile {
     let insets = window
         .map(|window| {
@@ -45,18 +46,30 @@ fn read(window: Option<&AndroidWindow>, resting: &mut Pixels) -> Mobile {
     } else if keyboard <= px(0.) {
         *resting = insets.bottom;
     }
-    Mobile { insets, keyboard }
+    let form_factor = window
+        .map(|window| {
+            // gpui-pre-mobile's own Pixels, not GPUI's.
+            let size = window.logical_size();
+            FormFactor::of(px(size.width.0), px(size.height.0))
+        })
+        .unwrap_or_default();
+    Mobile {
+        insets,
+        keyboard,
+        form_factor,
+    }
 }
 
 fn log(reason: &str, mobile: Mobile) {
     let insets = mobile.insets;
     log::info!(
-        "KOPUZ insets {reason} top={:?} bottom={:?} left={:?} right={:?} keyboard={:?}",
+        "KOPUZ insets {reason} top={:?} bottom={:?} left={:?} right={:?} keyboard={:?} {:?}",
         insets.top,
         insets.bottom,
         insets.left,
         insets.right,
-        mobile.keyboard
+        mobile.keyboard,
+        mobile.form_factor
     );
 }
 

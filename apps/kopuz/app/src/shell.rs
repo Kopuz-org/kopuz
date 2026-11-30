@@ -570,6 +570,7 @@ impl Shell {
     /// A phone's body, top to bottom: the slim header, the page, the player bar and the tab bar.
     /// The header and the tab bar reach into the safe areas above and below; the rest keeps clear of the sides.
     /// While the soft keyboard is up the two bars give way to it, so what is typed into stays in view.
+    /// A tablet has no tab bar: its rail runs down the left edge beside all of it.
     fn phone_body(
         &mut self,
         page: gpui_kit::AnyElement,
@@ -578,12 +579,20 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let insets = theme::mobile::safe_insets(cx);
+        let tablet = theme::mobile::is_tablet(cx);
+        // The rail keeps clear of the left edge on a tablet, so what sits beside it need not.
+        let lead = match tablet {
+            true => px(0.),
+            false => insets.left,
+        };
         let player_height = now_playing::bar_height(cx);
         let keyboard = theme::mobile::keyboard(cx);
         let typing = keyboard > px(0.);
         let show_player_bar = show_player_bar && now_playing::has_content(cx) && !typing;
-        v_flex()
-            .size_full()
+        let column = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .child(self.topbar.clone())
             .child(
                 div()
@@ -592,7 +601,7 @@ impl Shell {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
-                    .pl(insets.left)
+                    .pl(lead)
                     .pr(insets.right)
                     .child(topbar::content_frame(cx).h_full().child(page))
                     .when(panel_open, |area| {
@@ -613,16 +622,25 @@ impl Shell {
                         .w_full()
                         .h(player_height)
                         .flex_shrink_0()
-                        .pl(insets.left)
+                        .pl(lead)
                         .pr(insets.right)
                         .child(self.player_bar.clone()),
                 )
             })
-            .map(|body| match typing {
-                true => body.child(div().w_full().h(keyboard).flex_shrink_0()),
-                false => body.child(topbar::phone::tab_bar(cx)),
-            })
-            .into_any_element()
+            .map(|body| match (typing, tablet) {
+                (true, _) => body.child(div().w_full().h(keyboard).flex_shrink_0()),
+                (false, false) => body.child(topbar::phone::tab_bar(cx)),
+                // No tab bar to sit on the gesture bar, so the column keeps clear of it itself.
+                (false, true) => body.child(div().w_full().h(insets.bottom).flex_shrink_0()),
+            });
+        match tablet {
+            true => h_flex()
+                .size_full()
+                .child(topbar::phone::side_rail(cx))
+                .child(column)
+                .into_any_element(),
+            false => column.size_full().into_any_element(),
+        }
     }
 
     /// The guide alone: no bars, panels or player, and no "Shell" context, so no shortcut navigates away.

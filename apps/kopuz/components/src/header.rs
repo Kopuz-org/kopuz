@@ -274,6 +274,10 @@ pub enum HeaderLayout {
 /// `w-80`: the column layout's width, a cover and a little air.
 const COLUMN: Pixels = px(320.);
 const TITLE_MIN: Pixels = px(224.);
+/// A tablet's detail cover, beside its words rather than above them, as the legacy app drew it.
+const TABLET_COVER: Pixels = px(224.);
+/// A tablet's detail title: the room beside the cover takes more than a phone's.
+const TABLET_TITLE: Pixels = px(36.);
 const TITLE_LEADING: f32 = 1.1;
 
 /// The block every detail page opens with: the cover, what it is, and what you can do to it.
@@ -507,6 +511,9 @@ impl DetailHeader {
 
     /// A phone's header for the row and column layouts: the cover centred, then the words and the actions the full width under it.
     fn phone(mut self, cx: &App) -> AnyElement {
+        if phone::is_tablet(cx) {
+            return self.tablet(cx);
+        }
         if self.size > phone::COVER {
             self.size = phone::COVER;
         }
@@ -545,6 +552,50 @@ impl DetailHeader {
                         .children(self.actions),
                 )
             })
+            .into_any_element()
+    }
+
+    /// A tablet's header: the cover at the left, its words and actions beside it, sitting on the
+    /// cover's bottom edge.
+    fn tablet(mut self, cx: &App) -> AnyElement {
+        if self.size > TABLET_COVER {
+            self.size = TABLET_COVER;
+        }
+        let cover = self.cover_element();
+        let facts = self.facts(true, None);
+        h_flex()
+            .w_full()
+            .items_end()
+            .gap_6()
+            .child(div().flex_shrink_0().shadow_2xl().child(cover))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .children(self.eyebrow)
+                    .child(
+                        div()
+                            .w_full()
+                            .line_clamp(2)
+                            .text_size(TABLET_TITLE)
+                            .line_height(TABLET_TITLE * 1.15)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title),
+                    )
+                    .children(facts)
+                    .children(self.description.map(|text| description(text, cx)))
+                    .when(!self.actions.is_empty(), |column| {
+                        column.child(
+                            h_flex()
+                                .mt_2()
+                                .gap_3()
+                                .items_center()
+                                .flex_wrap()
+                                .children(self.actions),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
