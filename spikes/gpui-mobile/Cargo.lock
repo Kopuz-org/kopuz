@@ -185,6 +185,17 @@ dependencies = [
 
 [[package]]
 name = "ahash"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae442e79f0396cdfccee3e4380cc8d4a9fabbd23dc4a25e1bcc7f960693104ed"
+dependencies = [
+ "getrandom 0.2.17",
+ "once_cell",
+ "version_check",
+]
+
+[[package]]
+name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
@@ -384,6 +395,12 @@ dependencies = [
  "once_cell_polyfill",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "any_ascii"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90c6333e01ba7235575b6ab53e5af10f1c327927fd97c36462917e289557ea64"
 
 [[package]]
 name = "anyhow"
@@ -842,7 +859,7 @@ dependencies = [
  "log",
  "num-rational",
  "num-traits",
- "pastey",
+ "pastey 0.1.1",
  "rayon",
  "thiserror 2.0.18",
  "v_frame",
@@ -1013,6 +1030,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "bincode"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740"
+dependencies = [
+ "bincode_derive",
+ "serde",
+ "unty",
+]
+
+[[package]]
+name = "bincode_derive"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf95709a440f45e986983918d0e8a1f30a9b1df04918fc828670606804ac3c09"
+dependencies = [
+ "virtue",
 ]
 
 [[package]]
@@ -2297,6 +2334,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da04416d8e400ad7ae6d9722db72bfbddfbf36d0ff528ec422c4cc336621a172"
 
 [[package]]
+name = "crawdad"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87fbd1ecd2ed790e11c8fbe034f9b3e7687404818d1bdfd8218d26ec645ec7c5"
+
+[[package]]
 name = "crc"
 version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2389,6 +2432,15 @@ dependencies = [
  "getrandom 0.4.3",
  "hybrid-array",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "csv-core"
+version = "0.1.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "704a3c26996a80471189265814dbc2c257598b96b8a7feae2d31ace646bb9782"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -2522,7 +2574,7 @@ checksum = "ce2d1779358cad2bc56d71176298767be628d707bb75585f6f8a4be2da8ccda1"
 dependencies = [
  "anyhow",
  "az",
- "bincode",
+ "bincode 1.3.3",
  "bit-set 0.5.3",
  "bit-vec 0.6.3",
  "bytes",
@@ -4976,6 +5028,9 @@ name = "hashbrown"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
+dependencies = [
+ "ahash 0.7.9",
+]
 
 [[package]]
 name = "hashbrown"
@@ -4983,7 +5038,7 @@ version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "allocator-api2",
 ]
 
@@ -5266,7 +5321,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
- "windows-registry 0.4.0",
+ "windows-registry 0.6.1",
 ]
 
 [[package]]
@@ -5928,7 +5983,7 @@ checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
 
 [[package]]
 name = "kopuz"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "commands",
@@ -5941,6 +5996,7 @@ dependencies = [
  "kopuz-api",
  "kopuz-config",
  "kopuz-i18n",
+ "ksni",
  "library",
  "link",
  "metadata_dialog",
@@ -5967,6 +6023,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tray-icon",
+ "url",
  "winres",
 ]
 
@@ -5993,7 +6050,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-api"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6004,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-bundled-plugins"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "kopuz-plugin-host",
  "serde",
@@ -6013,7 +6070,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-client"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6029,7 +6086,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-config"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "garde",
@@ -6044,7 +6101,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-daemon"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "base64",
@@ -6068,6 +6125,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "symphonia",
  "tempfile",
  "tokio",
  "tracing",
@@ -6077,7 +6135,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-db"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -6098,7 +6156,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-discord-presence"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "discord-rich-presence",
  "image",
@@ -6114,7 +6172,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-i18n"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "fluent-bundle",
  "unic-langid",
@@ -6143,7 +6201,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-player"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "arc-swap",
  "base64",
@@ -6172,7 +6230,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-plugin-host"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "kopuz-utils",
  "reqwest 0.13.4",
@@ -6189,7 +6247,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-proto"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "directories",
  "futures-util",
@@ -6205,7 +6263,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-radio"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "futures-util",
  "kopuz-utils",
@@ -6220,7 +6278,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-reader"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "kopuz-config",
  "kopuz-utils",
@@ -6235,7 +6293,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-scrobble"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "kopuz-config",
  "kopuz-db",
@@ -6250,15 +6308,19 @@ dependencies = [
 
 [[package]]
 name = "kopuz-server"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
+ "aes 0.8.4",
  "aes-gcm 0.11.0",
+ "any_ascii",
  "arc-swap",
  "async-trait",
  "base64",
  "cc",
+ "ctr 0.9.2",
  "deno_core",
  "directories",
+ "flate2",
  "futures-util",
  "hex",
  "httpdate",
@@ -6275,6 +6337,7 @@ dependencies = [
  "md5",
  "nextcloud-rs",
  "percent-encoding",
+ "pinyin",
  "quick-xml 0.37.5",
  "rand 0.10.2",
  "regex",
@@ -6288,11 +6351,16 @@ dependencies = [
  "smb2",
  "sqlx",
  "symphonia",
+ "tar",
+ "thiserror 2.0.18",
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "unicode-script",
  "urlencoding",
  "uuid 1.23.5",
+ "vibrato",
+ "wana_kana",
  "webbrowser",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -6301,7 +6369,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-utils"
-version = "0.68.0"
+version = "1.0.1"
 dependencies = [
  "base64",
  "color-thief",
@@ -6341,6 +6409,26 @@ checksum = "07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087"
 dependencies = [
  "bitflags 2.13.0",
  "libc",
+]
+
+[[package]]
+name = "ksni"
+version = "0.3.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49a7ac89853917f01d75f6bac3e7c8e282ae621dd63fbbfc50fe331304fa580"
+dependencies = [
+ "arc-swap",
+ "async-executor",
+ "async-io 2.6.0",
+ "async-lock 3.4.2",
+ "crossbeam-queue",
+ "futures-channel",
+ "futures-lite 2.6.1",
+ "futures-util",
+ "pastey 0.2.3",
+ "serde",
+ "task-local",
+ "zbus 5.17.0",
 ]
 
 [[package]]
@@ -6901,7 +6989,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e226ffda362d5bc26bb8f730d637a0851eedfb05e35d92108c9d8b48d2e47941"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "indexmap 2.14.0",
  "serde",
 ]
@@ -8279,6 +8367,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 name = "overlays"
 version = "0.1.0"
 dependencies = [
+ "commands",
  "components",
  "gpui-kit",
  "kopuz-api",
@@ -8383,6 +8472,7 @@ dependencies = [
  "settings_appearance",
  "settings_interface",
  "settings_playback",
+ "settings_plugins",
  "settings_sources",
  "store",
  "theme",
@@ -8469,6 +8559,12 @@ name = "pastey"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
+
+[[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "patch-apply"
@@ -8657,6 +8753,12 @@ name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+
+[[package]]
+name = "pinyin"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e225f595052d9c46045755be4b8d7950b6d9f3c33e0c0b74ba58f11bbfa8c64b"
 
 [[package]]
 name = "piper"
@@ -10562,6 +10664,7 @@ dependencies = [
  "kopuz-i18n",
  "kopuz-utils",
  "link",
+ "serde_json",
  "store",
  "theme",
  "tracing",
@@ -10578,6 +10681,7 @@ dependencies = [
  "kopuz-config",
  "kopuz-i18n",
  "store",
+ "tracing",
 ]
 
 [[package]]
@@ -10594,6 +10698,18 @@ dependencies = [
  "link",
  "store",
  "theme",
+ "tracing",
+]
+
+[[package]]
+name = "settings_plugins"
+version = "0.1.0"
+dependencies = [
+ "components",
+ "gpui-kit",
+ "kopuz-api",
+ "link",
+ "store",
  "tracing",
 ]
 
@@ -11850,6 +11966,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
+name = "tar"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840"
+dependencies = [
+ "filetime",
+ "libc",
+]
+
+[[package]]
 name = "target-lexicon"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11860,6 +11986,15 @@ name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[package]]
+name = "task-local"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626"
+dependencies = [
+ "pin-project-lite",
+]
 
 [[package]]
 name = "tauri-winrt-notification"
@@ -12874,6 +13009,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "unty"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
+
+[[package]]
 name = "url"
 version = "2.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13094,6 +13235,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vibrato"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e8e7b0a9a369af359863bfff0e77b1cd2ef057c7c3ac2db09edb28e3bf0c1f2"
+dependencies = [
+ "bincode 2.0.1",
+ "crawdad",
+ "csv-core",
+ "hashbrown 0.12.3",
+ "regex",
+]
+
+[[package]]
+name = "virtue"
+version = "0.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
+
+[[package]]
 name = "vsimd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13133,6 +13293,16 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wana_kana"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "377032e42ca0992cc94e7fa7ee6645a125978019a4961f933e3cf5eceb9c4ae0"
+dependencies = [
+ "fnv",
+ "lazy_static",
 ]
 
 [[package]]
@@ -15199,7 +15369,7 @@ version = "0.4.0-zed"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c0b46ed118eba34d9ba53d94ddc0b665e0e06a2cf874cfa2dd5dec278148642"
 dependencies = [
- "ahash",
+ "ahash 0.8.12",
  "hashbrown 0.14.5",
  "log",
  "x11rb",
