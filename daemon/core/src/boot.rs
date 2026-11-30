@@ -355,6 +355,12 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     let subsonic_jukebox = crate::SubsonicJukeboxSink::new(session.clone());
     let hub = crate::HubService::new(config_service.clone(), credentials.clone(), session.clone());
     let hub_remote = crate::HubRemoteSink::new(hub.clone(), session.clone());
+    let hub_jam = crate::HubJamService::new(
+        hub.clone(),
+        session.clone(),
+        library.clone(),
+        catalog.clone(),
+    );
     crate::hub::remote::spawn_hub_remote(
         hub.clone(),
         session.clone(),
@@ -387,7 +393,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_video(crate::VideoService::new(database.clone(), session.clone()))
             .with_integrations(integrations)
             .with_hub(hub)
-            .with_hub_remote(hub_remote),
+            .with_hub_remote(hub_remote)
+            .with_hub_jam(hub_jam),
     );
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(

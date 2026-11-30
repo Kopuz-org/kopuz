@@ -68,6 +68,7 @@ pub use downloads::DownloadsService;
 pub use external::{ExternalDeviceController, ExternalPlayer, ExternalReport};
 pub use favorites::FavoritesService;
 pub use hub::HubService;
+pub use hub::jam::HubJamService;
 pub use hub::remote::HubRemoteSink;
 pub use integrations::IntegrationService;
 pub use integrations::PresencePause;
