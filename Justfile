@@ -24,6 +24,11 @@ daemon *FLAGS:
 ctl *ARGS:
     cargo run -p kopuz-ctl -- {{ARGS}}
 
+# Prepare a release: both apps to their latest master, flake.lock to match, and kopuz's version bumped, all staged.
+# Pass the release notes to add them to the metainfo too: just bump-version 1.1.0 "Kopuz 1.1 adds ..."
+bump-version version notes="":
+    scripts/bump-version.sh {{version}} "{{notes}}"
+
 # Build the example community plugins into a local marketplace, then run the
 # app against it to try installing one (see docs/plugins.md).
 plugin-market:
