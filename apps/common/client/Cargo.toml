@@ -26,3 +26,14 @@ tokio = { workspace = true }
 tower = { workspace = true }
 hyper-util = { workspace = true }
 tracing = { workspace = true }
+semver = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }

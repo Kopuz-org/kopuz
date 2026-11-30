@@ -6832,10 +6832,13 @@ dependencies = [
  "kopuz-api",
  "kopuz-config",
  "kopuz-proto",
+ "libc",
+ "semver 1.0.28",
  "tokio",
  "tonic",
  "tower 0.5.3",
  "tracing",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -7665,11 +7668,8 @@ dependencies = [
  "kopuz-config",
  "kopuz-proto",
  "kopuz-utils",
- "libc",
- "semver 1.0.28",
  "tokio",
  "tracing",
- "windows 0.62.2",
 ]
 
 [[package]]

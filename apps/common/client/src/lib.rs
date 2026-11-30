@@ -17,6 +17,8 @@
 //! Playback mutations use typed unary RPCs. `events()` owns a reattaching
 //! server-streaming subscription.
 
+pub mod launch;
+
 use std::path::{Path, PathBuf};
 
 use api::{
