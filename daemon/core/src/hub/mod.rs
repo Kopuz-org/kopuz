@@ -5,6 +5,9 @@
 //! rotates access tokens transparently on expiry or `UNAUTHENTICATED`, and drives
 //! password, OAuth (loopback PKCE + explicit), and Passkey flows.
 
+pub(crate) mod crypto;
+pub(crate) mod remote;
+
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -46,6 +49,7 @@ pub struct HubService {
     credentials: CredentialStore,
     session: SessionHandle,
     channel: Mutex<Option<(String, Channel)>>,
+    stream_channel: Mutex<Option<(String, Channel)>>,
     refresh_lock: Mutex<()>,
 }
 
@@ -60,11 +64,54 @@ impl HubService {
             credentials,
             session,
             channel: Mutex::new(None),
+            stream_channel: Mutex::new(None),
             refresh_lock: Mutex::new(()),
         })
     }
 
-    async fn hub_url(&self) -> String {
+    pub(crate) fn is_signed_in(&self) -> bool {
+        let configured = self
+            .session
+            .settings_watch()
+            .borrow()
+            .hub
+            .hub_url
+            .trim()
+            .trim_end_matches('/')
+            .to_string();
+        let hub_url = if configured.is_empty() {
+            config::DEFAULT_HUB_URL
+        } else {
+            configured.as_str()
+        };
+        let snap = self.credentials.snapshot().hub;
+        (!snap.access_token.is_empty() || !snap.refresh_token.is_empty())
+            && (snap.url.is_empty() || snap.url == hub_url)
+    }
+
+    pub(crate) fn is_remote_control_enabled(&self) -> bool {
+        self.is_signed_in()
+            && self
+                .session
+                .settings_watch()
+                .borrow()
+                .hub
+                .hub_remote_control_enabled
+    }
+
+    pub(crate) fn e2ee_key(&self, domain: &str) -> Result<(String, [u8; 32]), ApiError> {
+        let user_id = self.credentials.snapshot().hub.user_id;
+        if user_id.is_empty() {
+            return Err(ApiError::new(
+                ErrorCode::SourceAuthExpired,
+                "not signed in to Kopuzer hub",
+            ));
+        }
+        let key = crypto::derive_domain_key(&user_id, domain);
+        Ok((user_id, key))
+    }
+
+    pub(crate) async fn hub_url(&self) -> String {
         let configured = self
             .config
             .view()
@@ -79,7 +126,7 @@ impl HubService {
         }
     }
 
-    async fn channel(&self) -> Result<(String, Channel), ApiError> {
+    pub(crate) async fn channel(&self) -> Result<(String, Channel), ApiError> {
         let url = self.hub_url().await;
         let mut guard = self.channel.lock().await;
         if let Some((cached_url, channel)) = guard.as_ref()
@@ -109,6 +156,40 @@ impl HubService {
         Ok((url, channel))
     }
 
+    /// Long-lived channel for bidirectional streams (`ConnectDevice`, `JamStream`,
+    /// `WatchOps`) with HTTP/2 keepalive and no per-request total timeout.
+    pub(crate) async fn stream_channel(&self) -> Result<(String, Channel), ApiError> {
+        let url = self.hub_url().await;
+        let mut guard = self.stream_channel.lock().await;
+        if let Some((cached_url, channel)) = guard.as_ref()
+            && cached_url == &url
+        {
+            return Ok((url, channel.clone()));
+        }
+
+        let mut endpoint = Endpoint::from_shared(url.clone())
+            .map_err(|error| ApiError::invalid_input(format!("invalid hub URL: {error}")))?
+            .connect_timeout(CONNECT_TIMEOUT)
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .keep_alive_timeout(Duration::from_secs(10))
+            .keep_alive_while_idle(true);
+
+        if url.starts_with("https://") {
+            endpoint = endpoint
+                .tls_config(ClientTlsConfig::new().with_webpki_roots())
+                .map_err(|error| ApiError::internal(format!("hub TLS setup failed: {error}")))?;
+        }
+
+        let channel = endpoint.connect().await.map_err(|error| {
+            ApiError::new(
+                ErrorCode::SourceUnreachable,
+                format!("could not connect to Kopuzer hub at {url}: {error}"),
+            )
+        })?;
+        *guard = Some((url.clone(), channel.clone()));
+        Ok((url, channel))
+    }
+
     async fn auth_client(&self) -> Result<(String, AuthServiceClient<Channel>), ApiError> {
         let (url, channel) = self.channel().await?;
         Ok((url, AuthServiceClient::new(channel)))
@@ -116,7 +197,9 @@ impl HubService {
 
     /// Ensure this installation has a stable device ID and 32-byte keypair stored in
     /// `CredentialStore`.
-    async fn ensure_device_identity(&self) -> Result<(String, String, String, Vec<u8>), ApiError> {
+    pub(crate) async fn ensure_device_identity(
+        &self,
+    ) -> Result<(String, String, String, Vec<u8>), ApiError> {
         let snap = self.credentials.snapshot().hub;
         let (device_id, public_key_b64) = if !snap.device_id.is_empty()
             && !snap.device_public_key.is_empty()
@@ -232,7 +315,7 @@ impl HubService {
 
     /// Returns a valid bearer token for the active `hub_url`, proactively refreshing
     /// when close to expiry.
-    async fn access_token(&self) -> Result<String, ApiError> {
+    pub(crate) async fn access_token(&self) -> Result<String, ApiError> {
         let url = self.hub_url().await;
         let snap = self.credentials.snapshot().hub;
         if snap.access_token.is_empty() && snap.refresh_token.is_empty() {
@@ -259,7 +342,10 @@ impl HubService {
 
     /// Serialized refresh so concurrent requests never double-spend a single-use
     /// rotating refresh token.
-    async fn refresh_access_token(&self, failed_access_token: &str) -> Result<String, ApiError> {
+    pub(crate) async fn refresh_access_token(
+        &self,
+        failed_access_token: &str,
+    ) -> Result<String, ApiError> {
         let _guard = self.refresh_lock.lock().await;
         let snap = self.credentials.snapshot().hub;
         if !snap.access_token.is_empty()
@@ -296,22 +382,31 @@ impl HubService {
         Ok(next_token)
     }
 
+    pub(crate) async fn authed_channel_rpc<T, F, Fut>(&self, mut call: F) -> Result<T, ApiError>
+    where
+        F: FnMut(Channel, String) -> Fut,
+        Fut: std::future::Future<Output = Result<T, Status>>,
+    {
+        let token = self.access_token().await?;
+        let (_, channel) = self.channel().await?;
+        match call(channel, token.clone()).await {
+            Ok(value) => Ok(value),
+            Err(status) if status.code() == Code::Unauthenticated => {
+                let refreshed = self.refresh_access_token(&token).await?;
+                let (_, channel) = self.channel().await?;
+                call(channel, refreshed).await.map_err(map_hub_status)
+            }
+            Err(status) => Err(map_hub_status(status)),
+        }
+    }
+
     async fn authed_rpc<T, F, Fut>(&self, mut call: F) -> Result<T, ApiError>
     where
         F: FnMut(AuthServiceClient<Channel>, String) -> Fut,
         Fut: std::future::Future<Output = Result<T, Status>>,
     {
-        let token = self.access_token().await?;
-        let (_, client) = self.auth_client().await?;
-        match call(client, token.clone()).await {
-            Ok(value) => Ok(value),
-            Err(status) if status.code() == Code::Unauthenticated => {
-                let refreshed = self.refresh_access_token(&token).await?;
-                let (_, client) = self.auth_client().await?;
-                call(client, refreshed).await.map_err(map_hub_status)
-            }
-            Err(status) => Err(map_hub_status(status)),
-        }
+        self.authed_channel_rpc(move |channel, token| call(AuthServiceClient::new(channel), token))
+            .await
     }
 
     pub async fn status(&self) -> Result<HubStatus, ApiError> {
@@ -685,7 +780,7 @@ impl HubService {
 }
 
 #[allow(clippy::result_large_err)]
-fn authed_request<T>(body: T, token: &str) -> Result<Request<T>, Status> {
+pub(crate) fn authed_request<T>(body: T, token: &str) -> Result<Request<T>, Status> {
     let mut request = Request::new(body);
     let header = MetadataValue::try_from(format!("Bearer {token}"))
         .map_err(|_| Status::invalid_argument("invalid access token metadata"))?;
@@ -756,7 +851,7 @@ fn passkey_from_hub(value: &PasskeyInfo) -> HubPasskeyInfo {
     }
 }
 
-fn map_hub_status(status: Status) -> ApiError {
+pub(crate) fn map_hub_status(status: Status) -> ApiError {
     let message = if status.message().is_empty() {
         status.code().description().to_string()
     } else {
