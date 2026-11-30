@@ -258,7 +258,9 @@ Builds:
         aarch64-linux-android
       - cd target/dx/kopuz/release/android/app && ./gradlew assembleRelease
 
-AutoUpdateMode: Version
+# Every build above is the legacy Dioxus app. Android now ships the GPUI app (apps/kopuz/mobile), which
+# needs a recipe of its own, so new tags are not copied from the last legacy build.
+AutoUpdateMode: None
 UpdateCheckMode: Tags ^v[0-9.]+$
 CurrentVersion: 0.67.0
 CurrentVersionCode: 6700

@@ -500,7 +500,9 @@ fields would collide, and the build stops rather than emit a duplicate code.
 `packaging/fdroid/moe.kopuz.kopuz.yml` is the build recipe to submit to
 [fdroiddata](https://gitlab.com/fdroid/fdroiddata); F-Droid builds from source
 and signs with its own key, so its APKs and the GitHub ones are not
-interchangeable.
+interchangeable. Its builds stop at 0.67.0, the legacy app; the GPUI app needs a
+recipe of its own before F-Droid can build it, so new tags are not added to it
+automatically.
 
 ### Build from Source
 
