@@ -1,0 +1,86 @@
+name: Sync apps
+
+# Keeps apps/kopuz and apps/legacy at their repositories' master, so master, every nightly and the next release
+# carry the apps as they are. A move is committed only once both apps build against this kopuz.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-apps
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          submodules: recursive
+
+      - uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Move the apps to their master
+        id: move
+        run: |
+          bash scripts/sync-apps.sh
+          if git diff --cached --quiet; then
+            echo "moved=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "moved=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install system libraries
+        if: steps.move.outputs.moved == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config libssl-dev libasound2-dev libopus-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libvulkan-dev libfontconfig1-dev libfreetype6-dev \
+            libxdo-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libglib2.0-dev \
+            libayatana-appindicator3-dev
+
+      # The toolchain and its components come from rust-toolchain.toml.
+      - name: Install the toolchain
+        if: steps.move.outputs.moved == 'true'
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.move.outputs.moved == 'true'
+        with:
+          key: apps
+
+      - name: Check both apps build against this kopuz
+        if: steps.move.outputs.moved == 'true'
+        run: |
+          bash scripts/pin-frontend.sh apps/kopuz
+          bash scripts/pin-frontend.sh apps/legacy
+          cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
+          # Pinning edited the apps' own files; the commit takes only where they point.
+          git -C apps/kopuz checkout -- .
+          git -C apps/legacy checkout -- .
+
+      - name: Commit the move to master
+        if: steps.move.outputs.moved == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "meta: move the apps to their current master"
+          # master may have moved while the apps built; the move sits on top of it either way.
+          for _ in 1 2 3; do
+            git pull --rebase --quiet origin master && git push origin HEAD:master && exit 0
+            sleep 5
+          done
+          exit 1
