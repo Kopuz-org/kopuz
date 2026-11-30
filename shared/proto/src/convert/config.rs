@@ -402,6 +402,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         integrations,
         downloads,
         spotify,
+        hub,
         system,
     } = value;
     Config {
@@ -480,6 +481,9 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         spotify_prefer_active_device: spotify.spotify_prefer_active_device,
         downloader_output_dir: downloads.downloader_output_dir.clone(),
         downloader_options: Some(downloader_options_to_proto(&downloads.downloader_options)),
+        hub_url: Some(hub.hub_url.clone()),
+        hub_sync_enabled: Some(hub.hub_sync_enabled),
+        hub_remote_control_enabled: Some(hub.hub_remote_control_enabled),
     }
 }
 
@@ -572,6 +576,14 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
         spotify: config::Spotify {
             spotify_browser: value.spotify_browser.clone(),
             spotify_prefer_active_device: value.spotify_prefer_active_device,
+        },
+        hub: config::Hub {
+            hub_url: value
+                .hub_url
+                .clone()
+                .unwrap_or_else(|| config::DEFAULT_HUB_URL.to_string()),
+            hub_sync_enabled: value.hub_sync_enabled.unwrap_or(true),
+            hub_remote_control_enabled: value.hub_remote_control_enabled.unwrap_or(true),
         },
         system: config::System {
             tracing_enabled: value.tracing_enabled,

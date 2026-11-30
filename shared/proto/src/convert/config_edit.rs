@@ -5,9 +5,10 @@ use super::service::{config_view_from_proto, config_view_to_proto};
 use crate::*;
 use config::{
     BackgroundEdit as Bg, BackgroundKey, CustomThemeOp as ThemeOp, DownloadsEdit as Dl,
-    DownloadsKey, IntegrationsEdit as In, IntegrationsKey, LibraryEdit as Li, LibraryKey,
-    LyricsEdit as Ly, LyricsKey, PlaybackEdit as Pb, PlaybackKey, RadioRegistryOp as RegistryOp,
-    SettingsEdit as Se, SpotifyEdit as Sp, SpotifyKey, SystemEdit as Sy, SystemKey, UiEdit, UiKey,
+    DownloadsKey, HubEdit as Hb, HubKey, IntegrationsEdit as In, IntegrationsKey,
+    LibraryEdit as Li, LibraryKey, LyricsEdit as Ly, LyricsKey, PlaybackEdit as Pb, PlaybackKey,
+    RadioRegistryOp as RegistryOp, SettingsEdit as Se, SpotifyEdit as Sp, SpotifyKey,
+    SystemEdit as Sy, SystemKey, UiEdit, UiKey,
 };
 use config_edit::Edit;
 
@@ -85,6 +86,11 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             SpotifyKey::SpotifyBrowser => SettingKey::SpotifyBrowser,
             SpotifyKey::SpotifyPreferActiveDevice => SettingKey::SpotifyPreferActiveDevice,
         },
+        K::Hub(key) => match key {
+            HubKey::HubUrl => SettingKey::HubUrl,
+            HubKey::HubSyncEnabled => SettingKey::HubSyncEnabled,
+            HubKey::HubRemoteControlEnabled => SettingKey::HubRemoteControlEnabled,
+        },
         K::System(key) => match key {
             SystemKey::TracingEnabled => SettingKey::TracingEnabled,
             SystemKey::AutoCheckUpdates => SettingKey::AutoCheckUpdates,
@@ -161,6 +167,9 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::DownloaderOptions => K::Downloads(DownloadsKey::DownloaderOptions),
         SettingKey::SpotifyBrowser => K::Spotify(SpotifyKey::SpotifyBrowser),
         SettingKey::SpotifyPreferActiveDevice => K::Spotify(SpotifyKey::SpotifyPreferActiveDevice),
+        SettingKey::HubUrl => K::Hub(HubKey::HubUrl),
+        SettingKey::HubSyncEnabled => K::Hub(HubKey::HubSyncEnabled),
+        SettingKey::HubRemoteControlEnabled => K::Hub(HubKey::HubRemoteControlEnabled),
         SettingKey::TracingEnabled => K::System(SystemKey::TracingEnabled),
         SettingKey::AutoCheckUpdates => K::System(SystemKey::AutoCheckUpdates),
         SettingKey::MinimizeToTray => K::System(SystemKey::MinimizeToTray),
@@ -281,6 +290,11 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Sp::SpotifyBrowser(value) => Edit::SpotifyBrowser(OptionalString { value }),
             Sp::SpotifyPreferActiveDevice(value) => Edit::SpotifyPreferActiveDevice(value),
         },
+        Se::Hub(edit) => match edit {
+            Hb::HubUrl(value) => Edit::HubUrl(value),
+            Hb::HubSyncEnabled(value) => Edit::HubSyncEnabled(value),
+            Hb::HubRemoteControlEnabled(value) => Edit::HubRemoteControlEnabled(value),
+        },
         Se::System(edit) => match edit {
             Sy::TracingEnabled(value) => Edit::TracingEnabled(value),
             Sy::AutoCheckUpdates(value) => Edit::AutoCheckUpdates(value),
@@ -399,6 +413,9 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         )),
         Edit::SpotifyBrowser(value) => Se::Spotify(Sp::SpotifyBrowser(value.value)),
         Edit::SpotifyPreferActiveDevice(value) => Se::Spotify(Sp::SpotifyPreferActiveDevice(value)),
+        Edit::HubUrl(value) => Se::Hub(Hb::HubUrl(value)),
+        Edit::HubSyncEnabled(value) => Se::Hub(Hb::HubSyncEnabled(value)),
+        Edit::HubRemoteControlEnabled(value) => Se::Hub(Hb::HubRemoteControlEnabled(value)),
         Edit::TracingEnabled(value) => Se::System(Sy::TracingEnabled(value)),
         Edit::AutoCheckUpdates(value) => Se::System(Sy::AutoCheckUpdates(value)),
         Edit::MinimizeToTray(value) => Se::System(Sy::MinimizeToTray(value)),

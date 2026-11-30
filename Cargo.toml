@@ -167,6 +167,7 @@ db = { package = "kopuz-db", version = "1.0.1", path = "./daemon/db" }
 api = { package = "kopuz-api", version = "1.0.1", path = "./shared/api" }
 proto = { package = "kopuz-proto", version = "1.0.1", path = "./shared/proto" }
 daemon = { package = "kopuz-daemon", version = "1.0.1", path = "./daemon/core" }
+hub-proto = { package = "kopuz-hub-proto", version = "1.0.1", path = "./daemon/hub-proto" }
 kopuzd = { package = "kopuz-kopuzd", version = "1.0.1", path = "./daemon/kopuzd" }
 client = { package = "kopuz-client", version = "1.0.1", path = "./apps/common/client" }
 server = { package = "kopuz-server", version = "1.0.1", path = "./daemon/server" }

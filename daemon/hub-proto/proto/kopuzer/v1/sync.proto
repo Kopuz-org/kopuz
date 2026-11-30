@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service SyncService {
+  // Append E2EE encrypted CRDT/op-log entries from a device. Deduplicates on
+  // (device_id, client_seq) so retries are always safe and idempotent.
+  rpc PushOps(PushOpsRequest) returns (PushOpsResponse);
+
+  // Pull ordered E2EE ops newer than `since_server_seq`.
+  rpc PullOps(PullOpsRequest) returns (PullOpsResponse);
+
+  // Live server stream emitting newly pushed ops from other devices.
+  rpc WatchOps(WatchOpsRequest) returns (stream EncryptedOp);
+
+  // Store or retrieve an opaque E2EE snapshot (e.g. compacted state or
+  // cross-device queue handoff checkpoint).
+  rpc PutSnapshot(PutSnapshotRequest) returns (SnapshotMeta);
+  rpc GetSnapshot(GetSnapshotRequest) returns (SnapshotResponse);
+}
+
+message IncomingOp {
+  uint64 client_seq = 1;
+  int64 hlc_ms = 2;
+  // Opaque category tag (e.g. "listen_events", "favorites", "playlists", "settings").
+  string namespace = 3;
+  // AEAD-encrypted op payload (e.g. XChaCha20-Poly1305 or AES-256-GCM).
+  bytes ciphertext = 4;
+  bytes nonce = 5;
+  uint32 key_version = 6;
+}
+
+message EncryptedOp {
+  uint64 server_seq = 1;
+  string device_id = 2;
+  uint64 client_seq = 3;
+  int64 hlc_ms = 4;
+  string namespace = 5;
+  bytes ciphertext = 6;
+  bytes nonce = 7;
+  uint32 key_version = 8;
+  int64 received_at_unix_ms = 9;
+}
+
+message PushOpsRequest {
+  string device_id = 1;
+  repeated IncomingOp ops = 2;
+}
+
+message PushOpsResponse {
+  uint64 highest_server_seq = 1;
+  uint32 accepted_count = 2;
+  uint32 deduplicated_count = 3;
+}
+
+message PullOpsRequest {
+  uint64 since_server_seq = 1;
+  uint32 limit = 2;
+  // Optional namespace filter; empty returns all namespaces.
+  string namespace = 3;
+}
+
+message PullOpsResponse {
+  repeated EncryptedOp ops = 1;
+  uint64 latest_server_seq = 2;
+  bool has_more = 3;
+}
+
+message WatchOpsRequest {
+  string device_id = 1;
+  uint64 since_server_seq = 2;
+}
+
+message PutSnapshotRequest {
+  string device_id = 1;
+  string kind = 2;
+  uint64 through_server_seq = 3;
+  bytes ciphertext = 4;
+  bytes nonce = 5;
+  uint32 key_version = 6;
+}
+
+message SnapshotMeta {
+  string kind = 1;
+  string device_id = 2;
+  uint64 through_server_seq = 3;
+  uint32 key_version = 4;
+  int64 updated_at_unix_ms = 5;
+}
+
+message GetSnapshotRequest {
+  string kind = 1;
+}
+
+message SnapshotResponse {
+  bool found = 1;
+  SnapshotMeta meta = 2;
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+}
