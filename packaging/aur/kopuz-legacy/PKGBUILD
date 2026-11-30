@@ -29,22 +29,30 @@ optdepends=(
 )
 # makepkg's -flto turns the bundled sqlite3.c into bitcode that the sqlx-macros link then drops.
 options=('!lto')
-source=("kopuz-$pkgver.tar.gz::https://github.com/Kopuz-org/kopuz/archive/refs/tags/v$pkgver.tar.gz")
+# The release's own source tarball: GitHub's tag archive leaves out the frontend submodules.
+source=("kopuz-$pkgver.tar.gz::https://github.com/Kopuz-org/kopuz/releases/download/v$pkgver/kopuz-$pkgver-src.tar.gz")
 # Filled in at publish time from the tag's source tarball.
 sha256sums=('SKIP')
 
-# Legacy tags cut from release-0.67 still have the old crates/ layout, where the app is the kopuz crate.
+# Where the app is: the apps/legacy submodule, its own workspace; or, in tags before the split, a member of
+# kopuz's workspace at apps/legacy/kopuz, or the kopuz crate in release-0.67's crates/ layout.
 _layout() {
-    if [[ -d apps/legacy/kopuz ]]; then
-        _crate=kopuz-legacy _dir=apps/legacy/kopuz _desktop=data/moe.kopuz.legacy.desktop
+    if grep -qs '^\[workspace\]' apps/legacy/Cargo.toml; then
+        _crate=kopuz-legacy _root=apps/legacy _dir=kopuz _desktop=data/moe.kopuz.legacy.desktop
+    elif [[ -d apps/legacy/kopuz ]]; then
+        _crate=kopuz-legacy _root=. _dir=apps/legacy/kopuz _desktop=data/moe.kopuz.legacy.desktop
     else
-        _crate=kopuz _dir=crates/kopuz _desktop=data/moe.kopuz.kopuz.desktop
+        _crate=kopuz _root=. _dir=crates/kopuz _desktop=data/moe.kopuz.kopuz.desktop
     fi
 }
 
 prepare() {
     cd "kopuz-$pkgver"
+    _layout
     rustup toolchain install
+    # The submodule builds against this tree's crates and version.
+    [[ "$_root" == . ]] || bash scripts/pin-frontend.sh "$_root"
+    cd "$_root"
     cargo fetch --locked
     npm ci
 }
@@ -53,6 +61,8 @@ build() {
     cd "kopuz-$pkgver"
     _layout
     export SQLX_OFFLINE=true
+    export CARGO_TARGET_DIR="$PWD/target"
+    cd "$_root"
     npx @tailwindcss/cli -i ./tailwind.css -o "./$_dir/assets/tailwind.css" --minify
     cargo build --frozen --release -p "$_crate"
 }
@@ -66,7 +76,7 @@ package() {
         -e 's/^Icon=moe\.kopuz\.kopuz$/Icon=moe.kopuz.legacy/' \
         "$_desktop" | install -Dm644 /dev/stdin \
         "$pkgdir/usr/share/applications/moe.kopuz.legacy.desktop"
-    install -Dm644 "$_dir/assets/logo.png" \
+    install -Dm644 "$_root/$_dir/assets/logo.png" \
         "$pkgdir/usr/share/icons/hicolor/256x256/apps/moe.kopuz.legacy.png"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

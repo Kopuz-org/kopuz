@@ -15,7 +15,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # The frontends' i18n keys live in their submodules.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -47,7 +50,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # The flake builds the frontend submodules.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -103,6 +109,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -121,9 +129,14 @@ jobs:
   windows-build:
     if: github.event_name == 'push'
     runs-on: windows-latest
+    # The frontends build in their submodules into this target dir.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -167,11 +180,21 @@ jobs:
       - name: Test the command-line client
         run: cargo test -p kopuz-ctl
 
+      # The frontends build against this checkout's crates and version.
+      - name: Pin the frontends to this checkout
+        shell: bash
+        run: |
+          bash scripts/pin-frontend.sh apps/kopuz
+          bash scripts/pin-frontend.sh apps/legacy
+
       - name: Build the GPUI app, daemon and client
-        run: cargo build --release -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+        run: |
+          cargo build --release -p kopuz-kopuzd -p kopuz-ctl
+          cargo build --release --manifest-path apps/kopuz/Cargo.toml -p kopuz
 
       - name: Bundle Windows installer (.msi)
         shell: pwsh
+        working-directory: apps/legacy
         run: dx bundle --release --platform desktop --package kopuz-legacy
 
       - name: List bundle output

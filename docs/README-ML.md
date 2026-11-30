@@ -165,7 +165,8 @@ Kopuz ഉടൻ തന്നെ Flathub-ൽ ലഭ്യമാകും. അത�
 ```bash
 git clone https://github.com/temidaradev/kopuz
 cd kopuz
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+git submodule update --remote packaging/flatpak
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/moe.kopuz.kopuz.json
 flatpak run moe.kopuz.kopuz
 ```
@@ -264,7 +265,7 @@ cd kopuz
 npm install
 
 # Dioxus CLI ഉപയോഗിച്ച് പ്രോജക്റ്റ് പ്രവർത്തിപ്പിക്കുക
-dx serve --package kopuz-legacy
+just serve
 ```
 
 ### macOS

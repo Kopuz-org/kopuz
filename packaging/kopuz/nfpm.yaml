@@ -32,7 +32,7 @@ contents:
     dst: /usr/share/applications/moe.kopuz.kopuz.desktop
   - src: data/moe.kopuz.kopuz.metainfo.xml
     dst: /usr/share/metainfo/moe.kopuz.kopuz.metainfo.xml
-  - src: apps/legacy/kopuz/assets/logo.png
+  - src: apps/kopuz/assets/logo.png
     dst: /usr/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.png
   - src: packaging/systemd/kopuzd.service
     dst: /usr/lib/systemd/user/kopuzd.service

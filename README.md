@@ -417,7 +417,8 @@ Then build and install Kopuz:
 ```bash
 git clone https://github.com/temidaradev/kopuz
 cd kopuz
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+git submodule update --remote packaging/flatpak
 flatpak-builder --user --install --force-clean \
   build-dir packaging/flatpak/moe.kopuz.kopuz.json
 flatpak run moe.kopuz.kopuz
@@ -467,8 +468,8 @@ To build one yourself you need the Android SDK (build-tools + platform 34) and
 NDK, with `ANDROID_HOME` and `ANDROID_NDK_HOME` exported:
 
 ```bash
-spikes/gpui-mobile/scripts/build-apk.sh --app kopuz --release
-adb install -r spikes/gpui-mobile/build/kopuz-gpui-app.apk
+apps/kopuz/mobile/scripts/build-apk.sh --app kopuz --release
+adb install -r apps/kopuz/mobile/build/kopuz-gpui-app.apk
 ```
 
 The script signs the APK with the release key when these are exported, and with
@@ -590,9 +591,9 @@ Tailwind output is committed because Dioxus consumes it as an application asset.
 Regenerate it whenever UI classes change:
 
 ```bash
+cd apps/legacy
 npm ci
-npx @tailwindcss/cli -i ./tailwind.css \
-  -o ./apps/legacy/kopuz/assets/tailwind.css
+just tailwind
 ```
 
 Dioxus also generates desktop installers and mobile projects:

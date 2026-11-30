@@ -30,8 +30,10 @@ if [[ -n "$cur_ver" ]] && (($(vercmp "$PKGVER" "$cur_ver") < 0)); then
   exit 0
 fi
 
+# SOURCE_URL replaces the template's download, for a tag whose release has no source tarball of its own.
 render() {
   sed -e "s/^pkgver=.*/pkgver=${PKGVER}/" \
+      -e "${SOURCE_URL:+/^source=/s|::https://[^\"]*|::${SOURCE_URL}|}" \
       -e "s/^_version=.*/_version=${VERSION}/" \
       -e "s/^pkgrel=.*/pkgrel=$1/" \
       -e "s/^sha256sums=.*/sha256sums=('${sha}')/" \
