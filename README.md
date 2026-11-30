@@ -182,7 +182,7 @@ built in. Both read the same library and settings. On the
 [releases page](https://github.com/Kopuz-org/kopuz/releases) Kopuz is
 `Kopuz_<version>_…` / `kopuz_<version>-1_amd64.deb`, and Kopuz Legacy is
 `Kopuz-Legacy-<version>-…` / `kopuz-legacy_<version>_amd64.deb`. Android ships
-the Dioxus app, still named Kopuz.
+the GPUI app, still named Kopuz.
 
 ### Cargo (crates.io)
 
@@ -467,15 +467,12 @@ To build one yourself you need the Android SDK (build-tools + platform 34) and
 NDK, with `ANDROID_HOME` and `ANDROID_NDK_HOME` exported:
 
 ```bash
-# Debug-signed, for a quick sideload
-just android-patch
-
-# Release build; unsigned unless the keystore variables below are set
-just android-release
-just android-install
+spikes/gpui-mobile/scripts/build-apk.sh --app kopuz --release
+adb install -r spikes/gpui-mobile/build/kopuz-gpui-app.apk
 ```
 
-`just android-release` signs the APK when these are exported:
+The script signs the APK with the release key when these are exported, and with
+a throwaway debug key otherwise:
 
 | Variable                          | Meaning                                       |
 | --------------------------------- | --------------------------------------------- |
@@ -602,7 +599,6 @@ Dioxus also generates desktop installers and mobile projects:
 
 ```bash
 just build
-just android-patch
 just ios-build-sim
 ```
 

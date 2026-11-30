@@ -12,7 +12,7 @@ const ROBOTO_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/roboto.css"));
 
 /// Put static assets in the initial document. `document::Style` sends the CSS
 /// and embedded fonts over the WebView's JavaScript bridge after the first DOM
-/// edits, allowing an unstyled frame and delaying font decoding on Android.
+/// edits, allowing an unstyled frame and delaying font decoding.
 /// An explicit UTF-8 charset preserves non-ASCII CSS content.
 pub fn head() -> String {
     let mut head = String::from("<meta charset=\"utf-8\">");

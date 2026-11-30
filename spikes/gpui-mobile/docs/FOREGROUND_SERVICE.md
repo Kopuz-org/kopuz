@@ -6,9 +6,10 @@ Status: **plan only, nothing here is implemented.** In the spike the daemon runs
 This document covers what a real GPUI app needs so that playback keeps going after the user
 leaves the app, turns the screen off or swipes the app away.
 
-Paths are from the repo root. "Legacy" means `apps/legacy/kopuz`. Its Kotlin is in
-`apps/legacy/kopuz/android-src/`, and `apps/legacy/kopuz/build.rs` copies it into the Gradle project
-that `dx` generates and patches the manifest there (`INSIDE_APPLICATION`, `PERMISSIONS`, `KEEP_RULES`).
+Paths are from the repo root. "Legacy" means `apps/legacy/kopuz`, whose Android build has since been
+dropped. Its Kotlin was in `apps/legacy/kopuz/android-src/` (the shared part now lives in
+`daemon/player/android-src/`), and its `build.rs` copied it into the Gradle project that `dx`
+generated and patched the manifest there (`INSIDE_APPLICATION`, `PERMISSIONS`, `KEEP_RULES`).
 
 ## 1. How legacy does it today
 

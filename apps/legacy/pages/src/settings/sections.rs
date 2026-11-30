@@ -350,7 +350,6 @@ pub(super) fn OfflineCacheSection(settings: Signal<Settings>) -> Element {
             }
         }
         if confirming() {
-            components::BackDismiss { on_back: move |_| confirming.set(false) }
             div {
                 class: "overlay",
                 onclick: move |_| confirming.set(false),
@@ -543,39 +542,38 @@ pub(super) fn PlayerSection(settings: Signal<Settings>) -> Element {
                     }
                 }
             }
-            if !cfg!(target_os = "android") {
-                SettingItem {
-                    title: i18n::t("volume_scroll_step").to_string(),
-                    config_key: "volume_scroll_step",
-                    control: rsx! {
-                        div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
-                            input {
-                                r#type: "range",
-                                min: "1",
-                                max: "50",
-                                step: "1",
-                                value: format!("{}", (settings.read().playback.volume_scroll_step * 100.0).round() as i32),
-                                class: "w-40",
-                                style: components::settings::items::range_style(f64::from(settings.read().playback.volume_scroll_step) * 100.0, 1.0, 50.0),
-                                oninput: move |evt| {
-                                    if let Some(edit) = volume_scroll_step_edit(&evt.value()) {
-                                        edits.preview(edit);
-                                    }
-                                },
-                                onchange: move |evt| {
-                                    if let Some(edit) = volume_scroll_step_edit(&evt.value()) {
-                                        edits.edit(edit);
-                                    }
+            SettingItem {
+                title: i18n::t("volume_scroll_step").to_string(),
+                config_key: "volume_scroll_step",
+                control: rsx! {
+                    div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
+                        input {
+                            r#type: "range",
+                            min: "1",
+                            max: "50",
+                            step: "1",
+                            value: format!("{}", (settings.read().playback.volume_scroll_step * 100.0).round() as i32),
+                            class: "w-40",
+                            style: components::settings::items::range_style(f64::from(settings.read().playback.volume_scroll_step) * 100.0, 1.0, 50.0),
+                            oninput: move |evt| {
+                                if let Some(edit) = volume_scroll_step_edit(&evt.value()) {
+                                    edits.preview(edit);
+                                }
+                            },
+                            onchange: move |evt| {
+                                if let Some(edit) = volume_scroll_step_edit(&evt.value()) {
+                                    edits.edit(edit);
                                 }
                             }
-                            span {
-                                class: "text-xs font-mono text-white/80 w-16 text-right",
-                                "{(settings.read().playback.volume_scroll_step * 100.0).round() as i32}%"
-                            }
+                        }
+                        span {
+                            class: "text-xs font-mono text-white/80 w-16 text-right",
+                            "{(settings.read().playback.volume_scroll_step * 100.0).round() as i32}%"
                         }
                     }
                 }
             }
+
             // Shown for every source: a radio plugin can go on where the source has no radio.
             SettingItem {
                 title: i18n::t("autoplay_radio").to_string(),
@@ -789,9 +787,8 @@ pub(super) fn PlayerSection(settings: Signal<Settings>) -> Element {
                     }
                 }
             }
-            if !cfg!(target_os = "android") {
-                EqualizerItem { settings }
-            }
+            EqualizerItem { settings }
+
         }
     }
 }

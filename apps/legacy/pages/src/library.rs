@@ -138,8 +138,6 @@ pub fn LibraryPage(
     let sync_job = hooks::jobs::use_job_progress(hooks::JobKind::LibrarySync);
     let is_loading = use_memo(move || sync_job.read().running);
     let sync_server = move || hooks::jobs::start(hooks::JobKind::LibrarySync);
-    let scan_job = hooks::jobs::use_job_progress(hooks::JobKind::Scan);
-    let is_refreshing = use_memo(move || sync_job.read().running || scan_job.read().running);
 
     let mut ctrl = use_context::<PlayerController>();
     let mut active_menu_track = use_signal(|| None::<String>);
@@ -269,21 +267,11 @@ pub fn LibraryPage(
 
     let is_vaxry = settings.read().ui.ui_style == UiStyle::Vaxry;
     rsx! {
-        if is_selection_mode() {
-            components::BackDismiss {
-                background: true,
-                on_back: move |_| {
-                    is_selection_mode.set(false);
-                    selected_tracks.write().clear();
-                },
-            }
-        }
         div {
             class: crate::layout::page_container_class(&settings.read().ui.ui_style),
 
             if *show_playlist_modal.read() {
                 PlaylistModal {
-                    on_back: move |_| show_playlist_modal.set(false),
                     on_close: move |_| {
                         show_playlist_modal.set(false);
                         is_selection_mode.set(false);
@@ -402,7 +390,7 @@ pub fn LibraryPage(
             }
 
             div {
-                class: if cfg!(target_os = "android") { "grid grid-cols-4 gap-2 mb-4" } else { "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-12" },
+                class: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-12",
                 {
                     let album_count = albums_res
                         .read()
@@ -475,20 +463,10 @@ pub fn LibraryPage(
                 }
             }
             Header { is_vaxry: is_vaxry, is_album: false, sort_state: Some(header_sort) }
-            components::PullToRefresh {
-                scroller_id: "library-scroll".to_string(),
-                class: "flex-1 min-h-0 flex flex-col".to_string(),
-                refreshing: is_refreshing(),
-                on_refresh: move |_| {
-                    if caps().scan_folders {
-                        on_rescan.call(());
-                    } else if caps().sync {
-                        sync_server();
-                    }
-                },
+            div { class: "flex-1 min-h-0 flex flex-col",
                 VirtualScrollView {
                     id: "library-scroll".to_string(),
-                    class: if cfg!(target_os = "android") { "flex-1 overflow-y-auto overflow-x-hidden pb-20".to_string() } else { "flex-1 overflow-y-auto pb-20".to_string() },
+                    class: "flex-1 overflow-y-auto pb-20".to_string(),
                     scroll_stat,
                     container_height,
                     item_height: ITEM_HEIGHT,

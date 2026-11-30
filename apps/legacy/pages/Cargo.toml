@@ -15,11 +15,9 @@ name = "pages"
 [lints]
 workspace = true
 
-# rfd is only used by the yt-dlp page, which is desktop only (excluded on Android).
-[target.'cfg(not(target_os = "android"))'.dependencies]
-rfd = { workspace = true }
-
 [dependencies]
+# Native file dialogs for the yt-dlp page.
+rfd = { workspace = true }
 dioxus = { workspace = true, features = ["desktop"] }
 directories = { workspace = true }
 components = { workspace = true }

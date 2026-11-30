@@ -45,13 +45,7 @@ pub(crate) fn TrackMetadata(
         };
         (!parts.is_empty()).then(|| parts.join(" · "))
     };
-    // The picture is desktop-only: Android's webview reaches the daemon over
-    // loopback HTTP, which serves covers and not video ranges.
-    let version = if cfg!(target_os = "android") {
-        None
-    } else {
-        super::video::current_version(&ctrl)
-    };
+    let version = super::video::current_version(&ctrl);
     let video_key = current_track_snapshot
         .as_ref()
         .filter(|_| version == Some(api::TrackVersion::Video))
@@ -154,7 +148,6 @@ pub(crate) fn TrackMetadata(
                     title: "{favorite_label}",
                     "aria-label": "{favorite_label}",
                     onclick: move |_| {
-                        crate::haptics::perform(crate::haptics::Haptic::Confirm);
                         toggle_favorite(hooks::favorites::current(&ctrl));
                     },
                     i {

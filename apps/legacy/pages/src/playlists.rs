@@ -60,7 +60,6 @@ pub fn PlaylistsPage(
     };
 
     let import_m3u = move || {
-        #[cfg(not(target_os = "android"))]
         spawn(async move {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .add_filter("M3U", &["m3u", "m3u8"])
@@ -192,21 +191,20 @@ pub fn PlaylistsPage(
                     }
                 }
             } else {
-                div { class: if cfg!(target_os = "android") { "flex items-center justify-end mb-2" } else if is_vaxry { "flex items-center justify-between mb-6" } else { "flex items-center justify-between mb-8" },
-                    if !cfg!(target_os = "android") {
-                        if is_vaxry {
-                            div {
-                                p {
-                                    class: "text-[10px] font-bold mb-0.5",
-                                    style: "color: rgba(255,255,255,0.35);",
-                                    "{i18n::t(\"library\")}"
-                                }
-                                h1 { class: "text-2xl font-semibold tracking-tight text-white", "{i18n::t(\"playlists\")}" }
+                div { class: if is_vaxry { "flex items-center justify-between mb-6" } else { "flex items-center justify-between mb-8" },
+                    if is_vaxry {
+                        div {
+                            p {
+                                class: "text-[10px] font-bold mb-0.5",
+                                style: "color: rgba(255,255,255,0.35);",
+                                "{i18n::t(\"library\")}"
                             }
-                        } else {
-                            h1 { class: "text-3xl font-semibold tracking-tight text-white", "{i18n::t(\"playlists\")}" }
+                            h1 { class: "text-2xl font-semibold tracking-tight text-white", "{i18n::t(\"playlists\")}" }
                         }
+                    } else {
+                        h1 { class: "text-3xl font-semibold tracking-tight text-white", "{i18n::t(\"playlists\")}" }
                     }
+
                     div { class: "flex items-center gap-1",
                         if caps().folders {
                             button {
@@ -220,7 +218,7 @@ pub fn PlaylistsPage(
                                 i { class: "fa-solid fa-folder-plus" }
                             }
                         }
-                        if !cfg!(target_os = "android") && caps().playlists != api::PlaylistCapability::None {
+                        if caps().playlists != api::PlaylistCapability::None {
                             button {
                                 class: "app-icon-button w-10 h-10 flex items-center justify-center text-white/60 hover:text-white rounded-full hover:bg-white/10 transition-colors active:scale-95",
                                 title: i18n::t("import_playlist").to_string(),
@@ -882,7 +880,6 @@ fn RenameTextModal(
     on_save: EventHandler<()>,
 ) -> Element {
     rsx! {
-        components::BackDismiss { on_back: move |_| on_close.call(()) }
         div {
             class: "fixed inset-0 bg-black/70 flex items-center justify-center z-50",
             onclick: move |_| on_close.call(()),

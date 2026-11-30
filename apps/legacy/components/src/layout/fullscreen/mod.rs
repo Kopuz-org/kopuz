@@ -1,5 +1,4 @@
 mod actions;
-mod android;
 mod background;
 mod desktop;
 mod lyrics;
@@ -7,7 +6,6 @@ mod metadata;
 mod tabs;
 mod video;
 
-use android::FullscreenAndroid;
 use background::use_fullscreen_background;
 use config::Settings;
 use desktop::FullscreenDesktop;
@@ -39,44 +37,23 @@ pub fn Fullscreen(
     let (background_style, cover_background) = use_fullscreen_background(palette);
     let items = queue.read().clone();
 
-    if cfg!(target_os = "android") {
-        rsx! {
-            FullscreenAndroid {
-                is_playing,
-                is_fullscreen,
-                settings,
-                current_song_duration,
-                current_song_progress,
-                current_song_title,
-                current_song_artist,
-                current_song_album,
-                current_song_bitrate,
-                current_queue_index,
-                items,
-                lyrics,
-                background_style,
-                cover_background,
-            }
-        }
-    } else {
-        rsx! {
-            FullscreenDesktop {
-                is_playing,
-                is_fullscreen,
-                settings,
-                current_song_duration,
-                current_song_progress,
-                current_song_title,
-                current_song_artist,
-                current_song_album,
-                current_song_bitrate,
-                current_queue_index,
-                items,
-                lyrics,
-                volume,
-                background_style,
-                cover_background,
-            }
+    rsx! {
+        FullscreenDesktop {
+            is_playing,
+            is_fullscreen,
+            settings,
+            current_song_duration,
+            current_song_progress,
+            current_song_title,
+            current_song_artist,
+            current_song_album,
+            current_song_bitrate,
+            current_queue_index,
+            items,
+            lyrics,
+            volume,
+            background_style,
+            cover_background,
         }
     }
 }

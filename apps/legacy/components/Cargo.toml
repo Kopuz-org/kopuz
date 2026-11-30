@@ -28,10 +28,5 @@ tokio = { workspace = true, features = ["time", "fs"] }
 serde_json = { workspace = true }
 i18n = { workspace = true }
 
-# Native file dialogs (folder/cover pickers). rfd doesn't work on Android
-# (which auto-detects the music dir via JNI instead).
-[target.'cfg(not(target_os = "android"))'.dependencies]
+# Native file dialogs (folder/cover pickers).
 rfd = { workspace = true }
-
-[target.'cfg(target_os = "android")'.dependencies]
-player = { workspace = true }

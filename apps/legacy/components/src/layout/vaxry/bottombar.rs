@@ -1,7 +1,5 @@
 use crate::NavigationController;
-use crate::player_controls::{
-    ControlsVariant, PlaybackBufferIndicator, SeekSlider, TransportButtons, VolumeSlider,
-};
+use crate::player_controls::{ControlsVariant, SeekSlider, TransportButtons, VolumeSlider};
 use config::PlayerBarPosition;
 use dioxus::prelude::*;
 use hooks::use_player_controller::PlayerController;
@@ -23,7 +21,7 @@ pub fn BottombarVaxry(
     mut is_rightbar_open: Signal<bool>,
     is_devices_open: Signal<bool>,
 ) -> Element {
-    let mut ctrl = use_context::<PlayerController>();
+    let ctrl = use_context::<PlayerController>();
     let is_playing = ctrl.is_playing;
     let current_song_duration = ctrl.current_song_duration;
     let current_song_progress = ctrl.current_song_progress;
@@ -45,94 +43,6 @@ pub fn BottombarVaxry(
     let fav_track = use_memo(move || ctrl.current_track_snapshot.read().clone());
     let is_fav = hooks::use_db_queries::use_track_is_favorite(fav_track);
     let crate::CompactMode(mut compact_mode) = use_context::<crate::CompactMode>();
-
-    let mut bar_swipe = crate::gestures::use_swipe();
-    let on_bar_swipe = move |evt: TouchEvent| {
-        use crate::gestures::SwipeDirection;
-        match bar_swipe.finish(&evt) {
-            Some(SwipeDirection::Up) => is_fullscreen.set(true),
-            Some(SwipeDirection::Left) => {
-                crate::haptics::perform(crate::haptics::Haptic::Tick);
-                ctrl.play_next();
-            }
-            Some(SwipeDirection::Right) => {
-                crate::haptics::perform(crate::haptics::Haptic::Tick);
-                ctrl.play_prev();
-            }
-            _ => {}
-        }
-    };
-
-    if cfg!(target_os = "android") {
-        let is_loading = *ctrl.is_loading.read();
-        let buffered_ranges = ctrl.buffered_ranges.read().clone();
-        let pct = if *current_song_duration.read() > 0 {
-            (*current_song_progress.read() as f64 / *current_song_duration.read() as f64) * 100.0
-        } else {
-            0.0
-        };
-        let cover = ctrl
-            .current_cover_url(hooks::artwork::Size::Thumb)
-            .unwrap_or_default();
-        let fav = is_fav();
-        return rsx! {
-            div {
-                class: "shrink-0 h-[68px] bg-black/85 backdrop-blur-2xl border-t border-white/10 flex items-center px-3 gap-3 relative overflow-hidden",
-                style: bar_swipe.follow_transform(),
-                onclick: move |_| is_fullscreen.set(true),
-                ontouchstart: move |evt| bar_swipe.start(&evt),
-                ontouchmove: move |evt| bar_swipe.update(&evt),
-                ontouchend: on_bar_swipe,
-                ontouchcancel: move |_| bar_swipe.reset(),
-                div { class: "absolute top-0 left-0 h-[2px] bg-white/10 w-full overflow-hidden",
-                    PlaybackBufferIndicator {
-                        ranges: buffered_ranges,
-                        played_percent: pct,
-                        loading: is_loading,
-                    }
-                    div { class: "h-full bg-white/80 transition-all duration-300", style: "width: {pct}%" }
-                }
-                div { class: "w-11 h-11 bg-white/5 rounded shrink-0 overflow-hidden flex items-center justify-center",
-                    if cover.is_empty() {
-                        i { class: "fa-solid fa-music text-white/20" }
-                    } else {
-                        img { src: "{cover}", class: "w-full h-full object-cover" }
-                    }
-                }
-                div { class: "flex-1 min-w-0 flex flex-col justify-center gap-0.5",
-                    span { class: "text-[13px] font-semibold text-white/90 truncate leading-tight", "{current_song_title}" }
-                    span { class: "text-[11px] text-slate-400 truncate leading-tight", "{current_song_artist}" }
-                }
-                div { class: "flex items-center gap-0.5 pr-1", dir: "ltr",
-                    button {
-                        class: if fav { "w-10 h-10 flex items-center justify-center text-red-400 active:scale-90 transition-transform" } else { "w-10 h-10 flex items-center justify-center text-slate-400 active:scale-90 transition-transform" },
-                        onclick: move |evt| {
-                            evt.stop_propagation();
-                            crate::haptics::perform(crate::haptics::Haptic::Confirm);
-                            toggle_favorite(hooks::favorites::current(&ctrl));
-                        },
-                        i { class: if fav { "fa-solid fa-heart text-sm" } else { "fa-regular fa-heart text-sm" } }
-                    }
-                    button {
-                        class: "w-11 h-11 hidden tablet:flex items-center justify-center text-white text-lg active:scale-90 transition-transform",
-                        "aria-label": i18n::t("previous_track").to_string(),
-                        onclick: move |evt| { evt.stop_propagation(); ctrl.play_prev(); },
-                        i { class: "fa-solid fa-backward-step" }
-                    }
-                    button {
-                        class: "w-11 h-11 flex items-center justify-center text-white text-xl active:scale-90 transition-transform",
-                        onclick: move |evt| { evt.stop_propagation(); ctrl.toggle(); },
-                        i { class: if *is_playing.read() { "fa-solid fa-pause" } else { "fa-solid fa-play ml-1" } }
-                    }
-                    button {
-                        class: "w-11 h-11 flex items-center justify-center text-white text-lg active:scale-90 transition-transform",
-                        onclick: move |evt| { evt.stop_propagation(); ctrl.play_next(); },
-                        i { class: "fa-solid fa-forward-step" }
-                    }
-                }
-            }
-        };
-    }
 
     let current_track_snapshot = ctrl.current_track_snapshot.read().clone();
     let artist = current_track_snapshot
@@ -248,7 +158,6 @@ pub fn BottombarVaxry(
                     class: "{heart_class} w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 active:scale-95",
                     title: if is_favorite { i18n::t("remove_from_favorites").to_string() } else { i18n::t("add_to_favorites").to_string() },
                     onclick: move |_| {
-                        crate::haptics::perform(crate::haptics::Haptic::Confirm);
                         toggle_favorite(hooks::favorites::current(&ctrl));
                     },
                     i { class: "{heart_icon} text-xs" }
@@ -277,14 +186,13 @@ pub fn BottombarVaxry(
                         button_class: "w-9 h-9 text-slate-500 hover:bg-white/10 active:scale-95 text-[10px]".to_string(),
                     }
                 }
-                if cfg!(not(target_os = "android")) {
-                    button {
-                        class: "w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/10 transition-colors active:scale-95",
-                        title: i18n::t("mini_player").to_string(),
-                        onclick: move |_| { let c = *compact_mode.read(); compact_mode.set(!c); },
-                        i { class: "fa-solid fa-compress text-[10px]" }
-                    }
+                button {
+                    class: "w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/10 transition-colors active:scale-95",
+                    title: i18n::t("mini_player").to_string(),
+                    onclick: move |_| { let c = *compact_mode.read(); compact_mode.set(!c); },
+                    i { class: "fa-solid fa-compress text-[10px]" }
                 }
+
                 if !bar_as_fullscreen {
                     button {
                         class: "w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:text-white hover:bg-white/10 transition-colors active:scale-95",

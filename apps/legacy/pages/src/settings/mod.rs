@@ -1,10 +1,8 @@
 mod desktop_tools;
-mod index;
 mod navigation;
 mod sections;
 
 use desktop_tools::{logs_section, theme_editor_section};
-use index::SettingsIndex;
 use navigation::{SettingsCategory, SettingsNavigation};
 use sections::{
     ConnectivitySection, DownloadsSection, EqualizerSection, MetadataSection, OfflineCacheSection,
@@ -168,19 +166,12 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
     let is_loading = use_signal(|| false);
     let OpenCategory(mut active_category) = use_context();
     let settings_anchor = try_consume_context::<components::source_switcher::SettingsAnchor>();
-    let subpage = try_consume_context::<components::tabbar::SettingsSubpage>()
-        .map(|components::tabbar::SettingsSubpage(subpage)| subpage);
 
     // A section a tab switch has to render before it can be scrolled to; it scrolls itself once mounted.
     let mut pending_section = use_signal(|| None::<&'static str>);
     let mut open_category = move |category: SettingsCategory, section: Option<&'static str>| {
         let shown = *active_category.peek() == category;
         active_category.set(category);
-        if cfg!(target_os = "android")
-            && let Some(mut subpage) = subpage
-        {
-            subpage.set(Some(category.title_key()));
-        }
         match section {
             Some(section) if !shown => pending_section.set(Some(section)),
             Some(section) => {
@@ -219,14 +210,6 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
             open_category(SettingsCategory::Library, Some(MEDIA_SERVERS_SECTION));
         }
         anchor.set(None);
-    });
-
-    use_effect(move || {
-        if cfg!(target_os = "android") && subpage.is_some_and(|subpage| subpage.read().is_none()) {
-            let _ = document::eval(
-                "requestAnimationFrame(() => document.getElementById('settings-index')?.scrollIntoView({ block: 'start' }))",
-            );
-        }
     });
 
     let mut show_add_registry = use_signal(|| false);
@@ -358,15 +341,11 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
         );
     };
 
-    let is_android = cfg!(target_os = "android");
-    let showing_index = is_android && subpage.is_none_or(|subpage| subpage.read().is_none());
     let is_material3 = settings.read().ui.ui_style == config::UiStyle::Material3;
 
     rsx! {
-        div { class: if is_android { "px-3 pt-2 pb-6 w-full max-w-7xl mx-auto" } else if is_material3 || settings.read().ui.settings_layout == config::SettingsLayout::TopBar { "settings-page settings-layout-topbar px-6 py-7 w-full max-w-7xl mx-auto" } else { "settings-page settings-layout-cd px-6 py-7 w-full max-w-7xl mx-auto" },
-            if !is_android {
-                h1 { class: "text-2xl font-semibold tracking-tight text-white mb-5 px-1", "{i18n::t(\"settings\")}" }
-            }
+        div { class: if is_material3 || settings.read().ui.settings_layout == config::SettingsLayout::TopBar { "settings-page settings-layout-topbar px-6 py-7 w-full max-w-7xl mx-auto" } else { "settings-page settings-layout-cd px-6 py-7 w-full max-w-7xl mx-auto" },
+            h1 { class: "text-2xl font-semibold tracking-tight text-white mb-5 px-1", "{i18n::t(\"settings\")}" }
 
             if let Some(notices) = try_consume_context::<hooks::config_view::LockedKeys>()
                 .map(|layers| lock_notices(&layers.0.read()))
@@ -382,623 +361,604 @@ pub fn Settings(settings: Signal<config::Settings>) -> Element {
                 }
             }
 
-            if showing_index {
-                SettingsIndex {
-                    settings,
-                    active_source: all_sources().into_iter().find(|source| source.active),
-                    on_select: move |category| open_category(category, None),
-                }
-            } else {
             div { class: "settings-workspace",
-                if !is_android {
-                    SettingsNavigation {
-                        selected: active_category(),
-                        on_select: move |category| open_category(category, None),
+            SettingsNavigation {
+                selected: active_category(),
+                on_select: move |category| open_category(category, None),
+            }
+            main { id: "settings-category-content", class: "settings-category-content",
+            if matches!(active_category(), SettingsCategory::General | SettingsCategory::Customization | SettingsCategory::Library) {
+                SettingsSection {
+                title: active_category().title(),
+                if active_category() == SettingsCategory::Customization {
+                    SettingsGroup { label: i18n::t("settings_group_theme") }
+                    SettingItem {
+                        title: i18n::t("settings_group_theme").to_string(),
+                        config_key: "theme",
+                        control: rsx! {
+                            ThemeSelector {
+                                current_theme: settings.read().ui.theme.clone(),
+                                on_change: move |theme| {
+                                    edits.edit(SettingsEdit::Ui(UiEdit::Theme(theme)));
+                                }
+                            }
+                        }
                     }
-                }
-                main { id: "settings-category-content", class: "settings-category-content",
-                if matches!(active_category(), SettingsCategory::General | SettingsCategory::Customization | SettingsCategory::Library) {
-                    SettingsSection {
-                    title: active_category().title(),
-                    if active_category() == SettingsCategory::Customization {
-                        SettingsGroup { label: i18n::t("settings_group_theme") }
-                        SettingItem {
-                            title: i18n::t("settings_group_theme").to_string(),
-                            config_key: "theme",
-                            control: rsx! {
-                                ThemeSelector {
-                                    current_theme: settings.read().ui.theme.clone(),
-                                    on_change: move |theme| {
-                                        edits.edit(SettingsEdit::Ui(UiEdit::Theme(theme)));
-                                    }
+                    SettingItem {
+                        title: i18n::t("language").to_string(),
+                        config_key: "language",
+                        control: rsx! {
+                            LanguageSelector {
+                                current_language: settings.read().ui.language.clone(),
+                                on_change: move |lang: String| {
+                                    edits.edit(SettingsEdit::Ui(UiEdit::Language(lang)));
                                 }
                             }
                         }
-                        SettingItem {
-                            title: i18n::t("language").to_string(),
-                            config_key: "language",
-                            control: rsx! {
-                                LanguageSelector {
-                                    current_language: settings.read().ui.language.clone(),
-                                    on_change: move |lang: String| {
-                                        edits.edit(SettingsEdit::Ui(UiEdit::Language(lang)));
-                                    }
-                                }
-                            }
-                        }
+                    }
 
-                        if cfg!(not(target_os = "android"))
-                            && settings.read().ui.theme == utils::live_theme::THEME_ID
-                        {
-                            SettingItem {
-                                title: i18n::t("live_theme_file").to_string(),
-                                config_key: "live_theme_path",
-                                control: rsx! {
-                                    div { class: "flex items-center gap-2",
-                                        span {
-                                            class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
-                                            "{utils::live_theme::resolve_path(&settings.read().ui.live_theme_path).display()}"
-                                        }
-                                        if !settings.read().ui.live_theme_path.is_empty() {
-                                            button {
-                                                class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
-                                                onclick: move |_| edits.edit(SettingsEdit::Ui(UiEdit::LiveThemePath(String::new()))),
-                                                "{i18n::t(\"remove\")}"
-                                            }
-                                        }
-                                        button {
-                                            class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
-                                            onclick: move |_| {
-                                                #[cfg(not(target_os = "android"))]
-                                                spawn(async move {
-                                                    if let Some(file) = rfd::AsyncFileDialog::new()
-                                                        .add_filter("JSON", &["json"])
-                                                        .pick_file()
-                                                        .await
-                                                    {
-                                                        edits.edit(SettingsEdit::Ui(UiEdit::LiveThemePath(
-                                                            file.path().display().to_string(),
-                                                        )));
-                                                    }
-                                                });
-                                            },
-                                            "{i18n::t(\"choose_palette\")}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if cfg!(not(target_os = "android")) {
-                            SettingItem {
-                                title: i18n::t("custom_font").to_string(),
-                                config_key: "custom_font_path",
-                                control: rsx! {
-                                    div { class: "flex items-center gap-2",
-                                        if !settings.read().ui.custom_font_path.is_empty() {
-                                            span {
-                                                class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
-                                                "{settings.read().ui.custom_font_path}"
-                                            }
-                                            button {
-                                                class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
-                                                onclick: move |_| edits.edit(SettingsEdit::Ui(UiEdit::CustomFontPath(String::new()))),
-                                                "{i18n::t(\"remove\")}"
-                                            }
-                                        }
-                                        button {
-                                            class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
-                                            onclick: move |_| {
-                                                #[cfg(not(target_os = "android"))]
-                                                spawn(async move {
-                                                    if let Some(file) = rfd::AsyncFileDialog::new()
-                                                        .add_filter("Fonts", &["ttf", "otf", "woff", "woff2"])
-                                                        .pick_file()
-                                                        .await
-                                                    {
-                                                        edits.edit(SettingsEdit::Ui(UiEdit::CustomFontPath(
-                                                            file.path().display().to_string(),
-                                                        )));
-                                                    }
-                                                });
-                                            },
-                                            "{i18n::t(\"choose_font\")}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        SettingsGroup { label: i18n::t("settings_group_background") }
+                    if settings.read().ui.theme == utils::live_theme::THEME_ID {
                         SettingItem {
-                            title: i18n::t("cover_art_background").to_string(),
-                            config_key: "cover_art_background",
+                            title: i18n::t("live_theme_file").to_string(),
+                            config_key: "live_theme_path",
                             control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().background.cover_art_background,
-                                    on_change: move |val| edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtBackground(val))),
-                                }
-                            }
-                        }
-                        if cfg!(not(target_os = "android")) {
-                            SettingItem {
-                                title: i18n::t("custom_background").to_string(),
-                                config_key: "custom_background_path",
-                                control: rsx! {
-                                    div { class: "flex items-center gap-2",
-                                        if !settings.read().background.custom_background_path.is_empty() {
-                                            span {
-                                                class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
-                                                "{settings.read().background.custom_background_path}"
-                                            }
-                                            button {
-                                                class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
-                                                onclick: move |_| edits.edit(SettingsEdit::Background(BackgroundEdit::CustomBackgroundPath(String::new()))),
-                                                "{i18n::t(\"remove\")}"
-                                            }
-                                        }
+                                div { class: "flex items-center gap-2",
+                                    span {
+                                        class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
+                                        "{utils::live_theme::resolve_path(&settings.read().ui.live_theme_path).display()}"
+                                    }
+                                    if !settings.read().ui.live_theme_path.is_empty() {
                                         button {
-                                            class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
-                                            onclick: move |_| {
-                                                #[cfg(not(target_os = "android"))]
-                                                spawn(async move {
-                                                    if let Some(file) = rfd::AsyncFileDialog::new()
-                                                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
-                                                        .pick_file()
-                                                        .await
-                                                    {
-                                                        edits.edit(SettingsEdit::Background(BackgroundEdit::CustomBackgroundPath(
-                                                            file.path().display().to_string(),
-                                                        )));
-                                                    }
-                                                });
-                                            },
-                                            "{i18n::t(\"choose_image\")}"
+                                            class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
+                                            onclick: move |_| edits.edit(SettingsEdit::Ui(UiEdit::LiveThemePath(String::new()))),
+                                            "{i18n::t(\"remove\")}"
                                         }
                                     }
-                                }
-                            }
-                        }
-                        if settings.read().background.cover_art_background
-                            || !settings.read().background.custom_background_path.is_empty()
-                        {
-                                SettingItem {
-                                    title: i18n::t("cover_art_darkening").to_string(),
-                                    config_key: "cover_art_darkening",
-                                    nested: true,
-                                    control: rsx! {
-                                        div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
-                                            input {
-                                                r#type: "range",
-                                                min: "0",
-                                                max: "95",
-                                                step: "5",
-                                                value: format!("{}", settings.read().background.cover_art_darkening),
-                                                class: "w-40",
-                                                style: components::settings::items::range_style(f64::from(settings.read().background.cover_art_darkening), 0.0, 95.0),
-                                                oninput: move |evt| {
-                                                    if let Ok(value) = evt.value().parse::<u8>() {
-                                                        edits.preview(SettingsEdit::Background(BackgroundEdit::CoverArtDarkening(value.min(95))));
-                                                    }
-                                                },
-                                                onchange: move |evt| {
-                                                    if let Ok(value) = evt.value().parse::<u8>() {
-                                                        edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtDarkening(value.min(95))));
-                                                    }
+                                    button {
+                                        class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
+                                        onclick: move |_| {
+                                            spawn(async move {
+                                                if let Some(file) = rfd::AsyncFileDialog::new()
+                                                    .add_filter("JSON", &["json"])
+                                                    .pick_file()
+                                                    .await
+                                                {
+                                                    edits.edit(SettingsEdit::Ui(UiEdit::LiveThemePath(
+                                                        file.path().display().to_string(),
+                                                    )));
                                                 }
-                                            }
-                                            span {
-                                                class: "text-xs font-mono text-white/80 w-16 text-right",
-                                                "{settings.read().background.cover_art_darkening}%"
-                                            }
-                                        }
+                                            });
+                                        },
+                                        "{i18n::t(\"choose_palette\")}"
                                     }
-                                }
-                                SettingItem {
-                                    title: i18n::t("cover_art_blur").to_string(),
-                                    config_key: "cover_art_blur",
-                                    nested: true,
-                                    control: rsx! {
-                                        div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
-                                            input {
-                                                r#type: "range",
-                                                min: "0",
-                                                max: "100",
-                                                step: "5",
-                                                value: format!("{}", settings.read().background.cover_art_blur),
-                                                class: "w-40",
-                                                style: components::settings::items::range_style(f64::from(settings.read().background.cover_art_blur), 0.0, 100.0),
-                                                oninput: move |evt| {
-                                                    if let Ok(value) = evt.value().parse::<u8>() {
-                                                        edits.preview(SettingsEdit::Background(BackgroundEdit::CoverArtBlur(value.min(100))));
-                                                    }
-                                                },
-                                                onchange: move |evt| {
-                                                    if let Ok(value) = evt.value().parse::<u8>() {
-                                                        edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtBlur(value.min(100))));
-                                                    }
-                                                }
-                                            }
-                                            span {
-                                                class: "text-xs font-mono text-white/80 w-16 text-right",
-                                                "{settings.read().background.cover_art_blur}px"
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-
-                        SettingsGroup { label: i18n::t("lyrics") }
-                        SettingItem {
-                            title: i18n::t("lyrics_depth_blur").to_string(),
-                            config_key: "lyrics_depth_blur",
-                            control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().lyrics.lyrics_depth_blur,
-                                    on_change: move |val| edits.edit(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlur(val))),
                                 }
                             }
                         }
-                        if settings.read().lyrics.lyrics_depth_blur {
+                    }
+                    SettingItem {
+                        title: i18n::t("custom_font").to_string(),
+                        config_key: "custom_font_path",
+                        control: rsx! {
+                            div { class: "flex items-center gap-2",
+                                if !settings.read().ui.custom_font_path.is_empty() {
+                                    span {
+                                        class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
+                                        "{settings.read().ui.custom_font_path}"
+                                    }
+                                    button {
+                                        class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
+                                        onclick: move |_| edits.edit(SettingsEdit::Ui(UiEdit::CustomFontPath(String::new()))),
+                                        "{i18n::t(\"remove\")}"
+                                    }
+                                }
+                                button {
+                                    class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
+                                    onclick: move |_| {
+                                        spawn(async move {
+                                            if let Some(file) = rfd::AsyncFileDialog::new()
+                                                .add_filter("Fonts", &["ttf", "otf", "woff", "woff2"])
+                                                .pick_file()
+                                                .await
+                                            {
+                                                edits.edit(SettingsEdit::Ui(UiEdit::CustomFontPath(
+                                                    file.path().display().to_string(),
+                                                )));
+                                            }
+                                        });
+                                    },
+                                    "{i18n::t(\"choose_font\")}"
+                                }
+                            }
+                        }
+                    }
+
+
+                    SettingsGroup { label: i18n::t("settings_group_background") }
+                    SettingItem {
+                        title: i18n::t("cover_art_background").to_string(),
+                        config_key: "cover_art_background",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().background.cover_art_background,
+                                on_change: move |val| edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtBackground(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("custom_background").to_string(),
+                        config_key: "custom_background_path",
+                        control: rsx! {
+                            div { class: "flex items-center gap-2",
+                                if !settings.read().background.custom_background_path.is_empty() {
+                                    span {
+                                        class: "text-xs text-white/50 font-mono max-w-[220px] truncate",
+                                        "{settings.read().background.custom_background_path}"
+                                    }
+                                    button {
+                                        class: "app-button-tonal app-button-danger px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-red-300 text-sm transition-colors",
+                                        onclick: move |_| edits.edit(SettingsEdit::Background(BackgroundEdit::CustomBackgroundPath(String::new()))),
+                                        "{i18n::t(\"remove\")}"
+                                    }
+                                }
+                                button {
+                                    class: "app-button-tonal px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-sm transition-colors",
+                                    onclick: move |_| {
+                                        spawn(async move {
+                                            if let Some(file) = rfd::AsyncFileDialog::new()
+                                                .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+                                                .pick_file()
+                                                .await
+                                            {
+                                                edits.edit(SettingsEdit::Background(BackgroundEdit::CustomBackgroundPath(
+                                                    file.path().display().to_string(),
+                                                )));
+                                            }
+                                        });
+                                    },
+                                    "{i18n::t(\"choose_image\")}"
+                                }
+                            }
+                        }
+                    }
+
+                    if settings.read().background.cover_art_background
+                        || !settings.read().background.custom_background_path.is_empty()
+                    {
                             SettingItem {
-                                title: i18n::t("lyrics_depth_blur_strength").to_string(),
-                                config_key: "lyrics_depth_blur_strength",
+                                title: i18n::t("cover_art_darkening").to_string(),
+                                config_key: "cover_art_darkening",
                                 nested: true,
                                 control: rsx! {
                                     div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
                                         input {
                                             r#type: "range",
-                                            min: "10",
-                                            max: "200",
-                                            step: "10",
-                                            value: format!("{}", settings.read().lyrics.lyrics_depth_blur_strength),
+                                            min: "0",
+                                            max: "95",
+                                            step: "5",
+                                            value: format!("{}", settings.read().background.cover_art_darkening),
                                             class: "w-40",
-                                            style: components::settings::items::range_style(f64::from(settings.read().lyrics.lyrics_depth_blur_strength), 10.0, 200.0),
+                                            style: components::settings::items::range_style(f64::from(settings.read().background.cover_art_darkening), 0.0, 95.0),
                                             oninput: move |evt| {
                                                 if let Ok(value) = evt.value().parse::<u8>() {
-                                                    edits.preview(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlurStrength(value.clamp(10, 200))));
+                                                    edits.preview(SettingsEdit::Background(BackgroundEdit::CoverArtDarkening(value.min(95))));
                                                 }
                                             },
                                             onchange: move |evt| {
                                                 if let Ok(value) = evt.value().parse::<u8>() {
-                                                    edits.edit(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlurStrength(value.clamp(10, 200))));
+                                                    edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtDarkening(value.min(95))));
                                                 }
                                             }
                                         }
                                         span {
                                             class: "text-xs font-mono text-white/80 w-16 text-right",
-                                            "{settings.read().lyrics.lyrics_depth_blur_strength}%"
+                                            "{settings.read().background.cover_art_darkening}%"
                                         }
                                     }
                                 }
                             }
-                        }
+                            SettingItem {
+                                title: i18n::t("cover_art_blur").to_string(),
+                                config_key: "cover_art_blur",
+                                nested: true,
+                                control: rsx! {
+                                    div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
+                                        input {
+                                            r#type: "range",
+                                            min: "0",
+                                            max: "100",
+                                            step: "5",
+                                            value: format!("{}", settings.read().background.cover_art_blur),
+                                            class: "w-40",
+                                            style: components::settings::items::range_style(f64::from(settings.read().background.cover_art_blur), 0.0, 100.0),
+                                            oninput: move |evt| {
+                                                if let Ok(value) = evt.value().parse::<u8>() {
+                                                    edits.preview(SettingsEdit::Background(BackgroundEdit::CoverArtBlur(value.min(100))));
+                                                }
+                                            },
+                                            onchange: move |evt| {
+                                                if let Ok(value) = evt.value().parse::<u8>() {
+                                                    edits.edit(SettingsEdit::Background(BackgroundEdit::CoverArtBlur(value.min(100))));
+                                                }
+                                            }
+                                        }
+                                        span {
+                                            class: "text-xs font-mono text-white/80 w-16 text-right",
+                                            "{settings.read().background.cover_art_blur}px"
+                                        }
+                                    }
+                                }
+                            }
+                    }
 
-                        SettingsGroup { label: i18n::t("settings_group_interface") }
-                        SettingItem {
-                            title: i18n::t("reduce_animations").to_string(),
-                            config_key: "reduce_animations",
-                            control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().ui.reduce_animations,
-                                    on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ReduceAnimations(val))),
-                                }
-                            }
-                        }
-                        if cfg!(not(target_os = "android")) {
-                            SettingItem {
-                                title: i18n::t("fullscreen_use_player_bar").to_string(),
-                                config_key: "fullscreen_use_player_bar",
-                                control: rsx! {
-                                    ToggleSetting {
-                                        enabled: settings.read().ui.fullscreen_use_player_bar,
-                                        on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::FullscreenUsePlayerBar(val))),
-                                    }
-                                }
-                            }
-                        }
-                        SettingItem {
-                            title: i18n::t("show_source_toggle").to_string(),
-                            config_key: "show_source_toggle",
-                                control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().ui.show_source_toggle,
-                                    on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ShowSourceToggle(val))),
-                                }
-                            }
-                        }
-                        SettingItem {
-                            title: i18n::t("show_row_images").to_string(),
-                            config_key: "show_row_images",
-                            control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().ui.show_row_images,
-                                    on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ShowRowImages(val))),
-                                }
-                            }
-                        }
-                        if !cfg!(target_os = "android") {
-                            SettingItem {
-                                title: i18n::t("show_quality_column").to_string(),
-                                control: rsx! {
-                                    ToggleSetting {
-                                        enabled: ui_prefs.read().show_quality_column,
-                                        on_change: move |val| ui_prefs.write().show_quality_column = val,
-                                    }
-                                }
-                            }
-                        }
-                        if cfg!(any(target_os = "linux", target_os = "windows")) {
-                            SettingItem {
-                                title: i18n::t("titlebar_mode").to_string(),
-                                config_key: "titlebar_mode",
-                                control: rsx! {
-                                    {
-                                        let current_mode = settings.read().ui.titlebar_mode;
-                                        rsx! {
-                                            AppSelect {
-                                                class: "settings-select",
-                                                value: match current_mode { config::TitlebarMode::System => "system", config::TitlebarMode::Off => "off", config::TitlebarMode::Custom => "custom" }.to_string(),
-                                                options: vec![("custom".into(), i18n::t("titlebar_custom")), ("system".into(), i18n::t("titlebar_system")), ("off".into(), i18n::t("titlebar_off"))],
-                                                on_change: move |value: String| {
-                                                    edits.edit(SettingsEdit::Ui(UiEdit::TitlebarMode(match value.as_str() {
-                                                        "system" => config::TitlebarMode::System,
-                                                        "off" => config::TitlebarMode::Off,
-                                                        _ => config::TitlebarMode::Custom,
-                                                    })));
-                                                },
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        SettingItem {
-                            title: i18n::t("ui_style").to_string(),
-                            config_key: "ui_style",
-                            control: rsx! {
-                                {
-                                    let current_style = settings.read().ui.ui_style;
-                                    rsx! {
-                                        AppSelect {
-                                            class: "settings-select",
-                                            value: current_style.as_str().to_string(),
-                                            options: vec![("normal".into(), i18n::t("ui_normal")), ("vaxry".into(), i18n::t("ui_vaxry")), ("material3".into(), i18n::t("ui_material3"))],
-                                            on_change: move |value: String| {
-                                                edits.edit(SettingsEdit::Ui(UiEdit::UiStyle(match value.as_str() {
-                                                    "vaxry" => config::UiStyle::Vaxry,
-                                                    "material3" => config::UiStyle::Material3,
-                                                    _ => config::UiStyle::Normal,
-                                                })));
-                                            },
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        SettingItem {
-                            title: i18n::t("player_bar_position").to_string(),
-                            config_key: "player_bar_position",
-                            control: rsx! {
-                                {
-                                    let current_position = settings.read().ui.player_bar_position;
-                                    rsx! {
-                                        AppSelect {
-                                            class: "settings-select",
-                                            value: (if current_position == config::PlayerBarPosition::Top { "top" } else { "bottom" }).to_string(),
-                                            options: vec![("bottom".into(), i18n::t("position_bottom")), ("top".into(), i18n::t("position_top"))],
-                                            on_change: move |value: String| {
-                                                edits.edit(SettingsEdit::Ui(UiEdit::PlayerBarPosition(match value.as_str() {
-                                                    "top" => config::PlayerBarPosition::Top,
-                                                    _ => config::PlayerBarPosition::Bottom,
-                                                })));
-                                            },
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if !is_android && !is_material3 {
-                            SettingItem {
-                                title: i18n::t("settings_layout").to_string(),
-                                config_key: "settings_layout",
-                                control: rsx! {
-                                    {
-                                        let current_layout = settings.read().ui.settings_layout;
-                                        rsx! {
-                                            AppSelect {
-                                                class: "settings-select",
-                                                value: (if current_layout == config::SettingsLayout::TopBar { "topbar" } else { "cd" }).to_string(),
-                                                options: vec![("cd".into(), i18n::t("settings_layout_cd")), ("topbar".into(), i18n::t("settings_layout_topbar"))],
-                                                on_change: move |value: String| {
-                                                    edits.edit(SettingsEdit::Ui(UiEdit::SettingsLayout(match value.as_str() {
-                                                        "topbar" => config::SettingsLayout::TopBar,
-                                                        _ => config::SettingsLayout::Cd,
-                                                    })));
-                                                },
-                                            }
-                                        }
-                                    }
-                                }
+                    SettingsGroup { label: i18n::t("lyrics") }
+                    SettingItem {
+                        title: i18n::t("lyrics_depth_blur").to_string(),
+                        config_key: "lyrics_depth_blur",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().lyrics.lyrics_depth_blur,
+                                on_change: move |val| edits.edit(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlur(val))),
                             }
                         }
                     }
-
-                    if active_category() == SettingsCategory::Library {
-                        RadioRegistryDropdown {
-                            registries: settings.read().integrations.radio_registries.clone(),
-                            error: registry_toggle_error,
-                            on_toggle: move |index: usize| {
-                                let Some(entry) = settings.read().integrations.radio_registries.get(index).cloned() else {
-                                    return;
-                                };
-                                let (enabling, url) = (!entry.enabled, entry.url.clone());
-                                let put = move |enabled: bool| {
-                                    edits.edit(SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(
-                                        RadioRegistryOp::Put(config::RegistryEntry { enabled, ..entry.clone() }),
-                                    )));
-                                };
-
-                                if enabling && !url.is_empty() {
-                                    registry_toggle_error.set(None);
-                                    let api = hooks::consume_api();
-                                    spawn(async move {
-                                        match api.validate_radio_registry(url).await {
-                                            Ok(_) => {
-                                                put(true);
-                                                registry_toggle_error.set(None);
-                                            }
-                                            Err(e) => {
-                                                registry_toggle_error.set(Some(i18n::t_with("radio_registry_enable_failed", &[("error", components::forms::error_text(&e).into())])));
-                                            }
-                                        }
-                                    });
-                                } else {
-                                    put(false);
-                                    registry_toggle_error.set(None);
-                                }
-                            },
-                            on_add: move |_| show_add_registry.set(true),
-                            on_delete: move |index: usize| {
-                                let url = settings
-                                    .read()
-                                    .integrations
-                                    .radio_registries
-                                    .get(index)
-                                    .filter(|entry| !entry.is_default)
-                                    .map(|entry| entry.url.clone());
-                                if let Some(url) = url {
-                                    edits.edit(SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(
-                                        RadioRegistryOp::Remove { url },
-                                    )));
-                                }
-                            }
-                        }
-
+                    if settings.read().lyrics.lyrics_depth_blur {
                         SettingItem {
-                            title: i18n::t("sync_interval").to_string(),
-                            config_key: "sync_interval_minutes",
+                            title: i18n::t("lyrics_depth_blur_strength").to_string(),
+                            config_key: "lyrics_depth_blur_strength",
+                            nested: true,
                             control: rsx! {
-                                AppSelect {
-                                    class: "settings-select",
-                                    value: settings.read().library.sync_interval_minutes.to_string(),
-                                    options: sync_interval_options(settings.read().library.sync_interval_minutes),
-                                    on_change: move |value: String| {
-                                        if let Ok(minutes) = value.parse::<u32>() {
-                                            edits.edit(SettingsEdit::Library(LibraryEdit::SyncIntervalMinutes(minutes)));
-                                        }
-                                    },
-                                }
-                            }
-                        }
-                    }
-                    if active_category() == SettingsCategory::General {
-                        SettingItem {
-                            title: i18n::t("auto_check_updates").to_string(),
-                            config_key: "auto_check_updates",
-                            control: rsx! {
-                                ToggleSetting {
-                                    enabled: settings.read().system.auto_check_updates,
-                                    on_change: move |val| edits.edit(SettingsEdit::System(SystemEdit::AutoCheckUpdates(val))),
-                                }
-                            }
-                        }
-                        if cfg!(not(target_os = "android")) {
-                            SettingItem {
-                                title: i18n::t("minimize_to_tray").to_string(),
-                                config_key: "minimize_to_tray",
-                                control: rsx! {
-                                    ToggleSetting {
-                                        enabled: settings.read().system.minimize_to_tray,
-                                        on_change: move |val| edits.edit(SettingsEdit::System(SystemEdit::MinimizeToTray(val))),
-                                    }
-                                }
-                            }
-                            SettingItem {
-                                title: i18n::t("listen_address").to_string(),
-                                config_key: "listen_address",
-                                control: rsx! {
+                                div { class: "settings-slider flex items-center gap-3 min-w-[220px]",
                                     input {
-                                        r#type: "text",
-                                        value: "{settings.read().system.listen_address}",
-                                        placeholder: "127.0.0.1:7700",
-                                        title: "{i18n::t(\"listen_address_description\")}",
-                                        spellcheck: false,
-                                        class: "w-48 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-white/30",
+                                        r#type: "range",
+                                        min: "10",
+                                        max: "200",
+                                        step: "10",
+                                        value: format!("{}", settings.read().lyrics.lyrics_depth_blur_strength),
+                                        class: "w-40",
+                                        style: components::settings::items::range_style(f64::from(settings.read().lyrics.lyrics_depth_blur_strength), 10.0, 200.0),
+                                        oninput: move |evt| {
+                                            if let Ok(value) = evt.value().parse::<u8>() {
+                                                edits.preview(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlurStrength(value.clamp(10, 200))));
+                                            }
+                                        },
                                         onchange: move |evt| {
-                                            edits.edit(SettingsEdit::System(SystemEdit::ListenAddress(evt.value().trim().to_string())));
+                                            if let Ok(value) = evt.value().parse::<u8>() {
+                                                edits.edit(SettingsEdit::Lyrics(LyricsEdit::LyricsDepthBlurStrength(value.clamp(10, 200))));
+                                            }
+                                        }
+                                    }
+                                    span {
+                                        class: "text-xs font-mono text-white/80 w-16 text-right",
+                                        "{settings.read().lyrics.lyrics_depth_blur_strength}%"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsGroup { label: i18n::t("settings_group_interface") }
+                    SettingItem {
+                        title: i18n::t("reduce_animations").to_string(),
+                        config_key: "reduce_animations",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().ui.reduce_animations,
+                                on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ReduceAnimations(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("fullscreen_use_player_bar").to_string(),
+                        config_key: "fullscreen_use_player_bar",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().ui.fullscreen_use_player_bar,
+                                on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::FullscreenUsePlayerBar(val))),
+                            }
+                        }
+                    }
+
+                    SettingItem {
+                        title: i18n::t("show_source_toggle").to_string(),
+                        config_key: "show_source_toggle",
+                            control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().ui.show_source_toggle,
+                                on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ShowSourceToggle(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("show_row_images").to_string(),
+                        config_key: "show_row_images",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().ui.show_row_images,
+                                on_change: move |val| edits.edit(SettingsEdit::Ui(UiEdit::ShowRowImages(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("show_quality_column").to_string(),
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: ui_prefs.read().show_quality_column,
+                                on_change: move |val| ui_prefs.write().show_quality_column = val,
+                            }
+                        }
+                    }
+
+                    if cfg!(any(target_os = "linux", target_os = "windows")) {
+                        SettingItem {
+                            title: i18n::t("titlebar_mode").to_string(),
+                            config_key: "titlebar_mode",
+                            control: rsx! {
+                                {
+                                    let current_mode = settings.read().ui.titlebar_mode;
+                                    rsx! {
+                                        AppSelect {
+                                            class: "settings-select",
+                                            value: match current_mode { config::TitlebarMode::System => "system", config::TitlebarMode::Off => "off", config::TitlebarMode::Custom => "custom" }.to_string(),
+                                            options: vec![("custom".into(), i18n::t("titlebar_custom")), ("system".into(), i18n::t("titlebar_system")), ("off".into(), i18n::t("titlebar_off"))],
+                                            on_change: move |value: String| {
+                                                edits.edit(SettingsEdit::Ui(UiEdit::TitlebarMode(match value.as_str() {
+                                                    "system" => config::TitlebarMode::System,
+                                                    "off" => config::TitlebarMode::Off,
+                                                    _ => config::TitlebarMode::Custom,
+                                                })));
+                                            },
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                    SettingItem {
+                        title: i18n::t("ui_style").to_string(),
+                        config_key: "ui_style",
+                        control: rsx! {
+                            {
+                                let current_style = settings.read().ui.ui_style;
+                                rsx! {
+                                    AppSelect {
+                                        class: "settings-select",
+                                        value: current_style.as_str().to_string(),
+                                        options: vec![("normal".into(), i18n::t("ui_normal")), ("vaxry".into(), i18n::t("ui_vaxry")), ("material3".into(), i18n::t("ui_material3"))],
+                                        on_change: move |value: String| {
+                                            edits.edit(SettingsEdit::Ui(UiEdit::UiStyle(match value.as_str() {
+                                                "vaxry" => config::UiStyle::Vaxry,
+                                                "material3" => config::UiStyle::Material3,
+                                                _ => config::UiStyle::Normal,
+                                            })));
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("player_bar_position").to_string(),
+                        config_key: "player_bar_position",
+                        control: rsx! {
+                            {
+                                let current_position = settings.read().ui.player_bar_position;
+                                rsx! {
+                                    AppSelect {
+                                        class: "settings-select",
+                                        value: (if current_position == config::PlayerBarPosition::Top { "top" } else { "bottom" }).to_string(),
+                                        options: vec![("bottom".into(), i18n::t("position_bottom")), ("top".into(), i18n::t("position_top"))],
+                                        on_change: move |value: String| {
+                                            edits.edit(SettingsEdit::Ui(UiEdit::PlayerBarPosition(match value.as_str() {
+                                                "top" => config::PlayerBarPosition::Top,
+                                                _ => config::PlayerBarPosition::Bottom,
+                                            })));
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !is_material3 {
                         SettingItem {
-                            title: i18n::t("back_behavior").to_string(),
-                            config_key: "back_behavior",
+                            title: i18n::t("settings_layout").to_string(),
+                            config_key: "settings_layout",
                             control: rsx! {
-                                BackBehaviorSelector {
-                                    current: settings.read().playback.back_behavior,
-                                    on_change: move |val| edits.edit(SettingsEdit::Playback(PlaybackEdit::BackBehavior(val))),
+                                {
+                                    let current_layout = settings.read().ui.settings_layout;
+                                    rsx! {
+                                        AppSelect {
+                                            class: "settings-select",
+                                            value: (if current_layout == config::SettingsLayout::TopBar { "topbar" } else { "cd" }).to_string(),
+                                            options: vec![("cd".into(), i18n::t("settings_layout_cd")), ("topbar".into(), i18n::t("settings_layout_topbar"))],
+                                            on_change: move |value: String| {
+                                                edits.edit(SettingsEdit::Ui(UiEdit::SettingsLayout(match value.as_str() {
+                                                    "topbar" => config::SettingsLayout::TopBar,
+                                                    _ => config::SettingsLayout::Cd,
+                                                })));
+                                            },
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                if active_category() == SettingsCategory::Library {
+                    RadioRegistryDropdown {
+                        registries: settings.read().integrations.radio_registries.clone(),
+                        error: registry_toggle_error,
+                        on_toggle: move |index: usize| {
+                            let Some(entry) = settings.read().integrations.radio_registries.get(index).cloned() else {
+                                return;
+                            };
+                            let (enabling, url) = (!entry.enabled, entry.url.clone());
+                            let put = move |enabled: bool| {
+                                edits.edit(SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(
+                                    RadioRegistryOp::Put(config::RegistryEntry { enabled, ..entry.clone() }),
+                                )));
+                            };
+
+                            if enabling && !url.is_empty() {
+                                registry_toggle_error.set(None);
+                                let api = hooks::consume_api();
+                                spawn(async move {
+                                    match api.validate_radio_registry(url).await {
+                                        Ok(_) => {
+                                            put(true);
+                                            registry_toggle_error.set(None);
+                                        }
+                                        Err(e) => {
+                                            registry_toggle_error.set(Some(i18n::t_with("radio_registry_enable_failed", &[("error", components::forms::error_text(&e).into())])));
+                                        }
+                                    }
+                                });
+                            } else {
+                                put(false);
+                                registry_toggle_error.set(None);
+                            }
+                        },
+                        on_add: move |_| show_add_registry.set(true),
+                        on_delete: move |index: usize| {
+                            let url = settings
+                                .read()
+                                .integrations
+                                .radio_registries
+                                .get(index)
+                                .filter(|entry| !entry.is_default)
+                                .map(|entry| entry.url.clone());
+                            if let Some(url) = url {
+                                edits.edit(SettingsEdit::Integrations(IntegrationsEdit::RadioRegistries(
+                                    RadioRegistryOp::Remove { url },
+                                )));
+                            }
+                        }
+                    }
+
+                    SettingItem {
+                        title: i18n::t("sync_interval").to_string(),
+                        config_key: "sync_interval_minutes",
+                        control: rsx! {
+                            AppSelect {
+                                class: "settings-select",
+                                value: settings.read().library.sync_interval_minutes.to_string(),
+                                options: sync_interval_options(settings.read().library.sync_interval_minutes),
+                                on_change: move |value: String| {
+                                    if let Ok(minutes) = value.parse::<u32>() {
+                                        edits.edit(SettingsEdit::Library(LibraryEdit::SyncIntervalMinutes(minutes)));
+                                    }
+                                },
+                            }
+                        }
+                    }
                 }
                 if active_category() == SettingsCategory::General {
-                    BuildInfoCard {}
-                }
-                if active_category() == SettingsCategory::Customization {
-                    {theme_editor_section(settings)}
-                }
-                if active_category() == SettingsCategory::Library {
-                    // Above the sources, whose list grows with every one added.
-                    div { OfflineCacheSection { settings } }
-                    // Clears the sticky title and category tabs when Manage sources scrolls here.
-                    div { id: MEDIA_SERVERS_SECTION, style: "scroll-margin-top: 7.5rem;", onmounted: move |event| scroll_if_pending(MEDIA_SERVERS_SECTION, event.data()),
-                        SettingsSection { title: i18n::t("sources").to_string(),
-                            div { class: "px-5 py-4",
-                                SourceSettings {
-                                    sources: all_sources(),
-                                    on_add: move |_| show_add_source.set(true),
-                                    on_delete: handle_delete_saved,
-                                    on_switch: handle_switch_server,
-                                    on_login: move |_| sign_in_again(),
-                                    remote_folders: remote_folder_settings(active_server()),
-                                    host_access: host_access(),
+                    SettingItem {
+                        title: i18n::t("auto_check_updates").to_string(),
+                        config_key: "auto_check_updates",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().system.auto_check_updates,
+                                on_change: move |val| edits.edit(SettingsEdit::System(SystemEdit::AutoCheckUpdates(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("minimize_to_tray").to_string(),
+                        config_key: "minimize_to_tray",
+                        control: rsx! {
+                            ToggleSetting {
+                                enabled: settings.read().system.minimize_to_tray,
+                                on_change: move |val| edits.edit(SettingsEdit::System(SystemEdit::MinimizeToTray(val))),
+                            }
+                        }
+                    }
+                    SettingItem {
+                        title: i18n::t("listen_address").to_string(),
+                        config_key: "listen_address",
+                        control: rsx! {
+                            input {
+                                r#type: "text",
+                                value: "{settings.read().system.listen_address}",
+                                placeholder: "127.0.0.1:7700",
+                                title: "{i18n::t(\"listen_address_description\")}",
+                                spellcheck: false,
+                                class: "w-48 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-white/30",
+                                onchange: move |evt| {
+                                    edits.edit(SettingsEdit::System(SystemEdit::ListenAddress(evt.value().trim().to_string())));
                                 }
                             }
                         }
                     }
-                    div { class: "mt-6", PluginsSection {} }
-                }
-                if active_category() == SettingsCategory::Connectivity {
-                    ConnectivitySection {}
-                }
-                if active_category() == SettingsCategory::Downloads {
-                    DownloadsSection { settings }
-                }
-                if active_category() == SettingsCategory::Metadata {
-                    MetadataSection { settings }
-                }
-                if active_category() == SettingsCategory::Player {
-                    PlayerSection { settings }
-                }
-                if active_category() == SettingsCategory::Equalizer {
-                    EqualizerSection { settings }
-                }
-                if active_category() == SettingsCategory::Tools {
-                    div { class: "space-y-8",
-                        {logs_section(settings)}
-                        // The app fills this in debug builds; it is the only
-                        // crate that still holds a write-capable database.
-                        if let Some(panel) = try_consume_context::<DebugPanel>() {
-                            {(panel.0)()}
+
+                    SettingItem {
+                        title: i18n::t("back_behavior").to_string(),
+                        config_key: "back_behavior",
+                        control: rsx! {
+                            BackBehaviorSelector {
+                                current: settings.read().playback.back_behavior,
+                                on_change: move |val| edits.edit(SettingsEdit::Playback(PlaybackEdit::BackBehavior(val))),
+                            }
                         }
                     }
                 }
             }
             }
+            if active_category() == SettingsCategory::General {
+                BuildInfoCard {}
             }
+            if active_category() == SettingsCategory::Customization {
+                {theme_editor_section(settings)}
+            }
+            if active_category() == SettingsCategory::Library {
+                // Above the sources, whose list grows with every one added.
+                div { OfflineCacheSection { settings } }
+                // Clears the sticky title and category tabs when Manage sources scrolls here.
+                div { id: MEDIA_SERVERS_SECTION, style: "scroll-margin-top: 7.5rem;", onmounted: move |event| scroll_if_pending(MEDIA_SERVERS_SECTION, event.data()),
+                    SettingsSection { title: i18n::t("sources").to_string(),
+                        div { class: "px-5 py-4",
+                            SourceSettings {
+                                sources: all_sources(),
+                                on_add: move |_| show_add_source.set(true),
+                                on_delete: handle_delete_saved,
+                                on_switch: handle_switch_server,
+                                on_login: move |_| sign_in_again(),
+                                remote_folders: remote_folder_settings(active_server()),
+                                host_access: host_access(),
+                            }
+                        }
+                    }
+                }
+                div { class: "mt-6", PluginsSection {} }
+            }
+            if active_category() == SettingsCategory::Connectivity {
+                ConnectivitySection {}
+            }
+            if active_category() == SettingsCategory::Downloads {
+                DownloadsSection { settings }
+            }
+            if active_category() == SettingsCategory::Metadata {
+                MetadataSection { settings }
+            }
+            if active_category() == SettingsCategory::Player {
+                PlayerSection { settings }
+            }
+            if active_category() == SettingsCategory::Equalizer {
+                EqualizerSection { settings }
+            }
+            if active_category() == SettingsCategory::Tools {
+                div { class: "space-y-8",
+                    {logs_section(settings)}
+                    // The app fills this in debug builds; it is the only
+                    // crate that still holds a write-capable database.
+                    if let Some(panel) = try_consume_context::<DebugPanel>() {
+                        {(panel.0)()}
+                    }
+                }
+            }
+        }
+        }
+
 
             if show_add_source() {
                 AddSourcePopup {

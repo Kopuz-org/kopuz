@@ -51,13 +51,12 @@ pub fn SearchGenreDetail(
             div {
                 class: "flex-1 min-h-0 flex flex-col w-full max-w-[1600px] mx-auto select-none",
                 div { class: "shrink-0 mb-6",
-                if !cfg!(target_os = "android") {
-                    button {
-                        class: "mb-4 flex items-center gap-2 text-slate-400 hover:text-white transition-colors",
-                         onclick: move |_| on_back.call(()),
-                         i { class: "fa-solid fa-arrow-left" }
-                    }
+                button {
+                    class: "mb-4 flex items-center gap-2 text-slate-400 hover:text-white transition-colors",
+                     onclick: move |_| on_back.call(()),
+                     i { class: "fa-solid fa-arrow-left" }
                 }
+
 
                 if is_vaxry {
                     div { class: "flex items-end gap-6 mb-8 shrink-0",

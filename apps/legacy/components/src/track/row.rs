@@ -38,18 +38,6 @@ fn touch_point(evt: &TouchEvent) -> Option<(f64, f64)> {
     Some((at.x, at.y))
 }
 
-/// Furthest a row slides under the finger while swiping to queue.
-const ROW_SWIPE_MAX_PX: f64 = 96.0;
-
-/// How far the row follows a horizontal drag. A vertical drag is the list
-/// scrolling, so the row stays put.
-fn row_swipe_offset((dx, dy): (f64, f64), is_selection_mode: bool) -> f64 {
-    if is_selection_mode || dx.abs() <= dy.abs() * 1.5 || dx.abs() < 8.0 {
-        return 0.0;
-    }
-    dx.clamp(-ROW_SWIPE_MAX_PX, ROW_SWIPE_MAX_PX)
-}
-
 /// The artist the row's artist cell opens; a row crediting nobody opens nothing.
 fn billed_artist(track: &Track) -> Option<String> {
     track.primary_credit().and_then(|credit| credit.key.clone())
@@ -106,7 +94,6 @@ pub fn TrackRow(
     const QUEUE_DRAG_THRESHOLD_PX: f64 = 6.0;
     let menu_track = track.clone();
     let menu_track_normal = track.clone();
-    let menu_track_android = track.clone();
 
     let mut long_press_task = use_signal(|| None);
     let mut long_press_occurred = use_signal(|| false);
@@ -124,7 +111,6 @@ pub fn TrackRow(
             let task = spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(600)).await;
                 occurred.set(true);
-                crate::haptics::perform(crate::haptics::Haptic::LongPress);
                 handler.call(());
             });
             long_press_task.set(Some(task));
@@ -168,187 +154,6 @@ pub fn TrackRow(
         show_quality,
     );
 
-    let mut row_swipe = crate::gestures::use_swipe();
-    let player = use_context::<hooks::use_player_controller::PlayerController>();
-    let swipe_track = track.clone();
-    let mut on_row_swipe = move |evt: TouchEvent| {
-        if is_selection_mode {
-            row_swipe.reset();
-            return;
-        }
-        let mut ctrl = player;
-        match row_swipe.finish(&evt) {
-            Some(crate::gestures::SwipeDirection::Right) => {
-                crate::haptics::perform(crate::haptics::Haptic::Tick);
-                toast(&i18n::t_with(
-                    "swiped_play_next",
-                    &[("title", swipe_track.title.clone().into())],
-                ));
-                ctrl.queue_play_next(vec![swipe_track.clone()]);
-            }
-            Some(crate::gestures::SwipeDirection::Left) => {
-                crate::haptics::perform(crate::haptics::Haptic::Tick);
-                toast(&i18n::t_with(
-                    "swiped_add_to_queue",
-                    &[("title", swipe_track.title.clone().into())],
-                ));
-                ctrl.add_to_queue(vec![swipe_track.clone()]);
-            }
-            _ => {}
-        }
-    };
-
-    if cfg!(target_os = "android") {
-        let swipe_offset = row_swipe_offset(row_swipe.delta(), is_selection_mode);
-        let swipe_hint = if swipe_offset > 0.0 {
-            Some((
-                "justify-start",
-                "fa-solid fa-arrow-turn-up rotate-90",
-                swipe_offset >= crate::gestures::SWIPE_THRESHOLD,
-            ))
-        } else if swipe_offset < 0.0 {
-            Some((
-                "justify-end",
-                "fa-solid fa-list",
-                -swipe_offset >= crate::gestures::SWIPE_THRESHOLD,
-            ))
-        } else {
-            None
-        };
-        let row_transform = if swipe_offset != 0.0 {
-            format!("transform: translateX({swipe_offset}px);")
-        } else {
-            "transform: translateX(0); transition: transform 180ms ease-out;".to_string()
-        };
-        return rsx! {
-            div { class: "relative overflow-hidden rounded-lg",
-            if let Some((side, icon, armed)) = swipe_hint {
-                div {
-                    class: "absolute inset-0 flex items-center px-5 {side}",
-                    style: if armed {
-                        "background: color-mix(in oklab, var(--color-indigo-500) 35%, transparent);"
-                    } else {
-                        "background: rgba(255,255,255,0.06);"
-                    },
-                    "aria-hidden": "true",
-                    i { class: if armed { "{icon} text-white" } else { "{icon} text-white/50" } }
-                }
-            }
-            div {
-                class: "track-row relative flex items-center gap-3 px-2 h-14 rounded-lg active:bg-white/10 transition-colors select-none",
-                style: if is_currently_playing {
-                    format!("background: color-mix(in oklab, var(--color-indigo-500) 12%, transparent); box-shadow: {selection_shadow}; {row_transform}")
-                } else if swipe_offset != 0.0 {
-                    format!("background: var(--surface-chrome, #111); box-shadow: {selection_shadow}; {row_transform}")
-                } else {
-                    format!("box-shadow: {selection_shadow}; {row_transform}")
-                },
-                onclick: move |_| {
-                    if *long_press_occurred.peek() {
-                        long_press_occurred.set(false);
-                        return;
-                    }
-                    if is_selection_mode {
-                        if let Some(handler) = on_select {
-                            handler.call(!is_selected);
-                        }
-                    } else {
-                        on_play.call(());
-                    }
-                },
-                ontouchstart: move |evt| {
-                    row_swipe.start(&evt);
-                    start_long_press(touch_point(&evt));
-                },
-                ontouchmove: move |evt| {
-                    row_swipe.update(&evt);
-                    track_long_press(&evt);
-                },
-                ontouchend: move |evt| {
-                    cancel_long_press();
-                    on_row_swipe(evt);
-                },
-                ontouchcancel: move |_| {
-                    row_swipe.reset();
-                    cancel_long_press();
-                },
-
-                if is_selection_mode {
-                    div {
-                        class: if is_selected {
-                            "w-5 h-5 shrink-0 rounded border border-indigo-400 bg-indigo-500 text-white flex items-center justify-center"
-                        } else {
-                            "w-5 h-5 shrink-0 rounded border border-white/30 flex items-center justify-center"
-                        },
-                        if is_selected {
-                            i { class: "fa-solid fa-check text-[10px]" }
-                        }
-                    }
-                } else if show_row_images {
-                    div { class: "w-11 h-11 shrink-0 rounded bg-white/5 overflow-hidden flex items-center justify-center",
-                        if let Some(url) = &cover_url {
-                            img { src: "{url.as_ref()}", class: "w-full h-full object-cover" }
-                        } else {
-                            i { class: "fa-solid fa-music text-white/20 text-xs" }
-                        }
-                    }
-                }
-
-                div { class: "flex-1 min-w-0 flex flex-col justify-center gap-0.5",
-                    div { class: "flex items-center gap-1.5 min-w-0",
-                        span {
-                            class: if is_currently_playing {
-                                "text-[13px] font-semibold truncate leading-tight text-indigo-400"
-                            } else {
-                                "text-[13px] font-medium truncate leading-tight text-white/95"
-                            },
-                            "{track.title}"
-                        }
-                        if track.explicit {
-                            ExplicitBadge {}
-                        }
-                    }
-                    span { class: "text-[11px] text-white/45 truncate leading-tight",
-                        span { dir: "auto", "{track.artist}" }
-                        if !duration_str.is_empty() {
-                            " • "
-                            span { dir: "ltr", "{duration_str}" }
-                        }
-                    }
-                }
-
-                if !is_selection_mode {
-                    div { class: "shrink-0",
-                        crate::track_actions::TrackActionsMenu {
-                            track: menu_track_android.clone(),
-                            catalog_actions: catalog_actions.clone(),
-                            on_catalog_actions,
-                            is_open: Some(is_menu_open),
-                            on_open: Some(EventHandler::new(move |_| {
-                                context_menu_position.set(None);
-                                on_click_menu.call(());
-                            })),
-                            on_close: Some(EventHandler::new(move |_| {
-                                context_menu_position.set(None);
-                                on_close_menu.call(());
-                            })),
-                            button_class: "active:scale-95".to_string(),
-                            anchor: "right".to_string(),
-                            on_add_to_playlist: Some(on_add_to_playlist),
-                            on_remove_from_playlist,
-                            on_download,
-                            on_view_metadata,
-                            on_delete: (!hide_delete).then_some(on_delete),
-                            is_downloaded,
-                            is_downloading,
-                        }
-                    }
-                }
-            }
-            }
-        };
-    }
-
     if is_vaxry {
         return rsx! {
             div {
@@ -366,8 +171,6 @@ pub fn TrackRow(
                     }
                     if is_selection_mode {
                         handle_select_click(is_selected, is_selection_mode, on_select);
-                    } else if cfg!(target_os = "android") {
-                        on_play.call(());
                     }
                 },
                 draggable: "false",
@@ -463,7 +266,7 @@ pub fn TrackRow(
                             move |evt: MouseEvent| {
                                 evt.stop_propagation();
                                 if !is_selection_mode {
-                                    if cfg!(target_os = "android") || !has_album {
+                                    if !has_album {
                                         on_play.call(());
                                     } else {
                                         nav_ctrl.navigate_to_album(album_id.clone());
@@ -611,11 +414,7 @@ pub fn TrackRow(
     } else {
         "-my-2 -ms-2 -me-3"
     };
-    let column_gap = if cfg!(target_os = "android") {
-        "0.5rem"
-    } else {
-        "1.5rem"
-    };
+    let column_gap = "1.5rem";
 
     return rsx! {
         div {
@@ -632,11 +431,7 @@ pub fn TrackRow(
                     long_press_occurred.set(false);
                     return;
                 }
-                if !is_selection_mode && cfg!(target_os = "android") {
-                    on_play.call(());
-                } else {
-                    handle_select_click(is_selected, is_selection_mode, on_select);
-                }
+                handle_select_click(is_selected, is_selection_mode, on_select);
             },
             ondoubleclick: move |evt| {
                 evt.stop_propagation();
@@ -743,11 +538,8 @@ pub fn TrackRow(
                         move |evt: MouseEvent| {
                             evt.stop_propagation();
                             if !is_selection_mode {
-                                if cfg!(target_os = "android") {
-                                    on_play.call(());
-                                } else {
-                                    nav_ctrl.navigate_to_album(album_id.clone());
-                                }
+                                nav_ctrl.navigate_to_album(album_id.clone());
+
                             }
                         }
                     },
@@ -969,23 +761,5 @@ mod tests {
         assert_eq!(duration_label(&track), "");
         track.duration_ms = Some(225_000);
         assert_eq!(duration_label(&track), "3:45");
-    }
-
-    #[test]
-    fn a_row_only_follows_a_horizontal_drag() {
-        assert_eq!(row_swipe_offset((40.0, 5.0), false), 40.0);
-        assert_eq!(row_swipe_offset((-40.0, 5.0), false), -40.0);
-        // Scrolling the list, or a diagonal that is not clearly sideways.
-        assert_eq!(row_swipe_offset((5.0, 80.0), false), 0.0);
-        assert_eq!(row_swipe_offset((30.0, 25.0), false), 0.0);
-        // A twitch under the tap slop.
-        assert_eq!(row_swipe_offset((4.0, 0.0), false), 0.0);
-    }
-
-    #[test]
-    fn a_row_swipe_is_capped_and_off_in_selection_mode() {
-        assert_eq!(row_swipe_offset((400.0, 0.0), false), ROW_SWIPE_MAX_PX);
-        assert_eq!(row_swipe_offset((-400.0, 0.0), false), -ROW_SWIPE_MAX_PX);
-        assert_eq!(row_swipe_offset((80.0, 0.0), true), 0.0);
     }
 }

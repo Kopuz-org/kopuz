@@ -113,47 +113,45 @@ pub fn Activity(settings: Signal<Settings>) -> Element {
 
     rsx! {
         div { class: crate::layout::page_container_class(&settings.read().ui.ui_style),
-            // The app header names the page and a phone has no room for the columns.
-            if !cfg!(target_os = "android") {
-                div { class: "max-w-[1600px] mx-auto w-full shrink-0",
-                    div { class: "mb-8 flex items-end justify-between",
-                        div {
-                            if is_vaxry {
-                                p {
-                                    class: "text-[10px] font-bold mb-0.5",
-                                    style: "color: rgba(255,255,255,0.35);",
-                                    "{i18n::t(\"library\")}"
-                                }
-                            }
-                            h1 { class: if is_vaxry { "text-2xl font-semibold tracking-tight text-white mb-1" } else { "text-3xl font-semibold tracking-tight text-white mb-2" },
-                                "{i18n::t(\"listening_logs\")}"
-                            }
-                            p { class: "text-slate-400 text-sm", "{subtitle}" }
-                        }
-                        if !is_vaxry {
-                            div {
-                                div { class: "w-12 h-12 rounded-full flex items-center justify-center bg-white/5 border border-white/10 text-slate-400",
-                                    i { class: "fa-solid fa-chart-simple" }
-                                }
-                            }
-                        }
-                    }
-
-                    // Same column classes and scrollbar gutter as the rows below, inside
-                    // the same width cap, so every heading sits over its column.
+            div { class: "max-w-[1600px] mx-auto w-full shrink-0",
+                div { class: "mb-8 flex items-end justify-between",
                     div {
-                        class: "flex items-center px-4 py-3 mb-2 text-xs font-semibold text-slate-400 border-b border-white/10 overflow-hidden",
-                        style: "scrollbar-gutter: stable;",
-                        div { class: "{COL_INDEX} text-center", "#" }
-                        div { class: "{COL_TITLE}", "{i18n::t(\"title\")}" }
-                        div { class: "{COL_ALBUM}", "{i18n::t(\"album\")}" }
-                        div { class: "{COL_GENRE}", "{i18n::t(\"genre\")}" }
-                        div { class: "{COL_TIME}", "{i18n::t(\"time\")}" }
-                        div { class: "{COL_PLAYS}", "{i18n::t(\"plays\")}" }
-                        div { class: "{COL_MENU}" }
+                        if is_vaxry {
+                            p {
+                                class: "text-[10px] font-bold mb-0.5",
+                                style: "color: rgba(255,255,255,0.35);",
+                                "{i18n::t(\"library\")}"
+                            }
+                        }
+                        h1 { class: if is_vaxry { "text-2xl font-semibold tracking-tight text-white mb-1" } else { "text-3xl font-semibold tracking-tight text-white mb-2" },
+                            "{i18n::t(\"listening_logs\")}"
+                        }
+                        p { class: "text-slate-400 text-sm", "{subtitle}" }
+                    }
+                    if !is_vaxry {
+                        div {
+                            div { class: "w-12 h-12 rounded-full flex items-center justify-center bg-white/5 border border-white/10 text-slate-400",
+                                i { class: "fa-solid fa-chart-simple" }
+                            }
+                        }
                     }
                 }
+
+                // Same column classes and scrollbar gutter as the rows below, inside
+                // the same width cap, so every heading sits over its column.
+                div {
+                    class: "flex items-center px-4 py-3 mb-2 text-xs font-semibold text-slate-400 border-b border-white/10 overflow-hidden",
+                    style: "scrollbar-gutter: stable;",
+                    div { class: "{COL_INDEX} text-center", "#" }
+                    div { class: "{COL_TITLE}", "{i18n::t(\"title\")}" }
+                    div { class: "{COL_ALBUM}", "{i18n::t(\"album\")}" }
+                    div { class: "{COL_GENRE}", "{i18n::t(\"genre\")}" }
+                    div { class: "{COL_TIME}", "{i18n::t(\"time\")}" }
+                    div { class: "{COL_PLAYS}", "{i18n::t(\"plays\")}" }
+                    div { class: "{COL_MENU}" }
+                }
             }
+
 
             div { class: "max-w-[1600px] mx-auto w-full flex-1 min-h-0 flex flex-col",
                 components::virtual_scroll::VirtualScrollView {
@@ -246,11 +244,11 @@ pub fn Activity(settings: Signal<Settings>) -> Element {
                                                 }
                                             }
 
-                                            div { class: if cfg!(target_os = "android") { "hidden" } else { "{COL_TIME} text-slate-400 text-sm tabular-nums group-hover:text-slate-300 transition-colors" },
+                                            div { class: "{COL_TIME} text-slate-400 text-sm tabular-nums group-hover:text-slate-300 transition-colors",
                                                 "{track.duration_secs().filter(|secs| *secs > 0).map(format_duration).unwrap_or_default()}"
                                             }
 
-                                            div { class: if cfg!(target_os = "android") { "w-14 shrink-0 text-right text-slate-400 text-sm tabular-nums flex items-center justify-end gap-2" } else { "{COL_PLAYS} text-slate-400 text-sm tabular-nums group-hover:text-slate-300 transition-colors flex items-center justify-end gap-2" },
+                                            div { class: "{COL_PLAYS} text-slate-400 text-sm tabular-nums group-hover:text-slate-300 transition-colors flex items-center justify-end gap-2",
                                                 if plays > 0 {
                                                     i { class: "fa-solid fa-fire text-orange-500/80 text-[10px]" }
                                                 }

@@ -1,32 +1,18 @@
-#[cfg(not(target_os = "android"))]
 pub const COLUMNS_VAXRY: &str =
     "40px minmax(200px, 2fr) minmax(150px, 1fr) minmax(150px, 1fr) 64px 40px";
-#[cfg(not(target_os = "android"))]
 pub const COLUMNS_NORMAL: &str =
     "20px minmax(200px, 2fr) minmax(150px, 1fr) minmax(150px, 1fr) 64px 40px";
-#[cfg(not(target_os = "android"))]
 pub const COLUMNS_VAXRY_ALBUM: &str = "40px minmax(200px, 2fr) minmax(150px, 1fr) 64px 40px";
-#[cfg(not(target_os = "android"))]
 pub const COLUMNS_NORMAL_ALBUM: &str = "20px minmax(200px, 2fr) minmax(150px, 1fr) 64px 40px";
-
-#[cfg(target_os = "android")]
-pub const COLUMNS_VAXRY: &str = "28px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 48px 28px";
-#[cfg(target_os = "android")]
-pub const COLUMNS_NORMAL: &str = "18px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 48px 28px";
-#[cfg(target_os = "android")]
-pub const COLUMNS_VAXRY_ALBUM: &str = "28px minmax(0, 2fr) minmax(0, 1fr) 48px 28px";
-#[cfg(target_os = "android")]
-pub const COLUMNS_NORMAL_ALBUM: &str = "18px minmax(0, 2fr) minmax(0, 1fr) 48px 28px";
 
 /// The audio quality column, wide enough for "24-bit / 192 kHz".
 const QUALITY_COLUMN: &str = "112px";
 
-/// Whether track lists draw the quality column; never on Android, whose rows have no room for it.
+/// Whether track lists draw the quality column.
 pub fn shows_quality_column() -> bool {
     use dioxus::prelude::*;
-    !cfg!(target_os = "android")
-        && try_consume_context::<hooks::ui_prefs::UiPrefsStore>()
-            .is_some_and(|store| store.prefs().read().show_quality_column)
+    try_consume_context::<hooks::ui_prefs::UiPrefsStore>()
+        .is_some_and(|store| store.prefs().read().show_quality_column)
 }
 
 /// A track grid's columns, with the quality column before the duration when it is shown.
