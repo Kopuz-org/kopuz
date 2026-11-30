@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   craneLib,
   gitRev ? null,
   callPackage,
@@ -30,9 +31,9 @@ let
     ];
     buildInputs = [
       openssl
-      alsa-lib
       libopus
-    ];
+    ]
+    ++ lib.optionals stdenv.hostPlatform.isLinux [ alsa-lib ];
     strictDeps = true;
     doCheck = false;
     cargoExtraArgs = "--locked -p kopuz-kopuzd -p kopuz-ctl";
