@@ -26,25 +26,20 @@ tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
 ctrlc = { workspace = true, features = ["termination"] }
 webbrowser = { workspace = true }
-# The socket the app serves its core on, and the client that dials one.
-kopuzd = { workspace = true }
+# The daemon is reached over its socket, and started through the same launcher GPUI uses.
 client = { workspace = true }
 wallpaper = { version = "3.2", default-features = false }
 api = { workspace = true }
 futures-util = { workspace = true }
-daemon = { workspace = true }
 base64 = { workspace = true }
 directories = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
-player = { workspace = true }
 components = { workspace = true }
 config = { workspace = true }
-db = { workspace = true }
 pages = { workspace = true }
-server = { workspace = true }
 kopuz_route = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "process"] }
 http = { workspace = true }
 hooks = { workspace = true }
 percent-encoding = { workspace = true }

@@ -1,220 +1,200 @@
-//! The daemon core the app talks to.
+//! The daemon the app talks to.
 //!
-//! One process: the app hosts the same core `kopuzd` runs and reaches it
-//! through [`api::KopuzApi`], and serves it on the socket so other frontends,
-//! `kopuzctl` and `grpcurl` can attach to the running app. Nothing is spawned
-//! and nothing is supervised -- there is only one player, one library, and one
-//! registration with the OS media keys.
+//! The app is a client of `kopuzd`, the same as the GPUI frontend: it reaches
+//! the daemon over its socket through [`client::GrpcApi`], and starts its own
+//! kopuzd on that socket when nothing answers there. `KOPUZ_DAEMON_ADDR`
+//! (`host:port`) or `KOPUZ_SOCKET` attach to a daemon run elsewhere instead,
+//! which this app then never starts or replaces.
 //!
-//! The core runs on its own runtime, on its own thread, for the life of the
-//! process: Dioxus owns the main thread, and every service the core spawns
-//! (the session actor, the reconciler, the integrations) has to outlive any
-//! single UI future.
+//! The client lives on its own runtime, on its own thread, for the life of the
+//! process: Dioxus owns the main thread, and the gRPC channel has to outlive
+//! any single UI future.
 
-use std::sync::{OnceLock, mpsc};
+use std::path::Path;
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::Duration;
 
-use daemon::boot::{Core, CoreArgs};
+use api::KopuzApi;
+use client::Address;
 
-static CORE: OnceLock<Core> = OnceLock::new();
+/// A daemon this slow to say what state it is in is wedged, however it holds the socket.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What the app was launched with that the core it hosts takes: `--offline` starts it in offline mode.
-pub fn core_args(argv: impl IntoIterator<Item = String>) -> CoreArgs {
-    CoreArgs {
+static API: OnceLock<Arc<dyn KopuzApi>> = OnceLock::new();
+
+/// What the window is built from before the UI exists.
+pub struct Started {
+    pub settings: config::Settings,
+}
+
+/// What the app was launched with that changes how it attaches.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    /// `--offline`: put the daemon in offline mode once attached.
+    pub offline: bool,
+}
+
+pub fn args(argv: impl IntoIterator<Item = String>) -> Args {
+    Args {
         offline: argv.into_iter().any(|arg| arg == "--offline"),
-        ..CoreArgs::default()
     }
 }
 
-/// Build the core and start serving it. Blocks until the library is open and
-/// the config is known, because the tracing subscriber and the window are
-/// built from that config before the UI exists.
-pub fn start(args: CoreArgs) -> Result<&'static Core, String> {
+/// Where the daemon is, and whether it is this app's own to start.
+fn address() -> Result<(Address, bool), String> {
+    if let Ok(host) = std::env::var("KOPUZ_DAEMON_ADDR") {
+        return Ok((Address::Tcp(host), false));
+    }
+    if let Some(socket) = std::env::var_os("KOPUZ_SOCKET") {
+        return Ok((Address::Socket(socket.into()), false));
+    }
+    let socket = client::default_socket_path()
+        .ok_or_else(|| "no runtime directory to find the daemon socket in".to_string())?;
+    Ok((Address::Socket(socket), true))
+}
+
+/// Attach to the daemon, starting this app's own when nothing answers, and read
+/// the settings. Blocks until both are done, because the tracing subscriber and
+/// the window are built from those settings before the UI exists.
+pub fn start(args: Args) -> Result<Started, String> {
+    let (address, start_own) = address()?;
     let (ready_tx, ready_rx) = mpsc::channel();
     std::thread::Builder::new()
-        .name("kopuz-core".into())
+        .name("kopuz-client".into())
         .spawn(move || {
-            daemon::boot::prepare_thread();
             let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
             {
                 Ok(runtime) => runtime,
                 Err(error) => {
-                    let _ = ready_tx.send(Err(format!("core runtime: {error}")));
+                    let _ = ready_tx.send(Err(format!("client runtime: {error}")));
                     return;
                 }
             };
             runtime.block_on(async move {
-                let core = match daemon::boot::assemble(&args).await {
-                    Ok(core) => core,
-                    Err(error) => {
-                        let _ = ready_tx.send(Err(error.to_string()));
-                        return;
-                    }
-                };
-                #[cfg(target_os = "linux")]
-                {
-                    let endpoint = match crate::video_http::start().await {
-                        Ok(endpoint) => endpoint,
-                        Err(error) => {
-                            let _ = ready_tx.send(Err(format!("video server: {error}")));
-                            return;
-                        }
-                    };
-                    if let Err(error) = utils::set_video_endpoint(endpoint) {
-                        let _ = ready_tx.send(Err(error));
-                        return;
-                    }
-                }
-                let _ = CORE.set(core);
-                let _ = ready_tx.send(Ok(()));
-                let Some(core) = CORE.get() else {
-                    return;
-                };
-                serve_socket(core).await;
+                let _ = ready_tx.send(attach(address, start_own, args).await);
+                // The channel's connection is driven from this runtime, so it has to stay up.
+                std::future::pending::<()>().await;
             });
-
-            runtime.shutdown_background();
         })
-        .map_err(|error| format!("could not start the core thread: {error}"))?;
+        .map_err(|error| format!("could not start the client thread: {error}"))?;
 
     match ready_rx.recv() {
-        Ok(Ok(())) => CORE.get().ok_or_else(|| "core vanished".to_string()),
-        Ok(Err(error)) => Err(error),
-        Err(_) => Err("the core thread stopped before it was ready".into()),
+        Ok(result) => result,
+        Err(_) => Err("the client thread stopped before it was ready".into()),
     }
 }
 
-/// Serve the core to other frontends for the life of the process. Our own
-/// UI is already attached in-process, so a socket that cannot be bound or
-/// stops serving costs external clients, not playback: the core stays up on
-/// this runtime either way.
-async fn serve_socket(core: &Core) {
-    tokio::join!(serve_unix_socket(core), serve_tcp(core));
-    std::future::pending::<()>().await;
+async fn attach(address: Address, start_own: bool, args: Args) -> Result<Started, String> {
+    let api: Arc<dyn KopuzApi> = Arc::new(
+        match &address {
+            Address::Socket(path) => client::GrpcApi::new(path.clone()),
+            Address::Tcp(host) => client::GrpcApi::connect_tcp(host.clone()),
+        }
+        .map_err(|error| error.to_string())?,
+    );
+    let own_socket = match (&address, start_own) {
+        (Address::Socket(path), true) => Some(path.clone()),
+        _ => None,
+    };
+
+    if let Some(socket) = &own_socket {
+        replace_older(&api, socket).await;
+        if !answers(&api).await {
+            if client::launch::socket_taken(socket) {
+                return Err(format!(
+                    "{} is held by a daemon that does not answer",
+                    socket.display()
+                ));
+            }
+            let probe = api.clone();
+            client::launch::start(socket.clone(), move || {
+                let api = probe.clone();
+                async move { answers(&api).await }
+            })
+            .await?;
+        }
+    }
+
+    let status = api
+        .daemon_status()
+        .await
+        .map_err(|error| format!("the daemon at {address:?} does not answer: {error}"))?;
+    if status.proto_revision != api::WIRE_REVISION {
+        return Err(format!(
+            "protocol mismatch: daemon {}, client {}; install matching Kopuz versions",
+            status.proto_revision,
+            api::WIRE_REVISION
+        ));
+    }
+    let settings = api
+        .config()
+        .await
+        .map_err(|error| format!("could not read the settings: {error}"))?
+        .settings;
+    if args.offline
+        && let Err(error) = api.set_offline(true).await
+    {
+        tracing::warn!(%error, "could not start offline");
+    }
+    // WebKitGTK's media element takes only http(s), so music videos come through loopback HTTP.
+    #[cfg(target_os = "linux")]
+    {
+        let endpoint = crate::video_http::start()
+            .await
+            .map_err(|error| format!("video server: {error}"))?;
+        utils::set_video_endpoint(endpoint)?;
+    }
+    let _ = API.set(api);
+    Ok(Started { settings })
 }
 
-/// Serve the core on the TCP address the settings name, if any, for clients that cannot reach the local socket.
-async fn serve_tcp(core: &Core) {
-    let Some(address) = kopuzd::configured_listen(core).await else {
+/// An upgrade leaves the older kopuzd on this app's own socket; stop it so a matching one starts.
+async fn replace_older(api: &Arc<dyn KopuzApi>, socket: &Path) {
+    let Ok(Ok(status)) = tokio::time::timeout(PROBE_TIMEOUT, api.daemon_status()).await else {
         return;
     };
-    match kopuzd::listen_tcp(core, address).await {
-        Ok(serving) => {
-            if let Err(error) = serving.await {
-                tracing::warn!(%error, "the daemon TCP listener stopped serving");
-            }
-        }
-        Err(error) => tracing::warn!(%error, %address, "the daemon TCP address is unavailable"),
+    let older = status.proto_revision < api::WIRE_REVISION
+        || client::launch::older_than(&status.version, utils::build_info::VERSION);
+    if older && !client::launch::stop(socket.to_path_buf()).await {
+        tracing::warn!("could not stop the older kopuzd on this app's socket");
     }
 }
 
-async fn serve_unix_socket(core: &Core) {
-    match kopuzd::default_socket_path() {
-        Some(socket) => match kopuzd::listen(core, &socket) {
-            Ok(serving) => {
-                *bound_socket() = Some(socket);
-                let served = serving.await;
-                // The listener unlinked the path as it dropped, and a later instance may have bound it since.
-                bound_socket().take();
-                if let Err(error) = served {
-                    tracing::warn!(%error, "the daemon socket stopped serving");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "the daemon socket is unavailable"),
-        },
-        None => tracing::warn!("no address for the daemon socket"),
-    }
-}
-
-/// The socket this process bound, while it still serves it.
-fn bound_socket() -> std::sync::MutexGuard<'static, Option<std::path::PathBuf>> {
-    static BOUND: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
-    BOUND
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// The process exits without unwinding the core thread, so the listener never drops and its path has to be unlinked here; a named pipe leaves no file.
-fn release_socket() {
-    if let Some(path) = bound_socket().take()
-        && cfg!(unix)
-        && let Err(error) = std::fs::remove_file(&path)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(%error, path = %path.display(), "could not remove the daemon socket");
-    }
-}
-
-pub fn core() -> Option<&'static Core> {
-    CORE.get()
+async fn answers(api: &Arc<dyn KopuzApi>) -> bool {
+    matches!(
+        tokio::time::timeout(PROBE_TIMEOUT, api.player_state()).await,
+        Ok(Ok(_))
+    )
 }
 
 /// The handle every read and every mutation goes through. Panics before the
-/// core is up, which cannot happen: main builds it before the window exists.
-pub fn api() -> std::sync::Arc<dyn api::KopuzApi> {
-    CORE.get()
-        .map(|core| core.api.clone() as std::sync::Arc<dyn api::KopuzApi>)
-        .expect("the core is started before anything asks it for something")
+/// daemon is attached, which cannot happen: main attaches before the window exists.
+pub fn api() -> Arc<dyn KopuzApi> {
+    API.get()
+        .cloned()
+        .expect("the daemon is attached before anything asks it for something")
 }
 
-/// Flush what the core owns; the volume and mute go first, since a close right after a slider drag lands inside their debounce.
-pub fn shutdown() {
-    let Some(core) = CORE.get() else {
-        return;
-    };
-    let session = core.session.clone();
-    let database = core.db.clone();
-    // Dioxus forbids block_on inside its runtime, so the flush gets a thread.
-    let flush = std::thread::spawn(move || {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        runtime.block_on(async move {
-            daemon::boot::flush_playback_state(&session, &database).await;
-            session.persist_now().await;
-        });
-    });
-    let _ = flush.join();
-    release_socket();
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::{bound_socket, release_socket};
-
-    #[test]
-    fn a_clean_exit_unlinks_only_the_socket_this_process_bound() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let ours = dir.path().join("kopuzd.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&ours).expect("bind");
-        *bound_socket() = Some(ours.clone());
-        release_socket();
-        assert!(!ours.exists(), "the bound socket is gone");
-
-        let theirs = dir.path().join("other.sock");
-        let _other = std::os::unix::net::UnixListener::bind(&theirs).expect("bind");
-        release_socket();
-        assert!(theirs.exists(), "a second release touches nothing");
-    }
+/// Whether [`start`] attached, so exit paths know there is a daemon to send to.
+pub fn attached() -> bool {
+    API.get().is_some()
 }
 
 #[cfg(test)]
-mod args_tests {
-    use super::core_args;
+mod tests {
+    use super::{Args, args};
 
-    fn args(argv: &[&str]) -> daemon::boot::CoreArgs {
-        core_args(argv.iter().map(|arg| arg.to_string()))
+    fn parse(argv: &[&str]) -> Args {
+        args(argv.iter().map(|arg| arg.to_string()))
     }
 
     #[test]
-    fn offline_starts_the_hosted_core_offline() {
-        assert!(!args(&[]).offline);
-        assert!(args(&["--offline"]).offline);
-        assert!(args(&["--something", "--offline"]).offline);
-        assert_eq!(args(&["--offline"]).db_path, None);
+    fn offline_puts_the_daemon_offline() {
+        assert!(!parse(&[]).offline);
+        assert!(parse(&["--offline"]).offline);
+        assert!(parse(&["--something", "--offline"]).offline);
     }
 }

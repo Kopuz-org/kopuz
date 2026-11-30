@@ -93,15 +93,15 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `daemon/` — the daemon and everything behind it. Depends only on `shared/`.
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
   on `shared/`; each app (`apps/cli`, `apps/legacy/`, `apps/kopuz/`) on `shared/` and
-  `apps/common/`, never on `daemon/` or another app. The one exception, listed
-  in the script: the Dioxus app hosts the daemon in-process.
+  `apps/common/`, never on `daemon/` or another app. Both apps reach `kopuzd`
+  over its socket and start it through `client::launch` when nothing answers.
 
 A bare `cargo build` / `cargo test` covers the default members (everything but
 the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
 
 - `apps/legacy/kopuz` — the legacy Dioxus app, package and binary `kopuz-legacy`
-  (entry `main.rs`, `build.rs` font/asset embedding). Hosts
-  the daemon core in-process.
+  (entry `main.rs`, `build.rs` font/asset embedding). A client of
+  `kopuzd`, like the GPUI app.
 - `shared/api` — the client-facing trait and its wire types; `shared/proto` —
   the gRPC schema; `apps/common/client` — the same trait over a socket.
 - `daemon/core` — the core: session, library, catalog, radio, sources,
