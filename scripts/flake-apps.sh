@@ -7,8 +7,9 @@ cd "$(dirname -- "$0")/.."
 
 apps=("apps/kopuz kopuz-gpui" "apps/legacy kopuz-legacy")
 
+# The index's commit, so a staged submodule move counts before it is committed.
 submodule_rev() {
-  git ls-tree HEAD "$1" | awk '$2 == "commit" { print $3 }'
+  git ls-files --stage -- "$1" | awk '$1 == "160000" { print $2 }'
 }
 
 locked_rev() {
