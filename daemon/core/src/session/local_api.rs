@@ -25,6 +25,7 @@ pub struct LocalApi {
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
     pub(super) hub: Option<Arc<crate::hub::HubService>>,
     pub(super) hub_remote: Option<Arc<crate::hub::remote::HubRemoteSink>>,
+    pub(super) hub_jam: Option<Arc<crate::hub::jam::HubJamService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
     pub(super) external_controllers:
         HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
@@ -79,6 +80,7 @@ impl LocalApi {
             integrations: None,
             hub: None,
             hub_remote: None,
+            hub_jam: None,
             downloader: None,
             external_controllers: HashMap::new(),
             video: None,
@@ -264,6 +266,17 @@ impl LocalApi {
     pub fn with_hub_remote(mut self, remote: Arc<crate::hub::remote::HubRemoteSink>) -> Self {
         self.hub_remote = Some(remote);
         self
+    }
+
+    pub fn with_hub_jam(mut self, jam: Arc<crate::hub::jam::HubJamService>) -> Self {
+        self.hub_jam = Some(jam);
+        self
+    }
+
+    fn hub_jam(&self) -> Result<&crate::hub::jam::HubJamService, ApiError> {
+        self.hub_jam
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without Kopuzer Jam"))
     }
 
     pub fn with_external_controller(
@@ -617,6 +630,9 @@ impl api::PlayerApi for LocalApi {
 
     async fn open_listen_link(&self, link: String) -> Result<(), ApiError> {
         self.acted();
+        if let Some(code) = crate::hub::jam::parse_jam_link(&link) {
+            return self.hub_jam()?.join(code).await.map(|_| ());
+        }
         let played =
             crate::listen_link::play(&link, self.sources()?, self.catalog()?, &self.session).await;
         let (level, code) = match &played {
@@ -1565,6 +1581,48 @@ impl api::HubApi for LocalApi {
 
     async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError> {
         self.hub()?.revoke_device(device_id).await
+    }
+
+    async fn jam_status(&self) -> Result<api::JamStatus, ApiError> {
+        Ok(self.hub_jam()?.status())
+    }
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: api::JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<api::JamRoomState, ApiError> {
+        self.hub_jam()?
+            .create(name, policy, seed_current_queue)
+            .await
+    }
+
+    async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {
+        self.hub_jam()?.join(invite_code).await
+    }
+
+    async fn jam_leave(&self) -> Result<(), ApiError> {
+        self.hub_jam()?.leave().await
+    }
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError> {
+        self.hub_jam()?
+            .set_playback(current_index, playing, position_ms)
+            .await
+    }
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError> {
+        self.hub_jam()?.enqueue(track_keys, play_next).await
+    }
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError> {
+        self.hub_jam()?.remove_track(entry_id).await
     }
 }
 

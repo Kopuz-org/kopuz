@@ -83,3 +83,66 @@ pub struct HubStatus {
     pub device_id: String,
     pub user: Option<HubUserProfile>,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum JamControlPolicy {
+    #[default]
+    HostTransportSharedQueue,
+    Everyone,
+    HostOnly,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamTrackInfo {
+    pub entry_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: u64,
+    pub musicbrainz_recording_id: String,
+    pub isrc: String,
+    pub source_hints: Vec<(String, String)>,
+    pub added_by_user_id: String,
+    pub added_by_name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamMemberInfo {
+    pub user_id: String,
+    pub display_name: String,
+    pub device_id: String,
+    pub is_host: bool,
+    pub joined_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamPlaybackInfo {
+    pub rev: u64,
+    pub current_index: u32,
+    pub playing: bool,
+    pub anchor_server_ms: i64,
+    pub anchor_position_ms: u64,
+    pub queue: Vec<JamTrackInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamRoomState {
+    pub room_id: String,
+    pub invite_code: String,
+    pub name: String,
+    pub host_user_id: String,
+    pub policy: JamControlPolicy,
+    pub playback: JamPlaybackInfo,
+    pub members: Vec<JamMemberInfo>,
+    pub created_at_unix_ms: i64,
+    pub is_host: bool,
+    pub clock_offset_ms: i64,
+    pub invite_url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JamStatus {
+    pub active: Option<JamRoomState>,
+    pub connected: bool,
+    pub last_error: Option<String>,
+}

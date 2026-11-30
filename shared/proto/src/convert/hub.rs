@@ -211,6 +211,161 @@ pub fn hub_status_from_proto(value: &HubStatus) -> api::HubStatus {
     }
 }
 
+pub fn jam_policy_to_proto(v: api::JamControlPolicy) -> JamControlPolicy {
+    match v {
+        api::JamControlPolicy::HostTransportSharedQueue => {
+            JamControlPolicy::HostTransportSharedQueue
+        }
+        api::JamControlPolicy::Everyone => JamControlPolicy::Everyone,
+        api::JamControlPolicy::HostOnly => JamControlPolicy::HostOnly,
+    }
+}
+
+pub fn jam_policy_from_proto(v: i32) -> api::JamControlPolicy {
+    match JamControlPolicy::try_from(v).unwrap_or(JamControlPolicy::Unspecified) {
+        JamControlPolicy::Everyone => api::JamControlPolicy::Everyone,
+        JamControlPolicy::HostOnly => api::JamControlPolicy::HostOnly,
+        JamControlPolicy::HostTransportSharedQueue | JamControlPolicy::Unspecified => {
+            api::JamControlPolicy::HostTransportSharedQueue
+        }
+    }
+}
+
+pub fn jam_track_to_proto(v: &api::JamTrackInfo) -> JamTrackInfo {
+    JamTrackInfo {
+        entry_id: v.entry_id.clone(),
+        title: v.title.clone(),
+        artist: v.artist.clone(),
+        album: v.album.clone(),
+        duration_ms: v.duration_ms,
+        musicbrainz_recording_id: v.musicbrainz_recording_id.clone(),
+        isrc: v.isrc.clone(),
+        source_hints: v
+            .source_hints
+            .iter()
+            .map(|(service, key)| JamSourceHint {
+                service: service.clone(),
+                key: key.clone(),
+            })
+            .collect(),
+        added_by_user_id: v.added_by_user_id.clone(),
+        added_by_name: v.added_by_name.clone(),
+    }
+}
+
+pub fn jam_track_from_proto(v: &JamTrackInfo) -> api::JamTrackInfo {
+    api::JamTrackInfo {
+        entry_id: v.entry_id.clone(),
+        title: v.title.clone(),
+        artist: v.artist.clone(),
+        album: v.album.clone(),
+        duration_ms: v.duration_ms,
+        musicbrainz_recording_id: v.musicbrainz_recording_id.clone(),
+        isrc: v.isrc.clone(),
+        source_hints: v
+            .source_hints
+            .iter()
+            .map(|h| (h.service.clone(), h.key.clone()))
+            .collect(),
+        added_by_user_id: v.added_by_user_id.clone(),
+        added_by_name: v.added_by_name.clone(),
+    }
+}
+
+pub fn jam_member_to_proto(v: &api::JamMemberInfo) -> JamMemberInfo {
+    JamMemberInfo {
+        user_id: v.user_id.clone(),
+        display_name: v.display_name.clone(),
+        device_id: v.device_id.clone(),
+        is_host: v.is_host,
+        joined_at_unix_ms: v.joined_at_unix_ms,
+    }
+}
+
+pub fn jam_member_from_proto(v: &JamMemberInfo) -> api::JamMemberInfo {
+    api::JamMemberInfo {
+        user_id: v.user_id.clone(),
+        display_name: v.display_name.clone(),
+        device_id: v.device_id.clone(),
+        is_host: v.is_host,
+        joined_at_unix_ms: v.joined_at_unix_ms,
+    }
+}
+
+pub fn jam_playback_to_proto(v: &api::JamPlaybackInfo) -> JamPlaybackInfo {
+    JamPlaybackInfo {
+        rev: v.rev,
+        current_index: v.current_index,
+        playing: v.playing,
+        anchor_server_ms: v.anchor_server_ms,
+        anchor_position_ms: v.anchor_position_ms,
+        queue: v.queue.iter().map(jam_track_to_proto).collect(),
+    }
+}
+
+pub fn jam_playback_from_proto(v: &JamPlaybackInfo) -> api::JamPlaybackInfo {
+    api::JamPlaybackInfo {
+        rev: v.rev,
+        current_index: v.current_index,
+        playing: v.playing,
+        anchor_server_ms: v.anchor_server_ms,
+        anchor_position_ms: v.anchor_position_ms,
+        queue: v.queue.iter().map(jam_track_from_proto).collect(),
+    }
+}
+
+pub fn jam_room_to_proto(v: &api::JamRoomState) -> JamRoomState {
+    JamRoomState {
+        room_id: v.room_id.clone(),
+        invite_code: v.invite_code.clone(),
+        name: v.name.clone(),
+        host_user_id: v.host_user_id.clone(),
+        policy: jam_policy_to_proto(v.policy) as i32,
+        playback: Some(jam_playback_to_proto(&v.playback)),
+        members: v.members.iter().map(jam_member_to_proto).collect(),
+        created_at_unix_ms: v.created_at_unix_ms,
+        is_host: v.is_host,
+        clock_offset_ms: v.clock_offset_ms,
+        invite_url: v.invite_url.clone(),
+    }
+}
+
+pub fn jam_room_from_proto(v: &JamRoomState) -> api::JamRoomState {
+    api::JamRoomState {
+        room_id: v.room_id.clone(),
+        invite_code: v.invite_code.clone(),
+        name: v.name.clone(),
+        host_user_id: v.host_user_id.clone(),
+        policy: jam_policy_from_proto(v.policy),
+        playback: v
+            .playback
+            .as_ref()
+            .map(jam_playback_from_proto)
+            .unwrap_or_default(),
+        members: v.members.iter().map(jam_member_from_proto).collect(),
+        created_at_unix_ms: v.created_at_unix_ms,
+        is_host: v.is_host,
+        clock_offset_ms: v.clock_offset_ms,
+        invite_url: v.invite_url.clone(),
+    }
+}
+
+pub fn jam_status_to_proto(v: &api::JamStatus) -> JamStatus {
+    JamStatus {
+        active: v.active.as_ref().map(jam_room_to_proto),
+        connected: v.connected,
+        last_error: v.last_error.clone(),
+    }
+}
+
+pub fn jam_status_from_proto(v: &JamStatus) -> api::JamStatus {
+    api::JamStatus {
+        active: v.active.as_ref().map(jam_room_from_proto),
+        connected: v.connected,
+        last_error: v.last_error.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +461,48 @@ mod tests {
             hub_oauth_complete_from_proto(&hub_oauth_complete_to_proto(&complete)),
             Some(complete)
         );
+
+        let jam = api::JamStatus {
+            active: Some(api::JamRoomState {
+                room_id: "r1".into(),
+                invite_code: "ABC234".into(),
+                name: "Friday Night".into(),
+                host_user_id: "u1".into(),
+                policy: api::JamControlPolicy::Everyone,
+                playback: api::JamPlaybackInfo {
+                    rev: 3,
+                    current_index: 0,
+                    playing: true,
+                    anchor_server_ms: 1_700_000_000_000,
+                    anchor_position_ms: 15_000,
+                    queue: vec![api::JamTrackInfo {
+                        entry_id: "e1".into(),
+                        title: "Midnight City".into(),
+                        artist: "M83".into(),
+                        album: "Hurry Up".into(),
+                        duration_ms: 243_000,
+                        musicbrainz_recording_id: "mbid-1".into(),
+                        isrc: "US12345".into(),
+                        source_hints: vec![("ytmusic".into(), "dX3k_QDnzHE".into())],
+                        added_by_user_id: "u1".into(),
+                        added_by_name: "Alice".into(),
+                    }],
+                },
+                members: vec![api::JamMemberInfo {
+                    user_id: "u1".into(),
+                    display_name: "Alice".into(),
+                    device_id: "d1".into(),
+                    is_host: true,
+                    joined_at_unix_ms: 1_700_000_000_000,
+                }],
+                created_at_unix_ms: 1_700_000_000_000,
+                is_host: true,
+                clock_offset_ms: -12,
+                invite_url: "kopuz://jam/ABC234".into(),
+            }),
+            connected: true,
+            last_error: None,
+        };
+        assert_eq!(jam_status_from_proto(&jam_status_to_proto(&jam)), jam);
     }
 }

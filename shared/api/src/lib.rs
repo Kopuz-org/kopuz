@@ -42,6 +42,7 @@ pub use events::{
 pub use hub::{
     HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider,
     HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile,
+    JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus, JamTrackInfo,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -854,6 +855,30 @@ pub trait HubApi: Send + Sync {
     async fn hub_list_devices(&self) -> Result<Vec<HubDeviceInfo>, ApiError>;
 
     async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError>;
+
+    async fn jam_status(&self) -> Result<JamStatus, ApiError>;
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<JamRoomState, ApiError>;
+
+    async fn jam_join(&self, invite_code: String) -> Result<JamRoomState, ApiError>;
+
+    async fn jam_leave(&self) -> Result<(), ApiError>;
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError>;
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError>;
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError>;
 }
 
 /// Subscribe to the state stream. Every subscriber gets every event from the

@@ -6,6 +6,7 @@
 //! password, OAuth (loopback PKCE + explicit), and Passkey flows.
 
 pub(crate) mod crypto;
+pub(crate) mod jam;
 pub(crate) mod remote;
 
 use std::sync::Arc;
@@ -97,6 +98,11 @@ impl HubService {
                 .borrow()
                 .hub
                 .hub_remote_control_enabled
+    }
+
+    pub(crate) fn current_user_id(&self) -> Option<String> {
+        let user_id = self.credentials.snapshot().hub.user_id;
+        (!user_id.is_empty()).then_some(user_id)
     }
 
     pub(crate) fn e2ee_key(&self, domain: &str) -> Result<(String, [u8; 32]), ApiError> {
