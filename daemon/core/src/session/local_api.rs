@@ -26,6 +26,7 @@ pub struct LocalApi {
     pub(super) hub: Option<Arc<crate::hub::HubService>>,
     pub(super) hub_remote: Option<Arc<crate::hub::remote::HubRemoteSink>>,
     pub(super) hub_jam: Option<Arc<crate::hub::jam::HubJamService>>,
+    pub(super) hub_sync: Option<Arc<crate::hub::sync::HubSyncService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
     pub(super) external_controllers:
         HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
@@ -81,6 +82,7 @@ impl LocalApi {
             hub: None,
             hub_remote: None,
             hub_jam: None,
+            hub_sync: None,
             downloader: None,
             external_controllers: HashMap::new(),
             video: None,
@@ -277,6 +279,17 @@ impl LocalApi {
         self.hub_jam
             .as_deref()
             .ok_or_else(|| ApiError::unsupported("this daemon runs without Kopuzer Jam"))
+    }
+
+    pub fn with_hub_sync(mut self, sync: Arc<crate::hub::sync::HubSyncService>) -> Self {
+        self.hub_sync = Some(sync);
+        self
+    }
+
+    fn hub_sync(&self) -> Result<&crate::hub::sync::HubSyncService, ApiError> {
+        self.hub_sync
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without Kopuzer sync"))
     }
 
     pub fn with_external_controller(
@@ -1623,6 +1636,14 @@ impl api::HubApi for LocalApi {
 
     async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError> {
         self.hub_jam()?.remove_track(entry_id).await
+    }
+
+    async fn hub_sync_status(&self) -> Result<api::HubSyncStatus, ApiError> {
+        self.hub_sync()?.status().await
+    }
+
+    async fn hub_sync_now(&self) -> Result<api::HubSyncStatus, ApiError> {
+        self.hub_sync()?.sync_now().await
     }
 }
 

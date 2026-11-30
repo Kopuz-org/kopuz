@@ -2538,6 +2538,22 @@ impl Kopuz for KopuzGrpc {
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
     }
+
+    async fn get_hub_sync_status(
+        &self,
+        _request: Request<proto::GetHubSyncStatusRequest>,
+    ) -> Result<Response<proto::HubSyncStatus>, Status> {
+        let status = self.0.api.hub_sync_status().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
+    }
+
+    async fn hub_sync_now(
+        &self,
+        _request: Request<proto::HubSyncNowRequest>,
+    ) -> Result<Response<proto::HubSyncStatus>, Status> {
+        let status = self.0.api.hub_sync_now().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
+    }
 }
 
 /// The channel the daemon serves on: a Unix socket, or on Windows a named

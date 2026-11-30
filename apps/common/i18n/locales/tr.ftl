@@ -1346,3 +1346,9 @@ hub_jam_invite_copied = Jam davet bağlantısı kopyalandı
 hub_jam_members = Dinleyiciler
 hub_jam_queue = Jam sırası
 hub_jam_add_current = Çalan parçayı ekle
+
+hub_sync_now = Şimdi eşitle
+hub_sync_status_synced = Eşitlendi
+hub_sync_status_syncing = Eşitleniyor...
+hub_sync_status_pending = { $count } bekliyor
+hub_sync_status_off = Eşitleme kapalı

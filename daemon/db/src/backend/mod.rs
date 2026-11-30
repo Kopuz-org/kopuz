@@ -15,6 +15,7 @@ mod cfg_store;
 mod collation;
 mod dump;
 mod frontend_prefs;
+mod hub_sync;
 mod migrations;
 mod offline_cache;
 mod plugin_store;
@@ -794,6 +795,83 @@ impl Storage for Native {
 
     async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError> {
         plugin_store::trim(&self.pool(), plugin_id, keep).await
+    }
+
+    async fn hub_sync_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+    ) -> Result<crate::HubSyncCursor, DbError> {
+        hub_sync::cursor(&self.pool(), user_id, hub_url).await
+    }
+
+    async fn hub_sync_advance_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        last_server_seq: u64,
+        last_synced_at: i64,
+    ) -> Result<(), DbError> {
+        hub_sync::advance_cursor(
+            &self.pool(),
+            user_id,
+            hub_url,
+            last_server_seq,
+            last_synced_at,
+        )
+        .await
+    }
+
+    async fn hub_sync_enqueue_op(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payload_json: &str,
+        created_at: i64,
+    ) -> Result<u64, DbError> {
+        hub_sync::enqueue_op(
+            &self.pool(),
+            user_id,
+            hub_url,
+            namespace,
+            hlc_ms,
+            payload_json,
+            created_at,
+        )
+        .await
+    }
+
+    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<crate::HubOutboxOp>, DbError> {
+        hub_sync::pending_ops(&self.pool(), limit).await
+    }
+
+    async fn hub_sync_pending_count(&self) -> Result<u64, DbError> {
+        hub_sync::pending_count(&self.pool()).await
+    }
+
+    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError> {
+        hub_sync::ack_outbox(&self.pool(), max_client_seq).await
+    }
+
+    async fn hub_sync_try_apply_lww(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+        tombstone: bool,
+    ) -> Result<bool, DbError> {
+        hub_sync::try_apply_lww(
+            &self.pool(),
+            namespace,
+            entity_key,
+            hlc_ms,
+            device_id,
+            tombstone,
+        )
+        .await
     }
 
     async fn save_queue(

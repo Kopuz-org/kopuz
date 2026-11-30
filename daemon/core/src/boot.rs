@@ -361,6 +361,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         library.clone(),
         catalog.clone(),
     );
+    let hub_sync = crate::HubSyncService::new(hub.clone(), database.clone(), session.clone());
+    hub_sync.spawn();
     crate::hub::remote::spawn_hub_remote(
         hub.clone(),
         session.clone(),
@@ -394,7 +396,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_integrations(integrations)
             .with_hub(hub)
             .with_hub_remote(hub_remote)
-            .with_hub_jam(hub_jam),
+            .with_hub_jam(hub_jam)
+            .with_hub_sync(hub_sync),
     );
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
