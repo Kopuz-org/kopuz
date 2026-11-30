@@ -18,6 +18,8 @@
   freetype,
   kopuzd,
   runCommand,
+  # The GPUI app's source: the apps/kopuz submodule, or the pinned kopuz-gpui input where a fetch left it out.
+  appSrc,
 }:
 let
   # The GPUI app (the apps/kopuz submodule), with kopuzd and kopuzctl beside it in bin/, where the app looks for
@@ -41,6 +43,9 @@ let
   src = runCommand "kopuz-pinned-source" { } ''
     cp -r ${rawSrc} $out
     chmod -R u+w $out
+    rm -rf $out/apps/kopuz
+    cp -r ${appSrc} $out/apps/kopuz
+    chmod -R u+w $out/apps/kopuz
     cd $out
     bash scripts/pin-frontend.sh --no-lock apps/kopuz ${version}
   '';
@@ -70,7 +75,7 @@ let
     cargoVendorDir = craneLib.vendorMultipleCargoDeps {
       cargoLockList = [
         ../../Cargo.lock
-        ../../apps/kopuz/Cargo.lock
+        "${appSrc}/Cargo.lock"
       ];
     };
   };
@@ -91,7 +96,6 @@ let
           (s + /apps/common)
           # A dev-dependency of daemon/kopuzd, so the root workspace loads.
           (s + /apps/cli)
-          (s + /apps/kopuz)
           (s + /data)
           (s + /Cargo.toml)
           (s + /Cargo.lock)
@@ -106,7 +110,8 @@ let
     inherit (commonArgs) src;
     extraDummyScript = ''
       rm -rf $out/apps/kopuz/vendor/gpui-pre-linux
-      cp -r ${lib.cleanSource ../../apps/kopuz/vendor/gpui-pre-linux} $out/apps/kopuz/vendor/gpui-pre-linux
+      cp -r ${appSrc}/vendor/gpui-pre-linux $out/apps/kopuz/vendor/gpui-pre-linux
+      chmod -R u+w $out/apps/kopuz/vendor/gpui-pre-linux
     '';
   };
 

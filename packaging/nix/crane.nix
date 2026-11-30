@@ -5,6 +5,8 @@
   gitRev ? null,
   kopuzd,
   runCommand,
+  # The legacy app's source: the apps/legacy submodule, or the pinned kopuz-legacy input where a fetch left it out.
+  appSrc,
   pkg-config,
   cmake,
   git,
@@ -83,7 +85,7 @@ let
     cargoExtraArgs = "--manifest-path apps/legacy/Cargo.toml -p kopuz-legacy";
     # The app is its own workspace; this keeps its build, and the deps build it reuses, in crane's target/.
     CARGO_TARGET_DIR = "target";
-    cargoLock = ../../apps/legacy/Cargo.lock;
+    cargoLock = "${appSrc}/Cargo.lock";
   };
 
   rawSrc =
@@ -98,7 +100,6 @@ let
           (s + /.cargo)
           (s + /shared)
           (s + /apps/common)
-          (s + /apps/legacy)
           (s + /data)
           (s + /Cargo.toml)
           (s + /Cargo.lock)
@@ -113,6 +114,10 @@ let
   src = runCommand "kopuz-legacy-pinned-source" { } ''
     cp -r ${rawSrc} $out
     chmod -R u+w $out
+    mkdir -p $out/apps
+    rm -rf $out/apps/legacy
+    cp -r ${appSrc} $out/apps/legacy
+    chmod -R u+w $out/apps/legacy
     cd $out
     bash scripts/pin-frontend.sh --no-lock apps/legacy ${version}
   '';
