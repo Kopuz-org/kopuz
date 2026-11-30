@@ -367,7 +367,24 @@ async fn fetch(
 impl http::Host for State {
     async fn send(&mut self, request: http::Request) -> HttpAnswer {
         let (builder, host) = self.prepare(request)?;
-        fetch(builder, Arc::clone(&self.plugin_id), host, MAX_BODY_BYTES).await
+        let request = fetch(builder, Arc::clone(&self.plugin_id), host, MAX_BODY_BYTES);
+        #[cfg(target_os = "android")]
+        {
+            // The Android TLS verifier calls Java, which needs the native thread
+            // stack. Wasmtime polls this host function on a separate fiber stack.
+            // Dropping the JoinSet aborts the request if the guest call is canceled.
+            let mut tasks = tokio::task::JoinSet::new();
+            tasks.spawn(request);
+            match tasks.join_next().await {
+                Some(Ok(answer)) => answer,
+                Some(Err(error)) => Err(http::HttpError::Other(format!(
+                    "the request stopped: {error}"
+                ))),
+                None => Err(http::HttpError::Other("the request did not run".into())),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        request.await
     }
 
     async fn start(&mut self, request: http::Request) -> Result<u64, http::HttpError> {
