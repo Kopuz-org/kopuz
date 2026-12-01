@@ -2,9 +2,10 @@
   description = "Kopuz - A modern music player";
 
   inputs = {
-    # The frontends are submodules (apps/kopuz, apps/legacy) built from this tree. A `github:` fetch is a tarball
-    # without them, so the same commits are inputs too; scripts/flake-apps.sh keeps the two in step.
-    self.submodules = true;
+    # The frontends (the apps/kopuz and apps/legacy submodules) build from these inputs, which scripts/flake-apps.sh
+    # keeps at the submodules' commits. Not `self.submodules`: that refuses a checkout whose submodules are not
+    # all initialised, and fetches every one, packaging/flatpak too. Build a local app change with
+    # `--override-input kopuz-gpui ./apps/kopuz` (or kopuz-legacy ./apps/legacy).
     kopuz-gpui = {
       url = "github:Kopuz-org/kopuz-gpui";
       flake = false;
@@ -38,7 +39,7 @@
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      # An app's submodule where it was fetched with this tree, else its pinned input.
+      # A `path:` flake carries the submodules' files; a git or `github:` one leaves them to the inputs.
       appSource =
         name: input:
         if builtins.pathExists (./apps + "/${name}/Cargo.toml") then ./apps + "/${name}" else input;

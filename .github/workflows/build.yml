@@ -34,7 +34,7 @@ jobs:
       - name: Check the shared, daemon and apps layer boundaries
         run: nix shell nixpkgs#nushell --command nu scripts/check_layers.nu
 
-      # A `github:` flake fetch builds the apps from flake.lock, a clone from the submodules: they must agree.
+      # The flake builds the apps from flake.lock, everything else from the submodules: they must agree.
       - name: Check flake.lock pins the apps at their submodule commits
         run: scripts/flake-apps.sh check
 
@@ -106,10 +106,8 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      # The flake builds the frontend submodules.
+      # The flake builds the frontends from its inputs, which locale-parity checks against the submodules.
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -163,8 +161,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 

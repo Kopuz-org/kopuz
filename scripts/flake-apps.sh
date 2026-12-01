@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Usage: flake-apps.sh [check | sync]. The apps are submodules, and also flake inputs for a `github:` fetch, which
-# leaves submodules out. `check` (the default) fails unless flake.lock pins each input to its submodule's commit;
+# Usage: flake-apps.sh [check | sync]. The apps are submodules, and the flake builds them from its inputs instead.
+# `check` (the default) fails unless flake.lock pins each input to its submodule's commit;
 # `sync` relocks the inputs to those commits. Run `sync` after moving a submodule.
 set -euo pipefail
 cd "$(dirname -- "$0")/.."
