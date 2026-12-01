@@ -20,6 +20,7 @@ api = { workspace = true }
 aes-gcm = { workspace = true }
 db = { workspace = true }
 hub-proto = { workspace = true }
+rustls = { workspace = true }
 discord-presence = { workspace = true }
 scrobble = { workspace = true }
 webbrowser = { workspace = true }

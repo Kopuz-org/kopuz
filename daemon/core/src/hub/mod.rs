@@ -46,6 +46,23 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const REFRESH_MARGIN_SECS: i64 = 30;
 
+/// TLS settings for an `https://` hub.
+///
+/// tonic builds its rustls config from the process-wide crypto provider, and
+/// this binary links rustls with both `ring` and `aws-lc-rs`, so rustls cannot
+/// pick one and panics inside the request. The panic resets the API stream, so
+/// the frontend only sees "h2 protocol error". Install `ring` (what tonic's
+/// `tls` feature uses) unless something else already chose a provider.
+fn hub_tls_config() -> ClientTlsConfig {
+    static PROVIDER: std::sync::Once = std::sync::Once::new();
+    PROVIDER.call_once(|| {
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        }
+    });
+    ClientTlsConfig::new().with_webpki_roots()
+}
+
 pub struct HubService {
     config: Arc<ConfigService>,
     credentials: CredentialStore,
@@ -226,7 +243,7 @@ impl HubService {
 
         if url.starts_with("https://") {
             endpoint = endpoint
-                .tls_config(ClientTlsConfig::new().with_webpki_roots())
+                .tls_config(hub_tls_config())
                 .map_err(|error| ApiError::internal(format!("hub TLS setup failed: {error}")))?;
         }
 
@@ -260,7 +277,7 @@ impl HubService {
 
         if url.starts_with("https://") {
             endpoint = endpoint
-                .tls_config(ClientTlsConfig::new().with_webpki_roots())
+                .tls_config(hub_tls_config())
                 .map_err(|error| ApiError::internal(format!("hub TLS setup failed: {error}")))?;
         }
 
@@ -1284,6 +1301,19 @@ mod tests {
         ) -> Result<Response<Empty>, Status> {
             Ok(Response::new(Empty {}))
         }
+    }
+
+    #[tokio::test]
+    async fn https_hub_connect_errors_instead_of_panicking() {
+        // Port 1 refuses; before the provider was pinned, building the TLS
+        // config panicked here because rustls had two providers to choose from.
+        let result = Endpoint::from_static("https://127.0.0.1:1")
+            .connect_timeout(Duration::from_secs(2))
+            .tls_config(hub_tls_config())
+            .unwrap()
+            .connect()
+            .await;
+        assert!(result.is_err());
     }
 
     #[tokio::test]
