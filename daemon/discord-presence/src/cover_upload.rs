@@ -1,5 +1,7 @@
-//! A local file's embedded cover, put on a temporary image host for Discord,
-//! which shows only images a public URL serves.
+//! A cover Discord cannot reach on its own -- a local file's embedded picture,
+//! or one a Subsonic server serves only to signed
+//! requests -- put on a temporary image host, since Discord shows only images
+//! a public URL serves.
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -26,13 +28,33 @@ pub async fn uploaded_cover_url(path: &Path) -> Option<String> {
         return Some(url);
     }
     let owned: PathBuf = path.to_path_buf();
-    let jpeg = tokio::task::spawn_blocking(move || shrunk_cover(&owned))
+    let jpeg = tokio::task::spawn_blocking(move || {
+        shrunk_jpeg(&reader::metadata::embedded_cover_bytes(&owned)?)
+    })
+    .await
+    .ok()??;
+    upload_and_remember(&key, jpeg).await
+}
+
+/// The public URL of a cover whose bytes the caller already fetched (from a
+/// media server, say), uploaded now or reused from a recent upload. `cover_key`
+/// names the picture stably -- never a signed URL, whose salt changes per call.
+pub async fn uploaded_cover_url_for_bytes(cover_key: &str, bytes: Vec<u8>) -> Option<String> {
+    let key = format!("remote|{cover_key}");
+    if let Some(url) = recent_upload(&key).await {
+        return Some(url);
+    }
+    let jpeg = tokio::task::spawn_blocking(move || shrunk_jpeg(&bytes))
         .await
         .ok()??;
+    upload_and_remember(&key, jpeg).await
+}
+
+async fn upload_and_remember(key: &str, jpeg: Vec<u8>) -> Option<String> {
     let url = upload(jpeg).await?;
     if let Some(handle) = db::cache::get() {
         let _ = handle
-            .meta_put(&key, UPLOAD_META_KIND, &format!("{} {url}", now_unix()))
+            .meta_put(key, UPLOAD_META_KIND, &format!("{} {url}", now_unix()))
             .await;
     }
     Some(url)
@@ -64,9 +86,8 @@ fn fresh_upload(payload: &str, now: u64) -> Option<String> {
     (now.saturating_sub(at) < REUSE_FOR_SECS).then(|| url.to_string())
 }
 
-fn shrunk_cover(path: &Path) -> Option<Vec<u8>> {
-    let bytes = reader::metadata::embedded_cover_bytes(path)?;
-    let image = image::load_from_memory(&bytes).ok()?;
+fn shrunk_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
+    let image = image::load_from_memory(bytes).ok()?;
     let image = if image.width() > MAX_EDGE || image.height() > MAX_EDGE {
         image.thumbnail(MAX_EDGE, MAX_EDGE)
     } else {
