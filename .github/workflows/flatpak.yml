@@ -66,6 +66,8 @@ jobs:
             git -C packaging/kopuz-legacy/flatpak/shared-modules fetch -q --depth=1 \
               https://github.com/flathub/shared-modules.git c91a81101cf9bcf9fc8132e8c3ebed741ad8bae6
             git -C packaging/kopuz-legacy/flatpak/shared-modules checkout -q FETCH_HEAD
+            # Its manifest takes the icon from the legacy app, a submodule actions/checkout leaves empty.
+            git submodule update --init --depth 1 apps/legacy
           fi
 
       - name: Read the R2 secrets and the signing key
