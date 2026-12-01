@@ -19,7 +19,7 @@
       "flake": false,
       "locked": {
         "lastModified": 1796164406,
-        "narHash": "sha256-twhNg6hO3DioCBCyZAlN7YcU+szYEba3dBCcoG4RPsU=",
+        "narHash": "sha256-wJI92s1xsMozz0LjpD3Nan1TnjVC8yyAHjABCyAqyfU=",
         "owner": "Kopuz-org",
         "repo": "kopuz-gpui",
         "rev": "ad8dce0da62517c720e08190996dbe2081b5d061",
