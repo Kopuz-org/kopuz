@@ -47,6 +47,7 @@ tonic = "0.12"
 tonic-reflection = "0.12"
 prost = "0.13"
 tonic-build = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 protox = "0.7"
 tokio-stream = "0.1"
 libc = "0.2"
