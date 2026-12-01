@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   update:
+    # The manifest follows stable tags only; a nightly, beta or rc would find nothing to move to.
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -39,6 +41,10 @@ jobs:
           --update \
           --edit-only \
           moe.kopuz.kopuz.json
+
+      # The new tag brings new lockfiles, a v8 or a Rust version, and the build is offline.
+      - name: Regenerate the offline sources
+        run: bash generate-sources.sh
 
       - name: Commit changes
         run: |
