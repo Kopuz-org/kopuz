@@ -181,6 +181,7 @@ Library:
 | `GetAlbums` / `GetAlbum` / `GetAlbumTracks` | | album rows and their tracks |
 | `GetRecentlyAddedAlbums` | `Page` | newest first, by each album's newest track |
 | `GetArtists` / `GetArtistTracks` / `GetArtistSampleTracks` | | artist rows and their tracks |
+| `GetAlbumLetters` / `GetArtistLetters` | query | first index of each jump letter; empty unless titles/names lead the order |
 | `GetGenres` / `GetTopGenre` / `GetGenreTracks` | | |
 | `GetRecentTracks` | `Page` | most recently played first |
 | `Search` | `{query}` | tracks and albums; a remote source answers over the network |

@@ -50,10 +50,11 @@ pub use jobs::{
 };
 pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
-    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, ListeningStats, LyricChunkView,
-    LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest, SearchResults,
-    SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter, TrackInfo,
-    TrackPage, TrackSort, TrackVersion, total_duration_secs,
+    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListeningStats,
+    LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest,
+    SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter,
+    TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    total_duration_secs,
 };
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
@@ -248,6 +249,12 @@ pub trait LibraryApi: Send + Sync {
 
     /// A window of the artists `query` selects; `total` counts the whole filtered set.
     async fn artists(&self, query: ArtistQuery, page: Page) -> Result<ArtistPage, ApiError>;
+
+    /// The first index of each jump letter in `query`'s order; empty unless titles lead the order.
+    async fn album_letters(&self, query: AlbumQuery) -> Result<Vec<LetterOffset>, ApiError>;
+
+    /// The first index of each jump letter in `query`'s order; empty unless names lead the order.
+    async fn artist_letters(&self, query: ArtistQuery) -> Result<Vec<LetterOffset>, ApiError>;
 
     async fn artist_tracks(&self, artist: String, page: Page) -> Result<TrackPage, ApiError>;
 

@@ -51,6 +51,8 @@ service Kopuz {
   rpc GetSimilarArtists(SimilarArtistsRequest) returns (SimilarArtists);
   rpc GetArtistInfo(ArtistRequest) returns (ArtistInfoResponse);
   rpc GetArtistSampleTracks(Page) returns (TrackPage);
+  rpc GetAlbumLetters(AlbumQuery) returns (LetterIndex);
+  rpc GetArtistLetters(ArtistQuery) returns (LetterIndex);
   rpc GetGenres(GetGenresRequest) returns (GenreList);
   rpc GetTopGenre(GetTopGenreRequest) returns (TopGenreResponse);
   rpc GetGenreTracks(GenreTracksRequest) returns (TrackPage);
@@ -767,6 +769,16 @@ message ArtistsRequest {
   Page page = 2;
 }
 
+// The first index of one jump letter; letter is one character, "#" for anything not A-Z.
+message LetterOffset {
+  string letter = 1;
+  uint32 offset = 2;
+}
+
+message LetterIndex {
+  repeated LetterOffset letters = 1;
+}
+
 message SortCriterion {
   TrackSortField field = 1;
   bool descending = 2;
@@ -1118,6 +1130,8 @@ message PageEntry {
   string id = 1;
   Text label = 2;
   Icon icon = 3;
+  // Discover's landing previews this page as a row.
+  bool landing = 4;
 }
 
 // What making a source usable takes.

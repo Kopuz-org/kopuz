@@ -50,6 +50,8 @@ pub struct PageEntry {
     pub id: String,
     pub label: Text,
     pub icon: Icon,
+    /// Discover's landing previews this page as a row.
+    pub landing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

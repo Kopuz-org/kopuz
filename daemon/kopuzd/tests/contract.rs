@@ -2215,6 +2215,47 @@ async fn an_artist_key_the_library_files_nothing_under_opens_nothing_on_both_tra
 }
 
 #[tokio::test]
+async fn album_letters_agree_across_transports() {
+    let pair = spawn_pair().await;
+    let by_title = api::AlbumQuery {
+        sort: vec![config::SortCriterion::new(
+            config::AlbumSortField::Title,
+            config::SortDirection::Asc,
+        )],
+        ..api::AlbumQuery::default()
+    };
+    let by_name = api::ArtistQuery {
+        sort: vec![config::SortCriterion::new(
+            config::ArtistSortField::Name,
+            config::SortDirection::Asc,
+        )],
+        ..api::ArtistQuery::default()
+    };
+    assert_eq!(
+        pair.local
+            .album_letters(by_title.clone())
+            .await
+            .expect("local"),
+        pair.wire.album_letters(by_title).await.expect("wire"),
+    );
+    assert_eq!(
+        pair.local
+            .artist_letters(by_name.clone())
+            .await
+            .expect("local"),
+        pair.wire.artist_letters(by_name).await.expect("wire"),
+    );
+    assert!(
+        pair.wire
+            .album_letters(api::AlbumQuery::default())
+            .await
+            .expect("wire")
+            .is_empty(),
+        "no title order, no rail"
+    );
+}
+
+#[tokio::test]
 async fn library_reads_agree_across_transports() {
     let pair = spawn_pair().await;
     let all = Page {

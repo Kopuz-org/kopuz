@@ -605,9 +605,59 @@ pub fn artist_detail_from_proto(value: &ArtistDetail) -> Option<api::ArtistDetai
     })
 }
 
+pub fn letter_index_to_proto(value: &[api::LetterOffset]) -> LetterIndex {
+    LetterIndex {
+        letters: value
+            .iter()
+            .map(|entry| LetterOffset {
+                letter: entry.letter.to_string(),
+                offset: entry.offset,
+            })
+            .collect(),
+    }
+}
+
+pub fn letter_index_from_proto(value: &LetterIndex) -> Vec<api::LetterOffset> {
+    value
+        .letters
+        .iter()
+        .filter_map(|entry| {
+            Some(api::LetterOffset {
+                letter: entry.letter.chars().next()?,
+                offset: entry.offset,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_letter_index_round_trips_and_skips_empty_letters() {
+        let index = vec![
+            api::LetterOffset {
+                letter: '#',
+                offset: 0,
+            },
+            api::LetterOffset {
+                letter: 'B',
+                offset: 41,
+            },
+        ];
+        assert_eq!(
+            letter_index_from_proto(&letter_index_to_proto(&index)),
+            index
+        );
+        let blank = LetterIndex {
+            letters: vec![LetterOffset {
+                letter: String::new(),
+                offset: 3,
+            }],
+        };
+        assert!(letter_index_from_proto(&blank).is_empty());
+    }
 
     #[test]
     fn a_search_and_its_suggestions_round_trip() {

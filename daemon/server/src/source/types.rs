@@ -414,6 +414,8 @@ pub struct CatalogPageEntry {
     pub id: String,
     pub label: &'static str,
     pub icon: &'static str,
+    /// Discover's landing previews this page as a row.
+    pub landing: bool,
 }
 
 /// `label` is a translation key.

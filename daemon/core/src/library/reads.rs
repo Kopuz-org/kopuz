@@ -6,8 +6,8 @@
 //! with wire rows, so cover paths and local filesystem paths stay here.
 
 use api::{
-    AlbumInfo, AlbumPage, AlbumQuery, ApiError, ArtistInfo, ArtistPage, ArtistQuery, Page,
-    SearchResults, TrackPage,
+    AlbumInfo, AlbumPage, AlbumQuery, ApiError, ArtistInfo, ArtistPage, ArtistQuery, LetterOffset,
+    Page, SearchResults, TrackPage,
 };
 use reader::Album;
 
@@ -152,6 +152,30 @@ impl LibraryService {
             albums: listing.rows.iter().map(album_info).collect(),
             total: listing.total,
         })
+    }
+
+    pub async fn album_letters(&self, query: AlbumQuery) -> Result<Vec<LetterOffset>, ApiError> {
+        let Some(offline) = offline_filter(query.offline, self.offline_reads()) else {
+            return Ok(Vec::new());
+        };
+        let query = album_query(self.query_source(), query, offline);
+        if query.sort.first().map(|sort| sort.field) != Some(config::AlbumSortField::Title) {
+            return Ok(Vec::new());
+        }
+        let titles = self.db.album_sort_titles(&query).await.map_err(db_error)?;
+        Ok(api::letter_offsets(titles.iter().map(String::as_str)))
+    }
+
+    pub async fn artist_letters(&self, query: ArtistQuery) -> Result<Vec<LetterOffset>, ApiError> {
+        let Some(offline) = offline_filter(query.offline, self.offline_reads()) else {
+            return Ok(Vec::new());
+        };
+        let query = artist_query(self.query_source(), query, offline);
+        if query.sort.first().map(|sort| sort.field) != Some(config::ArtistSortField::Name) {
+            return Ok(Vec::new());
+        }
+        let names = self.db.artist_sort_names(&query).await.map_err(db_error)?;
+        Ok(api::letter_offsets(names.iter().map(String::as_str)))
     }
 
     pub async fn albums_recently_added(&self, page: Page) -> Result<AlbumPage, ApiError> {

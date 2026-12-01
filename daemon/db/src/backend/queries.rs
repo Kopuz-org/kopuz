@@ -584,12 +584,8 @@ struct ArtistListRow {
     n_albums: i64,
 }
 
-/// One window of [`artists`]: the name search, the order and the cut all run in SQL.
-pub async fn artists_page(
-    pool: &SqlitePool,
-    query: &ArtistQuery,
-    page: Page,
-) -> Result<Listing<crate::ArtistRow>, DbError> {
+/// The `WHERE` tail an artist listing filters by, shared by its pages and its letter index.
+fn artist_filter(query: &ArtistQuery) -> Clauses {
     let mut c = Clauses::default();
     if !query.search.trim().is_empty() {
         let n = c.bind(Arg::Text(format!("%{}%", escape_like(query.search.trim()))));
@@ -614,6 +610,40 @@ pub async fn artists_page(
             plays_offline("ft.track_key", true)
         ));
     }
+    c
+}
+
+/// Every artist name `query` selects, in its order, for the jump rail's letter offsets.
+pub async fn artist_sort_names(
+    pool: &SqlitePool,
+    query: &ArtistQuery,
+) -> Result<Vec<String>, DbError> {
+    let c = artist_filter(query);
+    let dir = query
+        .sort
+        .first()
+        .map_or("ASC", |sort| direction(sort.direction));
+    let sql = format!(
+        "SELECT ar.name FROM artist_credit_rows cr JOIN artists ar ON ar.id = cr.artist_pk \
+          WHERE cr.source = ?1{} GROUP BY ar.id \
+          ORDER BY ar.name COLLATE LOCALE {dir}, ar.name COLLATE LOCALE ASC, ar.key ASC",
+        c.sql
+    );
+    Ok(bind_scalar_args(
+        sqlx::query_scalar::<_, String>(&sql).bind(query.source.as_str()),
+        &c.args,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One window of [`artists`]: the name search, the order and the cut all run in SQL.
+pub async fn artists_page(
+    pool: &SqlitePool,
+    query: &ArtistQuery,
+    page: Page,
+) -> Result<Listing<crate::ArtistRow>, DbError> {
+    let c = artist_filter(query);
     let src = query.source.as_str();
     let from = "FROM artist_credit_rows cr JOIN artists ar ON ar.id = cr.artist_pk";
 
@@ -871,12 +901,8 @@ pub async fn albums(pool: &SqlitePool, source: &Source) -> Result<Vec<Album>, Db
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// One window of an album listing: filter, order and cut all run in SQL, and `total` counts the filtered set.
-pub async fn albums_page(
-    pool: &SqlitePool,
-    query: &AlbumQuery,
-    page: Page,
-) -> Result<Listing<Album>, DbError> {
+/// The `WHERE` tail an album listing filters by, shared by its pages and its letter index.
+fn album_filter(query: &AlbumQuery) -> Clauses {
     let mut c = Clauses::default();
     if !query.search.trim().is_empty() {
         let n = c.bind(Arg::Text(format!("%{}%", escape_like(query.search.trim()))));
@@ -921,6 +947,41 @@ pub async fn albums_page(
             ));
         }
     }
+    c
+}
+
+/// Every album title `query` selects, in its order, for the jump rail's letter offsets.
+pub async fn album_sort_titles(
+    pool: &SqlitePool,
+    query: &AlbumQuery,
+) -> Result<Vec<String>, DbError> {
+    let c = album_filter(query);
+    let dir = query
+        .sort
+        .first()
+        .map_or("ASC", |sort| direction(sort.direction));
+    let sql = format!(
+        "SELECT al.title FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk \
+          WHERE al.source = ?1{} \
+          ORDER BY al.title COLLATE LOCALE {dir}, al.artist COLLATE LOCALE ASC, \
+                   al.title COLLATE LOCALE ASC, al.rowid_pk ASC",
+        c.sql
+    );
+    Ok(bind_scalar_args(
+        sqlx::query_scalar::<_, String>(&sql).bind(query.source.as_str()),
+        &c.args,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One window of an album listing: filter, order and cut all run in SQL, and `total` counts the filtered set.
+pub async fn albums_page(
+    pool: &SqlitePool,
+    query: &AlbumQuery,
+    page: Page,
+) -> Result<Listing<Album>, DbError> {
+    let c = album_filter(query);
     let src = query.source.as_str();
     let from = "FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk";
 

@@ -345,37 +345,43 @@ impl MediaSource for YtSource {
     }
 
     fn catalog_pages(&self) -> Vec<CatalogPageEntry> {
-        let page = |id: &str, label, icon| CatalogPageEntry {
+        let page = |id: &str, label, icon, landing: bool| CatalogPageEntry {
             id: id.to_string(),
             label,
             icon,
+            landing,
         };
         let mut pages = vec![
-            page(discover::HOME, "home", "fa-solid fa-house"),
+            page(discover::HOME, "home", "fa-solid fa-house", false),
             page(
                 browse::EXPLORE,
                 "catalog_page_explore",
                 "fa-solid fa-compass",
+                false,
             ),
             page(
                 browse::NEW_RELEASES,
                 "new_releases",
                 "fa-solid fa-compact-disc",
+                true,
             ),
             page(
                 browse::CHARTS,
                 "catalog_page_charts",
                 "fa-solid fa-chart-simple",
+                true,
             ),
             page(
                 browse::MOODS,
                 "catalog_page_moods",
                 "fa-solid fa-masks-theater",
+                true,
             ),
             page(
                 browse::PODCASTS,
                 "catalog_page_podcasts",
                 "fa-solid fa-podcast",
+                false,
             ),
         ];
         if self.client.is_authenticated() {
@@ -384,36 +390,43 @@ impl MediaSource for YtSource {
                     browse::LIBRARY_SONGS,
                     "catalog_page_library_songs",
                     "fa-solid fa-music",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ALBUMS,
                     "catalog_page_library_albums",
                     "fa-solid fa-record-vinyl",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ARTISTS,
                     "catalog_page_library_artists",
                     "fa-solid fa-microphone",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_SUBSCRIPTIONS,
                     "catalog_page_subscriptions",
                     "fa-solid fa-user-check",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_PODCASTS,
                     "catalog_page_library_podcasts",
                     "fa-solid fa-podcast",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_UPLOADS,
                     "catalog_page_uploads",
                     "fa-solid fa-upload",
+                    false,
                 ),
                 page(
                     browse::HISTORY,
                     "catalog_page_history",
                     "fa-solid fa-clock-rotate-left",
+                    false,
                 ),
             ]);
         }

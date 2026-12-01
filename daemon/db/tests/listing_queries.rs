@@ -833,3 +833,25 @@ async fn the_cache_index_lists_least_recently_played_first_and_forgets_on_reques
         "the cache is not the downloads"
     );
 }
+
+#[tokio::test]
+async fn sort_titles_follow_the_page_order_under_a_filter_and_a_descending_sort() {
+    let (database, _dir, source) = library().await;
+    let query = AlbumQuery {
+        year_from: Some(1990),
+        sort: sorted(AlbumSortField::Title, true),
+        ..albums(&source)
+    };
+    let letters = database.album_sort_titles(&query).await.unwrap();
+    assert_eq!(letters, ["Delta", "beta", "Alpha", "100% Pure"]);
+    assert_eq!(letters, titles(&database, &query).await);
+
+    let by_name = ArtistQuery {
+        sort: vec![crit(ArtistSortField::Name, true)],
+        ..artists(&source)
+    };
+    assert_eq!(
+        database.artist_sort_names(&by_name).await.unwrap(),
+        ["Cyd", "Boris", "Ada"]
+    );
+}

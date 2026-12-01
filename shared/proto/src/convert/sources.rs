@@ -74,6 +74,7 @@ pub fn page_entry_to_proto(value: &api::PageEntry) -> PageEntry {
         id: value.id.clone(),
         label: Some(text_to_proto(&value.label)),
         icon: Some(icon_to_proto(&value.icon)),
+        landing: value.landing,
     }
 }
 
@@ -86,6 +87,7 @@ pub fn page_entry_from_proto(value: &PageEntry) -> api::PageEntry {
             .map(text_from_proto)
             .unwrap_or_default(),
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
+        landing: value.landing,
     }
 }
 
@@ -699,6 +701,7 @@ mod tests {
                     id: "FEmusic_home".into(),
                     label: api::Text::key("home"),
                     icon: api::Icon::Class("fa-solid fa-house".into()),
+                    landing: true,
                 }],
                 search_filters: vec![api::SearchFilter {
                     id: "songs".into(),

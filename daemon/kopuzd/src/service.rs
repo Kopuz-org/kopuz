@@ -438,6 +438,24 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::artist_page_to_proto(&artists)))
     }
 
+    async fn get_album_letters(
+        &self,
+        request: Request<proto::AlbumQuery>,
+    ) -> Result<Response<proto::LetterIndex>, Status> {
+        let query = convert::album_query_from_proto(request.get_ref());
+        let letters = self.0.api.album_letters(query).await.map_err(failed)?;
+        Ok(Response::new(convert::letter_index_to_proto(&letters)))
+    }
+
+    async fn get_artist_letters(
+        &self,
+        request: Request<proto::ArtistQuery>,
+    ) -> Result<Response<proto::LetterIndex>, Status> {
+        let query = convert::artist_query_from_proto(request.get_ref());
+        let letters = self.0.api.artist_letters(query).await.map_err(failed)?;
+        Ok(Response::new(convert::letter_index_to_proto(&letters)))
+    }
+
     async fn get_artist_tracks(
         &self,
         request: Request<proto::ArtistTracksRequest>,

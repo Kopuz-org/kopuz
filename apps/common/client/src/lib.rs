@@ -418,6 +418,30 @@ impl api::LibraryApi for GrpcApi {
         Ok(convert::artist_page_from_proto(artists.get_ref()))
     }
 
+    async fn album_letters(
+        &self,
+        query: api::AlbumQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        let letters = self
+            .client()
+            .get_album_letters(Request::new(convert::album_query_to_proto(&query)))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::letter_index_from_proto(letters.get_ref()))
+    }
+
+    async fn artist_letters(
+        &self,
+        query: api::ArtistQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        let letters = self
+            .client()
+            .get_artist_letters(Request::new(convert::artist_query_to_proto(&query)))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::letter_index_from_proto(letters.get_ref()))
+    }
+
     async fn artist_tracks(&self, artist: String, page: Page) -> Result<api::TrackPage, ApiError> {
         let tracks = self
             .client()
