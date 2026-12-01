@@ -1419,27 +1419,31 @@ impl Actor {
 
         // Emit TrackSwitched only when an outgoing session actually retired: a
         // FadeComplete can race a seek that already cancelled the fade, and
-        // that must not fabricate a switch.
+        // that must not fabricate a switch. The status goes out first, so a
+        // subscriber that reads it on the event sees the new track.
         if fade_completed && let Some(outgoing) = self.fading.take() {
             let from_token = outgoing.token;
             self.retire_session(outgoing);
+            self.publish();
             if let Some(token) = self.current.as_ref().map(|c| c.token) {
                 self.emit(Event::TrackSwitched { token, from_token });
             }
-            self.publish();
         }
 
         // An id the actor no longer holds was dropped after the callback took
         // it over; the `Unqueue` already sent retires it there.
         if let Some(next) = self.queued.take_if(|queued| advanced == Some(queued.token)) {
             let token = next.token;
-            if let Some(outgoing) = self.current.replace(next) {
+            let from_token = self.current.replace(next).map(|outgoing| {
                 let from_token = outgoing.token;
                 self.retire_session(outgoing);
-                self.emit(Event::TrackSwitched { token, from_token });
-            }
+                from_token
+            });
             self.last_token = token;
             self.publish();
+            if let Some(from_token) = from_token {
+                self.emit(Event::TrackSwitched { token, from_token });
+            }
         }
     }
 
@@ -1467,9 +1471,10 @@ impl Actor {
         };
         if let Some(token) = ended_token {
             // emit() wakes the platform run loop, so the subscriber's
-            // auto-advance fires without waiting for a poll tick.
-            self.emit(Event::Ended { token });
+            // auto-advance fires without waiting for a poll tick; by then the
+            // status already says the track ended.
             self.publish();
+            self.emit(Event::Ended { token });
         }
     }
 
