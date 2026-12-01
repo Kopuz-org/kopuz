@@ -40,9 +40,10 @@ pub use events::{
     SourceState, Table,
 };
 pub use hub::{
-    HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider,
-    HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus, HubUserProfile,
-    JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus, JamTrackInfo,
+    HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest,
+    HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus,
+    HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus,
+    JamTrackInfo,
 };
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
@@ -883,6 +884,17 @@ pub trait HubApi: Send + Sync {
     async fn hub_sync_status(&self) -> Result<HubSyncStatus, ApiError>;
 
     async fn hub_sync_now(&self) -> Result<HubSyncStatus, ApiError>;
+
+    async fn hub_account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// Make a fresh key on the account's first device; refused when one exists.
+    async fn hub_create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// Take the key from a recovery code another device exported.
+    async fn hub_import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// The recovery code for this device's key.
+    async fn hub_export_account_key(&self) -> Result<String, ApiError>;
 }
 
 /// Subscribe to the state stream. Every subscriber gets every event from the

@@ -1352,3 +1352,16 @@ hub_sync_status_synced = Eşitlendi
 hub_sync_status_syncing = Eşitleniyor...
 hub_sync_status_pending = { $count } bekliyor
 hub_sync_status_off = Eşitleme kapalı
+
+hub_key_title = Şifreleme anahtarı
+hub_key_missing = Bu cihazda hesabının şifreleme anahtarı olana kadar eşitleme ve uzaktan kontrol kapalı kalır. İlk cihazında yeni bir anahtar oluştur ya da anahtarı olan bir cihazdan kurtarma kodunu gir.
+hub_key_create = Yeni anahtar oluştur
+hub_key_import = Kurtarma kodunu kullan
+hub_key_code_placeholder = Kurtarma kodu
+hub_key_fingerprint = Anahtar { $fingerprint }
+hub_key_show = Kurtarma kodunu göster
+hub_key_hide = Kurtarma kodunu gizle
+hub_key_code_hint = Bu kodu güvenli bir yerde sakla. Kodu bilen herkes eşitlenen verilerini okuyabilir ve hub bu kodu senin için kurtaramaz.
+hub_key_copy = Kopyala
+hub_key_copied = Kurtarma kodu kopyalandı
+hub_key_needed = Şifreleme anahtarı gerekli
