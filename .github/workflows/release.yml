@@ -889,8 +889,10 @@ jobs:
           done
           gzip -n9 "$tarball"
           (cd dist && sha256sum "kopuz-${version}-src.tar.gz" > "kopuz-${version}-src.tar.gz.sha256")
-          tar -tzf "${tarball}.gz" | grep -qx "${prefix}apps/kopuz/Cargo.toml"
-          tar -tzf "${tarball}.gz" | grep -qx "${prefix}apps/legacy/Cargo.toml"
+          # Listed to a file: grep -q quits at its match, and under pipefail tar's write to the closed pipe fails the step.
+          tar -tzf "${tarball}.gz" > "$RUNNER_TEMP/src-files"
+          grep -qx "${prefix}apps/kopuz/Cargo.toml" "$RUNNER_TEMP/src-files"
+          grep -qx "${prefix}apps/legacy/Cargo.toml" "$RUNNER_TEMP/src-files"
           if [[ "$NIGHTLY" == true ]]; then echo "artifact=kopuz-nightly-source" >> "$GITHUB_ENV"; else echo "artifact=kopuz-release-source-${version}" >> "$GITHUB_ENV"; fi
 
       - name: Upload the source
