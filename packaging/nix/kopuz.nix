@@ -140,8 +140,8 @@ craneLib.buildPackage (
       substituteInPlace $out/share/applications/moe.kopuz.kopuz.desktop \
         --replace-fail "Exec=kopuz" "Exec=$out/bin/kopuz"
       install -Dm644 data/moe.kopuz.kopuz.metainfo.xml $out/share/metainfo/moe.kopuz.kopuz.metainfo.xml
-      install -Dm644 apps/kopuz/assets/logo.png \
-        $out/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.png
+      install -Dm644 apps/kopuz/assets/logo.svg \
+        $out/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg
 
       wrapProgram $out/bin/kopuz --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath gpuiLibs}
     '';

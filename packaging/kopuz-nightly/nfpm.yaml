@@ -27,8 +27,8 @@ contents:
       mode: 0755
   - src: data/moe.kopuz.kopuz.nightly.desktop
     dst: /usr/share/applications/moe.kopuz.kopuz.nightly.desktop
-  - src: packaging/kopuz-nightly/logo.png
-    dst: /usr/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.nightly.png
+  - src: packaging/kopuz-nightly/logo.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.nightly.svg
   - src: data/moe.kopuz.kopuz.nightly.metainfo.xml
     dst: /usr/share/metainfo/moe.kopuz.kopuz.nightly.metainfo.xml
   - src: packaging/systemd/kopuzd-nightly.service

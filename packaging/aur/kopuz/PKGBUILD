@@ -57,8 +57,8 @@ package() {
         "$pkgdir/usr/share/applications/moe.kopuz.kopuz.desktop"
     install -Dm644 data/moe.kopuz.kopuz.metainfo.xml \
         "$pkgdir/usr/share/metainfo/moe.kopuz.kopuz.metainfo.xml"
-    install -Dm644 apps/kopuz/assets/logo.png \
-        "$pkgdir/usr/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.png"
+    install -Dm644 apps/kopuz/assets/logo.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg"
     install -Dm644 packaging/systemd/kopuzd.service \
         "$pkgdir/usr/lib/systemd/user/kopuzd.service"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
