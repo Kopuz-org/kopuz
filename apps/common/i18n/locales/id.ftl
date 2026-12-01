@@ -1369,3 +1369,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Perintah Daftar Putar & Bilah Sisi
+tracks_removed_from_playlist = { $count } lagu dihapus dari daftar putar
+playlist_track_move_up = Pindahkan lagu ke atas dalam daftar putar
+playlist_track_move_down = Pindahkan lagu ke bawah dalam daftar putar
+panel_move_up = Pindahkan ke atas di bilah sisi
+panel_move_down = Pindahkan ke bawah di bilah sisi
+panel_reset_order = Atur ulang urutan bilah sisi
+panel_order_reset = Urutan bilah sisi diatur ulang
+switch_to_source = Beralih ke { $source }
+delete_from_disk = Hapus dari Disk
+remove_from_library = Hapus dari Pustaka
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+       *[other] { $count } lagu akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” akan dihapus dari pustaka Anda.
+       *[other] { $count } lagu akan dihapus dari pustaka Anda.
+    }
+album_delete_disk_body = “{ $name }” dan lagu-lagunya akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+album_delete_cache_body = “{ $name }” akan dihapus dari cache.
+playlist_delete_local_body = “{ $name }” akan dihapus. Lagu-lagunya tetap ada di pustaka Anda.
+folder_delete_body = Folder “{ $name }” akan dihapus. Daftar putar di dalamnya tetap disimpan.
+shortcuts_reassign = Gunakan di sini saja
+
+# Komponen bersama
+unmute = Bunyikan
+step_down = Kurangi
+step_up = Tambah
+seek_position = Posisi pemutaran
+form_discard_title = Buang perubahan Anda?
+form_discard_body = Perubahan yang Anda buat di sini belum disimpan.
+color_invalid = Masukkan warna dalam format #rrggbb.
+remove_cover_body = Gambar saat ini akan dihapus. Anda bisa memilih gambar lain nanti.
+radio_live = Langsung
+radio_connecting = Menghubungkan…
+radio_no_streams = Stasiun ini tidak punya aliran
+radio_pin = Tambahkan ke Dipilih
+radio_unpin = Hapus dari Dipilih
+radio_more_streams = Tampilkan semua { $count } aliran
+radio_fewer_streams = Tampilkan lebih sedikit aliran
+column_move_left = Pindahkan { $column } ke kiri
+column_move_right = Pindahkan { $column } ke kanan
+
+# Halaman: Beranda, Pustaka, Daftar Putar, Radio
+reset_home_confirm = Kembalikan setiap bagian Beranda ke posisinya dan tampilkan lagi yang disembunyikan?
+hero_shorter = Buat album unggulan lebih pendek
+hero_taller = Buat album unggulan lebih tinggi
+for_you_failed = Tidak dapat memuat mix Anda
+source_signed_out_discover = Masuk ke { $source } untuk menjelajah di Jelajahi.
+server_playlist_detail = Daftar putar server · { $detail }
+cd_rip_hide = Sembunyikan
+cd_rip_runs_on = Proses ripping tetap berjalan di latar belakang.
+no_artists_found = Belum ada artis di pustaka Anda
+playlist_tracks_unavailable = Lagu-lagu ini belum ada di pustaka Anda
+playlist_tracks_unavailable_detail = Lagu akan muncul setelah pustaka disinkronkan.
+playlist_folder_empty = Folder ini kosong
+playlist_folder_empty_detail = Pindahkan daftar putar ke sini dari menunya.
+radio_no_stations = Tidak ada stasiun yang tersedia saat ini
+radio_showing_top = Teratas { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } stasiun terpilih disembunyikan oleh pencarian Anda
+       *[other] { $count } stasiun terpilih disembunyikan oleh pencarian Anda
+    }
+
+# Halaman: Pengaturan, Orientasi, Lirik, Metadata
+settings_locked_count = { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+theme_delete_body = “{ $name }” akan dihapus permanen.
+theme_delete_in_use_body = “{ $name }” akan dihapus permanen, dan Kopuz kembali ke tema default.
+theme_name_required = Beri nama tema sebelum menyimpannya.
+theme_contrast_low = Teks sulit dibaca di latar ini (kontras { $ratio }:1, targetkan 4,5:1).
+custom_font_overridden = Tidak dipakai: font antarmuka { $font } di bagian Antarmuka menggantikannya.
+reduce_animations_overrides_motion = Selama ini aktif, pengaturan Gerakan di Antarmuka tidak berpengaruh.
+interface_motion_overridden = Kurangi Animasi aktif di Tampilan, jadi gerakan dimatikan apa pun pengaturan ini.
+interface_font_overrides_file = Keluarga font ini dipakai sebagai pengganti file font kustom yang dipilih di Tampilan.
+eq_applies_when_on = Nyalakan equalizer untuk mendengar perubahan ini.
+logs_open_failed = Tidak dapat membuka folder log: { $error }
+logs_export_failed = Tidak dapat mengekspor log: { $error }
+logs_exported = Log diekspor.
+plugin_remove_body = { $name } akan dihapus dari Kopuz. Sumber dan integrasi yang ditambahkannya berhenti berfungsi.
+source_delete_body = “{ $name }” dan masuknya akan dihapus, dan lagunya keluar dari pustaka Anda.
+folder_removed = { $folder } dihapus dari sumber ini.
+radio_registry_removed = { $url } dihapus.
+radio_registry_enabled = { $url } aktif.
+radio_registry_url = URL registri
+username_required = Masukkan nama pengguna Anda.
+password_required = Masukkan kata sandi Anda.
+music_upload_read_failed = Tidak dapat membaca file itu: { $error }
+lyrics_load_failed = Tidak dapat memuat lirik
+lyrics_idle = Lirik muncul di sini saat sebuah lagu diputar.
+onboarding_connect_slow = Ini memakan waktu lebih lama dari biasanya. Periksa alamatnya, atau coba lagi.
+onboarding_skip_hint = Anda dapat menjalankan pengaturan lagi dari Pengaturan, Umum.
+onboarding_source_removed = { $name } dihapus.
+onboarding_ready_no_source = Anda bisa menambahkan musik kapan saja dari Pengaturan, Pustaka.
+onboarding_ready_title = Semua siap
+palette_search_failed = Tidak dapat mencari
+downloads_status = Unduhan: { $pending } antre, { $failed } gagal
+metadata_batch_progress = Menyimpan { $done } dari { $total }…
+metadata_batch_saved = { $count } lagu diperbarui.
+cover_read_failed = Tidak dapat membaca gambar itu: { $error }

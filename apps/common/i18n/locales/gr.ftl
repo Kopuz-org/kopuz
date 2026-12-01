@@ -1412,3 +1412,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Εντολές λίστας αναπαραγωγής και πλαϊνής μπάρας
+tracks_removed_from_playlist = Αφαιρέθηκαν { $count } κομμάτια από τη λίστα αναπαραγωγής
+playlist_track_move_up = Μετακίνηση κομματιού πάνω στη λίστα αναπαραγωγής
+playlist_track_move_down = Μετακίνηση κομματιού κάτω στη λίστα αναπαραγωγής
+panel_move_up = Μετακίνηση πάνω στην πλαϊνή μπάρα
+panel_move_down = Μετακίνηση κάτω στην πλαϊνή μπάρα
+panel_reset_order = Επαναφορά σειράς πλαϊνής μπάρας
+panel_order_reset = Η σειρά της πλαϊνής μπάρας επαναφέρθηκε
+switch_to_source = Εναλλαγή σε { $source }
+delete_from_disk = Διαγραφή από τον δίσκο
+remove_from_library = Αφαίρεση από τη βιβλιοθήκη
+delete_tracks_disk_body =
+    { $count ->
+        [one] Το «{ $name }» θα διαγραφεί από τον δίσκο. Αυτό δεν μπορεί να αναιρεθεί.
+       *[other] Τα { $count } κομμάτια θα διαγραφούν από τον δίσκο. Αυτό δεν μπορεί να αναιρεθεί.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] Το «{ $name }» θα αφαιρεθεί από τη βιβλιοθήκη σας.
+       *[other] Τα { $count } κομμάτια θα αφαιρεθούν από τη βιβλιοθήκη σας.
+    }
+album_delete_disk_body = Το «{ $name }» και τα κομμάτια του θα διαγραφούν από τον δίσκο. Αυτό δεν μπορεί να αναιρεθεί.
+album_delete_cache_body = Το «{ $name }» θα αφαιρεθεί από την προσωρινή μνήμη.
+playlist_delete_local_body = Η λίστα «{ $name }» θα διαγραφεί. Τα κομμάτια της παραμένουν στη βιβλιοθήκη σας.
+folder_delete_body = Ο φάκελος «{ $name }» θα διαγραφεί. Οι λίστες αναπαραγωγής που περιέχει διατηρούνται.
+shortcuts_reassign = Χρήση εδώ
+
+# Κοινά στοιχεία
+unmute = Ενεργοποίηση ήχου
+step_down = Μείωση
+step_up = Αύξηση
+seek_position = Θέση αναπαραγωγής
+form_discard_title = Απόρριψη αλλαγών;
+form_discard_body = Όσα αλλάξατε εδώ δεν έχουν αποθηκευτεί ακόμα.
+color_invalid = Εισαγάγετε χρώμα στη μορφή #rrggbb.
+remove_cover_body = Η τρέχουσα εικόνα θα αφαιρεθεί. Μπορείτε να επιλέξετε άλλη αργότερα.
+radio_live = Ζωντανά
+radio_connecting = Σύνδεση…
+radio_no_streams = Αυτός ο σταθμός δεν έχει ροές
+radio_pin = Προσθήκη στα επιλεγμένα
+radio_unpin = Αφαίρεση από τα επιλεγμένα
+radio_more_streams = Εμφάνιση και των { $count } ροών
+radio_fewer_streams = Εμφάνιση λιγότερων ροών
+column_move_left = Μετακίνηση της στήλης { $column } αριστερά
+column_move_right = Μετακίνηση της στήλης { $column } δεξιά
+
+# Σελίδες: αρχική, βιβλιοθήκη, λίστες αναπαραγωγής, ραδιόφωνο
+reset_home_confirm = Να επανέλθει κάθε ενότητα της Αρχικής στη θέση της και να εμφανιστούν ξανά όσες είναι κρυφές;
+hero_shorter = Μικρότερο ύψος για το επιλεγμένο άλμπουμ
+hero_taller = Μεγαλύτερο ύψος για το επιλεγμένο άλμπουμ
+for_you_failed = Δεν ήταν δυνατή η φόρτωση του μείγματός σας
+source_signed_out_discover = Συνδεθείτε στο { $source } για να περιηγηθείτε στην Ανακάλυψη.
+server_playlist_detail = Λίστα αναπαραγωγής διακομιστή · { $detail }
+cd_rip_hide = Απόκρυψη
+cd_rip_runs_on = Η εξαγωγή συνεχίζεται στο παρασκήνιο.
+no_artists_found = Δεν υπάρχουν ακόμη καλλιτέχνες στη βιβλιοθήκη σας
+playlist_tracks_unavailable = Αυτά τα κομμάτια δεν βρίσκονται ακόμη στη βιβλιοθήκη σας
+playlist_tracks_unavailable_detail = Εμφανίζονται όταν συγχρονιστεί η βιβλιοθήκη.
+playlist_folder_empty = Ο φάκελος είναι άδειος
+playlist_folder_empty_detail = Μετακινήστε μια λίστα εδώ από το μενού της.
+radio_no_stations = Δεν υπάρχουν διαθέσιμοι σταθμοί αυτή τη στιγμή
+radio_showing_top = Κορυφαίοι { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } επιλεγμένος σταθμός κρύβεται από την αναζήτηση
+       *[other] { $count } επιλεγμένοι σταθμοί κρύβονται από την αναζήτηση
+    }
+
+# Σελίδες: ρυθμίσεις, αρχική ρύθμιση, στίχοι, μεταδεδομένα
+settings_locked_count = { $count } ρυθμίσεις είναι κλειδωμένες εκτός εφαρμογής και δεν μπορούν να αλλάξουν εδώ.
+theme_delete_body = Το «{ $name }» θα διαγραφεί οριστικά.
+theme_delete_in_use_body = Το «{ $name }» θα διαγραφεί οριστικά και το Kopuz θα επιστρέψει στο προεπιλεγμένο θέμα.
+theme_name_required = Δώστε ένα όνομα στο θέμα πριν το αποθηκεύσετε.
+theme_contrast_low = Το κείμενο δυσκολεύει την ανάγνωση σε αυτό το φόντο (αντίθεση { $ratio }:1, στόχος 4,5:1).
+custom_font_overridden = Δεν χρησιμοποιείται: στη θέση της μπαίνει η γραμματοσειρά διεπαφής { $font } από την ενότητα Διεπαφή.
+reduce_animations_overrides_motion = Όσο είναι ενεργή, η ρύθμιση Κίνηση στη Διεπαφή δεν έχει επίδραση.
+interface_motion_overridden = Η Μείωση κίνησης είναι ενεργή στην Εμφάνιση, οπότε η κίνηση είναι απενεργοποιημένη ό,τι κι αν δηλώνει αυτή η ρύθμιση.
+interface_font_overrides_file = Αυτή η οικογένεια χρησιμοποιείται αντί για το αρχείο προσαρμοσμένης γραμματοσειράς που επιλέχθηκε στην Εμφάνιση.
+eq_applies_when_on = Ενεργοποιήστε τον ισοσταθμιστή για να ακούσετε αυτές τις αλλαγές.
+logs_open_failed = Δεν ήταν δυνατό το άνοιγμα του φακέλου αρχείων καταγραφής: { $error }
+logs_export_failed = Δεν ήταν δυνατή η εξαγωγή των αρχείων καταγραφής: { $error }
+logs_exported = Τα αρχεία καταγραφής εξήχθησαν.
+plugin_remove_body = Το { $name } αφαιρείται από το Kopuz. Οι πηγές και οι ενσωματώσεις που πρόσθεσε σταματούν να λειτουργούν.
+source_delete_body = Το «{ $name }» και η σύνδεσή του αφαιρούνται, και τα κομμάτια του φεύγουν από τη βιβλιοθήκη σας.
+folder_removed = Αφαιρέθηκε το { $folder } από αυτήν την πηγή.
+radio_registry_removed = Αφαιρέθηκε το { $url }.
+radio_registry_enabled = Το { $url } είναι ενεργό.
+radio_registry_url = URL μητρώου
+username_required = Εισαγάγετε το όνομα χρήστη σας.
+password_required = Εισαγάγετε τον κωδικό σας.
+music_upload_read_failed = Δεν ήταν δυνατή η ανάγνωση του αρχείου: { $error }
+lyrics_load_failed = Δεν ήταν δυνατή η φόρτωση των στίχων
+lyrics_idle = Οι στίχοι εμφανίζονται εδώ όταν παίζει ένα τραγούδι.
+onboarding_connect_slow = Αυτό διαρκεί περισσότερο από το συνηθισμένο. Ελέγξτε τη διεύθυνση ή δοκιμάστε ξανά.
+onboarding_skip_hint = Μπορείτε να εκτελέσετε ξανά τη ρύθμιση από τις Ρυθμίσεις, Γενικά.
+onboarding_source_removed = Αφαιρέθηκε το { $name }.
+onboarding_ready_no_source = Μπορείτε να προσθέσετε μουσική οποτεδήποτε από τις Ρυθμίσεις, Βιβλιοθήκη.
+onboarding_ready_title = Όλα έτοιμα
+palette_search_failed = Δεν ήταν δυνατή η αναζήτηση
+downloads_status = Λήψεις: { $pending } σε αναμονή, { $failed } απέτυχαν
+metadata_batch_progress = Αποθήκευση { $done } από { $total }…
+metadata_batch_saved = Ενημερώθηκαν { $count } κομμάτια.
+cover_read_failed = Δεν ήταν δυνατή η ανάγνωση της εικόνας: { $error }

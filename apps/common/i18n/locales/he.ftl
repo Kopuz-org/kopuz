@@ -1417,3 +1417,110 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# פקודות רשימות השמעה וסרגל הצד
+tracks_removed_from_playlist = הוסרו { $count } שירים מרשימת ההשמעה
+playlist_track_move_up = הזזת השיר למעלה ברשימת ההשמעה
+playlist_track_move_down = הזזת השיר למטה ברשימת ההשמעה
+panel_move_up = הזזה למעלה בסרגל הצד
+panel_move_down = הזזה למטה בסרגל הצד
+panel_reset_order = איפוס סדר סרגל הצד
+panel_order_reset = סדר סרגל הצד אופס
+switch_to_source = מעבר ל-{ $source }
+delete_from_disk = מחיקה מהדיסק
+remove_from_library = הסרה מהספרייה
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” יימחק מהדיסק. לא ניתן לבטל פעולה זו.
+        [two] שני שירים יימחקו מהדיסק. לא ניתן לבטל פעולה זו.
+       *[other] { $count } שירים יימחקו מהדיסק. לא ניתן לבטל פעולה זו.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” יוסר מהספרייה שלכם.
+        [two] שני שירים יוסרו מהספרייה שלכם.
+       *[other] { $count } שירים יוסרו מהספרייה שלכם.
+    }
+album_delete_disk_body = “{ $name }” וכל שיריו יימחקו מהדיסק. לא ניתן לבטל פעולה זו.
+album_delete_cache_body = “{ $name }” יוסר מהמטמון.
+playlist_delete_local_body = “{ $name }” יימחק. השירים שבו יישארו בספרייה שלכם.
+folder_delete_body = התיקייה “{ $name }” תימחק. רשימות ההשמעה שבה יישמרו.
+shortcuts_reassign = השתמשו בזה כאן במקום
+
+# רכיבים משותפים
+unmute = ביטול השתקה
+step_down = הקטנה
+step_up = הגדלה
+seek_position = מיקום הניגון
+form_discard_title = לבטל את השינויים?
+form_discard_body = מה ששיניתם כאן עדיין לא נשמר.
+color_invalid = הזינו צבע בפורמט #rrggbb.
+remove_cover_body = התמונה הנוכחית תוסר. אפשר לבחור תמונה אחרת מאוחר יותר.
+radio_live = שידור חי
+radio_connecting = מתחבר…
+radio_no_streams = לתחנה הזו אין זרמים
+radio_pin = הוספה למסומנות
+radio_unpin = הסרה מהמסומנות
+radio_more_streams = הצגת כל ה-{ $count } הזרמים
+radio_fewer_streams = הצגת פחות זרמים
+column_move_left = הזזת { $column } שמאלה
+column_move_right = הזזת { $column } ימינה
+
+# דפים: בית, ספרייה, רשימות השמעה, רדיו
+reset_home_confirm = להחזיר כל קטע בדף הבית למקומו ולהציג שוב את הקטעים המוסתרים?
+hero_shorter = קיצור האלבום המוצג
+hero_taller = הגבהת האלבום המוצג
+for_you_failed = לא ניתן לטעון את המיקס שלכם
+source_signed_out_discover = התחברו ל-{ $source } כדי לגלוש ב"גילוי".
+server_playlist_detail = רשימת השמעה בשרת · { $detail }
+cd_rip_hide = הסתרה
+cd_rip_runs_on = ההעתקה ממשיכה ברקע.
+no_artists_found = אין עדיין אמנים בספרייה שלכם
+playlist_tracks_unavailable = השירים האלה עדיין לא נמצאים בספרייה שלכם
+playlist_tracks_unavailable_detail = הם יופיעו לאחר שהספרייה תסתנכרן.
+playlist_folder_empty = התיקייה הזו ריקה
+playlist_folder_empty_detail = העבירו אליה רשימת השמעה מהתפריט שלה.
+radio_no_stations = אין תחנות זמינות כרגע
+radio_showing_top = מובילות { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] תחנה נבחרת אחת מוסתרת בגלל החיפוש שלכם
+        [two] שתי תחנות נבחרות מוסתרות בגלל החיפוש שלכם
+       *[other] { $count } תחנות נבחרות מוסתרות בגלל החיפוש שלכם
+    }
+
+# דפים: הגדרות, התחלה, מילים, מטא-נתונים
+settings_locked_count = { $count } הגדרות נעולות מחוץ לאפליקציה ואי אפשר לשנות אותן כאן.
+theme_delete_body = “{ $name }” יימחק לצמיתות.
+theme_delete_in_use_body = “{ $name }” יימחק לצמיתות, ו-Kopuz יחזור לערכת הנושא ברירת המחדל.
+theme_name_required = יש לתת שם לערכת הנושא לפני השמירה.
+theme_contrast_low = הטקסט קשה לקריאה על הרקע הזה (ניגודיות { $ratio }:1, היעד הוא 4.5:1).
+custom_font_overridden = לא בשימוש: גופן הממשק { $font } שתחת "ממשק" מחליף אותו.
+reduce_animations_overrides_motion = כל עוד האפשרות הזו פעילה, להגדרת התנועה שתחת "ממשק" אין השפעה.
+interface_motion_overridden = הפחתת אנימציות פעילה תחת "מראה", לכן התנועה כבויה ללא קשר להגדרה הזו.
+interface_font_overrides_file = משפחת הגופנים הזו בשימוש במקום קובץ הגופן המותאם שנבחר תחת "מראה".
+eq_applies_when_on = הפעילו את האקולייזר כדי לשמוע את השינויים האלה.
+logs_open_failed = לא ניתן לפתוח את תיקיית היומנים: { $error }
+logs_export_failed = לא ניתן לייצא את היומנים: { $error }
+logs_exported = היומנים יוצאו.
+plugin_remove_body = { $name } יוסר מ-Kopuz. המקורות וההשלמות שהוסיף יפסיקו לפעול.
+source_delete_body = “{ $name }” וההתחברות אליו יוסרו, והשירים שלו ייצאו מהספרייה שלכם.
+folder_removed = { $folder } הוסר ממקור זה.
+radio_registry_removed = { $url } הוסר.
+radio_registry_enabled = { $url } פעיל.
+radio_registry_url = כתובת הרישום
+username_required = הזינו שם משתמש.
+password_required = הזינו סיסמה.
+music_upload_read_failed = לא ניתן לקרוא את הקובץ: { $error }
+lyrics_load_failed = לא ניתן לטעון את המילים
+lyrics_idle = המילים יופיעו כאן כששיר מתנגן.
+onboarding_connect_slow = זה לוקח יותר זמן מהרגיל. בדקו את הכתובת או נסו שוב.
+onboarding_skip_hint = אפשר להפעיל שוב את ההגדרה מההגדרות, בקטע כללי.
+onboarding_source_removed = { $name } הוסר.
+onboarding_ready_no_source = אפשר להוסיף מוזיקה בכל זמן מההגדרות, בקטע ספרייה.
+onboarding_ready_title = הכול מוכן
+palette_search_failed = לא ניתן לחפש
+downloads_status = הורדות: { $pending } בתור, { $failed } נכשלו
+metadata_batch_progress = שומר { $done } מתוך { $total }…
+metadata_batch_saved = עודכנו { $count } שירים.
+cover_read_failed = לא ניתן לקרוא את התמונה: { $error }

@@ -1410,3 +1410,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist = { $count } nummers uit de afspeellijst verwijderd
+playlist_track_move_up = Nummer omhoog verplaatsen in de afspeellijst
+playlist_track_move_down = Nummer omlaag verplaatsen in de afspeellijst
+panel_move_up = Omhoog verplaatsen in de zijbalk
+panel_move_down = Omlaag verplaatsen in de zijbalk
+panel_reset_order = Volgorde van de zijbalk herstellen
+panel_order_reset = Volgorde van de zijbalk hersteld
+switch_to_source = Overschakelen naar { $source }
+delete_from_disk = Van schijf verwijderen
+remove_from_library = Uit bibliotheek verwijderen
+delete_tracks_disk_body =
+    { $count ->
+        [one] „{ $name }“ wordt van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+       *[other] { $count } nummers worden van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] „{ $name }“ wordt uit je bibliotheek verwijderd.
+       *[other] { $count } nummers worden uit je bibliotheek verwijderd.
+    }
+album_delete_disk_body = „{ $name }“ en de nummers erin worden van de schijf verwijderd. Dit kan niet ongedaan worden gemaakt.
+album_delete_cache_body = „{ $name }“ wordt uit de cache verwijderd.
+playlist_delete_local_body = „{ $name }“ wordt verwijderd. De nummers blijven in je bibliotheek.
+folder_delete_body = De map „{ $name }“ wordt verwijderd. De afspeellijsten erin blijven bewaard.
+shortcuts_reassign = In plaats daarvan hier gebruiken
+
+# Shared components
+unmute = Geluid aanzetten
+step_down = Verlagen
+step_up = Verhogen
+seek_position = Afspeelpositie
+form_discard_title = Wijzigingen weggooien?
+form_discard_body = Wat je hier hebt gewijzigd, is nog niet opgeslagen.
+color_invalid = Voer een kleur in als #rrggbb.
+remove_cover_body = De huidige afbeelding wordt verwijderd. Je kunt later een andere kiezen.
+radio_live = Live
+radio_connecting = Verbinden…
+radio_no_streams = Deze zender heeft geen streams
+radio_pin = Toevoegen aan selectie
+radio_unpin = Uit selectie verwijderen
+radio_more_streams = Alle { $count } streams tonen
+radio_fewer_streams = Minder streams tonen
+column_move_left = { $column } naar links verplaatsen
+column_move_right = { $column } naar rechts verplaatsen
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Elke sectie van Home terugzetten op zijn plek en de verborgen secties weer tonen?
+hero_shorter = Het uitgelichte album lager maken
+hero_taller = Het uitgelichte album hoger maken
+for_you_failed = Je mix kon niet worden geladen
+source_signed_out_discover = Log in op { $source } om Ontdekken te bekijken.
+server_playlist_detail = Serverafspeellijst · { $detail }
+cd_rip_hide = Verbergen
+cd_rip_runs_on = Het rippen gaat door op de achtergrond.
+no_artists_found = Nog geen artiesten in je bibliotheek
+playlist_tracks_unavailable = Deze nummers staan nog niet in je bibliotheek
+playlist_tracks_unavailable_detail = Ze verschijnen zodra de bibliotheek is gesynchroniseerd.
+playlist_folder_empty = Deze map is leeg
+playlist_folder_empty_detail = Verplaats hier een afspeellijst via het menu ervan.
+radio_no_stations = Op dit moment zijn er geen zenders beschikbaar
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } geselecteerde zender verborgen door je zoekopdracht
+       *[other] { $count } geselecteerde zenders verborgen door je zoekopdracht
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count = { $count } instellingen zijn buiten de app vastgezet en kunnen hier niet worden gewijzigd.
+theme_delete_body = „{ $name }“ wordt definitief verwijderd.
+theme_delete_in_use_body = „{ $name }“ wordt definitief verwijderd en Kopuz schakelt terug naar het standaardthema.
+theme_name_required = Geef het thema een naam voordat je het opslaat.
+theme_contrast_low = Tekst is moeilijk leesbaar op deze achtergrond (contrast { $ratio }:1, streef naar 4,5:1).
+custom_font_overridden = Niet in gebruik: het interfacelettertype { $font } onder Interface neemt de plaats in.
+reduce_animations_overrides_motion = Zolang dit aan staat, heeft de instelling Beweging onder Interface geen effect.
+interface_motion_overridden = „Animaties verminderen“ staat aan onder Uiterlijk, dus beweging is uit, wat hier ook staat.
+interface_font_overrides_file = Deze familie wordt gebruikt in plaats van het aangepaste lettertypebestand dat onder Uiterlijk is gekozen.
+eq_applies_when_on = Zet de equalizer aan om deze wijzigingen te horen.
+logs_open_failed = Kon de logmap niet openen: { $error }
+logs_export_failed = Kon de logs niet exporteren: { $error }
+logs_exported = Logs geëxporteerd.
+plugin_remove_body = { $name } wordt uit Kopuz verwijderd. De bronnen en integraties die het heeft toegevoegd, werken niet meer.
+source_delete_body = „{ $name }“ en de bijbehorende aanmelding worden verwijderd, en de nummers verdwijnen uit je bibliotheek.
+folder_removed = { $folder } is uit deze bron verwijderd.
+radio_registry_removed = { $url } is verwijderd.
+radio_registry_enabled = { $url } staat aan.
+radio_registry_url = URL van het register
+username_required = Voer je gebruikersnaam in.
+password_required = Voer je wachtwoord in.
+music_upload_read_failed = Kon dat bestand niet lezen: { $error }
+lyrics_load_failed = Songtekst kon niet worden geladen
+lyrics_idle = De songtekst verschijnt hier wanneer een nummer speelt.
+onboarding_connect_slow = Dit duurt langer dan normaal. Controleer het adres of probeer het opnieuw.
+onboarding_skip_hint = Je kunt de installatie opnieuw starten via Instellingen, Algemeen.
+onboarding_source_removed = { $name } is verwijderd.
+onboarding_ready_no_source = Je kunt op elk moment muziek toevoegen via Instellingen, Bibliotheek.
+onboarding_ready_title = Alles is klaar
+palette_search_failed = Zoeken mislukt
+downloads_status = Downloads: { $pending } in wachtrij, { $failed } mislukt
+metadata_batch_progress = Opslaan: { $done } van { $total }…
+metadata_batch_saved = { $count } nummers bijgewerkt.
+cover_read_failed = Kon die afbeelding niet lezen: { $error }

@@ -1439,3 +1439,115 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist = Удалено треков из плейлиста: { $count }
+playlist_track_move_up = Переместить трек выше в плейлисте
+playlist_track_move_down = Переместить трек ниже в плейлисте
+panel_move_up = Переместить выше на боковой панели
+panel_move_down = Переместить ниже на боковой панели
+panel_reset_order = Сбросить порядок боковой панели
+panel_order_reset = Порядок боковой панели сброшен
+switch_to_source = Перейти к { $source }
+delete_from_disk = Удалить с диска
+remove_from_library = Удалить из библиотеки
+delete_tracks_disk_body =
+    { $count ->
+        [1] «{ $name }» будет удалён с диска. Это нельзя отменить.
+        [one] { $count } трек будет удалён с диска. Это нельзя отменить.
+        [few] { $count } трека будут удалены с диска. Это нельзя отменить.
+        [many] { $count } треков будут удалены с диска. Это нельзя отменить.
+       *[other] { $count } треков будут удалены с диска. Это нельзя отменить.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] «{ $name }» будет удалён из библиотеки.
+        [one] { $count } трек будет удалён из библиотеки.
+        [few] { $count } трека будут удалены из библиотеки.
+        [many] { $count } треков будут удалены из библиотеки.
+       *[other] { $count } треков будут удалены из библиотеки.
+    }
+album_delete_disk_body = «{ $name }» и все его треки будут удалены с диска. Это нельзя отменить.
+album_delete_cache_body = «{ $name }» будет удалён из кэша.
+playlist_delete_local_body = Плейлист «{ $name }» будет удалён. Его треки останутся в библиотеке.
+folder_delete_body = Папка «{ $name }» будет удалена. Плейлисты в ней сохранятся.
+shortcuts_reassign = Использовать здесь
+
+# Shared components
+unmute = Включить звук
+step_down = Уменьшить
+step_up = Увеличить
+seek_position = Позиция воспроизведения
+form_discard_title = Отменить изменения?
+form_discard_body = Внесённые здесь изменения ещё не сохранены.
+color_invalid = Введите цвет в формате #rrggbb.
+remove_cover_body = Текущее изображение будет убрано. Позже можно выбрать другое.
+radio_live = Эфир
+radio_connecting = Подключение…
+radio_no_streams = У этой станции нет потоков
+radio_pin = Добавить в выбранные
+radio_unpin = Убрать из выбранных
+radio_more_streams = Показать все потоки: { $count }
+radio_fewer_streams = Показать меньше потоков
+column_move_left = Переместить { $column } влево
+column_move_right = Переместить { $column } вправо
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Вернуть все разделы «Главной» на место и снова показать скрытые?
+hero_shorter = Сделать избранный альбом ниже
+hero_taller = Сделать избранный альбом выше
+for_you_failed = Не удалось загрузить ваш микс
+source_signed_out_discover = Войдите в { $source }, чтобы открыть Discover.
+server_playlist_detail = Плейлист сервера · { $detail }
+cd_rip_hide = Скрыть
+cd_rip_runs_on = Копирование продолжится в фоновом режиме.
+no_artists_found = В библиотеке пока нет исполнителей
+playlist_tracks_unavailable = Этих треков пока нет в библиотеке
+playlist_tracks_unavailable_detail = Они появятся после синхронизации библиотеки.
+playlist_folder_empty = Эта папка пуста
+playlist_folder_empty_detail = Перенесите сюда плейлист из его меню.
+radio_no_stations = Сейчас нет доступных станций
+radio_showing_top = Топ { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } выбранная станция скрыта поиском
+        [few] { $count } выбранные станции скрыты поиском
+        [many] { $count } выбранных станций скрыто поиском
+       *[other] { $count } выбранных станций скрыто поиском
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count = Настройки, закреплённые вне приложения: { $count }. Здесь их нельзя изменить.
+theme_delete_body = «{ $name }» будет удалена безвозвратно.
+theme_delete_in_use_body = «{ $name }» будет удалена безвозвратно, а Kopuz переключится на тему по умолчанию.
+theme_name_required = Введите название темы перед сохранением.
+theme_contrast_low = Текст плохо читается на этом фоне (контраст { $ratio }:1, нужно 4,5:1).
+custom_font_overridden = Не используется: вместо него применяется шрифт интерфейса { $font } из раздела «Интерфейс».
+reduce_animations_overrides_motion = Пока это включено, настройка «Движение» в разделе «Интерфейс» не действует.
+interface_motion_overridden = «Уменьшить анимации» включено в разделе «Внешний вид», поэтому движение выключено независимо от этой настройки.
+interface_font_overrides_file = Используется это семейство вместо файла шрифта, выбранного в разделе «Внешний вид».
+eq_applies_when_on = Включите эквалайзер, чтобы услышать эти изменения.
+logs_open_failed = Не удалось открыть папку журналов: { $error }
+logs_export_failed = Не удалось экспортировать журналы: { $error }
+logs_exported = Журналы экспортированы.
+plugin_remove_body = { $name } будет удалён из Kopuz. Добавленные им источники и интеграции перестанут работать.
+source_delete_body = «{ $name }» и его вход будут удалены, а его треки исчезнут из библиотеки.
+folder_removed = { $folder } удалён из этого источника.
+radio_registry_removed = { $url } удалён.
+radio_registry_enabled = { $url } включён.
+radio_registry_url = Адрес реестра
+username_required = Введите имя пользователя.
+password_required = Введите пароль.
+music_upload_read_failed = Не удалось прочитать файл: { $error }
+lyrics_load_failed = Не удалось загрузить текст песни
+lyrics_idle = Текст песни появится здесь, когда начнётся воспроизведение.
+onboarding_connect_slow = Это занимает больше времени, чем обычно. Проверьте адрес или попробуйте снова.
+onboarding_skip_hint = Настройку можно запустить снова в Настройках, в разделе «Общие».
+onboarding_source_removed = Удалено: { $name }.
+onboarding_ready_no_source = Музыку можно добавить в любой момент в Настройках, в разделе «Библиотека».
+onboarding_ready_title = Всё готово
+palette_search_failed = Не удалось выполнить поиск
+downloads_status = Загрузки: в очереди { $pending }, с ошибкой { $failed }
+metadata_batch_progress = Сохранено { $done } из { $total }…
+metadata_batch_saved = Обновлено треков: { $count }.
+cover_read_failed = Не удалось прочитать это изображение: { $error }

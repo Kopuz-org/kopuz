@@ -1388,3 +1388,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# kulupu kalama & poka
+tracks_removed_from_playlist = kalama { $count } li weka tan kulupu kalama.
+playlist_track_move_up = o tawa sewi e kalama lon kulupu kalama
+playlist_track_move_down = o tawa anpa e kalama lon kulupu kalama
+panel_move_up = o tawa sewi lon poka
+panel_move_down = o tawa anpa lon poka
+panel_reset_order = o tawa lon nasin open e poka
+panel_order_reset = poka li tawa lon nasin open
+switch_to_source = o tawa { $source }
+delete_from_disk = o weka tan ilo
+remove_from_library = o weka tan tomo kalama
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” li weka tan ilo. ni li ken ala tawa sin.
+       *[other] kalama { $count } li weka tan ilo. ni li ken ala tawa sin.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” li weka tan tomo kalama sina.
+       *[other] kalama { $count } li weka tan tomo kalama sina.
+    }
+album_delete_disk_body = “{ $name }” en kalama lon ona li weka tan ilo. ni li ken ala tawa sin.
+album_delete_cache_body = “{ $name }” li weka tan poki awen.
+playlist_delete_local_body = “{ $name }” li weka. kalama ona li awen lon tomo kalama sina.
+folder_delete_body = poki “{ $name }” li weka. kulupu kalama lon ona li awen.
+shortcuts_reassign = o kepeken ni lon ni ante
+
+# ilo ale
+unmute = o open e kalama
+step_down = o lili
+step_up = o suli
+seek_position = nasin tenpo kalama
+form_discard_title = o weka e ante ijo ni?
+form_discard_body = ante ijo sina lon ni li awen ala lon lipu.
+color_invalid = o pana e kule tawa #rrggbb.
+remove_cover_body = sitelen ni li weka. tenpo ante la o ken wile e sitelen ante.
+radio_live = lon tenpo ni
+radio_connecting = li kama…
+radio_no_streams = ilo kalama ni li jo ala e kalama
+radio_pin = o pana tawa ijo awen
+radio_unpin = o weka tan ijo awen
+radio_more_streams = o lukin e kalama ale ({ $count })
+radio_fewer_streams = o lukin e kalama lili
+column_move_left = o tawa { $column } tawa nasin wan
+column_move_right = o tawa { $column } tawa nasin tu
+
+# lipu: open, tomo kalama, kulupu kalama, radio
+reset_home_confirm = o tawa ijo lipu open ale lon nasin open, o lukin e ijo weka?
+hero_shorter = o lili e kulupu kalama suli
+hero_taller = o suli e kulupu kalama suli
+for_you_failed = mi ken ala lukin e kulupu kalama sina.
+source_signed_out_discover = o open lon { $source } tawa o lukin e Discover.
+server_playlist_detail = kulupu kalama lon ilo musi · { $detail }
+cd_rip_hide = o weka lukin
+cd_rip_runs_on = ilo ni li kama kalama lon monsi.
+no_artists_found = jan kalama ala li lon tomo kalama sina tenpo ni
+playlist_tracks_unavailable = kalama ni li lon tomo kalama sina ala tenpo ni
+playlist_tracks_unavailable_detail = ona li lon tenpo tomo kalama li sama.
+playlist_folder_empty = poki ni li jo ala e ijo.
+playlist_folder_empty_detail = o tawa kulupu kalama tan lipu ona tawa ni.
+radio_no_stations = ilo kalama li jo ala tenpo ni
+radio_showing_top = sewi { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] ilo kalama awen { $count } li lukin ala tan alasa sina.
+       *[other] ilo kalama awen { $count } li lukin ala tan alasa sina.
+    }
+
+# lipu: ilo, kama jo, nimi kalama, sona
+settings_locked_count = ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+theme_delete_body = “{ $name }” li weka mute.
+theme_delete_in_use_body = “{ $name }” li weka mute. Kopuz li tawa kule open.
+theme_name_required = o pana e nimi tawa kule, tenpo ante o awen e ona.
+theme_contrast_low = nimi li lukin ike lon ni (sama { $ratio }:1, o kama lon 4.5:1).
+custom_font_overridden = ala li kepeken: nimi sitelen { $font } lon “ilo” li tawa ona.
+reduce_animations_overrides_motion = ni li lon la, nasin tawa lon “ilo” li ken ala pali.
+interface_motion_overridden = “lukin” li lili e tawa, tan ni tawa li weka tan ijo ante.
+interface_font_overrides_file = nimi sitelen ni li kepeken tawa faili sitelen sina pi “lukin”.
+eq_applies_when_on = o open e ilo kalama tawa o kute e ante ni.
+logs_open_failed = mi ken ala open e poki lipu: { $error }
+logs_export_failed = mi ken ala pana e lipu: { $error }
+logs_exported = lipu li tawa lipu.
+plugin_remove_body = { $name } li weka tan Kopuz. ilo ona li pali ala.
+source_delete_body = “{ $name }” en lukin ona li weka, kalama ona li weka tan tomo kalama sina.
+folder_removed = poki { $folder } li weka tan ilo ni.
+radio_registry_removed = { $url } li weka.
+radio_registry_enabled = { $url } li open.
+radio_registry_url = nasin lipu sona URL
+username_required = o sitelen e nimi jan.
+password_required = o sitelen e nimi lukin.
+music_upload_read_failed = mi ken ala lukin e faili ni: { $error }
+lyrics_load_failed = mi ken ala kama e toki kalama
+lyrics_idle = toki kalama li lon ni tenpo kalama li open.
+onboarding_connect_slow = ni li suli tenpo mute. o lukin e nasin, anu o alasa sin.
+onboarding_skip_hint = o open sin e ante lon ilo tan “General”.
+onboarding_source_removed = { $name } li weka.
+onboarding_ready_no_source = o ken pana kalama lon tenpo ale tan ilo tan “Library”.
+onboarding_ready_title = ijo ale li pona
+palette_search_failed = mi ken ala alasa
+downloads_status = kama jo: { $pending } li lon awen, { $failed } li pakala.
+metadata_batch_progress = o awen e { $done } lon { $total }…
+metadata_batch_saved = kalama { $count } li ante.
+cover_read_failed = mi ken ala lukin e sitelen ni: { $error }

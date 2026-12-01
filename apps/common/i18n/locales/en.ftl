@@ -1413,3 +1413,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist = Removed { $count } tracks from the playlist
+playlist_track_move_up = Move track up in playlist
+playlist_track_move_down = Move track down in playlist
+panel_move_up = Move up in sidebar
+panel_move_down = Move down in sidebar
+panel_reset_order = Reset sidebar order
+panel_order_reset = Sidebar order reset
+switch_to_source = Switch to { $source }
+delete_from_disk = Delete from Disk
+remove_from_library = Remove from Library
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” will be deleted from disk. This can't be undone.
+       *[other] { $count } tracks will be deleted from disk. This can't be undone.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” will be removed from your library.
+       *[other] { $count } tracks will be removed from your library.
+    }
+album_delete_disk_body = “{ $name }” and its tracks will be deleted from disk. This can't be undone.
+album_delete_cache_body = “{ $name }” will be removed from the cache.
+playlist_delete_local_body = “{ $name }” will be deleted. Its tracks stay in your library.
+folder_delete_body = The folder “{ $name }” will be deleted. The playlists in it are kept.
+shortcuts_reassign = Use it here instead
+
+# Shared components
+unmute = Unmute
+step_down = Decrease
+step_up = Increase
+seek_position = Playback position
+form_discard_title = Discard your changes?
+form_discard_body = What you've changed here hasn't been saved yet.
+color_invalid = Enter a colour as #rrggbb.
+remove_cover_body = The current picture will be taken off. You can choose another one later.
+radio_live = Live
+radio_connecting = Connecting…
+radio_no_streams = This station has no streams
+radio_pin = Add to Selected
+radio_unpin = Remove from Selected
+radio_more_streams = Show all { $count } streams
+radio_fewer_streams = Show fewer streams
+column_move_left = Move { $column } left
+column_move_right = Move { $column } right
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Put every Home section back in its place and show the hidden ones again?
+hero_shorter = Make the featured album shorter
+hero_taller = Make the featured album taller
+for_you_failed = Couldn't load your mix
+source_signed_out_discover = Sign in to { $source } to browse Discover.
+server_playlist_detail = Server playlist · { $detail }
+cd_rip_hide = Hide
+cd_rip_runs_on = Ripping continues in the background.
+no_artists_found = No artists in your library yet
+playlist_tracks_unavailable = These tracks aren't in your library yet
+playlist_tracks_unavailable_detail = They appear once the library has synced.
+playlist_folder_empty = This folder is empty
+playlist_folder_empty_detail = Move a playlist here from its menu.
+radio_no_stations = No stations available right now
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } selected station hidden by your search
+       *[other] { $count } selected stations hidden by your search
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count = { $count } settings are pinned outside the app and can't be changed here.
+theme_delete_body = “{ $name }” is deleted for good.
+theme_delete_in_use_body = “{ $name }” is deleted for good, and Kopuz switches back to the default theme.
+theme_name_required = Give the theme a name before saving it.
+theme_contrast_low = Text is hard to read on this background (contrast { $ratio }:1, aim for 4.5:1).
+custom_font_overridden = Not in use: the interface font { $font } under Interface takes its place.
+reduce_animations_overrides_motion = While this is on, the Motion setting under Interface has no effect.
+interface_motion_overridden = Reduce Animations is on under Appearance, so motion is off whatever this says.
+interface_font_overrides_file = This family is used instead of the custom font file chosen under Appearance.
+eq_applies_when_on = Turn the equalizer on to hear these changes.
+logs_open_failed = Couldn't open the logs folder: { $error }
+logs_export_failed = Couldn't export the logs: { $error }
+logs_exported = Logs exported.
+plugin_remove_body = { $name } is removed from Kopuz. The sources and integrations it added stop working.
+source_delete_body = “{ $name }” and its sign-in are removed, and its tracks leave your library.
+folder_removed = Removed { $folder } from this source.
+radio_registry_removed = Removed { $url }.
+radio_registry_enabled = { $url } is on.
+radio_registry_url = Registry URL
+username_required = Enter your username.
+password_required = Enter your password.
+music_upload_read_failed = Couldn't read that file: { $error }
+lyrics_load_failed = Couldn't load the lyrics
+lyrics_idle = Lyrics show here when a song is playing.
+onboarding_connect_slow = This is taking longer than usual. Check the address, or try again.
+onboarding_skip_hint = You can run setup again from Settings, General.
+onboarding_source_removed = Removed { $name }.
+onboarding_ready_no_source = You can add music any time from Settings, Library.
+onboarding_ready_title = You're all set
+palette_search_failed = Couldn't search
+downloads_status = Downloads: { $pending } queued, { $failed } failed
+metadata_batch_progress = Saving { $done } of { $total }…
+metadata_batch_saved = Updated { $count } tracks.
+cover_read_failed = Couldn't read that image: { $error }

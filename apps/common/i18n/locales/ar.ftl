@@ -1426,3 +1426,116 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# أوامر قائمة التشغيل والشريط الجانبي
+tracks_removed_from_playlist = أُزيلت المقاطع ({ $count }) من قائمة التشغيل
+playlist_track_move_up = نقل المقطع للأعلى في قائمة التشغيل
+playlist_track_move_down = نقل المقطع للأسفل في قائمة التشغيل
+panel_move_up = النقل للأعلى في الشريط الجانبي
+panel_move_down = النقل للأسفل في الشريط الجانبي
+panel_reset_order = إعادة ترتيب الشريط الجانبي
+panel_order_reset = أُعيد ترتيب الشريط الجانبي
+switch_to_source = التبديل إلى { $source }
+delete_from_disk = الحذف من القرص
+remove_from_library = الإزالة من المكتبة
+delete_tracks_disk_body =
+    { $count ->
+        [one] سيُحذف “{ $name }” من القرص. لا يمكن التراجع عن هذا.
+        [two] سيُحذف مقطعان من القرص. لا يمكن التراجع عن هذا.
+        [few] سيُحذف { $count } مقاطع من القرص. لا يمكن التراجع عن هذا.
+        [many] سيُحذف { $count } مقطعًا من القرص. لا يمكن التراجع عن هذا.
+       *[other] سيُحذف { $count } مقطع من القرص. لا يمكن التراجع عن هذا.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] سيُزال “{ $name }” من مكتبتك.
+        [two] سيُزال مقطعان من مكتبتك.
+        [few] سيُزال { $count } مقاطع من مكتبتك.
+        [many] سيُزال { $count } مقطعًا من مكتبتك.
+       *[other] سيُزال { $count } مقطع من مكتبتك.
+    }
+album_delete_disk_body = سيُحذف “{ $name }” ومقاطعه من القرص. لا يمكن التراجع عن هذا.
+album_delete_cache_body = سيُزال “{ $name }” من الذاكرة المؤقتة.
+playlist_delete_local_body = سيُحذف “{ $name }”. تبقى مقاطعه في مكتبتك.
+folder_delete_body = سيُحذف المجلد “{ $name }”. تبقى قوائم التشغيل الموجودة فيه.
+shortcuts_reassign = استخدمه هنا بدلًا من ذلك
+
+# مكوّنات مشتركة
+unmute = إلغاء الكتم
+step_down = تقليل
+step_up = زيادة
+seek_position = موضع التشغيل
+form_discard_title = هل تريد تجاهل التغييرات؟
+form_discard_body = التغييرات التي أجريتها هنا لم تُحفظ بعد.
+color_invalid = أدخل لونًا بالصيغة #rrggbb.
+remove_cover_body = ستُزال الصورة الحالية. يمكنك اختيار صورة أخرى لاحقًا.
+radio_live = مباشر
+radio_connecting = جارٍ الاتصال…
+radio_no_streams = لا توجد بثوث لهذه المحطة
+radio_pin = إضافة إلى المحددة
+radio_unpin = إزالة من المحددة
+radio_more_streams = إظهار كل البثوث ({ $count })
+radio_fewer_streams = إظهار عدد أقل من البثوث
+column_move_left = نقل { $column } إلى اليسار
+column_move_right = نقل { $column } إلى اليمين
+
+# الصفحات: الرئيسية والمكتبة وقوائم التشغيل والراديو
+reset_home_confirm = إعادة كل أقسام الصفحة الرئيسية إلى أماكنها وإظهار المخفية منها؟
+hero_shorter = جعل الألبوم المميز أقصر
+hero_taller = جعل الألبوم المميز أطول
+for_you_failed = تعذّر تحميل مزيجك
+source_signed_out_discover = سجّل الدخول إلى { $source } لتصفح «اكتشف».
+server_playlist_detail = قائمة تشغيل على الخادم · { $detail }
+cd_rip_hide = إخفاء
+cd_rip_runs_on = يستمر النسخ في الخلفية.
+no_artists_found = لا يوجد فنانون في مكتبتك بعد
+playlist_tracks_unavailable = هذه المقاطع ليست في مكتبتك بعد
+playlist_tracks_unavailable_detail = ستظهر بعد مزامنة المكتبة.
+playlist_folder_empty = هذا المجلد فارغ
+playlist_folder_empty_detail = انقل إليه قائمة تشغيل من قائمتها.
+radio_no_stations = لا توجد محطات متاحة الآن
+radio_showing_top = أعلى { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] محطة محددة واحدة مخفية بسبب بحثك
+        [two] محطتان محددتان مخفيتان بسبب بحثك
+        [few] { $count } محطات محددة مخفية بسبب بحثك
+        [many] { $count } محطةً محددةً مخفيةً بسبب بحثك
+       *[other] { $count } محطة محددة مخفية بسبب بحثك
+    }
+
+# الصفحات: الإعدادات والتهيئة والكلمات والبيانات الوصفية
+settings_locked_count = { $count } من الإعدادات مثبّتة خارج التطبيق ولا يمكن تغييرها هنا.
+theme_delete_body = سيُحذف “{ $name }” نهائيًا.
+theme_delete_in_use_body = سيُحذف “{ $name }” نهائيًا، وسيعود Kopuz إلى السمة الافتراضية.
+theme_name_required = أعطِ السمة اسمًا قبل حفظها.
+theme_contrast_low = النص صعب القراءة على هذه الخلفية (التباين { $ratio }:1، والهدف 4.5:1).
+custom_font_overridden = غير مستخدم: خط الواجهة { $font } ضمن «الواجهة» يحل محله.
+reduce_animations_overrides_motion = طالما هذا الخيار مفعّل، لا أثر لإعداد الحركة ضمن «الواجهة».
+interface_motion_overridden = تقليل الحركة مفعّل ضمن «المظهر»، لذا الحركة متوقفة مهما كان هذا الإعداد.
+interface_font_overrides_file = تُستخدم هذه العائلة بدلًا من ملف الخط المخصص المختار ضمن «المظهر».
+eq_applies_when_on = فعّل المعادل لتسمع هذه التغييرات.
+logs_open_failed = تعذّر فتح مجلد السجلات: { $error }
+logs_export_failed = تعذّر تصدير السجلات: { $error }
+logs_exported = صُدّرت السجلات.
+plugin_remove_body = ستُزال { $name } من Kopuz. ستتوقف المصادر والتكاملات التي أضافتها عن العمل.
+source_delete_body = ستُزال “{ $name }” وتسجيل دخولها، وستغادر مقاطعها مكتبتك.
+folder_removed = أُزيل { $folder } من هذا المصدر.
+radio_registry_removed = أُزيل { $url }.
+radio_registry_enabled = { $url } مفعّل.
+radio_registry_url = عنوان السجل
+username_required = أدخل اسم المستخدم.
+password_required = أدخل كلمة المرور.
+music_upload_read_failed = تعذّرت قراءة هذا الملف: { $error }
+lyrics_load_failed = تعذّر تحميل الكلمات
+lyrics_idle = تظهر الكلمات هنا عند تشغيل أغنية.
+onboarding_connect_slow = يستغرق هذا وقتًا أطول من المعتاد. تحقق من العنوان أو حاول مرة أخرى.
+onboarding_skip_hint = يمكنك تشغيل الإعداد مرة أخرى من الإعدادات، ضمن «عام».
+onboarding_source_removed = أُزيل { $name }.
+onboarding_ready_no_source = يمكنك إضافة الموسيقى في أي وقت من الإعدادات، ضمن «المكتبة».
+onboarding_ready_title = كل شيء جاهز
+palette_search_failed = تعذّر البحث
+downloads_status = التنزيلات: { $pending } في الانتظار، و{ $failed } فشلت
+metadata_batch_progress = جارٍ حفظ { $done } من { $total }…
+metadata_batch_saved = حُدّث { $count } مقطع.
+cover_read_failed = تعذّرت قراءة هذه الصورة: { $error }

@@ -1381,3 +1381,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist = { $count } Titel aus der Playlist entfernt
+playlist_track_move_up = Titel in der Playlist nach oben verschieben
+playlist_track_move_down = Titel in der Playlist nach unten verschieben
+panel_move_up = In der Seitenleiste nach oben verschieben
+panel_move_down = In der Seitenleiste nach unten verschieben
+panel_reset_order = Reihenfolge der Seitenleiste zurücksetzen
+panel_order_reset = Reihenfolge der Seitenleiste zurückgesetzt
+switch_to_source = Zu { $source } wechseln
+delete_from_disk = Von der Festplatte löschen
+remove_from_library = Aus der Bibliothek entfernen
+delete_tracks_disk_body =
+    { $count ->
+        [one] „{ $name }“ wird von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
+       *[other] { $count } Titel werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] „{ $name }“ wird aus deiner Bibliothek entfernt.
+       *[other] { $count } Titel werden aus deiner Bibliothek entfernt.
+    }
+album_delete_disk_body = „{ $name }“ und seine Titel werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
+album_delete_cache_body = „{ $name }“ wird aus dem Cache entfernt.
+playlist_delete_local_body = „{ $name }“ wird gelöscht. Seine Titel bleiben in deiner Bibliothek.
+folder_delete_body = Der Ordner „{ $name }“ wird gelöscht. Die Playlists darin bleiben erhalten.
+shortcuts_reassign = Stattdessen hier verwenden
+
+# Shared components
+unmute = Stummschaltung aufheben
+step_down = Verringern
+step_up = Erhöhen
+seek_position = Wiedergabeposition
+form_discard_title = Änderungen verwerfen?
+form_discard_body = Was du hier geändert hast, ist noch nicht gespeichert.
+color_invalid = Gib eine Farbe als #rrggbb ein.
+remove_cover_body = Das aktuelle Bild wird entfernt. Du kannst später ein anderes auswählen.
+radio_live = Live
+radio_connecting = Verbindung wird hergestellt…
+radio_no_streams = Dieser Sender hat keine Streams
+radio_pin = Zur Auswahl hinzufügen
+radio_unpin = Aus der Auswahl entfernen
+radio_more_streams = Alle { $count } Streams anzeigen
+radio_fewer_streams = Weniger Streams anzeigen
+column_move_left = { $column } nach links verschieben
+column_move_right = { $column } nach rechts verschieben
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Alle Bereiche der Startseite an ihren Platz zurücksetzen und die ausgeblendeten wieder einblenden?
+hero_shorter = Das hervorgehobene Album kürzer machen
+hero_taller = Das hervorgehobene Album höher machen
+for_you_failed = Dein Mix konnte nicht geladen werden
+source_signed_out_discover = Melde dich bei { $source } an, um Entdecken zu durchsuchen.
+server_playlist_detail = Server-Playlist · { $detail }
+cd_rip_hide = Ausblenden
+cd_rip_runs_on = Das Rippen läuft im Hintergrund weiter.
+no_artists_found = Noch keine Künstler in deiner Bibliothek
+playlist_tracks_unavailable = Diese Titel sind noch nicht in deiner Bibliothek
+playlist_tracks_unavailable_detail = Sie erscheinen, sobald die Bibliothek synchronisiert ist.
+playlist_folder_empty = Dieser Ordner ist leer
+playlist_folder_empty_detail = Verschiebe eine Playlist über ihr Menü hierher.
+radio_no_stations = Im Moment sind keine Sender verfügbar
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } ausgewählter Sender wird durch deine Suche verdeckt
+       *[other] { $count } ausgewählte Sender werden durch deine Suche verdeckt
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count = { $count } Einstellungen sind außerhalb der App festgelegt und lassen sich hier nicht ändern.
+theme_delete_body = „{ $name }“ wird endgültig gelöscht.
+theme_delete_in_use_body = „{ $name }“ wird endgültig gelöscht, und Kopuz wechselt zurück zum Standarddesign.
+theme_name_required = Gib dem Design einen Namen, bevor du es speicherst.
+theme_contrast_low = Der Text ist auf diesem Hintergrund schwer lesbar (Kontrast { $ratio }:1, Ziel: 4,5:1).
+custom_font_overridden = Nicht aktiv: Stattdessen wird die Oberflächenschrift { $font } unter Oberfläche verwendet.
+reduce_animations_overrides_motion = Solange diese Option aktiv ist, hat die Einstellung Bewegung unter Oberfläche keine Wirkung.
+interface_motion_overridden = „Animationen reduzieren“ ist unter Darstellung aktiv, daher ist Bewegung aus, egal was hier steht.
+interface_font_overrides_file = Diese Schriftfamilie wird anstelle der eigenen Schriftdatei verwendet, die unter Darstellung gewählt ist.
+eq_applies_when_on = Schalte den Equalizer ein, um diese Änderungen zu hören.
+logs_open_failed = Der Logs-Ordner konnte nicht geöffnet werden: { $error }
+logs_export_failed = Die Logs konnten nicht exportiert werden: { $error }
+logs_exported = Logs exportiert.
+plugin_remove_body = { $name } wird aus Kopuz entfernt. Die Quellen und Integrationen, die es hinzugefügt hat, funktionieren nicht mehr.
+source_delete_body = „{ $name }“ und seine Anmeldung werden entfernt, und seine Titel verschwinden aus deiner Bibliothek.
+folder_removed = { $folder } wurde aus dieser Quelle entfernt.
+radio_registry_removed = { $url } wurde entfernt.
+radio_registry_enabled = { $url } ist aktiviert.
+radio_registry_url = Registry-URL
+username_required = Gib deinen Benutzernamen ein.
+password_required = Gib dein Passwort ein.
+music_upload_read_failed = Die Datei konnte nicht gelesen werden: { $error }
+lyrics_load_failed = Der Songtext konnte nicht geladen werden
+lyrics_idle = Der Songtext wird hier angezeigt, wenn ein Song läuft.
+onboarding_connect_slow = Das dauert länger als üblich. Prüfe die Adresse oder versuche es erneut.
+onboarding_skip_hint = Du kannst die Einrichtung jederzeit unter Einstellungen, Allgemein erneut starten.
+onboarding_source_removed = { $name } wurde entfernt.
+onboarding_ready_no_source = Musik kannst du jederzeit unter Einstellungen, Bibliothek hinzufügen.
+onboarding_ready_title = Alles bereit
+palette_search_failed = Suche fehlgeschlagen
+downloads_status = Downloads: { $pending } in der Warteschlange, { $failed } fehlgeschlagen
+metadata_batch_progress = { $done } von { $total } werden gespeichert…
+metadata_batch_saved = { $count } Titel aktualisiert.
+cover_read_failed = Das Bild konnte nicht gelesen werden: { $error }

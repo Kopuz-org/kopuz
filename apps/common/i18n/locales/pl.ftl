@@ -1438,3 +1438,115 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist = Usunięto z playlisty utworów: { $count }
+playlist_track_move_up = Przesuń utwór wyżej na playliście
+playlist_track_move_down = Przesuń utwór niżej na playliście
+panel_move_up = Przesuń wyżej na pasku bocznym
+panel_move_down = Przesuń niżej na pasku bocznym
+panel_reset_order = Przywróć kolejność paska bocznego
+panel_order_reset = Przywrócono kolejność paska bocznego
+switch_to_source = Przełącz na { $source }
+delete_from_disk = Usuń z dysku
+remove_from_library = Usuń z biblioteki
+delete_tracks_disk_body =
+    { $count ->
+        [1] „{ $name }” zostanie usunięty z dysku. Tej operacji nie można cofnąć.
+        [one] { $count } utwór zostanie usunięty z dysku. Tej operacji nie można cofnąć.
+        [few] { $count } utwory zostaną usunięte z dysku. Tej operacji nie można cofnąć.
+        [many] { $count } utworów zostanie usuniętych z dysku. Tej operacji nie można cofnąć.
+       *[other] { $count } utworów zostanie usuniętych z dysku. Tej operacji nie można cofnąć.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] „{ $name }” zostanie usunięty z biblioteki.
+        [one] { $count } utwór zostanie usunięty z biblioteki.
+        [few] { $count } utwory zostaną usunięte z biblioteki.
+        [many] { $count } utworów zostanie usuniętych z biblioteki.
+       *[other] { $count } utworów zostanie usuniętych z biblioteki.
+    }
+album_delete_disk_body = „{ $name }” i jego utwory zostaną usunięte z dysku. Tej operacji nie można cofnąć.
+album_delete_cache_body = „{ $name }” zostanie usunięty z pamięci podręcznej.
+playlist_delete_local_body = Playlista „{ $name }” zostanie usunięta. Jej utwory pozostaną w bibliotece.
+folder_delete_body = Folder „{ $name }” zostanie usunięty. Playlisty w nim zostaną zachowane.
+shortcuts_reassign = Użyj tego tutaj
+
+# Shared components
+unmute = Włącz dźwięk
+step_down = Zmniejsz
+step_up = Zwiększ
+seek_position = Pozycja odtwarzania
+form_discard_title = Odrzucić zmiany?
+form_discard_body = Wprowadzone tutaj zmiany nie zostały jeszcze zapisane.
+color_invalid = Podaj kolor w formacie #rrggbb.
+remove_cover_body = Obecne zdjęcie zostanie usunięte. Później możesz wybrać inne.
+radio_live = Na żywo
+radio_connecting = Łączenie…
+radio_no_streams = Ta stacja nie ma strumieni
+radio_pin = Dodaj do wybranych
+radio_unpin = Usuń z wybranych
+radio_more_streams = Pokaż wszystkie strumienie: { $count }
+radio_fewer_streams = Pokaż mniej strumieni
+column_move_left = Przesuń { $column } w lewo
+column_move_right = Przesuń { $column } w prawo
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Przywrócić wszystkie sekcje Startu na ich miejsca i pokazać ponownie ukryte?
+hero_shorter = Skróć wyróżniony album
+hero_taller = Wydłuż wyróżniony album
+for_you_failed = Nie udało się wczytać twojego miksu
+source_signed_out_discover = Zaloguj się do { $source }, aby przeglądać Discover.
+server_playlist_detail = Playlista serwera · { $detail }
+cd_rip_hide = Ukryj
+cd_rip_runs_on = Zgrywanie działa dalej w tle.
+no_artists_found = W bibliotece nie ma jeszcze wykonawców
+playlist_tracks_unavailable = Tych utworów nie ma jeszcze w bibliotece
+playlist_tracks_unavailable_detail = Pojawią się po zsynchronizowaniu biblioteki.
+playlist_folder_empty = Ten folder jest pusty
+playlist_folder_empty_detail = Przenieś tutaj playlistę z jej menu.
+radio_no_stations = Brak dostępnych stacji
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } wybrana stacja jest ukryta przez wyszukiwanie
+        [few] { $count } wybrane stacje są ukryte przez wyszukiwanie
+        [many] { $count } wybranych stacji jest ukrytych przez wyszukiwanie
+       *[other] { $count } wybranych stacji jest ukrytych przez wyszukiwanie
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count = Ustawienia przypięte poza aplikacją: { $count }. Nie można ich tutaj zmienić.
+theme_delete_body = „{ $name }” zostanie usunięty na dobre.
+theme_delete_in_use_body = „{ $name }” zostanie usunięty na dobre, a Kopuz przełączy się na domyślny motyw.
+theme_name_required = Nadaj motywowi nazwę przed zapisaniem.
+theme_contrast_low = Tekst słabo widać na tym tle (kontrast { $ratio }:1, celuj w 4,5:1).
+custom_font_overridden = Nieużywane: zastępuje go czcionka interfejsu { $font } z sekcji Interfejs.
+reduce_animations_overrides_motion = Dopóki to jest włączone, ustawienie Ruch w sekcji Interfejs nie działa.
+interface_motion_overridden = Ograniczanie animacji jest włączone w sekcji Wygląd, więc ruch jest wyłączony bez względu na to ustawienie.
+interface_font_overrides_file = Ta rodzina jest używana zamiast pliku czcionki wybranego w sekcji Wygląd.
+eq_applies_when_on = Włącz korektor, aby usłyszeć te zmiany.
+logs_open_failed = Nie udało się otworzyć folderu logów: { $error }
+logs_export_failed = Nie udało się wyeksportować logów: { $error }
+logs_exported = Wyeksportowano logi.
+plugin_remove_body = { $name } zostanie usunięty z Kopuza. Źródła i integracje, które dodał, przestaną działać.
+source_delete_body = „{ $name }” i jego logowanie zostaną usunięte, a jego utwory znikną z biblioteki.
+folder_removed = Usunięto { $folder } z tego źródła.
+radio_registry_removed = Usunięto { $url }.
+radio_registry_enabled = { $url } jest włączony.
+radio_registry_url = Adres rejestru
+username_required = Podaj nazwę użytkownika.
+password_required = Podaj hasło.
+music_upload_read_failed = Nie udało się odczytać tego pliku: { $error }
+lyrics_load_failed = Nie udało się wczytać tekstu piosenki
+lyrics_idle = Tekst piosenki pojawi się tutaj, gdy coś będzie grane.
+onboarding_connect_slow = To trwa dłużej niż zwykle. Sprawdź adres albo spróbuj ponownie.
+onboarding_skip_hint = Konfigurację możesz uruchomić ponownie w Ustawieniach, w sekcji Ogólne.
+onboarding_source_removed = Usunięto { $name }.
+onboarding_ready_no_source = Muzykę możesz dodać w dowolnym momencie w Ustawieniach, w sekcji Biblioteka.
+onboarding_ready_title = Wszystko gotowe
+palette_search_failed = Nie udało się wyszukać
+downloads_status = Pobieranie: w kolejce { $pending }, z błędem { $failed }
+metadata_batch_progress = Zapisywanie { $done } z { $total }…
+metadata_batch_saved = Zaktualizowano utwory: { $count }.
+cover_read_failed = Nie udało się odczytać tego obrazu: { $error }

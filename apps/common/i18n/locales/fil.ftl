@@ -1370,3 +1370,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Mga command ng Playlist at Sidebar
+tracks_removed_from_playlist = Inalis ang { $count } na track sa playlist
+playlist_track_move_up = Ilipat pataas ang track sa playlist
+playlist_track_move_down = Ilipat pababa ang track sa playlist
+panel_move_up = Ilipat pataas sa sidebar
+panel_move_down = Ilipat pababa sa sidebar
+panel_reset_order = I-reset ang ayos ng sidebar
+panel_order_reset = Na-reset ang ayos ng sidebar
+switch_to_source = Lumipat sa { $source }
+delete_from_disk = Burahin sa Disk
+remove_from_library = Alisin sa Library
+delete_tracks_disk_body =
+    { $count ->
+        [one] Permanenteng mabubura sa disk ang “{ $name }”. Hindi ito mababawi.
+       *[other] Permanenteng mabubura sa disk ang { $count } na track. Hindi ito mababawi.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] Aalisin sa iyong library ang “{ $name }”.
+       *[other] Aalisin sa iyong library ang { $count } na track.
+    }
+album_delete_disk_body = Permanenteng mabubura sa disk ang “{ $name }” at ang mga track nito. Hindi ito mababawi.
+album_delete_cache_body = Aalisin sa cache ang “{ $name }”.
+playlist_delete_local_body = Buburahin ang “{ $name }”. Mananatili sa iyong library ang mga track nito.
+folder_delete_body = Bubura ang folder na “{ $name }”. Mananatili ang mga playlist sa loob nito.
+shortcuts_reassign = Gamitin na lang dito
+
+# Mga shared component
+unmute = I-unmute
+step_down = Bawasan
+step_up = Dagdagan
+seek_position = Posisyon ng pag-playback
+form_discard_title = Itapon ang mga pagbabago?
+form_discard_body = Hindi pa na-save ang mga binago mo rito.
+color_invalid = Maglagay ng kulay bilang #rrggbb.
+remove_cover_body = Aalisin ang kasalukuyang larawan. Puwede kang pumili ng iba mamaya.
+radio_live = Live
+radio_connecting = Kumokonekta…
+radio_no_streams = Walang stream ang istasyong ito
+radio_pin = Idagdag sa Napili
+radio_unpin = Alisin sa Napili
+radio_more_streams = Ipakita ang lahat ng { $count } na stream
+radio_fewer_streams = Magpakita ng mas kaunting stream
+column_move_left = Ilipat ang { $column } pakaliwa
+column_move_right = Ilipat ang { $column } pakanan
+
+# Mga page: Home, Library, Playlists, Radio
+reset_home_confirm = Ibabalik ang bawat seksyon ng Home sa dati nitong puwesto at ipapakita ulit ang mga nakatago?
+hero_shorter = Paikliin ang featured album
+hero_taller = Patangkarin ang featured album
+for_you_failed = Hindi ma-load ang mix mo
+source_signed_out_discover = Mag-sign in sa { $source } para mag-browse sa Tuklasin.
+server_playlist_detail = Playlist sa server · { $detail }
+cd_rip_hide = Itago
+cd_rip_runs_on = Tuloy ang pag-rip sa background.
+no_artists_found = Wala pang artist sa library mo
+playlist_tracks_unavailable = Wala pa sa library mo ang mga track na ito
+playlist_tracks_unavailable_detail = Lalabas ang mga ito kapag na-sync na ang library.
+playlist_folder_empty = Walang laman ang folder na ito
+playlist_folder_empty_detail = Ilipat dito ang isang playlist mula sa menu nito.
+radio_no_stations = Walang available na istasyon ngayon
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } napiling istasyon ang nakatago dahil sa search mo
+       *[other] { $count } na napiling istasyon ang nakatago dahil sa search mo
+    }
+
+# Mga page: Settings, Onboarding, Lyrics, Metadata
+settings_locked_count = { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+theme_delete_body = Permanenteng mabubura ang “{ $name }”.
+theme_delete_in_use_body = Permanenteng mabubura ang “{ $name }”, at babalik ang Kopuz sa default na tema.
+theme_name_required = Bigyan ng pangalan ang tema bago ito i-save.
+theme_contrast_low = Mahirap basahin ang text sa background na ito (contrast { $ratio }:1, target ang 4.5:1).
+custom_font_overridden = Hindi ginagamit: papalitan ito ng interface font na { $font } sa ilalim ng Interface.
+reduce_animations_overrides_motion = Habang naka-on ito, walang epekto ang Motion setting sa ilalim ng Interface.
+interface_motion_overridden = Naka-on ang Reduce Animations sa ilalim ng Appearance, kaya naka-off ang motion anuman ang nakasaad dito.
+interface_font_overrides_file = Ang family na ito ang gagamitin sa halip na custom font file na pinili sa ilalim ng Appearance.
+eq_applies_when_on = I-on ang equalizer para marinig ang mga pagbabagong ito.
+logs_open_failed = Hindi mabuksan ang logs folder: { $error }
+logs_export_failed = Hindi ma-export ang logs: { $error }
+logs_exported = Na-export ang logs.
+plugin_remove_body = Aalisin ang { $name } sa Kopuz. Titigil sa paggana ang mga source at integration na idinagdag nito.
+source_delete_body = Aalisin ang “{ $name }” at ang sign-in nito, at aalis sa library mo ang mga track nito.
+folder_removed = Inalis ang { $folder } sa source na ito.
+radio_registry_removed = Inalis ang { $url }.
+radio_registry_enabled = Naka-on ang { $url }.
+radio_registry_url = Registry URL
+username_required = Ilagay ang username mo.
+password_required = Ilagay ang password mo.
+music_upload_read_failed = Hindi mabasa ang file na iyon: { $error }
+lyrics_load_failed = Hindi ma-load ang lyrics
+lyrics_idle = Lalabas dito ang lyrics kapag may tumutugtog na kanta.
+onboarding_connect_slow = Mas matagal ito kaysa karaniwan. Tingnan ang address, o subukan ulit.
+onboarding_skip_hint = Puwede mong patakbuhin ulit ang setup mula sa Settings, General.
+onboarding_source_removed = Inalis ang { $name }.
+onboarding_ready_no_source = Puwede kang magdagdag ng music anumang oras sa Settings, Library.
+onboarding_ready_title = Handa ka na
+palette_search_failed = Hindi ma-search
+downloads_status = Downloads: { $pending } ang naka-queue, { $failed } ang pumalya
+metadata_batch_progress = Sine-save ang { $done } sa { $total }…
+metadata_batch_saved = { $count } na track ang na-update.
+cover_read_failed = Hindi mabasa ang larawang iyon: { $error }

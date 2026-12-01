@@ -1427,3 +1427,110 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Comenzi pentru listă și bara laterală
+tracks_removed_from_playlist = Au fost scoase { $count } piese din lista de redare
+playlist_track_move_up = Mută piesa mai sus în lista de redare
+playlist_track_move_down = Mută piesa mai jos în lista de redare
+panel_move_up = Mută mai sus în bara laterală
+panel_move_down = Mută mai jos în bara laterală
+panel_reset_order = Resetează ordinea din bara laterală
+panel_order_reset = Ordinea din bara laterală a fost resetată
+switch_to_source = Comută la { $source }
+delete_from_disk = Șterge de pe disc
+remove_from_library = Elimină din bibliotecă
+delete_tracks_disk_body =
+    { $count ->
+        [one] „{ $name }” va fi ștearsă de pe disc. Acțiunea nu poate fi anulată.
+        [few] { $count } piese vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+       *[other] { $count } de piese vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] „{ $name }” va fi eliminată din biblioteca ta.
+        [few] { $count } piese vor fi eliminate din biblioteca ta.
+       *[other] { $count } de piese vor fi eliminate din biblioteca ta.
+    }
+album_delete_disk_body = „{ $name }” și piesele sale vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+album_delete_cache_body = „{ $name }” va fi eliminat din cache.
+playlist_delete_local_body = „{ $name }” va fi ștearsă. Piesele ei rămân în bibliotecă.
+folder_delete_body = Dosarul „{ $name }” va fi șters. Listele de redare din el sunt păstrate.
+shortcuts_reassign = Folosește-l aici
+
+# Componente comune
+unmute = Repornește sunetul
+step_down = Scade
+step_up = Crește
+seek_position = Poziția de redare
+form_discard_title = Renunți la modificări?
+form_discard_body = Modificările făcute aici nu au fost salvate încă.
+color_invalid = Introdu o culoare sub forma #rrggbb.
+remove_cover_body = Imaginea actuală va fi scoasă. Poți alege alta mai târziu.
+radio_live = Live
+radio_connecting = Se conectează…
+radio_no_streams = Această stație nu are fluxuri
+radio_pin = Adaugă la selectate
+radio_unpin = Elimină din selectate
+radio_more_streams = Arată toate cele { $count } fluxuri
+radio_fewer_streams = Arată mai puține fluxuri
+column_move_left = Mută { $column } la stânga
+column_move_right = Mută { $column } la dreapta
+
+# Pagini: acasă, bibliotecă, liste de redare, radio
+reset_home_confirm = Pune fiecare secțiune de pe Acasă la locul ei și arată din nou cele ascunse?
+hero_shorter = Fă albumul evidențiat mai scurt
+hero_taller = Fă albumul evidențiat mai înalt
+for_you_failed = Nu s-a putut încărca mixul tău
+source_signed_out_discover = Autentifică-te la { $source } ca să explorezi Descoperă.
+server_playlist_detail = Listă de redare de pe server · { $detail }
+cd_rip_hide = Ascunde
+cd_rip_runs_on = Extragerea continuă în fundal.
+no_artists_found = Nu există încă artiști în biblioteca ta
+playlist_tracks_unavailable = Aceste piese nu sunt încă în biblioteca ta
+playlist_tracks_unavailable_detail = Apar după ce biblioteca se sincronizează.
+playlist_folder_empty = Acest dosar este gol
+playlist_folder_empty_detail = Mută o listă de redare aici din meniul ei.
+radio_no_stations = Nicio stație disponibilă momentan
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } stație selectată ascunsă de căutare
+        [few] { $count } stații selectate ascunse de căutare
+       *[other] { $count } de stații selectate ascunse de căutare
+    }
+
+# Pagini: setări, configurare inițială, versuri, metadate
+settings_locked_count = { $count } setări sunt fixate din afara aplicației și nu pot fi schimbate aici.
+theme_delete_body = „{ $name }” va fi ștearsă definitiv.
+theme_delete_in_use_body = „{ $name }” va fi ștearsă definitiv, iar Kopuz revine la tema implicită.
+theme_name_required = Dă un nume temei înainte s-o salvezi.
+theme_contrast_low = Textul se citește greu pe acest fundal (contrast { $ratio }:1, ținta este 4,5:1).
+custom_font_overridden = Nu este folosită: fontul interfeței { $font }, de sub Interfață, îi ia locul.
+reduce_animations_overrides_motion = Cât timp este activată, setarea Mișcare din Interfață nu are efect.
+interface_motion_overridden = Reducerea animațiilor este activată la Aspect, deci mișcarea este oprită indiferent de această setare.
+interface_font_overrides_file = Această familie este folosită în locul fișierului de font personalizat ales la Aspect.
+eq_applies_when_on = Activează egalizatorul ca să auzi aceste modificări.
+logs_open_failed = Nu s-a putut deschide dosarul cu jurnale: { $error }
+logs_export_failed = Nu s-au putut exporta jurnalele: { $error }
+logs_exported = Jurnalele au fost exportate.
+plugin_remove_body = { $name } este eliminat din Kopuz. Sursele și integrările pe care le-a adăugat nu mai funcționează.
+source_delete_body = „{ $name }” și autentificarea lui sunt eliminate, iar piesele lui ies din biblioteca ta.
+folder_removed = { $folder } a fost eliminat din această sursă.
+radio_registry_removed = { $url } a fost eliminat.
+radio_registry_enabled = { $url } este activat.
+radio_registry_url = URL registru
+username_required = Introdu numele de utilizator.
+password_required = Introdu parola.
+music_upload_read_failed = Fișierul nu a putut fi citit: { $error }
+lyrics_load_failed = Versurile nu au putut fi încărcate
+lyrics_idle = Versurile apar aici când redai o piesă.
+onboarding_connect_slow = Durează mai mult decât de obicei. Verifică adresa sau încearcă din nou.
+onboarding_skip_hint = Poți rula din nou configurarea din Setări, General.
+onboarding_source_removed = { $name } a fost eliminat.
+onboarding_ready_no_source = Poți adăuga muzică oricând din Setări, Bibliotecă.
+onboarding_ready_title = Totul este gata
+palette_search_failed = Nu s-a putut căuta
+downloads_status = Descărcări: { $pending } în așteptare, { $failed } eșuate
+metadata_batch_progress = Se salvează { $done } din { $total }…
+metadata_batch_saved = Au fost actualizate { $count } piese.
+cover_read_failed = Imaginea nu a putut fi citită: { $error }

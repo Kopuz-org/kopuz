@@ -1376,3 +1376,107 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Lejátszási lista és oldalsáv parancsai
+tracks_removed_from_playlist = { $count } dal eltávolítva a lejátszási listából
+playlist_track_move_up = Dal mozgatása feljebb a lejátszási listában
+playlist_track_move_down = Dal mozgatása lejjebb a lejátszási listában
+panel_move_up = Mozgatás feljebb az oldalsávon
+panel_move_down = Mozgatás lejjebb az oldalsávon
+panel_reset_order = Oldalsáv sorrendjének visszaállítása
+panel_order_reset = Az oldalsáv sorrendje visszaállítva
+switch_to_source = Váltás erre: { $source }
+delete_from_disk = Törlés a lemezről
+remove_from_library = Eltávolítás a könyvtárból
+delete_tracks_disk_body =
+    { $count ->
+        [one] A(z) „{ $name }” törlődik a lemezről. Ez nem vonható vissza.
+       *[other] { $count } dal törlődik a lemezről. Ez nem vonható vissza.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] A(z) „{ $name }” el lesz távolítva a könyvtárból.
+       *[other] { $count } dal el lesz távolítva a könyvtárból.
+    }
+album_delete_disk_body = A(z) „{ $name }” album és a dalai törlődnek a lemezről. Ez nem vonható vissza.
+album_delete_cache_body = A(z) „{ $name }” el lesz távolítva a gyorsítótárból.
+playlist_delete_local_body = A(z) „{ $name }” törlődik. A dalai a könyvtárban maradnak.
+folder_delete_body = A(z) „{ $name }” mappa törlődik. A benne lévő lejátszási listák megmaradnak.
+shortcuts_reassign = Használd itt helyette
+
+# Közös összetevők
+unmute = Hang visszakapcsolása
+step_down = Csökkentés
+step_up = Növelés
+seek_position = Lejátszási pozíció
+form_discard_title = Elvetjük a módosításokat?
+form_discard_body = Az itt végzett módosítások még nincsenek mentve.
+color_invalid = Adj meg egy színt #rrggbb formában.
+remove_cover_body = A jelenlegi kép el lesz távolítva. Később másikat is választhatsz.
+radio_live = Élő
+radio_connecting = Csatlakozás…
+radio_no_streams = Ennek az állomásnak nincsenek streamjei
+radio_pin = Hozzáadás a kiválasztottakhoz
+radio_unpin = Eltávolítás a kiválasztottak közül
+radio_more_streams = Mind a { $count } stream megjelenítése
+radio_fewer_streams = Kevesebb stream megjelenítése
+column_move_left = { $column } mozgatása balra
+column_move_right = { $column } mozgatása jobbra
+
+# Oldalak: kezdőlap, könyvtár, lejátszási listák, rádió
+reset_home_confirm = Visszaállítod a Kezdőlap minden szakaszát az eredeti helyére, és újra megjeleníted a rejtetteket?
+hero_shorter = Kiemelt album alacsonyabbra
+hero_taller = Kiemelt album magasabbra
+for_you_failed = Nem sikerült betölteni a keverékedet
+source_signed_out_discover = Jelentkezz be ide: { $source }, hogy böngészhess a Felfedezésben.
+server_playlist_detail = Szerveren lévő lejátszási lista · { $detail }
+cd_rip_hide = Elrejtés
+cd_rip_runs_on = A CD-másolás a háttérben folytatódik.
+no_artists_found = A könyvtárban még nincsenek előadók
+playlist_tracks_unavailable = Ezek a dalok még nincsenek a könyvtárban
+playlist_tracks_unavailable_detail = A könyvtár szinkronizálása után jelennek meg.
+playlist_folder_empty = Ez a mappa üres
+playlist_folder_empty_detail = Helyezz ide egy lejátszási listát a menüjéből.
+radio_no_stations = Jelenleg nincs elérhető állomás
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } kiválasztott állomás van elrejtve a keresés miatt
+       *[other] { $count } kiválasztott állomás van elrejtve a keresés miatt
+    }
+
+# Oldalak: beállítások, első beállítás, dalszövegek, metaadatok
+settings_locked_count = { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+theme_delete_body = A(z) „{ $name }” végleg törlődik.
+theme_delete_in_use_body = A(z) „{ $name }” végleg törlődik, a Kopuz pedig visszavált az alapértelmezett témára.
+theme_name_required = Adj nevet a témának mentés előtt.
+theme_contrast_low = A szöveg nehezen olvasható ezen a háttéren (kontraszt { $ratio }:1, a cél 4,5:1).
+custom_font_overridden = Nincs használatban: a Felület alatti { $font } betűtípus veszi át a helyét.
+reduce_animations_overrides_motion = Amíg ez be van kapcsolva, a Felület alatti Mozgás beállításnak nincs hatása.
+interface_motion_overridden = A Megjelenés alatt be van kapcsolva az animációk csökkentése, így a mozgás ki van kapcsolva, bármit is mutat ez a beállítás.
+interface_font_overrides_file = Ez a betűcsalád használatos a Megjelenés alatt kiválasztott egyéni betűtípusfájl helyett.
+eq_applies_when_on = Kapcsold be az equalizert, hogy hallhasd ezeket a változásokat.
+logs_open_failed = A naplók mappáját nem sikerült megnyitni: { $error }
+logs_export_failed = A naplókat nem sikerült exportálni: { $error }
+logs_exported = A naplók exportálva.
+plugin_remove_body = { $name } el lesz távolítva a Kopuzból. A hozzáadott források és integrációk nem működnek tovább.
+source_delete_body = A(z) „{ $name }” és a bejelentkezése el lesz távolítva, a dalai pedig kikerülnek a könyvtárból.
+folder_removed = { $folder } eltávolítva ebből a forrásból.
+radio_registry_removed = { $url } eltávolítva.
+radio_registry_enabled = { $url } be van kapcsolva.
+radio_registry_url = Nyilvántartás URL-je
+username_required = Add meg a felhasználónevedet.
+password_required = Add meg a jelszavadat.
+music_upload_read_failed = A fájlt nem sikerült beolvasni: { $error }
+lyrics_load_failed = A dalszöveget nem sikerült betölteni
+lyrics_idle = A dalszöveg itt jelenik meg, amikor szól egy dal.
+onboarding_connect_slow = Ez a szokásosnál tovább tart. Ellenőrizd a címet, vagy próbáld újra.
+onboarding_skip_hint = A beállítást később is futtathatod a Beállítások, Általános menüben.
+onboarding_source_removed = { $name } eltávolítva.
+onboarding_ready_no_source = Zenét bármikor hozzáadhatsz a Beállítások, Könyvtár menüben.
+onboarding_ready_title = Minden készen áll
+palette_search_failed = A keresés nem sikerült
+downloads_status = Letöltések: { $pending } sorban, { $failed } sikertelen
+metadata_batch_progress = Mentés: { $done } / { $total }…
+metadata_batch_saved = { $count } dal frissítve.
+cover_read_failed = A képet nem sikerült beolvasni: { $error }
