@@ -743,9 +743,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
+      # build-apk.sh runs cargo under apps/kopuz, whose rust-toolchain.toml pins the toolchain, so the
+      # Android target has to go on that one rather than on stable.
+      - name: Install the pinned toolchain and the Android target
+        working-directory: apps/kopuz/mobile
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
 
       # The app is its own Cargo workspace, with its own lockfile and target dir.
       - uses: Swatinem/rust-cache@v2
