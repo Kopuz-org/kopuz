@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use api::{
-    ApiError, ErrorCode, ErrorReason, HubAuthResult, HubDeviceInfo, HubLinkedIdentity,
-    HubOauthCompleteRequest, HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo,
-    HubStatus, HubUserProfile, Table,
+    ApiError, ErrorCode, ErrorReason, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo,
+    HubLinkedIdentity, HubOauthCompleteRequest, HubOauthProvider, HubOauthStart,
+    HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubUserProfile, Table,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -93,6 +93,7 @@ impl HubService {
 
     pub(crate) fn is_remote_control_enabled(&self) -> bool {
         self.is_signed_in()
+            && self.account_key().is_some()
             && self
                 .session
                 .settings_watch()
@@ -102,12 +103,28 @@ impl HubService {
     }
 
     pub(crate) fn is_sync_enabled(&self) -> bool {
-        self.is_signed_in() && self.session.settings_watch().borrow().hub.hub_sync_enabled
+        self.is_signed_in()
+            && self.account_key().is_some()
+            && self.session.settings_watch().borrow().hub.hub_sync_enabled
     }
 
     pub(crate) fn current_user_id(&self) -> Option<String> {
         let user_id = self.credentials.snapshot().hub.user_id;
         (!user_id.is_empty()).then_some(user_id)
+    }
+
+    /// The signed-in account's end-to-end key, if this device holds one. A key
+    /// saved for a different account does not count.
+    fn account_key(&self) -> Option<[u8; crypto::ACCOUNT_KEY_LEN]> {
+        let hub = self.credentials.snapshot().hub;
+        if hub.user_id.is_empty() || hub.account_key_user_id != hub.user_id {
+            return None;
+        }
+        URL_SAFE_NO_PAD
+            .decode(hub.account_key.as_bytes())
+            .ok()?
+            .try_into()
+            .ok()
     }
 
     pub(crate) fn e2ee_key(&self, domain: &str) -> Result<(String, [u8; 32]), ApiError> {
@@ -118,8 +135,64 @@ impl HubService {
                 "not signed in to Kopuzer hub",
             ));
         }
-        let key = crypto::derive_domain_key(&user_id, domain);
-        Ok((user_id, key))
+        let account_key = self.account_key().ok_or_else(|| {
+            ApiError::invalid_input("set up this device's Kopuzer encryption key first")
+        })?;
+        Ok((user_id, crypto::derive_domain_key(&account_key, domain)))
+    }
+
+    pub async fn account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError> {
+        Ok(HubAccountKeyStatus {
+            present: self.account_key().is_some(),
+            fingerprint: self
+                .account_key()
+                .map(|key| crypto::account_key_fingerprint(&key))
+                .unwrap_or_default(),
+        })
+    }
+
+    /// For the account's first device. Refuses to replace a key this device
+    /// already holds, since that would orphan everything encrypted with it.
+    pub async fn create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError> {
+        if self.account_key().is_some() {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "this device already has an encryption key for this account",
+            ));
+        }
+        self.save_account_key(&crypto::generate_account_key())
+            .await?;
+        self.account_key_status().await
+    }
+
+    pub async fn import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError> {
+        let key = crypto::decode_recovery_code(&code)?;
+        self.save_account_key(&key).await?;
+        self.account_key_status().await
+    }
+
+    pub async fn export_account_key(&self) -> Result<String, ApiError> {
+        let key = self
+            .account_key()
+            .ok_or_else(|| ApiError::not_found("this device has no encryption key to export"))?;
+        Ok(crypto::encode_recovery_code(&key))
+    }
+
+    async fn save_account_key(&self, key: &[u8; crypto::ACCOUNT_KEY_LEN]) -> Result<(), ApiError> {
+        let user_id = self.current_user_id().ok_or_else(|| {
+            ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
+        })?;
+        let encoded = URL_SAFE_NO_PAD.encode(key);
+        self.credentials
+            .update(|creds| {
+                creds.hub.account_key = encoded;
+                creds.hub.account_key_user_id = user_id;
+            })
+            .await
+            .map_err(|error| ApiError::internal(format!("saving hub encryption key: {error}")))?;
+        // Wakes the remote and sync loops, which idle until a key exists.
+        self.session.invalidate(Table::Hub);
+        Ok(())
     }
 
     pub(crate) async fn hub_url(&self) -> String {
@@ -1285,5 +1358,72 @@ mod tests {
         assert!(credentials.snapshot().hub.access_token.is_empty());
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn account_key_gates_encryption_and_moves_by_recovery_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = db::init(&dir.path().join("hub.db")).await.unwrap();
+        let credentials = CredentialStore::load(&database).await.unwrap();
+        credentials
+            .update(|c| {
+                c.hub.access_token = "access".into();
+                c.hub.access_expires_at_unix = unix_now() + 3600;
+                c.hub.user_id = "user-1".into();
+            })
+            .await
+            .unwrap();
+        let config_service = Arc::new(ConfigService::new(
+            database.clone(),
+            dir.path().join("settings.toml"),
+            config::Settings::default(),
+        ));
+        let library = Arc::new(crate::LibraryService::new(
+            database.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session =
+            SessionHandle::spawn_with_player(library, player, crate::PlaybackServices::default());
+        let hub = HubService::new(config_service, credentials.clone(), session);
+
+        assert!(!hub.account_key_status().await.unwrap().present);
+        assert!(hub.e2ee_key("sync").is_err());
+
+        let created = hub.create_account_key().await.unwrap();
+        assert!(created.present);
+        assert!(hub.create_account_key().await.is_err());
+        let (_, sync_key) = hub.e2ee_key("sync").unwrap();
+        let code = hub.export_account_key().await.unwrap();
+
+        // Another account on this device must not reuse the key.
+        credentials
+            .update(|c| c.hub.user_id = "user-2".into())
+            .await
+            .unwrap();
+        assert!(!hub.account_key_status().await.unwrap().present);
+        assert!(hub.e2ee_key("sync").is_err());
+
+        // The first account's code brings the same key over.
+        credentials
+            .update(|c| c.hub.user_id = "user-1".into())
+            .await
+            .unwrap();
+        credentials
+            .update(|c| c.hub.account_key.clear())
+            .await
+            .unwrap();
+        assert!(hub.import_account_key("not a code".into()).await.is_err());
+        let imported = hub.import_account_key(code).await.unwrap();
+        assert_eq!(imported.fingerprint, created.fingerprint);
+        assert_eq!(hub.e2ee_key("sync").unwrap().1, sync_key);
+
+        // Signing out keeps the key for the next sign-in to the same account.
+        credentials.update(|c| c.hub.clear_session()).await.unwrap();
+        assert!(!credentials.snapshot().hub.account_key.is_empty());
     }
 }

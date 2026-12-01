@@ -634,7 +634,9 @@ impl HubSyncService {
                         }
                     }
                     Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
-                        if !self.hub.is_sync_enabled() {
+                        if !self.hub.is_sync_enabled()
+                            || self.hub.e2ee_key(SYNC_DOMAIN).ok().map(|(_, k)| k) != Some(key)
+                        {
                             return WatchExit::ConfigChanged;
                         }
                     }
@@ -804,6 +806,8 @@ mod tests {
                 c.hub.access_token = "test-token".into();
                 c.hub.access_expires_at_unix = crate::hub::unix_now() + 3600;
                 c.hub.user_id = "user-99".into();
+                c.hub.account_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
+                c.hub.account_key_user_id = "user-99".into();
                 c.hub.device_id = device_id.into();
                 c.hub.device_public_key = "cHVibGlj".into();
                 c.hub.device_secret_key = "c2VjcmV0".into();

@@ -2319,4 +2319,49 @@ impl api::HubApi for GrpcApi {
             .into_inner();
         Ok(convert::hub_sync_status_from_proto(&resp))
     }
+
+    async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_hub_account_key_status(Request::new(proto::GetHubAccountKeyStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_create_account_key(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .create_hub_account_key(Request::new(proto::CreateHubAccountKeyRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_import_account_key(
+        &self,
+        code: String,
+    ) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .import_hub_account_key(Request::new(proto::ImportHubAccountKeyRequest {
+                recovery_code: code,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_export_account_key(&self) -> Result<String, ApiError> {
+        let resp = self
+            .client()
+            .export_hub_account_key(Request::new(proto::ExportHubAccountKeyRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(resp.recovery_code)
+    }
 }

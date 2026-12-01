@@ -200,6 +200,10 @@ service Kopuz {
 
   rpc GetHubSyncStatus(GetHubSyncStatusRequest) returns (HubSyncStatus);
   rpc HubSyncNow(HubSyncNowRequest) returns (HubSyncStatus);
+  rpc GetHubAccountKeyStatus(GetHubAccountKeyStatusRequest) returns (HubAccountKeyStatus);
+  rpc CreateHubAccountKey(CreateHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ImportHubAccountKey(ImportHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ExportHubAccountKey(ExportHubAccountKeyRequest) returns (HubRecoveryCode);
 
   rpc GetArtwork(ArtworkRequest) returns (stream ArtworkChunk);
   rpc GetVideo(VideoRequest) returns (VideoChunk);
@@ -3295,5 +3299,24 @@ message HubSyncStatus {
   uint64 last_server_seq = 5;
   int64 last_synced_at_unix = 6;
   optional string last_error = 7;
+}
+
+// ---------------- Kopuzer hub end-to-end key ----------------
+
+message GetHubAccountKeyStatusRequest {}
+message CreateHubAccountKeyRequest {}
+message ExportHubAccountKeyRequest {}
+
+message ImportHubAccountKeyRequest {
+  string recovery_code = 1;
+}
+
+message HubAccountKeyStatus {
+  bool present = 1;
+  string fingerprint = 2;
+}
+
+message HubRecoveryCode {
+  string recovery_code = 1;
 }
 

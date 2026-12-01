@@ -920,7 +920,9 @@ async fn run_device_tunnel(
                     }
                 }
                 Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
-                    if !hub.is_remote_control_enabled() {
+                    if !hub.is_remote_control_enabled()
+                        || hub.e2ee_key(STATE_DOMAIN).ok().map(|(_, key)| key) != Some(state_key)
+                    {
                         return TunnelExit::ConfigChanged;
                     }
                 }
@@ -1301,6 +1303,8 @@ mod tests {
                 c.hub.access_token = "test-token".into();
                 c.hub.access_expires_at_unix = crate::hub::unix_now() + 3600;
                 c.hub.user_id = "user-42".into();
+                c.hub.account_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
+                c.hub.account_key_user_id = "user-42".into();
                 c.hub.device_id = "device-local".into();
                 c.hub.device_public_key = "cHVibGlj".into();
                 c.hub.device_secret_key = "c2VjcmV0".into();

@@ -2554,6 +2554,50 @@ impl Kopuz for KopuzGrpc {
         let status = self.0.api.hub_sync_now().await.map_err(failed)?;
         Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
     }
+
+    async fn get_hub_account_key_status(
+        &self,
+        _request: Request<proto::GetHubAccountKeyStatusRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let status = self.0.api.hub_account_key_status().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn create_hub_account_key(
+        &self,
+        _request: Request<proto::CreateHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let status = self.0.api.hub_create_account_key().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn import_hub_account_key(
+        &self,
+        request: Request<proto::ImportHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let code = request.into_inner().recovery_code;
+        let status = self
+            .0
+            .api
+            .hub_import_account_key(code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn export_hub_account_key(
+        &self,
+        _request: Request<proto::ExportHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubRecoveryCode>, Status> {
+        let recovery_code = self.0.api.hub_export_account_key().await.map_err(failed)?;
+        Ok(Response::new(proto::HubRecoveryCode { recovery_code }))
+    }
 }
 
 /// The channel the daemon serves on: a Unix socket, or on Windows a named
