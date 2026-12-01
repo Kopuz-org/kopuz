@@ -5,6 +5,7 @@ id: moe.kopuz.legacy
 runtime: org.gnome.Platform
 runtime-version: '49'
 sdk: org.gnome.Sdk
+branch: legacy
 command: kopuz-legacy
 build-options:
   libdir: /app/lib

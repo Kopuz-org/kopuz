@@ -2,6 +2,7 @@
 id: moe.kopuz.kopuz.nightly
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
+branch: nightly
 sdk: org.freedesktop.Sdk
 command: kopuz-nightly
 add-extensions:

@@ -2,6 +2,7 @@
 id: moe.kopuz.kopuz
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
+branch: stable
 sdk: org.freedesktop.Sdk
 command: kopuz
 add-extensions:
