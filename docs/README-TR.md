@@ -1,6 +1,6 @@
 <!--markdownlint-disable MD013 MD033 MD041 -->
 <div align="center">
-  <img src="../apps/legacy/kopuz/assets/banner.png" alt="Kopuz Logo" height="300"/>
+  <img src="../data/banner.png" alt="Kopuz Logo" height="300"/>
   <h1>Kopuz</h1>
   <p>
     Kopuz; Rust ve Dioxus framework'ü ile oluşturulmuş, modern ve hafif bir müzik çalar
@@ -221,7 +221,8 @@ manifest) yüklemek için:
 ```bash
 git clone https://github.com/temidaradev/kopuz
 cd kopuz
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+git submodule update --remote packaging/flatpak
 flatpak-builder --user --install --force-clean build-dir packaging/flatpak/moe.kopuz.kopuz.json
 flatpak run moe.kopuz.kopuz
 ```
@@ -310,18 +311,22 @@ cargo install --locked dioxus-cli
 
 #### Developing Kopuz
 
+Uygulamalar kendi depolarındadır: [kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui)
+ve [kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). Bu depoda `apps/kopuz` ve
+`apps/legacy` alt modülleri olarak bulunurlar.
+
 ```bash
-# Clone the repository
-$ git clone https://github.com/Kopuz-org/kopuz
+# Clone the repository with its submodules
+git clone --recurse-submodules https://github.com/Kopuz-org/kopuz
 
 # Move to the cloned directory
 cd kopuz
 
-# Install npm dependencies
-npm install
+# Install the legacy app's npm dependencies
+(cd apps/legacy && npm ci)
 
-# Serve project with Dioxus CLI
-dx serve --package kopuz-legacy
+# Serve the legacy app on a debug daemon of its own
+just serve
 ```
 
 ### macOS

@@ -15,7 +15,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # The frontends' i18n keys live in their submodules.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -31,6 +34,10 @@ jobs:
       - name: Check the shared, daemon and apps layer boundaries
         run: nix shell nixpkgs#nushell --command nu scripts/check_layers.nu
 
+      # A `github:` flake fetch builds the apps from flake.lock, a clone from the submodules: they must agree.
+      - name: Check flake.lock pins the apps at their submodule commits
+        run: scripts/flake-apps.sh check
+
       # The comparison needs a master to read; a shallow checkout carries none.
       - name: Fetch master for the wire comparison
         run: git fetch --depth=1 origin master
@@ -41,24 +48,77 @@ jobs:
       - name: Check no proto number changed meaning
         run: nix shell nixpkgs#nushell --command nu scripts/check_proto_numbers.nu
 
-  # Pull requests only check; master pushes and nightlies do the builds, linking and packaging.
-  pr-nix-eval:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+  # Both apps, built against this checkout: a change here that breaks one fails before it merges.
+  apps:
+    runs-on: ubuntu-22.04
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config libssl-dev libasound2-dev libopus-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
+            libvulkan-dev libfontconfig1-dev libfreetype6-dev \
+            libxdo-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libglib2.0-dev \
+            libayatana-appindicator3-dev
+
+      # The toolchain and its components come from rust-toolchain.toml.
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apps
+
+      - name: Pin the apps to this checkout
+        run: |
+          bash scripts/pin-frontend.sh apps/kopuz
+          bash scripts/pin-frontend.sh apps/legacy
+
+      - name: Check both apps
+        run: |
+          cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets -- -D warnings
+          cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
+
+  # Pull requests only check; master pushes and nightlies do the builds, linking and packaging.
+  # Each system evaluates on its own runner: the pinned app sources are built during evaluation, and a Linux
+  # runner cannot build the aarch64-darwin one.
+  pr-nix-eval:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            os: ubuntu-latest
+          - system: aarch64-darwin
+            os: macos-latest
+    name: pr-nix-eval (${{ matrix.system }})
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      # The flake builds the frontend submodules.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
       # Evaluation alone catches a broken flake or a file missing from a package's source.
       - name: Evaluate the Nix packages and dev shells
         run: |
-          for system in x86_64-linux aarch64-darwin; do
-            for output in checks devShells; do
-              nix eval --raw ".#$output.$system.default.drvPath"
-              echo
-            done
+          for output in checks devShells; do
+            nix eval --raw ".#$output.${{ matrix.system }}.default.drvPath"
+            echo
           done
 
   pr-clippy:
@@ -103,6 +163,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -121,9 +183,14 @@ jobs:
   windows-build:
     if: github.event_name == 'push'
     runs-on: windows-latest
+    # The frontends build in their submodules into this target dir.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -167,11 +234,21 @@ jobs:
       - name: Test the command-line client
         run: cargo test -p kopuz-ctl
 
+      # The frontends build against this checkout's crates and version.
+      - name: Pin the frontends to this checkout
+        shell: bash
+        run: |
+          bash scripts/pin-frontend.sh apps/kopuz
+          bash scripts/pin-frontend.sh apps/legacy
+
       - name: Build the GPUI app, daemon and client
-        run: cargo build --release -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+        run: |
+          cargo build --release -p kopuz-kopuzd -p kopuz-ctl
+          cargo build --release --manifest-path apps/kopuz/Cargo.toml -p kopuz
 
       - name: Bundle Windows installer (.msi)
         shell: pwsh
+        working-directory: apps/legacy
         run: dx bundle --release --platform desktop --package kopuz-legacy
 
       - name: List bundle output

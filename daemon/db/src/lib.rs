@@ -285,6 +285,23 @@ pub struct PlayRecord {
     pub last_played_at: Option<i64>,
 }
 
+/// One pending E2EE sync operation queued locally before pushing to Kopuzer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubOutboxOp {
+    pub client_seq: u64,
+    pub hlc_ms: i64,
+    pub namespace: String,
+    pub payload_json: String,
+}
+
+/// Sync cursor persisted per `(user_id, hub_url)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HubSyncCursor {
+    pub last_server_seq: u64,
+    pub next_client_seq: u64,
+    pub last_synced_at: i64,
+}
+
 /// What a source's server reports for one track and the signed-in account.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerTrackStats {
@@ -839,6 +856,42 @@ pub trait Storage: ReadStore {
 
     /// Drop `plugin_id`'s least recently used entries until `keep` are left.
     async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError>;
+
+    async fn hub_sync_cursor(&self, user_id: &str, hub_url: &str)
+    -> Result<HubSyncCursor, DbError>;
+
+    async fn hub_sync_advance_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        last_server_seq: u64,
+        last_synced_at: i64,
+    ) -> Result<(), DbError>;
+
+    async fn hub_sync_enqueue_op(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payload_json: &str,
+        created_at: i64,
+    ) -> Result<u64, DbError>;
+
+    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<HubOutboxOp>, DbError>;
+
+    async fn hub_sync_pending_count(&self) -> Result<u64, DbError>;
+
+    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError>;
+
+    async fn hub_sync_try_apply_lww(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+        tombstone: bool,
+    ) -> Result<bool, DbError>;
 
     /// Replace `source`'s stored queue, rows and all.
     async fn save_queue(&self, source: &Source, snap: &QueueSnapshot) -> Result<(), DbError>;

@@ -27,7 +27,8 @@ optdepends=(
     'ffmpeg: converting YouTube downloads to MP3, FLAC or WAV'
 )
 options=('!lto')
-source=("kopuz-nightly-$_version.tar.gz::https://github.com/Kopuz-org/kopuz/archive/refs/tags/v$_version.tar.gz")
+# The release's own source tarball: GitHub's tag archive leaves out the frontend submodules.
+source=("kopuz-nightly-$_version.tar.gz::https://github.com/Kopuz-org/kopuz/releases/download/v$_version/kopuz-$_version-src.tar.gz")
 # Filled in at publish time from the tag's source tarball.
 sha256sums=('SKIP')
 
@@ -37,14 +38,19 @@ prepare() {
     # The tag keeps the base version in Cargo.toml; release CI stamps the nightly one the same way, so the update check compares nightlies.
     sed -i "s/\"${_version%%-*}\"/\"$_version\"/g" Cargo.toml
     cargo update -w
+    # The GPUI app (apps/kopuz) builds against this tree's crates and the version just stamped.
+    bash scripts/pin-frontend.sh apps/kopuz "$_version"
     cargo fetch --locked
+    cargo fetch --locked --manifest-path apps/kopuz/Cargo.toml
 }
 
 build() {
     cd "kopuz-$_version"
     export SQLX_OFFLINE=true
     export KOPUZ_FLAVOR=nightly
-    cargo build --frozen --release -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+    export CARGO_TARGET_DIR="$PWD/target"
+    cargo build --frozen --release -p kopuz-kopuzd -p kopuz-ctl
+    cargo build --frozen --release --manifest-path apps/kopuz/Cargo.toml -p kopuz
 }
 
 package() {

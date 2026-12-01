@@ -15,6 +15,38 @@
         "type": "github"
       }
     },
+    "kopuz-gpui": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796120561,
+        "narHash": "sha256-twhNg6hO3DioCBCyZAlN7YcU+szYEba3dBCcoG4RPsU=",
+        "owner": "Kopuz-org",
+        "repo": "kopuz-gpui",
+        "rev": "4afd2c7572757d9fbfe9ddaeb258b84babe09943",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Kopuz-org",
+        "repo": "kopuz-gpui",
+        "type": "github"
+      }
+    },
+    "kopuz-legacy": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796120567,
+        "narHash": "sha256-UeMUYk7qpjA+rw+0CAT9zdkgHHxkllxh8m3wIflF+Qw=",
+        "owner": "Kopuz-org",
+        "repo": "kopuz-legacy",
+        "rev": "ac76c79788e886da3b0eedade3229bbbf9af0c41",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Kopuz-org",
+        "repo": "kopuz-legacy",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1791179034,
@@ -31,6 +63,8 @@
     "root": {
       "inputs": {
         "crane": "crane",
+        "kopuz-gpui": "kopuz-gpui",
+        "kopuz-legacy": "kopuz-legacy",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

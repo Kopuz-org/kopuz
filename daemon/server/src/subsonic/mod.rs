@@ -629,9 +629,18 @@ impl SubsonicClient {
         })
     }
 
+    /// What the server advertises. Only an answer is kept, a plain Subsonic server's refusal included: a probe
+    /// that failed, say on a timeout, reads as no extensions this once and is asked again next time, rather than
+    /// turning them off for the session.
     pub async fn extensions(&self) -> &OpenSubsonicExtensions {
-        self.extensions
-            .get_or_init(|| async {
+        static NONE: OpenSubsonicExtensions = OpenSubsonicExtensions {
+            sonic_similarity: false,
+            form_post: false,
+            index_based_queue: false,
+        };
+        let probe = self
+            .extensions
+            .get_or_try_init(|| async {
                 match self
                     .call::<GetOpenSubsonicExtensionsData>(
                         "getOpenSubsonicExtensions.view",
@@ -639,14 +648,22 @@ impl SubsonicClient {
                     )
                     .await
                 {
-                    Ok(data) => parse_extensions(&data.open_subsonic_extensions),
-                    Err(e) => {
-                        tracing::debug!("OpenSubsonic extension probe failed: {e}");
-                        OpenSubsonicExtensions::default()
+                    Ok(data) => Ok(parse_extensions(&data.open_subsonic_extensions)),
+                    // The server answered that it has no such call: it has no extensions either.
+                    Err(SourceError::Backend(message)) if message.starts_with(ENVELOPE_FAILED) => {
+                        Ok(OpenSubsonicExtensions::default())
                     }
+                    Err(e) => Err(e),
                 }
             })
-            .await
+            .await;
+        match probe {
+            Ok(extensions) => extensions,
+            Err(e) => {
+                tracing::debug!("OpenSubsonic extension probe failed: {e}");
+                &NONE
+            }
+        }
     }
 
     async fn has_sonic_similarity(&self) -> bool {
@@ -1435,11 +1452,14 @@ fn unwrap_response<T>(parsed: SubsonicEnvelope<T>) -> Result<SubsonicResponse<T>
     }
 }
 
+/// How an error the server answered with begins, as opposed to a request that got no answer.
+const ENVELOPE_FAILED: &str = "Subsonic request failed (";
+
 /// 40 is wrong credentials, 44 an invalid API key (OpenSubsonic) and 50 an account not allowed to do it.
 fn envelope_error(code: i32, message: &str) -> SourceError {
     match code {
         40 | 44 | 50 => SourceError::Auth,
-        _ => SourceError::Backend(format!("Subsonic request failed ({code}): {message}")),
+        _ => SourceError::Backend(format!("{ENVELOPE_FAILED}{code}): {message}")),
     }
 }
 

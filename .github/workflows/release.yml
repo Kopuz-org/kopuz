@@ -20,9 +20,14 @@ jobs:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: ubuntu-22.04
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install system dependencies
         run: |
@@ -44,10 +49,12 @@ jobs:
         run: cargo install dioxus-cli@0.7.9 --locked
 
       - name: Install Node dependencies
+        working-directory: apps/legacy
         run: npm ci
 
       - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css --content './apps/legacy/kopuz/**/*.rs,./apps/legacy/components/**/*.rs,./apps/legacy/pages/**/*.rs,./apps/legacy/hooks/**/*.rs,./daemon/player/**/*.rs,./daemon/reader/**/*.rs'
+        working-directory: apps/legacy
+        run: npx @tailwindcss/cli -i ./tailwind.css -o ./kopuz/assets/tailwind.css
 
       - name: Read and verify version
         id: version
@@ -55,7 +62,12 @@ jobs:
         run: bash scripts/release-version.sh
 
       - name: Build Linux application
+        working-directory: apps/legacy
         run: dx build --release --platform desktop --package kopuz-legacy --locked
+
+      # The app attaches to kopuzd; the AppImage carries its own, the .deb and .rpm depend on kopuz's.
+      - name: Build the daemon
+        run: cargo build --release --locked -p kopuz-kopuzd
 
       - name: Prepare AppDir
         run: |
@@ -64,6 +76,7 @@ jobs:
           mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
 
           cp target/dx/kopuz-legacy/release/linux/app/kopuz-legacy AppDir/usr/bin/kopuz-legacy
+          cp target/release/kopuzd AppDir/usr/bin/kopuzd
           cp data/moe.kopuz.legacy.desktop AppDir/usr/share/applications/
           cp apps/legacy/kopuz/assets/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/moe.kopuz.legacy.png
 
@@ -117,7 +130,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          dx bundle --release --platform desktop --package kopuz-legacy --package-types deb --out-dir bundle-deb --locked
+          (cd apps/legacy && dx bundle --release --platform desktop --package kopuz-legacy --package-types deb --out-dir "$GITHUB_WORKSPACE/bundle-deb" --locked)
           debs=(bundle-deb/*.deb)
           if [[ ${#debs[@]} -ne 1 ]]; then
             echo "Expected one .deb, found ${#debs[@]}"
@@ -127,7 +140,7 @@ jobs:
 
           # dx hands the crate version to RPM as is, and RPM refuses the "-" in 1.0.0-beta.1, so a beta has no .rpm.
           if [[ "$PRERELEASE" != true ]]; then
-            dx bundle --release --platform desktop --package kopuz-legacy --package-types rpm --out-dir bundle-rpm --locked
+            (cd apps/legacy && dx bundle --release --platform desktop --package kopuz-legacy --package-types rpm --out-dir "$GITHUB_WORKSPACE/bundle-rpm" --locked)
             rpms=(bundle-rpm/*.rpm)
             if [[ ${#rpms[@]} -ne 1 ]]; then
               echo "Expected one .rpm, found ${#rpms[@]}"
@@ -156,9 +169,14 @@ jobs:
   linux:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: ubuntu-22.04
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Install system dependencies
         run: |
@@ -193,7 +211,7 @@ jobs:
       - name: Build the app, daemon and command-line client
         env:
           KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
-        run: cargo build --release --locked -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl && cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
 
       - name: Name the binaries for Kopuz Nightly
         if: steps.version.outputs.nightly == 'true'
@@ -238,7 +256,7 @@ jobs:
             sed "s/@VERSION@/${VERSION}/" packaging/kopuz-nightly/kopuz-nightly.toml > "$config"
             cargo packager --config "$config" --release -f appimage --out-dir "$PWD/bundle-appimage"
           else
-            cargo packager -p kopuz --release -f appimage --out-dir "$PWD/bundle-appimage"
+            (cd apps/kopuz && cargo packager -p kopuz --release -f appimage --out-dir "$GITHUB_WORKSPACE/bundle-appimage")
           fi
           shopt -s nullglob
           appimages=(bundle-appimage/*.AppImage)
@@ -283,9 +301,14 @@ jobs:
   macos-legacy:
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: macos-15
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -300,18 +323,34 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Node dependencies
+        working-directory: apps/legacy
         run: npm ci
 
       - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css --content './apps/legacy/kopuz/**/*.rs,./apps/legacy/components/**/*.rs,./apps/legacy/pages/**/*.rs,./apps/legacy/hooks/**/*.rs,./daemon/player/**/*.rs,./daemon/reader/**/*.rs'
+        working-directory: apps/legacy
+        run: npx @tailwindcss/cli -i ./tailwind.css -o ./kopuz/assets/tailwind.css
 
       - name: Read and verify version
         id: version
         shell: bash
         run: bash scripts/release-version.sh
 
+      # dx bundles it beside the app (Dioxus.toml's external_bin), where the app looks for the daemon.
+      - name: Build and stage the daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p kopuz-kopuzd
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p apps/legacy/target/sidecar
+          cp target/release/kopuzd "apps/legacy/target/sidecar/kopuzd-${triple}"
+
       - name: Bundle macOS application
-        run: dx bundle --release --platform desktop --package kopuz-legacy --package-types macos --out-dir dist --locked
+        working-directory: apps/legacy
+        run: dx bundle --release --platform desktop --package kopuz-legacy --package-types macos --out-dir "$GITHUB_WORKSPACE/dist" --locked
+
+      - name: Check the bundle carries the daemon
+        run: test -x dist/KopuzLegacy.app/Contents/MacOS/kopuzd
 
       - name: Set bundle version and apply ad-hoc signature
         env:
@@ -319,6 +358,7 @@ jobs:
         run: |
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" dist/KopuzLegacy.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" dist/KopuzLegacy.app/Contents/Info.plist
+          codesign --force --sign - dist/KopuzLegacy.app/Contents/MacOS/kopuzd
           codesign --force --sign - dist/KopuzLegacy.app/Contents/MacOS/kopuz-legacy
           codesign --force --deep --sign - dist/KopuzLegacy.app
           codesign --verify --deep --strict --verbose=2 dist/KopuzLegacy.app
@@ -326,7 +366,7 @@ jobs:
       - name: Free disk space for DMG
         run: |
           cargo clean
-          rm -rf node_modules
+          rm -rf apps/legacy/node_modules
           df -h /
 
       - name: Create DMG and checksum
@@ -353,9 +393,14 @@ jobs:
   macos:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: macos-15
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -372,7 +417,7 @@ jobs:
       - name: Build the app, daemon and command-line client
         env:
           KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
-        run: cargo build --release --locked -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl && cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
 
       - name: Name the binaries for Kopuz Nightly
         if: steps.version.outputs.nightly == 'true'
@@ -394,7 +439,7 @@ jobs:
             sed "s/@VERSION@/${VERSION}/" packaging/kopuz-nightly/kopuz-nightly.toml > "$config"
             cargo packager --config "$config" --release -f app --out-dir "$PWD/dist"
           else
-            cargo packager -p kopuz --release -f app --out-dir "$PWD/dist"
+            (cd apps/kopuz && cargo packager -p kopuz --release -f app --out-dir "$GITHUB_WORKSPACE/dist")
           fi
 
       # Inside-out: the helpers first, then the bundle that seals them, never --deep.
@@ -444,11 +489,16 @@ jobs:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
     if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: windows-latest
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
+    # windows_legacy_tag rebuilds from a tag cut after the frontends became submodules; an older tag predates apps/legacy's layout.
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.windows_legacy_tag && format('refs/tags/{0}', inputs.windows_legacy_tag) || '' }}
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -473,10 +523,12 @@ jobs:
           $cargoBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Install Node dependencies
+        working-directory: apps/legacy
         run: npm ci
 
       - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css --content './apps/legacy/kopuz/**/*.rs,./apps/legacy/components/**/*.rs,./apps/legacy/pages/**/*.rs,./apps/legacy/hooks/**/*.rs,./daemon/player/**/*.rs,./daemon/reader/**/*.rs'
+        working-directory: apps/legacy
+        run: npx @tailwindcss/cli -i ./tailwind.css -o ./kopuz/assets/tailwind.css
 
       - name: Read and verify version
         id: version
@@ -490,13 +542,25 @@ jobs:
             bash scripts/release-version.sh
           fi
 
+      # dx installs it beside the app (Dioxus.toml's external_bin), where the app looks for the daemon.
+      - name: Build and stage the daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p kopuz-kopuzd
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p apps/legacy/target/sidecar
+          cp target/release/kopuzd.exe "apps/legacy/target/sidecar/kopuzd.exe-${triple}"
+
       - name: Build EXE and MSI installers
         shell: pwsh
+        working-directory: apps/legacy
         env:
           VERSION: ${{ steps.version.outputs.version }}
           PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
-          $nsisOutput = 'bundle-nsis'
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          $nsisOutput = Join-Path $env:GITHUB_WORKSPACE 'bundle-nsis'
           dx bundle --release --platform desktop --package kopuz-legacy --package-types nsis --out-dir $nsisOutput --locked 2>&1 |
             Tee-Object -FilePath dx-nsis.log
           if ($LASTEXITCODE -ne 0) {
@@ -506,7 +570,7 @@ jobs:
 
             # Dioxus 0.7.9 reuses the SemVer string for the numeric Windows version resource.
             # Repair that field in the generated script, preserving the beta version in the binary and installer text.
-            $nsisOutput = 'target/dx/kopuz-legacy/bundle/windows/nsis'
+            $nsisOutput = Join-Path $env:GITHUB_WORKSPACE 'target/dx/kopuz-legacy/bundle/windows/nsis'
             $scriptPath = Join-Path $nsisOutput 'KopuzLegacy.nsi'
             $script = Get-Content -LiteralPath $scriptPath -Raw
             $versionPattern = '(?m)^VIProductVersion "' + [regex]::Escape($env:VERSION) + '\.0"(?=\r?$)'
@@ -520,22 +584,23 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "makensis failed with the numeric version" }
           }
 
-          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $exe = @(Get-ChildItem $nsisOutput -Filter '*-setup.exe')
           if ($exe.Count -ne 1) {
             throw "Expected one EXE installer, found $($exe.Count)"
           }
-          Move-Item $exe[0].FullName "dist/Kopuz-Legacy-$env:VERSION-x64-setup.exe"
+          Move-Item $exe[0].FullName (Join-Path $dist "Kopuz-Legacy-$env:VERSION-x64-setup.exe")
 
           # WiX takes only numeric versions, so a beta ships the NSIS installer alone.
           if ($env:PRERELEASE -ne 'true') {
-            dx bundle --release --platform desktop --package kopuz-legacy --package-types msi --out-dir bundle-msi --locked
+            $msiOutput = Join-Path $env:GITHUB_WORKSPACE 'bundle-msi'
+            dx bundle --release --platform desktop --package kopuz-legacy --package-types msi --out-dir $msiOutput --locked
             if ($LASTEXITCODE -ne 0) { throw "dx bundle msi failed" }
-            $msi = @(Get-ChildItem bundle-msi -Filter *.msi)
+            $msi = @(Get-ChildItem $msiOutput -Filter *.msi)
             if ($msi.Count -ne 1) {
               throw "Expected one MSI installer, found $($msi.Count)"
             }
-            Move-Item $msi[0].FullName "dist/Kopuz-Legacy-$env:VERSION-x64.msi"
+            Move-Item $msi[0].FullName (Join-Path $dist "Kopuz-Legacy-$env:VERSION-x64.msi")
           }
 
       - name: Create Windows checksums
@@ -560,9 +625,14 @@ jobs:
   windows:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: windows-latest
+    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -582,7 +652,7 @@ jobs:
       - name: Build the app, daemon and command-line client
         env:
           KOPUZ_FLAVOR: ${{ steps.version.outputs.flavor }}
-        run: cargo build --release --locked -p kopuz -p kopuz-kopuzd -p kopuz-ctl
+        run: cargo build --release --locked -p kopuz-kopuzd -p kopuz-ctl && cargo build --release --locked --manifest-path apps/kopuz/Cargo.toml -p kopuz
 
       - name: Name the binaries for Kopuz Nightly
         if: steps.version.outputs.nightly == 'true'
@@ -609,7 +679,9 @@ jobs:
             (Get-Content packaging/kopuz-nightly/kopuz-nightly.toml -Raw).Replace('@VERSION@', $env:VERSION) | Set-Content $config -NoNewline
             cargo packager --config $config --release -f $formats --out-dir "$PWD\bundle"
           } else {
-            cargo packager -p kopuz --release -f $formats --out-dir "$PWD\bundle"
+            Push-Location apps/kopuz
+            cargo packager -p kopuz --release -f $formats --out-dir "$env:GITHUB_WORKSPACE\bundle"
+            Pop-Location
           }
           if ($LASTEXITCODE -ne 0) { throw "cargo packager failed" }
 
@@ -648,14 +720,14 @@ jobs:
 
   android:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
+    # The Android app is the GPUI one (apps/kopuz/mobile/kopuz-android), under the package id
+    # and signing key the legacy app shipped with, so it updates existing installs.
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
-    # 24.04, not 22.04: the binstall'd dx is built against glibc 2.39, and an
-    # APK has no host-glibc compatibility concerns (unlike the Linux job).
     runs-on: ubuntu-24.04
 
     # The signing secrets are scoped to the three steps that need them (guard,
-    # decode, APK build) instead of the whole job, so the toolchain-install and
-    # npm steps never see them. The `secrets` context is not available in step
+    # decode, APK build) instead of the whole job, so the toolchain-install
+    # steps never see them. The `secrets` context is not available in step
     # `if` expressions, so the decode gate reads this job-level boolean, which
     # carries no secret material.
     env:
@@ -663,31 +735,43 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
+      # build-apk.sh runs cargo under apps/kopuz, whose rust-toolchain.toml pins the toolchain, so the
+      # Android target has to go on that one rather than on stable.
+      - name: Install the pinned toolchain and the Android target
+        working-directory: apps/kopuz/mobile
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
 
+      # The app is its own Cargo workspace, with its own lockfile and target dir.
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/kopuz/mobile
 
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@e00d2c94cc0067b77737821097a62d91c0301baa # v1.21.1
+      # build-apk.sh compiles the shared Kotlin (media session, playback service, Android Auto)
+      # with kotlinc, which the runner does not carry.
+      - name: Install the Kotlin compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/kotlinc.zip" \
+            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
+          unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
 
-      - name: Install dioxus-cli
-        run: cargo binstall dioxus-cli@0.7.9 -y --force --disable-strategies compile
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Build CSS
-        run: npx @tailwindcss/cli -i ./tailwind.css -o ./apps/legacy/kopuz/assets/tailwind.css --content './apps/legacy/kopuz/**/*.rs,./apps/legacy/components/**/*.rs,./apps/legacy/pages/**/*.rs,./apps/legacy/hooks/**/*.rs,./daemon/player/**/*.rs,./daemon/reader/**/*.rs'
+      - name: Install the Android platform the app links against
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null
 
       - name: Read and verify version
         id: version
@@ -731,14 +815,25 @@ jobs:
       # ANDROID_NDK_LATEST_HOME is a runner machine variable, invisible to the
       # `env` expression context — it only resolves as a shell expansion here.
       - name: Build the release APK
+        shell: bash
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           KOPUZ_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KOPUZ_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KOPUZ_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
-          export NDK_HOME="$ANDROID_NDK_HOME"
-          ./packaging/android/build-apk.sh
+          set -euo pipefail
+          export ANDROID_NDK_VERSION="$(basename "${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}")"
+          export BUILD_TOOLS_VERSION="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          apps/kopuz/mobile/scripts/build-apk.sh --app kopuz --release
+
+          # Without the project key (forks, pull requests) build-apk.sh signs with a throwaway
+          # debug key; the name says so, so such a build is never mistaken for a release.
+          suffix=""
+          [[ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]] || suffix="-debug"
+          mkdir -p target/android
+          cp apps/kopuz/mobile/build/kopuz-gpui-app.apk \
+            "target/android/kopuz-${VERSION}-arm64-v8a${suffix}.apk"
 
       - name: Create Android checksum
         shell: bash
@@ -764,16 +859,60 @@ jobs:
             target/android/*.apk.sha256
           if-no-files-found: error
 
+  source:
+    # GitHub's tag archive leaves the frontend submodules out, so the source packages build from this one.
+    if: ${{ !inputs.windows_legacy_tag }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Pack the source with its submodules
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          NIGHTLY: ${{ contains(github.ref_name, '-nightly.') }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          prefix="kopuz-${version}/"
+          mkdir -p dist
+          tarball="dist/kopuz-${version}-src.tar"
+          git archive --format=tar --prefix="$prefix" -o "$tarball" HEAD
+          # Each submodule's own tree, under its path in the top one.
+          git submodule status --recursive | awk '{ print $2 }' | while read -r sub; do
+            git -C "$sub" archive --format=tar --prefix="${prefix}${sub}/" -o "$RUNNER_TEMP/sub.tar" HEAD
+            tar --concatenate -f "$tarball" "$RUNNER_TEMP/sub.tar"
+          done
+          gzip -n9 "$tarball"
+          (cd dist && sha256sum "kopuz-${version}-src.tar.gz" > "kopuz-${version}-src.tar.gz.sha256")
+          # Listed to a file: grep -q quits at its match, and under pipefail tar's write to the closed pipe fails the step.
+          tar -tzf "${tarball}.gz" > "$RUNNER_TEMP/src-files"
+          grep -qx "${prefix}apps/kopuz/Cargo.toml" "$RUNNER_TEMP/src-files"
+          grep -qx "${prefix}apps/legacy/Cargo.toml" "$RUNNER_TEMP/src-files"
+          if [[ "$NIGHTLY" == true ]]; then echo "artifact=kopuz-nightly-source" >> "$GITHUB_ENV"; else echo "artifact=kopuz-release-source-${version}" >> "$GITHUB_ENV"; fi
+
+      - name: Upload the source
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     # A release needs every job; a nightly only the GPUI Linux, macOS and Windows builds, whatever the others did.
     if: >-
       ${{ github.ref_type == 'tag' && !cancelled()
+      && needs.source.result == 'success'
       && needs.linux.result == 'success' && needs.windows.result == 'success'
       && ((contains(github.ref_name, '-nightly.') && needs.macos.result == 'success')
         || (needs.linux-legacy.result == 'success' && needs.macos.result == 'success'
           && needs.macos-legacy.result == 'success' && needs.windows-legacy.result == 'success'
           && needs.android.result == 'success')) }}
-    needs: [linux, linux-legacy, macos, macos-legacy, windows, windows-legacy, android]
+    needs: [source, linux, linux-legacy, macos, macos-legacy, windows, windows-legacy, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -804,6 +943,8 @@ jobs:
             dist/*.exe.sha256
             dist/*.dmg
             dist/*.dmg.sha256
+            dist/*-src.tar.gz
+            dist/*-src.tar.gz.sha256
 
       # A beta carries both apps but no MSI, and is never "latest", so the stable updater and the stores stay on the release.
       - name: Upload a beta as a pre-release
@@ -826,6 +967,8 @@ jobs:
             dist/*.exe.sha256
             dist/*.apk
             dist/*.apk.sha256
+            dist/*-src.tar.gz
+            dist/*-src.tar.gz.sha256
 
       - name: Upload packages to GitHub release
         if: ${{ !contains(github.ref_name, '-nightly.') && !contains(github.ref_name, '-beta.') && !contains(github.ref_name, '-rc.') }}
@@ -848,6 +991,8 @@ jobs:
             dist/*.msi.sha256
             dist/*.apk
             dist/*.apk.sha256
+            dist/*-src.tar.gz
+            dist/*-src.tar.gz.sha256
 
   aur:
     # A bare condition would also wait on publish's own needs, so a nightly's macOS failure would skip this.

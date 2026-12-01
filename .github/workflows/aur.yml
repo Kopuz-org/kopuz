@@ -77,8 +77,12 @@ jobs:
           version="${TAG#v}"
           release="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
           mkdir -p dist
-          curl -fsSL --retry 3 -o "dist/source.tar.gz" \
-            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          # The release's own source tarball carries the frontend submodules; a tag from before it has GitHub's archive.
+          if ! curl -fsSL --retry 3 -o "dist/source.tar.gz" "${release}/kopuz-${version}-src.tar.gz"; then
+            archive="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+            curl -fsSL --retry 3 -o "dist/source.tar.gz" "$archive"
+            echo "$archive" > dist/source-url
+          fi
 
           # Each line: AUR package, file its checksum comes from, and whether makepkg builds it or only checks the source.
           plan=()
@@ -132,6 +136,7 @@ jobs:
             if ! sudo -u builder env \
               HOME=/home/builder \
               PKG="$pkg" VERSION="${TAG#v}" SOURCE_FILE="$PWD/$file" VERIFY="$verify" \
+              SOURCE_URL="$(cat dist/source-url 2>/dev/null || true)" \
               GIT_SSH_COMMAND="ssh -i /home/builder/.ssh/aur -o StrictHostKeyChecking=accept-new" \
               bash scripts/publish-aur.sh; then
               echo "::error::Publishing ${pkg} failed"

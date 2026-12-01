@@ -1,16 +1,21 @@
 # Agent Development Guide
 
 A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust + Dioxus
-music player; one Cargo workspace holds the daemon and its frontends, laid out by
-layer under `shared/`, `daemon/` and `apps/` (see Directory Structure). See
-`CONTRIBUTING.md` for the human process and `README.md` for platform setup.
+music player; one Cargo workspace holds the daemon, laid out by layer under
+`shared/`, `daemon/` and `apps/`, and its two frontends are submodules with
+workspaces of their own (see Directory Structure). See
+`CONTRIBUTING.md` for the human process and the
+[wiki](https://github.com/Kopuz-org/kopuz/wiki) for platform setup.
 
 ## Commands
 
-- **Serve (dev):** `just serve` — regenerates Tailwind, then `dx serve --package kopuz-legacy`.
+- **Submodules:** `git submodule update --init --recursive` after a clone or a
+  pull that moves `apps/kopuz` or `apps/legacy`.
+- **Serve (dev):** `just serve` (= `just legacy serve`) — regenerates Tailwind, then
+  `dx serve` for the legacy app on a debug `kopuzd` and a socket of its own.
   Debug builds use a separate `kopuz-debug.db`, so this never touches real data
   (`KOPUZ_DB_PATH` overrides the location).
-- **Build (release):** `just build` (= `dx build --package kopuz-legacy --release`).
+- **Build (release):** `just build` (= `just legacy build`).
 - **GPUI frontend:** `just gpui run` builds it and `kopuzd` and starts both on
   a dev socket; `just gpui` lists the rest. See `apps/kopuz/CLAUDE.md`.
 - **Lint (gate):** `cargo clippy --workspace --all-targets -- -D warnings`. Run it
@@ -34,7 +39,7 @@ Run clippy (debug + release), fmt, and the tests covering your change before eac
   prepare.
 - **Crate wall:** the frontend crates (`hooks`, `pages`, `components`) reach
   the daemon through `api` and nothing else. They do not depend on `db`,
-  `daemon`, `server`, `reader` or (off Android) `player`: no database handle,
+  `daemon`, `server`, `reader` or `player`: no database handle,
   no domain model, no media source, no credentials, no system integration. A
   feature that needs one of those is a daemon service with an API method, not a
   hook. Pages render the wire rows themselves — `api::TrackInfo`,
@@ -92,17 +97,21 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `shared/` — the daemon ↔ frontend contract. Depends on nothing else in the repo.
 - `daemon/` — the daemon and everything behind it. Depends only on `shared/`.
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
-  on `shared/`; each app (`apps/cli`, `apps/legacy/`, `apps/kopuz/`) on `shared/` and
-  `apps/common/`, never on `daemon/` or another app. The one exception, listed
-  in the script: the Dioxus app hosts the daemon in-process and drives `player`
-  on Android.
+  on `shared/`; `apps/cli` on `shared/` and `apps/common/`, never on `daemon/`.
 
-A bare `cargo build` / `cargo test` covers the default members (everything but
-the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
+The two app frontends are git submodules, each its own repo and Cargo workspace,
+outside this one: `apps/kopuz` is
+[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and `apps/legacy` is
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). They reach `kopuzd`
+over its socket and start it through `client::launch` when nothing answers. Their
+manifests name this repo's contract crates by git and carry version `0.0.0`;
+`scripts/pin-frontend.sh` points them at this checkout and stamps its version,
+which the release, the Nix packages and the AUR source packages all run. Kopuz
+has one version: this workspace's. A change to a frontend is a commit in its repo,
+then a submodule bump here.
 
-- `apps/legacy/kopuz` — the legacy Dioxus app, package and binary `kopuz-legacy`
-  (entry `main.rs`, `build.rs` font/asset embedding + Android packaging). Hosts
-  the daemon core in-process.
+- `apps/legacy` — the legacy Dioxus app, package and binary `kopuz-legacy`
+  (its `kopuz` crate, plus `hooks`, `pages`, `components`, `kopuz_route`).
 - `shared/api` — the client-facing trait and its wire types; `shared/proto` —
   the gRPC schema; `apps/common/client` — the same trait over a socket.
 - `daemon/core` — the core: session, library, catalog, radio, sources,
@@ -113,15 +122,12 @@ the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
   IO. Daemon-side: what crosses to a frontend is `api::TrackInfo`.
 - `daemon/db` — SQLite backend, `ReadStore` / `Storage`, migrations.
 - `daemon/server` — `MediaSource` backends, sync, cover resolution.
-- `apps/legacy/hooks` — Dioxus data hooks over the API (queries, player controller,
-  artwork, sources).
-- `apps/legacy/pages`, `apps/legacy/components`, `apps/legacy/kopuz_route` — UI + routing.
-- `apps/kopuz/` — the native GPUI frontend: `app` (the `kopuz` binary) and
-  its feature crates, a socket-only client. `vendor/gpui-pre-linux` is its
-  patched gpui platform crate, applied through the root `[patch.crates-io]`.
+- `apps/kopuz/` — the native GPUI frontend: `crates/app` (the `kopuz` binary)
+  and its feature crates, a socket-only client, with its patched gpui platform
+  crate in `vendor/` and the Android app in `mobile/`.
 - `daemon/player` audio · `daemon/radio` · `daemon/scrobble` · `daemon/discord-presence`
   · `apps/common/i18n` · `shared/utils` (`CoverUrl`, image-URL builders; frontend utilities do not link SQLite).
-- `apps/legacy/kopuz/android-src/` — Kotlin media-session classes its `build.rs` copies into the Android build.
+- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the GPUI Android app (`apps/kopuz/mobile`).
 - `packaging/` (flatpak / AUR / nix) · `scripts/` (codegen + vendor helpers).
 
 ## Issues and PRs

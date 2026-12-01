@@ -329,6 +329,16 @@ track_count =
         [one] { $count } ട്രാക്ക്
        *[other] { $count } ട്രാക്കുകൾ
     }
+album_count =
+    { $count ->
+        [one] { $count } ആൽബം
+       *[other] { $count } ആൽബങ്ങൾ
+    }
+artist_count =
+    { $count ->
+        [one] { $count } കലാകാരൻ
+       *[other] { $count } കലാകാരന്മാർ
+    }
 songs = പാട്ടുകൾ
 min = മിനിറ്റ്
 
@@ -1058,7 +1068,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = ആപ്പ്
 settings_group_playback = പ്ലേബാക്ക്
 settings_group_services = സേവനങ്ങൾ
 settings_group_theme = തീം
@@ -1280,8 +1289,6 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = "{ $title }" അടുത്തതായി പ്ലേ ചെയ്യും
-swiped_add_to_queue = "{ $title }" ക്യൂവിലേക്ക് ചേർത്തു
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
@@ -1353,3 +1360,57 @@ sonic_path_start = ഇവിടെ നിന്ന് സോണിക് പാ�
 sonic_path_end = ഇവിടെ വരെയുള്ള സോണിക് പാത്ത്
 sonic_path_marked = സോണിക് പാത്ത് ഇവിടെ തുടങ്ങുന്നു. മറ്റൊരു പാട്ടിൽ “ഇവിടെ വരെയുള്ള സോണിക് പാത്ത്” തിരഞ്ഞെടുക്കുക.
 integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key

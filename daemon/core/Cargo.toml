@@ -17,7 +17,9 @@ workspace = true
 
 [dependencies]
 api = { workspace = true }
+aes-gcm = { workspace = true }
 db = { workspace = true }
+hub-proto = { workspace = true }
 discord-presence = { workspace = true }
 scrobble = { workspace = true }
 webbrowser = { workspace = true }
@@ -34,6 +36,7 @@ reader = { workspace = true }
 server = { workspace = true }
 symphonia = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process"] }
+tokio-stream = { workspace = true }
 tracing = { workspace = true }
 rand = { workspace = true }
 async-trait = { workspace = true }
@@ -51,3 +54,4 @@ libc = { workspace = true }
 bundled-plugins = { workspace = true, features = ["examples"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["net", "test-util", "rt-multi-thread"] }
+tokio-stream = { workspace = true, features = ["net"] }

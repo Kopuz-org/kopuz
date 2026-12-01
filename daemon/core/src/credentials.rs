@@ -7,9 +7,52 @@ const MUSICBRAINZ_TOKEN: &str = "musicbrainz_token";
 const LIBREFM_SESSION_KEY: &str = "librefm_session_key";
 /// An integration plugin's answers are stored as `plugin/<id>/<field>`.
 const PLUGIN_PREFIX: &str = "plugin/";
+const HUB_ACCESS_TOKEN: &str = "hub/access_token";
+const HUB_REFRESH_TOKEN: &str = "hub/refresh_token";
+const HUB_ACCESS_EXPIRES_AT: &str = "hub/access_expires_at";
+const HUB_USER_ID: &str = "hub/user_id";
+const HUB_EMAIL: &str = "hub/email";
+const HUB_DISPLAY_NAME: &str = "hub/display_name";
+const HUB_DEVICE_ID: &str = "hub/device_id";
+const HUB_DEVICE_PUBLIC_KEY: &str = "hub/device_public_key";
+const HUB_DEVICE_SECRET_KEY: &str = "hub/device_secret_key";
+const HUB_URL: &str = "hub/url";
+const HUB_ACCOUNT_KEY: &str = "hub/account_key";
+const HUB_ACCOUNT_KEY_USER_ID: &str = "hub/account_key_user_id";
 
 /// One integration plugin's answers, by field key.
 pub type PluginAnswers = BTreeMap<String, String>;
+
+/// Kopuzer hub session tokens and persistent device keys; never printed in `Debug`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct HubCredentials {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub access_expires_at_unix: i64,
+    pub user_id: String,
+    pub email: String,
+    pub display_name: String,
+    pub device_id: String,
+    pub device_public_key: String,
+    pub device_secret_key: String,
+    pub url: String,
+    /// The end-to-end key, base64url. Kept across sign-out so signing back in
+    /// to the same account does not ask for the recovery code again.
+    pub account_key: String,
+    pub account_key_user_id: String,
+}
+
+impl HubCredentials {
+    pub fn clear_session(&mut self) {
+        self.access_token.clear();
+        self.refresh_token.clear();
+        self.access_expires_at_unix = 0;
+        self.user_id.clear();
+        self.email.clear();
+        self.display_name.clear();
+        self.url.clear();
+    }
+}
 
 /// Each value is empty while it is unset.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -17,6 +60,8 @@ pub struct Credentials {
     /// The ListenBrainz user token.
     pub musicbrainz_token: String,
     pub librefm_session_key: String,
+    /// Kopuzer hub account session and device key material.
+    pub hub: HubCredentials,
     /// Every answer an integration plugin was given, secret or not, by plugin id.
     /// None of it belongs in a settings file, since a secret may sit beside it.
     pub plugins: BTreeMap<String, PluginAnswers>,
@@ -27,6 +72,20 @@ impl Credentials {
         let mut take = |key: &str| rows.remove(key).unwrap_or_default();
         let musicbrainz_token = take(MUSICBRAINZ_TOKEN);
         let librefm_session_key = take(LIBREFM_SESSION_KEY);
+        let hub = HubCredentials {
+            access_token: take(HUB_ACCESS_TOKEN),
+            refresh_token: take(HUB_REFRESH_TOKEN),
+            access_expires_at_unix: take(HUB_ACCESS_EXPIRES_AT).parse().unwrap_or(0),
+            user_id: take(HUB_USER_ID),
+            email: take(HUB_EMAIL),
+            display_name: take(HUB_DISPLAY_NAME),
+            device_id: take(HUB_DEVICE_ID),
+            device_public_key: take(HUB_DEVICE_PUBLIC_KEY),
+            device_secret_key: take(HUB_DEVICE_SECRET_KEY),
+            url: take(HUB_URL),
+            account_key: take(HUB_ACCOUNT_KEY),
+            account_key_user_id: take(HUB_ACCOUNT_KEY_USER_ID),
+        };
         let mut plugins: BTreeMap<String, PluginAnswers> = BTreeMap::new();
         for (key, value) in rows {
             let Some((id, field)) = key
@@ -43,25 +102,57 @@ impl Credentials {
         Self {
             musicbrainz_token,
             librefm_session_key,
+            hub,
             plugins,
         }
     }
 
     /// Each value under the `integration_credentials` key it is stored by.
-    fn rows(&self) -> HashMap<String, &str> {
+    fn rows(&self) -> HashMap<String, String> {
         let mut rows = HashMap::from([
             (
                 MUSICBRAINZ_TOKEN.to_string(),
-                self.musicbrainz_token.as_str(),
+                self.musicbrainz_token.clone(),
             ),
             (
                 LIBREFM_SESSION_KEY.to_string(),
-                self.librefm_session_key.as_str(),
+                self.librefm_session_key.clone(),
+            ),
+            (HUB_ACCESS_TOKEN.to_string(), self.hub.access_token.clone()),
+            (
+                HUB_REFRESH_TOKEN.to_string(),
+                self.hub.refresh_token.clone(),
+            ),
+            (
+                HUB_ACCESS_EXPIRES_AT.to_string(),
+                if self.hub.access_expires_at_unix > 0 {
+                    self.hub.access_expires_at_unix.to_string()
+                } else {
+                    String::new()
+                },
+            ),
+            (HUB_USER_ID.to_string(), self.hub.user_id.clone()),
+            (HUB_EMAIL.to_string(), self.hub.email.clone()),
+            (HUB_DISPLAY_NAME.to_string(), self.hub.display_name.clone()),
+            (HUB_DEVICE_ID.to_string(), self.hub.device_id.clone()),
+            (
+                HUB_DEVICE_PUBLIC_KEY.to_string(),
+                self.hub.device_public_key.clone(),
+            ),
+            (
+                HUB_DEVICE_SECRET_KEY.to_string(),
+                self.hub.device_secret_key.clone(),
+            ),
+            (HUB_URL.to_string(), self.hub.url.clone()),
+            (HUB_ACCOUNT_KEY.to_string(), self.hub.account_key.clone()),
+            (
+                HUB_ACCOUNT_KEY_USER_ID.to_string(),
+                self.hub.account_key_user_id.clone(),
             ),
         ]);
         for (id, answers) in &self.plugins {
             for (field, value) in answers {
-                rows.insert(format!("{PLUGIN_PREFIX}{id}/{field}"), value.as_str());
+                rows.insert(format!("{PLUGIN_PREFIX}{id}/{field}"), value.clone());
             }
         }
         rows
@@ -128,8 +219,8 @@ impl CredentialStore {
             .map(|key| key.as_ref())
             .collect();
         for key in keys {
-            let value = new.get(key).copied().unwrap_or_default();
-            if old.get(key).copied().unwrap_or_default() != value {
+            let value = new.get(key).map(String::as_str).unwrap_or_default();
+            if old.get(key).map(String::as_str).unwrap_or_default() != value {
                 self.db.set_integration_credential(key, value).await?;
             }
         }

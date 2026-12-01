@@ -17,6 +17,8 @@
 //! Playback mutations use typed unary RPCs. `events()` owns a reattaching
 //! server-streaming subscription.
 
+pub mod launch;
+
 use std::path::{Path, PathBuf};
 
 use api::{
@@ -2008,5 +2010,358 @@ impl api::SourceApi for GrpcApi {
             .await
             .map_err(wire_error)?;
         Ok(convert::integration_info_from_proto(info.get_ref()))
+    }
+}
+
+#[async_trait::async_trait]
+impl api::HubApi for GrpcApi {
+    async fn hub_status(&self) -> Result<api::HubStatus, ApiError> {
+        let status = self
+            .client()
+            .get_hub_status(Request::new(proto::GetHubStatusRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_status_from_proto(status.get_ref()))
+    }
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_register(Request::new(proto::HubRegisterRequest {
+                email,
+                password,
+                display_name,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_login(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_login(Request::new(proto::HubLoginRequest { email, password }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_oauth_login(
+        &self,
+        provider: api::HubOauthProvider,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_oauth_login(Request::new(proto::HubOauthLoginRequest {
+                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: api::HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<api::HubOauthStart, ApiError> {
+        let start = self
+            .client()
+            .hub_begin_oauth(Request::new(proto::HubBeginOauthRequest {
+                provider: convert::hub_oauth_provider_to_proto(provider) as i32,
+                redirect_uri,
+                code_challenge,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_oauth_start_from_proto(start.get_ref()))
+    }
+
+    async fn hub_complete_oauth(
+        &self,
+        request: api::HubOauthCompleteRequest,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_complete_oauth(Request::new(convert::hub_oauth_complete_to_proto(&request)))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        let challenge = self
+            .client()
+            .hub_begin_passkey_registration(Request::new(
+                proto::HubBeginPasskeyRegistrationRequest { passkey_name },
+            ))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_challenge_from_proto(
+            challenge.get_ref(),
+        ))
+    }
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<api::HubPasskeyInfo, ApiError> {
+        let info = self
+            .client()
+            .hub_finish_passkey_registration(Request::new(
+                proto::HubFinishPasskeyRegistrationRequest {
+                    challenge_id,
+                    passkey_name,
+                    credential_json,
+                },
+            ))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_info_from_proto(info.get_ref()))
+    }
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        let challenge = self
+            .client()
+            .hub_begin_passkey_login(Request::new(proto::HubBeginPasskeyLoginRequest { email }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_passkey_challenge_from_proto(
+            challenge.get_ref(),
+        ))
+    }
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        let result = self
+            .client()
+            .hub_finish_passkey_login(Request::new(proto::HubFinishPasskeyLoginRequest {
+                challenge_id,
+                credential_json,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::hub_auth_result_from_proto(result.get_ref()))
+    }
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<api::HubPasskeyInfo>, ApiError> {
+        let list = self
+            .client()
+            .hub_list_passkeys(Request::new(proto::HubListPasskeysRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(list
+            .get_ref()
+            .passkeys
+            .iter()
+            .map(convert::hub_passkey_info_from_proto)
+            .collect())
+    }
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError> {
+        self.client()
+            .hub_delete_passkey(Request::new(proto::HubDeletePasskeyRequest { passkey_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn hub_logout(&self) -> Result<(), ApiError> {
+        self.client()
+            .hub_logout(Request::new(proto::HubLogoutRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn hub_list_devices(&self) -> Result<Vec<api::HubDeviceInfo>, ApiError> {
+        let list = self
+            .client()
+            .hub_list_devices(Request::new(proto::HubListDevicesRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(list
+            .get_ref()
+            .devices
+            .iter()
+            .map(convert::hub_device_info_from_proto)
+            .collect())
+    }
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError> {
+        self.client()
+            .hub_revoke_device(Request::new(proto::HubRevokeDeviceRequest { device_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_status(&self) -> Result<api::JamStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_jam_status(Request::new(proto::GetJamStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_status_from_proto(&resp))
+    }
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: api::JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<api::JamRoomState, ApiError> {
+        let resp = self
+            .client()
+            .jam_create(Request::new(proto::JamCreateRequest {
+                name,
+                policy: convert::jam_policy_to_proto(policy) as i32,
+                seed_current_queue,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_room_from_proto(&resp))
+    }
+
+    async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {
+        let resp = self
+            .client()
+            .jam_join(Request::new(proto::JamJoinRequest { invite_code }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::jam_room_from_proto(&resp))
+    }
+
+    async fn jam_leave(&self) -> Result<(), ApiError> {
+        self.client()
+            .jam_leave(Request::new(proto::JamLeaveRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError> {
+        self.client()
+            .jam_set_playback(Request::new(proto::JamSetPlaybackRequest {
+                current_index,
+                playing,
+                position_ms,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError> {
+        self.client()
+            .jam_enqueue(Request::new(proto::JamEnqueueRequest {
+                track_keys,
+                play_next,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError> {
+        self.client()
+            .jam_remove_track(Request::new(proto::JamRemoveTrackRequest { entry_id }))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn hub_sync_status(&self) -> Result<api::HubSyncStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_hub_sync_status(Request::new(proto::GetHubSyncStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_sync_status_from_proto(&resp))
+    }
+
+    async fn hub_sync_now(&self) -> Result<api::HubSyncStatus, ApiError> {
+        let resp = self
+            .client()
+            .hub_sync_now(Request::new(proto::HubSyncNowRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_sync_status_from_proto(&resp))
+    }
+
+    async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .get_hub_account_key_status(Request::new(proto::GetHubAccountKeyStatusRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_create_account_key(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .create_hub_account_key(Request::new(proto::CreateHubAccountKeyRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_import_account_key(
+        &self,
+        code: String,
+    ) -> Result<api::HubAccountKeyStatus, ApiError> {
+        let resp = self
+            .client()
+            .import_hub_account_key(Request::new(proto::ImportHubAccountKeyRequest {
+                recovery_code: code,
+            }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(convert::hub_account_key_status_from_proto(&resp))
+    }
+
+    async fn hub_export_account_key(&self) -> Result<String, ApiError> {
+        let resp = self
+            .client()
+            .export_hub_account_key(Request::new(proto::ExportHubAccountKeyRequest {}))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(resp.recovery_code)
     }
 }

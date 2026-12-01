@@ -353,6 +353,22 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     spotify.spawn_discovery();
     let jellyfin_remote = crate::JellyfinSink::new(session.clone());
     let subsonic_jukebox = crate::SubsonicJukeboxSink::new(session.clone());
+    let hub = crate::HubService::new(config_service.clone(), credentials.clone(), session.clone());
+    let hub_remote = crate::HubRemoteSink::new(hub.clone(), session.clone());
+    let hub_jam = crate::HubJamService::new(
+        hub.clone(),
+        session.clone(),
+        library.clone(),
+        catalog.clone(),
+    );
+    let hub_sync = crate::HubSyncService::new(hub.clone(), database.clone(), session.clone());
+    hub_sync.spawn();
+    crate::hub::remote::spawn_hub_remote(
+        hub.clone(),
+        session.clone(),
+        library.clone(),
+        catalog.clone(),
+    );
     let integrations =
         crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);
     let plugin_integrations = Arc::clone(integrations.plugins());
@@ -377,7 +393,11 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_external_controller(config::MusicService::Subsonic, subsonic_jukebox.clone())
             .with_external_controller(config::MusicService::Custom, subsonic_jukebox)
             .with_video(crate::VideoService::new(database.clone(), session.clone()))
-            .with_integrations(integrations),
+            .with_integrations(integrations)
+            .with_hub(hub)
+            .with_hub_remote(hub_remote)
+            .with_hub_jam(hub_jam)
+            .with_hub_sync(hub_sync),
     );
     api.watch_plugins();
     plugin_integrations.attach_bridge(Arc::new(crate::plugin_bridge::ApiBridge::new(
@@ -390,6 +410,8 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
     crate::plugin_listeners::spawn(&session, Arc::clone(&plugin_integrations));
     crate::plugin_audio::spawn(session.audio_meter(), Arc::clone(&plugin_integrations));
     crate::plugin_ticks::spawn(Arc::clone(&plugin_integrations));
+    #[cfg(target_os = "android")]
+    crate::android_auto::spawn(api.clone());
 
     Ok(Core {
         api,

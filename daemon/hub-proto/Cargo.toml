@@ -1,0 +1,25 @@
+[package]
+name = "kopuz-hub-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+
+[lib]
+name = "hub_proto"
+
+[lints]
+workspace = true
+
+[dependencies]
+prost = { workspace = true }
+tonic = { workspace = true, features = ["tls", "tls-webpki-roots"] }
+
+[build-dependencies]
+prost = { workspace = true }
+protox = { workspace = true }
+tonic-build = { workspace = true }

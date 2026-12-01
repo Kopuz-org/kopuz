@@ -47,7 +47,7 @@ modules:
   - name: kopuz-legacy
     buildsystem: simple
     build-commands:
-      - install -Dm755 -t ${FLATPAK_DEST}/bin usr/bin/kopuz-legacy
+      - install -Dm755 -t ${FLATPAK_DEST}/bin usr/bin/kopuz-legacy usr/bin/kopuzd
       - install -Dm644 moe.kopuz.legacy.desktop ${FLATPAK_DEST}/share/applications/${FLATPAK_ID}.desktop
       - install -Dm644 logo.png ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
     sources:

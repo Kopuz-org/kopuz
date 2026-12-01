@@ -8,7 +8,7 @@ authors = ["temidaradev"]
 category = "Music"
 description = "A modern, lightweight music player built with Rust and GPUI, from the latest development code."
 license-file = "../../LICENSE"
-icons = ["logo.png", "app.ico"]
+icons = ["logo.png", "../../apps/kopuz/packaging/kopuz-nightly/app.ico"]
 deep-link-protocols = [{ schemes = ["kopuz"] }]
 binaries-dir = "../../target/release"
 binaries = [
@@ -19,8 +19,8 @@ binaries = [
 
 [macos]
 minimum-system-version = "11.0"
-info-plist-path = "../kopuz/Info.plist"
+info-plist-path = "../../apps/kopuz/packaging/kopuz/Info.plist"
 
 [nsis]
-installer-icon = "app.ico"
-template = "../kopuz/installer.nsi"
+installer-icon = "../../apps/kopuz/packaging/kopuz-nightly/app.ico"
+template = "../../apps/kopuz/packaging/kopuz/installer.nsi"

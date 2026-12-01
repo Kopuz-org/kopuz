@@ -174,6 +174,37 @@ service Kopuz {
   rpc GetBrowserProfiles(GetBrowserProfilesRequest) returns (BrowserProfileList);
   rpc ConnectIntegrationFromBrowser(ConnectIntegrationFromBrowserRequest) returns (IntegrationInfo);
 
+  rpc GetHubStatus(GetHubStatusRequest) returns (HubStatus);
+  rpc HubRegister(HubRegisterRequest) returns (HubAuthResult);
+  rpc HubLogin(HubLoginRequest) returns (HubAuthResult);
+  rpc HubOauthLogin(HubOauthLoginRequest) returns (HubAuthResult);
+  rpc HubBeginOauth(HubBeginOauthRequest) returns (HubOauthStart);
+  rpc HubCompleteOauth(HubCompleteOauthRequest) returns (HubAuthResult);
+  rpc HubBeginPasskeyRegistration(HubBeginPasskeyRegistrationRequest) returns (HubPasskeyChallenge);
+  rpc HubFinishPasskeyRegistration(HubFinishPasskeyRegistrationRequest) returns (HubPasskeyInfo);
+  rpc HubBeginPasskeyLogin(HubBeginPasskeyLoginRequest) returns (HubPasskeyChallenge);
+  rpc HubFinishPasskeyLogin(HubFinishPasskeyLoginRequest) returns (HubAuthResult);
+  rpc HubListPasskeys(HubListPasskeysRequest) returns (HubPasskeyList);
+  rpc HubDeletePasskey(HubDeletePasskeyRequest) returns (Unit);
+  rpc HubLogout(HubLogoutRequest) returns (Unit);
+  rpc HubListDevices(HubListDevicesRequest) returns (HubDeviceList);
+  rpc HubRevokeDevice(HubRevokeDeviceRequest) returns (Unit);
+
+  rpc GetJamStatus(GetJamStatusRequest) returns (JamStatus);
+  rpc JamCreate(JamCreateRequest) returns (JamRoomState);
+  rpc JamJoin(JamJoinRequest) returns (JamRoomState);
+  rpc JamLeave(JamLeaveRequest) returns (Unit);
+  rpc JamSetPlayback(JamSetPlaybackRequest) returns (Unit);
+  rpc JamEnqueue(JamEnqueueRequest) returns (Unit);
+  rpc JamRemoveTrack(JamRemoveTrackRequest) returns (Unit);
+
+  rpc GetHubSyncStatus(GetHubSyncStatusRequest) returns (HubSyncStatus);
+  rpc HubSyncNow(HubSyncNowRequest) returns (HubSyncStatus);
+  rpc GetHubAccountKeyStatus(GetHubAccountKeyStatusRequest) returns (HubAccountKeyStatus);
+  rpc CreateHubAccountKey(CreateHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ImportHubAccountKey(ImportHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ExportHubAccountKey(ExportHubAccountKeyRequest) returns (HubRecoveryCode);
+
   rpc GetArtwork(ArtworkRequest) returns (stream ArtworkChunk);
   rpc GetVideo(VideoRequest) returns (VideoChunk);
 }
@@ -2157,6 +2188,9 @@ message ConfigEdit {
     bool offline_cache_enabled = 84;
     uint64 offline_cache_max_bytes = 85;
     string listen_address = 86;
+    string hub_url = 94;
+    bool hub_sync_enabled = 95;
+    bool hub_remote_control_enabled = 96;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2288,6 +2322,9 @@ enum SettingKey {
   SETTING_KEY_OUTPUT_DEVICE = 90;
   SETTING_KEY_EXCLUSIVE_OUTPUT = 91;
   SETTING_KEY_PREFER_WORD_SYNCED_LYRICS = 92;
+  SETTING_KEY_HUB_URL = 94;
+  SETTING_KEY_HUB_SYNC_ENABLED = 95;
+  SETTING_KEY_HUB_REMOTE_CONTROL_ENABLED = 96;
 }
 
 message GetFrontendPrefsRequest {
@@ -2599,6 +2636,10 @@ message Config {
   optional string output_device = 90;
   bool exclusive_output = 91;
   bool prefer_word_synced_lyrics = 92;
+  // Absent from a peer that predates the hub settings, which must read as the defaults.
+  optional string hub_url = 94;
+  optional bool hub_sync_enabled = 95;
+  optional bool hub_remote_control_enabled = 96;
 }
 
 message DownloaderOptions {
@@ -2914,6 +2955,7 @@ enum Table {
   TABLE_STATIONS = 8;
   TABLE_ARTISTS = 9;
   TABLE_PLUGINS = 10;
+  TABLE_HUB = 11;
 }
 
 enum JobKind {
@@ -3013,3 +3055,268 @@ message SimilarArtist {
 message SimilarArtists {
   repeated SimilarArtist artists = 1;
 }
+
+// ---------------- Kopuzer hub account & auth ----------------
+
+enum HubOauthProvider {
+  HUB_OAUTH_PROVIDER_UNSPECIFIED = 0;
+  HUB_OAUTH_PROVIDER_GOOGLE = 1;
+  HUB_OAUTH_PROVIDER_APPLE = 2;
+  HUB_OAUTH_PROVIDER_FACEBOOK = 3;
+}
+
+message GetHubStatusRequest {}
+message HubListPasskeysRequest {}
+message HubLogoutRequest {}
+message HubListDevicesRequest {}
+
+message HubRegisterRequest {
+  string email = 1;
+  string password = 2;
+  string display_name = 3;
+}
+
+message HubLoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message HubOauthLoginRequest {
+  HubOauthProvider provider = 1;
+}
+
+message HubBeginOauthRequest {
+  HubOauthProvider provider = 1;
+  string redirect_uri = 2;
+  string code_challenge = 3;
+}
+
+message HubOauthStart {
+  string authorization_url = 1;
+  string state = 2;
+}
+
+message HubCompleteOauthRequest {
+  HubOauthProvider provider = 1;
+  string code = 2;
+  string redirect_uri = 3;
+  string state = 4;
+  string code_verifier = 5;
+  string id_token = 6;
+  string access_token = 7;
+  string display_name_hint = 8;
+}
+
+message HubBeginPasskeyRegistrationRequest {
+  string passkey_name = 1;
+}
+
+message HubFinishPasskeyRegistrationRequest {
+  string challenge_id = 1;
+  string passkey_name = 2;
+  string credential_json = 3;
+}
+
+message HubBeginPasskeyLoginRequest {
+  optional string email = 1;
+}
+
+message HubFinishPasskeyLoginRequest {
+  string challenge_id = 1;
+  string credential_json = 2;
+}
+
+message HubPasskeyChallenge {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message HubPasskeyInfo {
+  string id = 1;
+  string name = 2;
+  int64 created_at_unix = 3;
+  int64 last_used_at_unix = 4;
+}
+
+message HubPasskeyList {
+  repeated HubPasskeyInfo passkeys = 1;
+}
+
+message HubDeletePasskeyRequest {
+  string passkey_id = 1;
+}
+
+message HubLinkedIdentity {
+  HubOauthProvider provider = 1;
+  string email = 2;
+  bool email_verified = 3;
+  int64 linked_at_unix = 4;
+}
+
+message HubUserProfile {
+  string user_id = 1;
+  string email = 2;
+  bool email_verified = 3;
+  string display_name = 4;
+  string avatar_url = 5;
+  bool has_password = 6;
+  repeated HubLinkedIdentity linked_identities = 7;
+  int64 created_at_unix = 8;
+}
+
+message HubDeviceInfo {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  int64 created_at_unix = 4;
+  int64 last_seen_at_unix = 5;
+  bool is_current = 6;
+}
+
+message HubDeviceList {
+  repeated HubDeviceInfo devices = 1;
+}
+
+message HubRevokeDeviceRequest {
+  string device_id = 1;
+}
+
+message HubAuthResult {
+  HubUserProfile user = 1;
+  HubDeviceInfo device = 2;
+  bool linked_existing_account = 3;
+}
+
+message HubStatus {
+  bool signed_in = 1;
+  string hub_url = 2;
+  string device_id = 3;
+  optional HubUserProfile user = 4;
+}
+
+// ---------------- Kopuzer hub Listen-Together Jam ----------------
+
+enum JamControlPolicy {
+  JAM_CONTROL_POLICY_UNSPECIFIED = 0;
+  JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE = 1;
+  JAM_CONTROL_POLICY_EVERYONE = 2;
+  JAM_CONTROL_POLICY_HOST_ONLY = 3;
+}
+
+message JamSourceHint {
+  string service = 1;
+  string key = 2;
+}
+
+message JamTrackInfo {
+  string entry_id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint64 duration_ms = 5;
+  string musicbrainz_recording_id = 6;
+  string isrc = 7;
+  repeated JamSourceHint source_hints = 8;
+  string added_by_user_id = 9;
+  string added_by_name = 10;
+}
+
+message JamMemberInfo {
+  string user_id = 1;
+  string display_name = 2;
+  string device_id = 3;
+  bool is_host = 4;
+  int64 joined_at_unix_ms = 5;
+}
+
+message JamPlaybackInfo {
+  uint64 rev = 1;
+  uint32 current_index = 2;
+  bool playing = 3;
+  int64 anchor_server_ms = 4;
+  uint64 anchor_position_ms = 5;
+  repeated JamTrackInfo queue = 6;
+}
+
+message JamRoomState {
+  string room_id = 1;
+  string invite_code = 2;
+  string name = 3;
+  string host_user_id = 4;
+  JamControlPolicy policy = 5;
+  JamPlaybackInfo playback = 6;
+  repeated JamMemberInfo members = 7;
+  int64 created_at_unix_ms = 8;
+  bool is_host = 9;
+  int64 clock_offset_ms = 10;
+  string invite_url = 11;
+}
+
+message JamStatus {
+  optional JamRoomState active = 1;
+  bool connected = 2;
+  optional string last_error = 3;
+}
+
+message GetJamStatusRequest {}
+message JamLeaveRequest {}
+
+message JamCreateRequest {
+  string name = 1;
+  JamControlPolicy policy = 2;
+  bool seed_current_queue = 3;
+}
+
+message JamJoinRequest {
+  string invite_code = 1;
+}
+
+message JamSetPlaybackRequest {
+  uint32 current_index = 1;
+  bool playing = 2;
+  uint64 position_ms = 3;
+}
+
+message JamEnqueueRequest {
+  repeated string track_keys = 1;
+  bool play_next = 2;
+}
+
+message JamRemoveTrackRequest {
+  string entry_id = 1;
+}
+
+// ---------------- Kopuzer hub E2EE sync ----------------
+
+message GetHubSyncStatusRequest {}
+message HubSyncNowRequest {}
+
+message HubSyncStatus {
+  bool enabled = 1;
+  bool connected = 2;
+  bool syncing = 3;
+  uint64 pending_ops = 4;
+  uint64 last_server_seq = 5;
+  int64 last_synced_at_unix = 6;
+  optional string last_error = 7;
+}
+
+// ---------------- Kopuzer hub end-to-end key ----------------
+
+message GetHubAccountKeyStatusRequest {}
+message CreateHubAccountKeyRequest {}
+message ExportHubAccountKeyRequest {}
+
+message ImportHubAccountKeyRequest {
+  string recovery_code = 1;
+}
+
+message HubAccountKeyStatus {
+  bool present = 1;
+  string fingerprint = 2;
+}
+
+message HubRecoveryCode {
+  string recovery_code = 1;
+}
+

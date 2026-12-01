@@ -22,8 +22,11 @@
 
 <!--toc:end-->
 
-Kopuz is a Rust and Dioxus music player with desktop, packaging, and media
-backend code living in one workspace. Contributions are welcome when they are
+Kopuz is a Rust music player. This repository holds the daemon, the media
+backends, the shared crates and the packaging; the GPUI app lives in
+[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and the Dioxus app in
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy), carried here as the
+`apps/kopuz` and `apps/legacy` submodules. Contributions are welcome when they are
 small enough to review, tested against the path they touch, and honest about the
 platforms they were checked on.
 
@@ -67,14 +70,17 @@ If you use direnv:
 $ direnv allow
 ```
 
-For non-Nix systems, follow the dependency list in `README.md`. You will need a
+For non-Nix systems, follow the dependency list on the
+[Building from Source](https://github.com/Kopuz-org/kopuz/wiki/Building-from-Source)
+wiki page. You will need a
 Rust toolchain matching `rust-toolchain.toml`, Dioxus CLI 0.7.x, Node/npm for
 Tailwind generation, and the platform libraries used by the desktop shell.
 
 ## Common Commands
 
 ```bash
-npm install
+git submodule update --init --recursive
+(cd apps/legacy && npm ci)
 just serve
 just build
 cargo test --workspace
@@ -84,7 +90,9 @@ nix build .#checks.x86_64-linux.default
 ```
 
 Use `just serve` for normal desktop development; it regenerates Tailwind CSS and
-runs Dioxus. Use `just build` when checking release packaging paths. If your
+runs the legacy app on a debug daemon of its own, and `just gpui run` does the
+same for the GPUI app. A change to an app is a pull request in that app's
+repository; once it merges, a pull request here moves the submodule to it. Use `just build` when checking release packaging paths. If your
 change touches translations, run:
 
 ```bash
@@ -115,8 +123,8 @@ Kopuz uses Rust 2024 and workspace lints from `Cargo.toml`.
 
 - Prefer the existing crate boundaries under `shared/`, `daemon/` and `apps/`
   over new shared layers.
-- Keep UI code in the Dioxus style already used by `apps/legacy/components`,
-  `apps/legacy/pages`, and `apps/legacy/kopuz`.
+- Keep UI code in the style each app already uses, in its own repository:
+  Dioxus in kopuz-legacy, GPUI in kopuz-gpui.
 - Keep media-source behavior behind the existing source/provider abstractions
   instead of hardcoding one service into unrelated UI.
 - Use `tracing` for diagnostics. Workspace Clippy denies `println!` and

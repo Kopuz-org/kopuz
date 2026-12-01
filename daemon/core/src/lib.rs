@@ -4,6 +4,8 @@
 //! `kopuz-kopuzd` puts it behind gRPC, the app calls it in-process.
 
 #[cfg(any(target_os = "android", test))]
+mod android_auto;
+#[cfg(any(target_os = "android", test))]
 mod android_signin;
 mod artist_row;
 pub mod artwork;
@@ -17,6 +19,7 @@ mod error;
 pub mod external;
 pub mod favorites;
 pub mod folder_scan;
+pub mod hub;
 pub mod integrations;
 pub mod jobs;
 pub mod library;
@@ -64,6 +67,10 @@ pub use credentials::CredentialStore;
 pub use downloads::DownloadsService;
 pub use external::{ExternalDeviceController, ExternalPlayer, ExternalReport};
 pub use favorites::FavoritesService;
+pub use hub::HubService;
+pub use hub::jam::HubJamService;
+pub use hub::remote::HubRemoteSink;
+pub use hub::sync::HubSyncService;
 pub use integrations::IntegrationService;
 pub use integrations::PresencePause;
 pub use integrations::SourceRecorder;

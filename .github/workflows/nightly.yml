@@ -1,6 +1,7 @@
 name: Nightly
 
-# Tags master as v<version>-nightly.YYYYMMDD once a day when it has moved; release.yml builds Kopuz Nightly from the tag.
+# Moves the apps to their master, then tags master as v<version>-nightly.YYYYMMDD once a day when it has moved;
+# release.yml builds Kopuz Nightly from the tag.
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -15,7 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The apps first, so the nightly carries them as they are.
+  sync:
+    uses: ./.github/workflows/sync-apps.yml
+
   tag:
+    needs: sync
     runs-on: ubuntu-latest
 
     steps:
@@ -32,7 +38,7 @@ jobs:
 
           version="$(
             cargo metadata --no-deps --format-version 1 |
-              jq -r '.packages[] | select(.name == "kopuz") | .version'
+              jq -r '.packages[] | select(.name == "kopuz-kopuzd") | .version'
           )"
           head="$(git rev-parse HEAD)"
 
