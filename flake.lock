@@ -18,7 +18,7 @@
     "kopuz-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1796120561,
+        "lastModified": 1796164406,
         "narHash": "sha256-twhNg6hO3DioCBCyZAlN7YcU+szYEba3dBCcoG4RPsU=",
         "owner": "Kopuz-org",
         "repo": "kopuz-gpui",
