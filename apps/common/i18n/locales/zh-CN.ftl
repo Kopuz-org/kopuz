@@ -1378,7 +1378,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # 播放列表与侧边栏命令
-tracks_removed_from_playlist = 已从播放列表中移除 { $count } 首曲目
+tracks_removed_from_playlist =
+    { $count ->
+        [one] 已从播放列表中移除 { $count } 首曲目
+       *[other] 已从播放列表中移除 { $count } 首曲目
+    }
 playlist_track_move_up = 在播放列表中上移曲目
 playlist_track_move_down = 在播放列表中下移曲目
 panel_move_up = 在侧边栏中上移
@@ -1410,9 +1414,9 @@ step_down = 减小
 step_up = 增大
 seek_position = 播放位置
 form_discard_title = 放弃更改？
-form_discard_body = 你在这里所做的更改尚未保存。
+form_discard_body = 未保存的更改将会丢失。
 color_invalid = 请以 #rrggbb 格式输入颜色。
-remove_cover_body = 当前图片将被移除。之后可以选择其他图片。
+remove_cover_body = 当前图片将被删除。
 radio_live = 直播
 radio_connecting = 连接中…
 radio_no_streams = 此电台没有可用的流
@@ -1446,14 +1450,18 @@ radio_selected_hidden =
     }
 
 # 页面：设置、引导、歌词、元数据
-settings_locked_count = 有 { $count } 项设置在应用外被固定，无法在此更改。
+settings_locked_count =
+    { $count ->
+        [one] 有 { $count } 项设置在应用外被固定，无法在此更改。
+       *[other] 有 { $count } 项设置在应用外被固定，无法在此更改。
+    }
 theme_delete_body = “{ $name }”将被永久删除。
 theme_delete_in_use_body = “{ $name }”将被永久删除，Kopuz 会切换回默认主题。
 theme_name_required = 保存主题前请先为其命名。
 theme_contrast_low = 此背景上的文字难以阅读（对比度 { $ratio }:1，建议达到 4.5:1）。
 custom_font_overridden = 未生效：“界面”下的界面字体 { $font } 将替代它。
 reduce_animations_overrides_motion = 开启时，“界面”下的动态效果设置不会生效。
-interface_motion_overridden = “外观”下已开启“减少动画”，因此无论此处如何设置，动态效果都会关闭。
+interface_motion_overridden = “外观”下已开启“减少动画”，因此动态效果将保持关闭。
 interface_font_overrides_file = 使用此字体系列，而不是在“外观”下选择的自定义字体文件。
 eq_applies_when_on = 开启均衡器即可听到这些更改。
 logs_open_failed = 无法打开日志文件夹：{ $error }
@@ -1474,11 +1482,15 @@ onboarding_connect_slow = 耗时比平时长。请检查地址，或重试。
 onboarding_skip_hint = 你可以之后在“设置”→“常规”中重新运行设置。
 onboarding_source_removed = 已移除 { $name }。
 onboarding_ready_no_source = 你随时可以在“设置”→“媒体库”中添加音乐。
-onboarding_ready_title = 一切就绪
+onboarding_ready_title = 设置完成
 palette_search_failed = 无法搜索
 downloads_status = 下载：{ $pending } 个排队中，{ $failed } 个失败
 metadata_batch_progress = 正在保存 { $done } / { $total }…
-metadata_batch_saved = 已更新 { $count } 首曲目。
+metadata_batch_saved =
+    { $count ->
+        [one] 已更新 { $count } 首曲目。
+       *[other] 已更新 { $count } 首曲目。
+    }
 cover_read_failed = 无法读取该图片：{ $error }
 more_options = 更多选项
 folder_name_required = 需要文件夹名称

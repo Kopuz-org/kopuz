@@ -1416,7 +1416,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = Removed { $count } tracks from the playlist
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Removed { $count } track from the playlist
+       *[other] Removed { $count } tracks from the playlist
+    }
 playlist_track_move_up = Move track up in playlist
 playlist_track_move_down = Move track down in playlist
 panel_move_up = Move up in sidebar
@@ -1448,9 +1452,9 @@ step_down = Decrease
 step_up = Increase
 seek_position = Playback position
 form_discard_title = Discard your changes?
-form_discard_body = What you've changed here hasn't been saved yet.
+form_discard_body = Your unsaved changes will be lost.
 color_invalid = Enter a colour as #rrggbb.
-remove_cover_body = The current picture will be taken off. You can choose another one later.
+remove_cover_body = The current picture will be removed.
 radio_live = Live
 radio_connecting = Connecting…
 radio_no_streams = This station has no streams
@@ -1484,14 +1488,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = { $count } settings are pinned outside the app and can't be changed here.
+settings_locked_count =
+    { $count ->
+        [one] { $count } setting is pinned outside the app and can't be changed here.
+       *[other] { $count } settings are pinned outside the app and can't be changed here.
+    }
 theme_delete_body = “{ $name }” is deleted for good.
 theme_delete_in_use_body = “{ $name }” is deleted for good, and Kopuz switches back to the default theme.
 theme_name_required = Give the theme a name before saving it.
 theme_contrast_low = Text is hard to read on this background (contrast { $ratio }:1, aim for 4.5:1).
 custom_font_overridden = Not in use: the interface font { $font } under Interface takes its place.
 reduce_animations_overrides_motion = While this is on, the Motion setting under Interface has no effect.
-interface_motion_overridden = Reduce Animations is on under Appearance, so motion is off whatever this says.
+interface_motion_overridden = Reduce Animations is on under Appearance, so motion stays off.
 interface_font_overrides_file = This family is used instead of the custom font file chosen under Appearance.
 eq_applies_when_on = Turn the equalizer on to hear these changes.
 logs_open_failed = Couldn't open the logs folder: { $error }
@@ -1512,11 +1520,15 @@ onboarding_connect_slow = This is taking longer than usual. Check the address, o
 onboarding_skip_hint = You can run setup again from Settings, General.
 onboarding_source_removed = Removed { $name }.
 onboarding_ready_no_source = You can add music any time from Settings, Library.
-onboarding_ready_title = You're all set
+onboarding_ready_title = Setup complete
 palette_search_failed = Couldn't search
 downloads_status = Downloads: { $pending } queued, { $failed } failed
 metadata_batch_progress = Saving { $done } of { $total }…
-metadata_batch_saved = Updated { $count } tracks.
+metadata_batch_saved =
+    { $count ->
+        [one] Updated { $count } track.
+       *[other] Updated { $count } tracks.
+    }
 cover_read_failed = Couldn't read that image: { $error }
 more_options = More options
 folder_name_required = Folder name is required

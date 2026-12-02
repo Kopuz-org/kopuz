@@ -1417,7 +1417,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # പ്ലേലിസ്റ്റ്, സൈഡ്ബാർ കമാൻഡുകൾ
-tracks_removed_from_playlist = പ്ലേലിസ്റ്റിൽ നിന്ന് { $count } ട്രാക്കുകൾ നീക്കി
+tracks_removed_from_playlist =
+    { $count ->
+        [one] പ്ലേലിസ്റ്റിൽ നിന്ന് { $count } ട്രാക്ക് നീക്കി
+       *[other] പ്ലേലിസ്റ്റിൽ നിന്ന് { $count } ട്രാക്കുകൾ നീക്കി
+    }
 playlist_track_move_up = പ്ലേലിസ്റ്റിൽ ട്രാക്ക് മുകളിലേക്ക് നീക്കുക
 playlist_track_move_down = പ്ലേലിസ്റ്റിൽ ട്രാക്ക് താഴേക്ക് നീക്കുക
 panel_move_up = സൈഡ്ബാറിൽ മുകളിലേക്ക് നീക്കുക
@@ -1449,9 +1453,9 @@ step_down = കുറയ്ക്കുക
 step_up = കൂട്ടുക
 seek_position = പ്ലേബാക്ക് സ്ഥാനം
 form_discard_title = മാറ്റങ്ങൾ ഒഴിവാക്കണോ?
-form_discard_body = ഇവിടെ നിങ്ങൾ വരുത്തിയ മാറ്റങ്ങൾ ഇതുവരെ സേവ് ചെയ്തിട്ടില്ല.
+form_discard_body = സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ നഷ്ടപ്പെടും.
 color_invalid = നിറം #rrggbb രൂപത്തിൽ നൽകുക.
-remove_cover_body = നിലവിലെ ചിത്രം നീക്കം ചെയ്യും. പിന്നീട് മറ്റൊന്ന് തിരഞ്ഞെടുക്കാം.
+remove_cover_body = നിലവിലെ ചിത്രം നീക്കം ചെയ്യും.
 radio_live = ലൈവ്
 radio_connecting = ബന്ധിപ്പിക്കുന്നു…
 radio_no_streams = ഈ സ്റ്റേഷനിൽ സ്ട്രീമുകൾ ഇല്ല
@@ -1485,14 +1489,18 @@ radio_selected_hidden =
     }
 
 # പേജുകൾ: ക്രമീകരണങ്ങൾ, ഓൺബോർഡിംഗ്, വരികൾ, മെറ്റാഡാറ്റ
-settings_locked_count = ആപ്പിന് പുറത്ത് പിൻ ചെയ്ത { $count } ക്രമീകരണങ്ങൾ ഇവിടെ മാറ്റാനാവില്ല.
+settings_locked_count =
+    { $count ->
+        [one] ആപ്പിന് പുറത്ത് പിൻ ചെയ്ത { $count } ക്രമീകരണം ഇവിടെ മാറ്റാനാവില്ല.
+       *[other] ആപ്പിന് പുറത്ത് പിൻ ചെയ്ത { $count } ക്രമീകരണങ്ങൾ ഇവിടെ മാറ്റാനാവില്ല.
+    }
 theme_delete_body = “{ $name }” എന്നെന്നേക്കുമായി ഇല്ലാതാക്കും.
 theme_delete_in_use_body = “{ $name }” എന്നെന്നേക്കുമായി ഇല്ലാതാക്കും, Kopuz സ്ഥിര തീമിലേക്ക് മടങ്ങും.
 theme_name_required = സേവ് ചെയ്യുന്നതിന് മുമ്പ് തീമിന് ഒരു പേര് നൽകുക.
 theme_contrast_low = ഈ പശ്ചാത്തലത്തിൽ വാചകം വായിക്കാൻ പ്രയാസമാണ് (കോൺട്രാസ്റ്റ് { $ratio }:1, ലക്ഷ്യം 4.5:1).
 custom_font_overridden = ഉപയോഗത്തിലില്ല: “ഇന്റർഫേസ്” ലെ { $font } ഇന്റർഫേസ് ഫോണ്ട് ഇതിന് പകരമാകുന്നു.
 reduce_animations_overrides_motion = ഇത് ഓണായിരിക്കുമ്പോൾ “ഇന്റർഫേസ്” ലെ മോഷൻ ക്രമീകരണത്തിന് ഫലമില്ല.
-interface_motion_overridden = “രൂപഭാവ”ത്തിൽ ആനിമേഷൻ കുറയ്ക്കൽ ഓണാണ്, അതിനാൽ ഈ ക്രമീകരണം എന്തുതന്നെയായാലും മോഷൻ ഓഫാണ്.
+interface_motion_overridden = “രൂപഭാവ”ത്തിൽ ആനിമേഷൻ കുറയ്ക്കൽ ഓണാണ്, അതിനാൽ മോഷൻ ഓഫായി തന്നെ തുടരും.
 interface_font_overrides_file = “രൂപഭാവ”ത്തിൽ തിരഞ്ഞെടുത്ത കസ്റ്റം ഫോണ്ട് ഫയലിന് പകരം ഈ ഫോണ്ട് ഫാമിലി ഉപയോഗിക്കുന്നു.
 eq_applies_when_on = ഈ മാറ്റങ്ങൾ കേൾക്കാൻ ഈക്വലൈസർ ഓൺ ചെയ്യുക.
 logs_open_failed = ലോഗ് ഫോൾഡർ തുറക്കാനായില്ല: { $error }
@@ -1513,11 +1521,15 @@ onboarding_connect_slow = ഇത് പതിവിലും കൂടുതൽ 
 onboarding_skip_hint = ക്രമീകരണങ്ങളിൽ, General ൽ നിന്ന് സെറ്റപ്പ് വീണ്ടും പ്രവർത്തിപ്പിക്കാം.
 onboarding_source_removed = { $name } നീക്കി.
 onboarding_ready_no_source = ക്രമീകരണങ്ങളിൽ, Library ൽ നിന്ന് എപ്പോൾ വേണമെങ്കിലും സംഗീതം ചേർക്കാം.
-onboarding_ready_title = എല്ലാം തയ്യാർ
+onboarding_ready_title = സെറ്റപ്പ് പൂർത്തിയായി
 palette_search_failed = തിരയാനായില്ല
 downloads_status = ഡൗൺലോഡുകൾ: { $pending } ക്യൂവിൽ, { $failed } പരാജയപ്പെട്ടു
 metadata_batch_progress = { $total } ൽ { $done } സേവ് ചെയ്യുന്നു…
-metadata_batch_saved = { $count } ട്രാക്കുകൾ അപ്ഡേറ്റ് ചെയ്തു.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } ട്രാക്ക് അപ്ഡേറ്റ് ചെയ്തു.
+       *[other] { $count } ട്രാക്കുകൾ അപ്ഡേറ്റ് ചെയ്തു.
+    }
 cover_read_failed = ആ ചിത്രം വായിക്കാനായില്ല: { $error }
 more_options = കൂടുതൽ ഓപ്ഷനുകൾ
 folder_name_required = ഫോൾഡർ പേര് ആവശ്യമാണ്

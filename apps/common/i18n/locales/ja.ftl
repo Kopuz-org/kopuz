@@ -1384,7 +1384,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # プレイリストとサイドバーのコマンド
-tracks_removed_from_playlist = プレイリストから { $count } 曲を削除しました
+tracks_removed_from_playlist =
+    { $count ->
+        [one] プレイリストから { $count } 曲を削除しました
+       *[other] プレイリストから { $count } 曲を削除しました
+    }
 playlist_track_move_up = プレイリスト内で曲を上へ移動
 playlist_track_move_down = プレイリスト内で曲を下へ移動
 panel_move_up = サイドバーで上へ移動
@@ -1416,9 +1420,9 @@ step_down = 減らす
 step_up = 増やす
 seek_position = 再生位置
 form_discard_title = 変更を破棄しますか？
-form_discard_body = ここで変更した内容はまだ保存されていません。
+form_discard_body = 保存されていない変更は失われます。
 color_invalid = 色は #rrggbb の形式で入力してください。
-remove_cover_body = 現在の画像を外します。後で別の画像を選べます。
+remove_cover_body = 現在の画像が削除されます。
 radio_live = ライブ
 radio_connecting = 接続中…
 radio_no_streams = この局にはストリームがありません
@@ -1452,14 +1456,18 @@ radio_selected_hidden =
     }
 
 # ページ: 設定、初期設定、歌詞、メタデータ
-settings_locked_count = { $count } 件の設定はアプリの外で固定されており、ここでは変更できません。
+settings_locked_count =
+    { $count ->
+        [one] { $count } 件の設定はアプリの外で固定されており、ここでは変更できません。
+       *[other] { $count } 件の設定はアプリの外で固定されており、ここでは変更できません。
+    }
 theme_delete_body = 「{ $name }」は完全に削除されます。
 theme_delete_in_use_body = 「{ $name }」は完全に削除され、Kopuz はデフォルトのテーマに戻ります。
 theme_name_required = 保存する前にテーマの名前を入力してください。
 theme_contrast_low = この背景では文字が読みにくくなっています（コントラスト { $ratio }:1、目安は 4.5:1）。
 custom_font_overridden = 使われていません：インターフェースで選んだフォント { $font } が代わりに使われます。
 reduce_animations_overrides_motion = これがオンの間、インターフェースの「動き」の設定は効果がありません。
-interface_motion_overridden = 外観の「アニメーションを減らす」がオンのため、この設定に関係なく動きはオフです。
+interface_motion_overridden = 外観の「アニメーションを減らす」がオンのため、動きはオフのままです。
 interface_font_overrides_file = 外観で選んだカスタムフォントファイルの代わりに、このフォントファミリーが使われます。
 eq_applies_when_on = これらの変更を聴くにはイコライザーをオンにしてください。
 logs_open_failed = ログフォルダーを開けませんでした: { $error }
@@ -1480,11 +1488,15 @@ onboarding_connect_slow = いつもより時間がかかっています。アド
 onboarding_skip_hint = セットアップは「設定」の「一般」からいつでも再実行できます。
 onboarding_source_removed = { $name } を削除しました。
 onboarding_ready_no_source = 音楽は「設定」の「ライブラリ」からいつでも追加できます。
-onboarding_ready_title = 準備完了です
+onboarding_ready_title = セットアップが完了しました
 palette_search_failed = 検索できませんでした
 downloads_status = ダウンロード: 待機中 { $pending } 件、失敗 { $failed } 件
 metadata_batch_progress = { $done } / { $total } 件を保存中…
-metadata_batch_saved = { $count } 曲を更新しました。
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } 曲を更新しました。
+       *[other] { $count } 曲を更新しました。
+    }
 cover_read_failed = 画像を読み込めませんでした: { $error }
 more_options = その他のオプション
 folder_name_required = フォルダー名を入力してください

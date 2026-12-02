@@ -1372,7 +1372,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Lệnh danh sách phát & thanh bên
-tracks_removed_from_playlist = Đã xóa { $count } bài hát khỏi danh sách phát
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Đã xóa { $count } bài hát khỏi danh sách phát
+       *[other] Đã xóa { $count } bài hát khỏi danh sách phát
+    }
 playlist_track_move_up = Di chuyển bài hát lên trong danh sách phát
 playlist_track_move_down = Di chuyển bài hát xuống trong danh sách phát
 panel_move_up = Di chuyển lên trong thanh bên
@@ -1404,9 +1408,9 @@ step_down = Giảm
 step_up = Tăng
 seek_position = Vị trí phát
 form_discard_title = Bỏ các thay đổi?
-form_discard_body = Những thay đổi bạn làm ở đây chưa được lưu.
+form_discard_body = Các thay đổi chưa lưu sẽ bị mất.
 color_invalid = Nhập màu theo dạng #rrggbb.
-remove_cover_body = Ảnh hiện tại sẽ bị gỡ. Bạn có thể chọn ảnh khác sau.
+remove_cover_body = Ảnh hiện tại sẽ bị gỡ.
 radio_live = Trực tiếp
 radio_connecting = Đang kết nối…
 radio_no_streams = Đài này không có luồng nào
@@ -1440,14 +1444,18 @@ radio_selected_hidden =
     }
 
 # Trang: Cài đặt, Thiết lập ban đầu, Lời bài hát, Siêu dữ liệu
-settings_locked_count = { $count } cài đặt được ghim ngoài ứng dụng và không thể thay đổi tại đây.
+settings_locked_count =
+    { $count ->
+        [one] { $count } cài đặt được ghim ngoài ứng dụng và không thể thay đổi tại đây.
+       *[other] { $count } cài đặt được ghim ngoài ứng dụng và không thể thay đổi tại đây.
+    }
 theme_delete_body = “{ $name }” sẽ bị xóa vĩnh viễn.
 theme_delete_in_use_body = “{ $name }” sẽ bị xóa vĩnh viễn, và Kopuz sẽ chuyển về chủ đề mặc định.
 theme_name_required = Đặt tên cho chủ đề trước khi lưu.
 theme_contrast_low = Chữ khó đọc trên nền này (độ tương phản { $ratio }:1, nên đạt 4.5:1).
 custom_font_overridden = Không được dùng: phông giao diện { $font } trong mục Giao diện sẽ thay thế.
 reduce_animations_overrides_motion = Khi bật, cài đặt Chuyển động trong Giao diện không có tác dụng.
-interface_motion_overridden = Giảm hiệu ứng đang bật trong Giao diện nên chuyển động sẽ tắt bất kể cài đặt này.
+interface_motion_overridden = Giảm hiệu ứng đang bật trong Giao diện nên chuyển động vẫn tắt.
 interface_font_overrides_file = Họ phông này được dùng thay cho tệp phông tùy chỉnh đã chọn trong mục Giao diện.
 eq_applies_when_on = Bật bộ cân bằng để nghe các thay đổi này.
 logs_open_failed = Không mở được thư mục nhật ký: { $error }
@@ -1468,11 +1476,15 @@ onboarding_connect_slow = Việc này mất nhiều thời gian hơn bình thư�
 onboarding_skip_hint = Bạn có thể chạy lại thiết lập trong Cài đặt, Chung.
 onboarding_source_removed = Đã gỡ { $name }.
 onboarding_ready_no_source = Bạn có thể thêm nhạc bất cứ lúc nào trong Cài đặt, Thư viện.
-onboarding_ready_title = Mọi thứ đã sẵn sàng
+onboarding_ready_title = Thiết lập hoàn tất
 palette_search_failed = Không tìm kiếm được
 downloads_status = Tải xuống: { $pending } đang chờ, { $failed } thất bại
 metadata_batch_progress = Đang lưu { $done } / { $total }…
-metadata_batch_saved = Đã cập nhật { $count } bài hát.
+metadata_batch_saved =
+    { $count ->
+        [one] Đã cập nhật { $count } bài hát.
+       *[other] Đã cập nhật { $count } bài hát.
+    }
 cover_read_failed = Không đọc được ảnh đó: { $error }
 more_options = Tùy chọn khác
 folder_name_required = Cần có tên thư mục

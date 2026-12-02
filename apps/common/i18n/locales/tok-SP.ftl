@@ -1391,7 +1391,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # kulupu kalama & poka
-tracks_removed_from_playlist = kalama { $count } li weka tan kulupu kalama.
+tracks_removed_from_playlist =
+    { $count ->
+        [one] kalama { $count } li weka tan kulupu kalama.
+       *[other] kalama { $count } li weka tan kulupu kalama.
+    }
 playlist_track_move_up = o tawa sewi e kalama lon kulupu kalama
 playlist_track_move_down = o tawa anpa e kalama lon kulupu kalama
 panel_move_up = o tawa sewi lon poka
@@ -1423,9 +1427,9 @@ step_down = o lili
 step_up = o suli
 seek_position = nasin tenpo kalama
 form_discard_title = o weka e ante ijo ni?
-form_discard_body = ante ijo sina lon ni li awen ala lon lipu.
+form_discard_body = ante sina li awen ala li weka.
 color_invalid = o pana e kule tawa #rrggbb.
-remove_cover_body = sitelen ni li weka. tenpo ante la o ken wile e sitelen ante.
+remove_cover_body = sitelen lon tenpo ni li weka.
 radio_live = lon tenpo ni
 radio_connecting = li kama…
 radio_no_streams = ilo kalama ni li jo ala e kalama
@@ -1459,14 +1463,18 @@ radio_selected_hidden =
     }
 
 # lipu: ilo, kama jo, nimi kalama, sona
-settings_locked_count = ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+settings_locked_count =
+    { $count ->
+        [one] ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+       *[other] ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+    }
 theme_delete_body = “{ $name }” li weka mute.
 theme_delete_in_use_body = “{ $name }” li weka mute. Kopuz li tawa kule open.
 theme_name_required = o pana e nimi tawa kule, tenpo ante o awen e ona.
 theme_contrast_low = nimi li lukin ike lon ni (sama { $ratio }:1, o kama lon 4.5:1).
 custom_font_overridden = ala li kepeken: nimi sitelen { $font } lon “ilo” li tawa ona.
 reduce_animations_overrides_motion = ni li lon la, nasin tawa lon “ilo” li ken ala pali.
-interface_motion_overridden = “lukin” li lili e tawa, tan ni tawa li weka tan ijo ante.
+interface_motion_overridden = “lukin” li lili e tawa, tan ni tawa li weka.
 interface_font_overrides_file = nimi sitelen ni li kepeken tawa faili sitelen sina pi “lukin”.
 eq_applies_when_on = o open e ilo kalama tawa o kute e ante ni.
 logs_open_failed = mi ken ala open e poki lipu: { $error }
@@ -1487,11 +1495,15 @@ onboarding_connect_slow = ni li suli tenpo mute. o lukin e nasin, anu o alasa si
 onboarding_skip_hint = o open sin e ante lon ilo tan “General”.
 onboarding_source_removed = { $name } li weka.
 onboarding_ready_no_source = o ken pana kalama lon tenpo ale tan ilo tan “Library”.
-onboarding_ready_title = ijo ale li pona
+onboarding_ready_title = ilo li pona
 palette_search_failed = mi ken ala alasa
 downloads_status = kama jo: { $pending } li lon awen, { $failed } li pakala.
 metadata_batch_progress = o awen e { $done } lon { $total }…
-metadata_batch_saved = kalama { $count } li ante.
+metadata_batch_saved =
+    { $count ->
+        [one] kalama { $count } li ante.
+       *[other] kalama { $count } li ante.
+    }
 cover_read_failed = mi ken ala lukin e sitelen ni: { $error }
 more_options = More options
 folder_name_required = Folder name is required

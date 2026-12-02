@@ -1430,7 +1430,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Comenzi pentru listă și bara laterală
-tracks_removed_from_playlist = Au fost scoase { $count } piese din lista de redare
+tracks_removed_from_playlist =
+    { $count ->
+        [one] A fost scoasă { $count } piesă din lista de redare
+       *[other] Au fost scoase { $count } piese din lista de redare
+    }
 playlist_track_move_up = Mută piesa mai sus în lista de redare
 playlist_track_move_down = Mută piesa mai jos în lista de redare
 panel_move_up = Mută mai sus în bara laterală
@@ -1464,9 +1468,9 @@ step_down = Scade
 step_up = Crește
 seek_position = Poziția de redare
 form_discard_title = Renunți la modificări?
-form_discard_body = Modificările făcute aici nu au fost salvate încă.
+form_discard_body = Modificările nesalvate vor fi pierdute.
 color_invalid = Introdu o culoare sub forma #rrggbb.
-remove_cover_body = Imaginea actuală va fi scoasă. Poți alege alta mai târziu.
+remove_cover_body = Imaginea actuală va fi eliminată.
 radio_live = Live
 radio_connecting = Se conectează…
 radio_no_streams = Această stație nu are fluxuri
@@ -1501,14 +1505,18 @@ radio_selected_hidden =
     }
 
 # Pagini: setări, configurare inițială, versuri, metadate
-settings_locked_count = { $count } setări sunt fixate din afara aplicației și nu pot fi schimbate aici.
+settings_locked_count =
+    { $count ->
+        [one] { $count } setare este fixată din afara aplicației și nu poate fi schimbată aici.
+       *[other] { $count } setări sunt fixate din afara aplicației și nu pot fi schimbate aici.
+    }
 theme_delete_body = „{ $name }” va fi ștearsă definitiv.
 theme_delete_in_use_body = „{ $name }” va fi ștearsă definitiv, iar Kopuz revine la tema implicită.
 theme_name_required = Dă un nume temei înainte s-o salvezi.
 theme_contrast_low = Textul se citește greu pe acest fundal (contrast { $ratio }:1, ținta este 4,5:1).
 custom_font_overridden = Nu este folosită: fontul interfeței { $font }, de sub Interfață, îi ia locul.
 reduce_animations_overrides_motion = Cât timp este activată, setarea Mișcare din Interfață nu are efect.
-interface_motion_overridden = Reducerea animațiilor este activată la Aspect, deci mișcarea este oprită indiferent de această setare.
+interface_motion_overridden = Reducerea animațiilor este activată la Aspect, deci mișcarea rămâne oprită.
 interface_font_overrides_file = Această familie este folosită în locul fișierului de font personalizat ales la Aspect.
 eq_applies_when_on = Activează egalizatorul ca să auzi aceste modificări.
 logs_open_failed = Nu s-a putut deschide dosarul cu jurnale: { $error }
@@ -1529,11 +1537,15 @@ onboarding_connect_slow = Durează mai mult decât de obicei. Verifică adresa s
 onboarding_skip_hint = Poți rula din nou configurarea din Setări, General.
 onboarding_source_removed = { $name } a fost eliminat.
 onboarding_ready_no_source = Poți adăuga muzică oricând din Setări, Bibliotecă.
-onboarding_ready_title = Totul este gata
+onboarding_ready_title = Configurare finalizată
 palette_search_failed = Nu s-a putut căuta
 downloads_status = Descărcări: { $pending } în așteptare, { $failed } eșuate
 metadata_batch_progress = Se salvează { $done } din { $total }…
-metadata_batch_saved = Au fost actualizate { $count } piese.
+metadata_batch_saved =
+    { $count ->
+        [one] A fost actualizată { $count } piesă.
+       *[other] Au fost actualizate { $count } piese.
+    }
 cover_read_failed = Imaginea nu a putut fi citită: { $error }
 more_options = Mai multe opțiuni
 folder_name_required = Numele folderului este obligatoriu

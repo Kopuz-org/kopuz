@@ -1379,7 +1379,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Lejátszási lista és oldalsáv parancsai
-tracks_removed_from_playlist = { $count } dal eltávolítva a lejátszási listából
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } dal eltávolítva a lejátszási listából
+       *[other] { $count } dal eltávolítva a lejátszási listából
+    }
 playlist_track_move_up = Dal mozgatása feljebb a lejátszási listában
 playlist_track_move_down = Dal mozgatása lejjebb a lejátszási listában
 panel_move_up = Mozgatás feljebb az oldalsávon
@@ -1411,9 +1415,9 @@ step_down = Csökkentés
 step_up = Növelés
 seek_position = Lejátszási pozíció
 form_discard_title = Elvetjük a módosításokat?
-form_discard_body = Az itt végzett módosítások még nincsenek mentve.
+form_discard_body = A nem mentett módosításaid elvesznek.
 color_invalid = Adj meg egy színt #rrggbb formában.
-remove_cover_body = A jelenlegi kép el lesz távolítva. Később másikat is választhatsz.
+remove_cover_body = A jelenlegi kép el lesz távolítva.
 radio_live = Élő
 radio_connecting = Csatlakozás…
 radio_no_streams = Ennek az állomásnak nincsenek streamjei
@@ -1447,14 +1451,18 @@ radio_selected_hidden =
     }
 
 # Oldalak: beállítások, első beállítás, dalszövegek, metaadatok
-settings_locked_count = { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+settings_locked_count =
+    { $count ->
+        [one] { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+       *[other] { $count } beállítás külső helyről van rögzítve, itt nem módosítható.
+    }
 theme_delete_body = A(z) „{ $name }” végleg törlődik.
 theme_delete_in_use_body = A(z) „{ $name }” végleg törlődik, a Kopuz pedig visszavált az alapértelmezett témára.
 theme_name_required = Adj nevet a témának mentés előtt.
 theme_contrast_low = A szöveg nehezen olvasható ezen a háttéren (kontraszt { $ratio }:1, a cél 4,5:1).
 custom_font_overridden = Nincs használatban: a Felület alatti { $font } betűtípus veszi át a helyét.
 reduce_animations_overrides_motion = Amíg ez be van kapcsolva, a Felület alatti Mozgás beállításnak nincs hatása.
-interface_motion_overridden = A Megjelenés alatt be van kapcsolva az animációk csökkentése, így a mozgás ki van kapcsolva, bármit is mutat ez a beállítás.
+interface_motion_overridden = A Megjelenés alatt be van kapcsolva az animációk csökkentése, így a mozgás ki marad.
 interface_font_overrides_file = Ez a betűcsalád használatos a Megjelenés alatt kiválasztott egyéni betűtípusfájl helyett.
 eq_applies_when_on = Kapcsold be az equalizert, hogy hallhasd ezeket a változásokat.
 logs_open_failed = A naplók mappáját nem sikerült megnyitni: { $error }
@@ -1475,11 +1483,15 @@ onboarding_connect_slow = Ez a szokásosnál tovább tart. Ellenőrizd a címet,
 onboarding_skip_hint = A beállítást később is futtathatod a Beállítások, Általános menüben.
 onboarding_source_removed = { $name } eltávolítva.
 onboarding_ready_no_source = Zenét bármikor hozzáadhatsz a Beállítások, Könyvtár menüben.
-onboarding_ready_title = Minden készen áll
+onboarding_ready_title = A beállítás kész
 palette_search_failed = A keresés nem sikerült
 downloads_status = Letöltések: { $pending } sorban, { $failed } sikertelen
 metadata_batch_progress = Mentés: { $done } / { $total }…
-metadata_batch_saved = { $count } dal frissítve.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } dal frissítve.
+       *[other] { $count } dal frissítve.
+    }
 cover_read_failed = A képet nem sikerült beolvasni: { $error }
 more_options = További lehetőségek
 folder_name_required = Add meg a mappa nevét

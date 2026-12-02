@@ -1413,7 +1413,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = { $count } nummers uit de afspeellijst verwijderd
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } nummer uit de afspeellijst verwijderd
+       *[other] { $count } nummers uit de afspeellijst verwijderd
+    }
 playlist_track_move_up = Nummer omhoog verplaatsen in de afspeellijst
 playlist_track_move_down = Nummer omlaag verplaatsen in de afspeellijst
 panel_move_up = Omhoog verplaatsen in de zijbalk
@@ -1445,9 +1449,9 @@ step_down = Verlagen
 step_up = Verhogen
 seek_position = Afspeelpositie
 form_discard_title = Wijzigingen weggooien?
-form_discard_body = Wat je hier hebt gewijzigd, is nog niet opgeslagen.
+form_discard_body = Niet-opgeslagen wijzigingen gaan verloren.
 color_invalid = Voer een kleur in als #rrggbb.
-remove_cover_body = De huidige afbeelding wordt verwijderd. Je kunt later een andere kiezen.
+remove_cover_body = De huidige afbeelding wordt verwijderd.
 radio_live = Live
 radio_connecting = Verbinden…
 radio_no_streams = Deze zender heeft geen streams
@@ -1481,14 +1485,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = { $count } instellingen zijn buiten de app vastgezet en kunnen hier niet worden gewijzigd.
+settings_locked_count =
+    { $count ->
+        [one] { $count } instelling is buiten de app vastgezet en kan hier niet worden gewijzigd.
+       *[other] { $count } instellingen zijn buiten de app vastgezet en kunnen hier niet worden gewijzigd.
+    }
 theme_delete_body = „{ $name }“ wordt definitief verwijderd.
 theme_delete_in_use_body = „{ $name }“ wordt definitief verwijderd en Kopuz schakelt terug naar het standaardthema.
 theme_name_required = Geef het thema een naam voordat je het opslaat.
 theme_contrast_low = Tekst is moeilijk leesbaar op deze achtergrond (contrast { $ratio }:1, streef naar 4,5:1).
 custom_font_overridden = Niet in gebruik: het interfacelettertype { $font } onder Interface neemt de plaats in.
 reduce_animations_overrides_motion = Zolang dit aan staat, heeft de instelling Beweging onder Interface geen effect.
-interface_motion_overridden = „Animaties verminderen“ staat aan onder Uiterlijk, dus beweging is uit, wat hier ook staat.
+interface_motion_overridden = „Animaties verminderen“ staat aan onder Uiterlijk, dus beweging blijft uit.
 interface_font_overrides_file = Deze familie wordt gebruikt in plaats van het aangepaste lettertypebestand dat onder Uiterlijk is gekozen.
 eq_applies_when_on = Zet de equalizer aan om deze wijzigingen te horen.
 logs_open_failed = Kon de logmap niet openen: { $error }
@@ -1509,11 +1517,15 @@ onboarding_connect_slow = Dit duurt langer dan normaal. Controleer het adres of 
 onboarding_skip_hint = Je kunt de installatie opnieuw starten via Instellingen, Algemeen.
 onboarding_source_removed = { $name } is verwijderd.
 onboarding_ready_no_source = Je kunt op elk moment muziek toevoegen via Instellingen, Bibliotheek.
-onboarding_ready_title = Alles is klaar
+onboarding_ready_title = Instelling voltooid
 palette_search_failed = Zoeken mislukt
 downloads_status = Downloads: { $pending } in wachtrij, { $failed } mislukt
 metadata_batch_progress = Opslaan: { $done } van { $total }…
-metadata_batch_saved = { $count } nummers bijgewerkt.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } nummer bijgewerkt.
+       *[other] { $count } nummers bijgewerkt.
+    }
 cover_read_failed = Kon die afbeelding niet lezen: { $error }
 more_options = Meer opties
 folder_name_required = Mapnaam is verplicht

@@ -1442,7 +1442,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = Удалено треков из плейлиста: { $count }
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Удалён { $count } трек из плейлиста
+       *[other] Удалено { $count } треков из плейлиста
+    }
 playlist_track_move_up = Переместить трек выше в плейлисте
 playlist_track_move_down = Переместить трек ниже в плейлисте
 panel_move_up = Переместить выше на боковой панели
@@ -1480,9 +1484,9 @@ step_down = Уменьшить
 step_up = Увеличить
 seek_position = Позиция воспроизведения
 form_discard_title = Отменить изменения?
-form_discard_body = Внесённые здесь изменения ещё не сохранены.
+form_discard_body = Несохранённые изменения будут потеряны.
 color_invalid = Введите цвет в формате #rrggbb.
-remove_cover_body = Текущее изображение будет убрано. Позже можно выбрать другое.
+remove_cover_body = Текущее изображение будет удалено.
 radio_live = Эфир
 radio_connecting = Подключение…
 radio_no_streams = У этой станции нет потоков
@@ -1518,14 +1522,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = Настройки, закреплённые вне приложения: { $count }. Здесь их нельзя изменить.
+settings_locked_count =
+    { $count ->
+        [one] Настройка, закреплённая вне приложения: { $count }. Её нельзя изменить здесь.
+       *[other] Настройки, закреплённые вне приложения: { $count }. Их нельзя изменить здесь.
+    }
 theme_delete_body = «{ $name }» будет удалена безвозвратно.
 theme_delete_in_use_body = «{ $name }» будет удалена безвозвратно, а Kopuz переключится на тему по умолчанию.
 theme_name_required = Введите название темы перед сохранением.
 theme_contrast_low = Текст плохо читается на этом фоне (контраст { $ratio }:1, нужно 4,5:1).
 custom_font_overridden = Не используется: вместо него применяется шрифт интерфейса { $font } из раздела «Интерфейс».
 reduce_animations_overrides_motion = Пока это включено, настройка «Движение» в разделе «Интерфейс» не действует.
-interface_motion_overridden = «Уменьшить анимации» включено в разделе «Внешний вид», поэтому движение выключено независимо от этой настройки.
+interface_motion_overridden = «Уменьшить анимации» включено в разделе «Внешний вид», поэтому движение остаётся выключенным.
 interface_font_overrides_file = Используется это семейство вместо файла шрифта, выбранного в разделе «Внешний вид».
 eq_applies_when_on = Включите эквалайзер, чтобы услышать эти изменения.
 logs_open_failed = Не удалось открыть папку журналов: { $error }
@@ -1546,11 +1554,15 @@ onboarding_connect_slow = Это занимает больше времени, �
 onboarding_skip_hint = Настройку можно запустить снова в Настройках, в разделе «Общие».
 onboarding_source_removed = Удалено: { $name }.
 onboarding_ready_no_source = Музыку можно добавить в любой момент в Настройках, в разделе «Библиотека».
-onboarding_ready_title = Всё готово
+onboarding_ready_title = Настройка завершена
 palette_search_failed = Не удалось выполнить поиск
 downloads_status = Загрузки: в очереди { $pending }, с ошибкой { $failed }
 metadata_batch_progress = Сохранено { $done } из { $total }…
-metadata_batch_saved = Обновлено треков: { $count }.
+metadata_batch_saved =
+    { $count ->
+        [one] Обновлён { $count } трек.
+       *[other] Обновлено { $count } треков.
+    }
 cover_read_failed = Не удалось прочитать это изображение: { $error }
 more_options = Дополнительно
 folder_name_required = Требуется имя папки

@@ -1429,7 +1429,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # أوامر قائمة التشغيل والشريط الجانبي
-tracks_removed_from_playlist = أُزيلت المقاطع ({ $count }) من قائمة التشغيل
+tracks_removed_from_playlist =
+    { $count ->
+        [one] أُزيل { $count } مقطع من قائمة التشغيل
+       *[other] أُزيل { $count } مقطعًا من قائمة التشغيل
+    }
 playlist_track_move_up = نقل المقطع للأعلى في قائمة التشغيل
 playlist_track_move_down = نقل المقطع للأسفل في قائمة التشغيل
 panel_move_up = النقل للأعلى في الشريط الجانبي
@@ -1467,9 +1471,9 @@ step_down = تقليل
 step_up = زيادة
 seek_position = موضع التشغيل
 form_discard_title = هل تريد تجاهل التغييرات؟
-form_discard_body = التغييرات التي أجريتها هنا لم تُحفظ بعد.
+form_discard_body = ستفقد التغييرات غير المحفوظة.
 color_invalid = أدخل لونًا بالصيغة #rrggbb.
-remove_cover_body = ستُزال الصورة الحالية. يمكنك اختيار صورة أخرى لاحقًا.
+remove_cover_body = ستُزال الصورة الحالية.
 radio_live = مباشر
 radio_connecting = جارٍ الاتصال…
 radio_no_streams = لا توجد بثوث لهذه المحطة
@@ -1506,14 +1510,18 @@ radio_selected_hidden =
     }
 
 # الصفحات: الإعدادات والتهيئة والكلمات والبيانات الوصفية
-settings_locked_count = { $count } من الإعدادات مثبّتة خارج التطبيق ولا يمكن تغييرها هنا.
+settings_locked_count =
+    { $count ->
+        [one] { $count } إعداد مثبّت خارج التطبيق ولا يمكن تغييره هنا.
+       *[other] { $count } من الإعدادات مثبّتة خارج التطبيق ولا يمكن تغييرها هنا.
+    }
 theme_delete_body = سيُحذف “{ $name }” نهائيًا.
 theme_delete_in_use_body = سيُحذف “{ $name }” نهائيًا، وسيعود Kopuz إلى السمة الافتراضية.
 theme_name_required = أعطِ السمة اسمًا قبل حفظها.
 theme_contrast_low = النص صعب القراءة على هذه الخلفية (التباين { $ratio }:1، والهدف 4.5:1).
 custom_font_overridden = غير مستخدم: خط الواجهة { $font } ضمن «الواجهة» يحل محله.
 reduce_animations_overrides_motion = طالما هذا الخيار مفعّل، لا أثر لإعداد الحركة ضمن «الواجهة».
-interface_motion_overridden = تقليل الحركة مفعّل ضمن «المظهر»، لذا الحركة متوقفة مهما كان هذا الإعداد.
+interface_motion_overridden = تقليل الحركة مفعّل ضمن «المظهر»، لذا تبقى الحركة متوقفة.
 interface_font_overrides_file = تُستخدم هذه العائلة بدلًا من ملف الخط المخصص المختار ضمن «المظهر».
 eq_applies_when_on = فعّل المعادل لتسمع هذه التغييرات.
 logs_open_failed = تعذّر فتح مجلد السجلات: { $error }
@@ -1534,11 +1542,15 @@ onboarding_connect_slow = يستغرق هذا وقتًا أطول من المع�
 onboarding_skip_hint = يمكنك تشغيل الإعداد مرة أخرى من الإعدادات، ضمن «عام».
 onboarding_source_removed = أُزيل { $name }.
 onboarding_ready_no_source = يمكنك إضافة الموسيقى في أي وقت من الإعدادات، ضمن «المكتبة».
-onboarding_ready_title = كل شيء جاهز
+onboarding_ready_title = اكتمل الإعداد
 palette_search_failed = تعذّر البحث
 downloads_status = التنزيلات: { $pending } في الانتظار، و{ $failed } فشلت
 metadata_batch_progress = جارٍ حفظ { $done } من { $total }…
-metadata_batch_saved = حُدّث { $count } مقطع.
+metadata_batch_saved =
+    { $count ->
+        [one] حُدّث { $count } مقطع.
+       *[other] حُدّثت { $count } مقاطع.
+    }
 cover_read_failed = تعذّرت قراءة هذه الصورة: { $error }
 more_options = خيارات أخرى
 folder_name_required = اسم المجلد مطلوب

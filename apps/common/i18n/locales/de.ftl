@@ -1384,7 +1384,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = { $count } Titel aus der Playlist entfernt
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } Titel aus der Playlist entfernt
+       *[other] { $count } Titel aus der Playlist entfernt
+    }
 playlist_track_move_up = Titel in der Playlist nach oben verschieben
 playlist_track_move_down = Titel in der Playlist nach unten verschieben
 panel_move_up = In der Seitenleiste nach oben verschieben
@@ -1416,9 +1420,9 @@ step_down = Verringern
 step_up = Erhöhen
 seek_position = Wiedergabeposition
 form_discard_title = Änderungen verwerfen?
-form_discard_body = Was du hier geändert hast, ist noch nicht gespeichert.
+form_discard_body = Deine ungespeicherten Änderungen gehen verloren.
 color_invalid = Gib eine Farbe als #rrggbb ein.
-remove_cover_body = Das aktuelle Bild wird entfernt. Du kannst später ein anderes auswählen.
+remove_cover_body = Das aktuelle Bild wird entfernt.
 radio_live = Live
 radio_connecting = Verbindung wird hergestellt…
 radio_no_streams = Dieser Sender hat keine Streams
@@ -1452,14 +1456,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = { $count } Einstellungen sind außerhalb der App festgelegt und lassen sich hier nicht ändern.
+settings_locked_count =
+    { $count ->
+        [one] { $count } Einstellung ist außerhalb der App festgelegt und lässt sich hier nicht ändern.
+       *[other] { $count } Einstellungen sind außerhalb der App festgelegt und lassen sich hier nicht ändern.
+    }
 theme_delete_body = „{ $name }“ wird endgültig gelöscht.
 theme_delete_in_use_body = „{ $name }“ wird endgültig gelöscht, und Kopuz wechselt zurück zum Standarddesign.
 theme_name_required = Gib dem Design einen Namen, bevor du es speicherst.
 theme_contrast_low = Der Text ist auf diesem Hintergrund schwer lesbar (Kontrast { $ratio }:1, Ziel: 4,5:1).
 custom_font_overridden = Nicht aktiv: Stattdessen wird die Oberflächenschrift { $font } unter Oberfläche verwendet.
 reduce_animations_overrides_motion = Solange diese Option aktiv ist, hat die Einstellung Bewegung unter Oberfläche keine Wirkung.
-interface_motion_overridden = „Animationen reduzieren“ ist unter Darstellung aktiv, daher ist Bewegung aus, egal was hier steht.
+interface_motion_overridden = „Animationen reduzieren“ ist unter Darstellung aktiv, daher bleibt Bewegung aus.
 interface_font_overrides_file = Diese Schriftfamilie wird anstelle der eigenen Schriftdatei verwendet, die unter Darstellung gewählt ist.
 eq_applies_when_on = Schalte den Equalizer ein, um diese Änderungen zu hören.
 logs_open_failed = Der Logs-Ordner konnte nicht geöffnet werden: { $error }
@@ -1480,11 +1488,15 @@ onboarding_connect_slow = Das dauert länger als üblich. Prüfe die Adresse ode
 onboarding_skip_hint = Du kannst die Einrichtung jederzeit unter Einstellungen, Allgemein erneut starten.
 onboarding_source_removed = { $name } wurde entfernt.
 onboarding_ready_no_source = Musik kannst du jederzeit unter Einstellungen, Bibliothek hinzufügen.
-onboarding_ready_title = Alles bereit
+onboarding_ready_title = Einrichtung abgeschlossen
 palette_search_failed = Suche fehlgeschlagen
 downloads_status = Downloads: { $pending } in der Warteschlange, { $failed } fehlgeschlagen
 metadata_batch_progress = { $done } von { $total } werden gespeichert…
-metadata_batch_saved = { $count } Titel aktualisiert.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } Titel aktualisiert.
+       *[other] { $count } Titel aktualisiert.
+    }
 cover_read_failed = Das Bild konnte nicht gelesen werden: { $error }
 more_options = Weitere Optionen
 folder_name_required = Ordnername ist erforderlich

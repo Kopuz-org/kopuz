@@ -1372,7 +1372,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Perintah Daftar Putar & Bilah Sisi
-tracks_removed_from_playlist = { $count } lagu dihapus dari daftar putar
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } lagu dihapus dari daftar putar
+       *[other] { $count } lagu dihapus dari daftar putar
+    }
 playlist_track_move_up = Pindahkan lagu ke atas dalam daftar putar
 playlist_track_move_down = Pindahkan lagu ke bawah dalam daftar putar
 panel_move_up = Pindahkan ke atas di bilah sisi
@@ -1404,9 +1408,9 @@ step_down = Kurangi
 step_up = Tambah
 seek_position = Posisi pemutaran
 form_discard_title = Buang perubahan Anda?
-form_discard_body = Perubahan yang Anda buat di sini belum disimpan.
+form_discard_body = Perubahan yang belum disimpan akan hilang.
 color_invalid = Masukkan warna dalam format #rrggbb.
-remove_cover_body = Gambar saat ini akan dihapus. Anda bisa memilih gambar lain nanti.
+remove_cover_body = Gambar saat ini akan dihapus.
 radio_live = Langsung
 radio_connecting = Menghubungkan…
 radio_no_streams = Stasiun ini tidak punya aliran
@@ -1440,14 +1444,18 @@ radio_selected_hidden =
     }
 
 # Halaman: Pengaturan, Orientasi, Lirik, Metadata
-settings_locked_count = { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+settings_locked_count =
+    { $count ->
+        [one] { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+       *[other] { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+    }
 theme_delete_body = “{ $name }” akan dihapus permanen.
 theme_delete_in_use_body = “{ $name }” akan dihapus permanen, dan Kopuz kembali ke tema default.
 theme_name_required = Beri nama tema sebelum menyimpannya.
 theme_contrast_low = Teks sulit dibaca di latar ini (kontras { $ratio }:1, targetkan 4,5:1).
 custom_font_overridden = Tidak dipakai: font antarmuka { $font } di bagian Antarmuka menggantikannya.
 reduce_animations_overrides_motion = Selama ini aktif, pengaturan Gerakan di Antarmuka tidak berpengaruh.
-interface_motion_overridden = Kurangi Animasi aktif di Tampilan, jadi gerakan dimatikan apa pun pengaturan ini.
+interface_motion_overridden = Kurangi Animasi aktif di Tampilan, jadi gerakan tetap nonaktif.
 interface_font_overrides_file = Keluarga font ini dipakai sebagai pengganti file font kustom yang dipilih di Tampilan.
 eq_applies_when_on = Nyalakan equalizer untuk mendengar perubahan ini.
 logs_open_failed = Tidak dapat membuka folder log: { $error }
@@ -1468,11 +1476,15 @@ onboarding_connect_slow = Ini memakan waktu lebih lama dari biasanya. Periksa al
 onboarding_skip_hint = Anda dapat menjalankan pengaturan lagi dari Pengaturan, Umum.
 onboarding_source_removed = { $name } dihapus.
 onboarding_ready_no_source = Anda bisa menambahkan musik kapan saja dari Pengaturan, Pustaka.
-onboarding_ready_title = Semua siap
+onboarding_ready_title = Pengaturan selesai
 palette_search_failed = Tidak dapat mencari
 downloads_status = Unduhan: { $pending } antre, { $failed } gagal
 metadata_batch_progress = Menyimpan { $done } dari { $total }…
-metadata_batch_saved = { $count } lagu diperbarui.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } lagu diperbarui.
+       *[other] { $count } lagu diperbarui.
+    }
 cover_read_failed = Tidak dapat membaca gambar itu: { $error }
 more_options = Opsi lainnya
 folder_name_required = Nama folder wajib diisi

@@ -1415,7 +1415,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Εντολές λίστας αναπαραγωγής και πλαϊνής μπάρας
-tracks_removed_from_playlist = Αφαιρέθηκαν { $count } κομμάτια από τη λίστα αναπαραγωγής
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Αφαιρέθηκε { $count } κομμάτι από τη λίστα αναπαραγωγής
+       *[other] Αφαιρέθηκαν { $count } κομμάτια από τη λίστα αναπαραγωγής
+    }
 playlist_track_move_up = Μετακίνηση κομματιού πάνω στη λίστα αναπαραγωγής
 playlist_track_move_down = Μετακίνηση κομματιού κάτω στη λίστα αναπαραγωγής
 panel_move_up = Μετακίνηση πάνω στην πλαϊνή μπάρα
@@ -1447,9 +1451,9 @@ step_down = Μείωση
 step_up = Αύξηση
 seek_position = Θέση αναπαραγωγής
 form_discard_title = Απόρριψη αλλαγών;
-form_discard_body = Όσα αλλάξατε εδώ δεν έχουν αποθηκευτεί ακόμα.
+form_discard_body = Οι μη αποθηκευμένες αλλαγές σας θα χαθούν.
 color_invalid = Εισαγάγετε χρώμα στη μορφή #rrggbb.
-remove_cover_body = Η τρέχουσα εικόνα θα αφαιρεθεί. Μπορείτε να επιλέξετε άλλη αργότερα.
+remove_cover_body = Η τρέχουσα εικόνα θα αφαιρεθεί.
 radio_live = Ζωντανά
 radio_connecting = Σύνδεση…
 radio_no_streams = Αυτός ο σταθμός δεν έχει ροές
@@ -1483,14 +1487,18 @@ radio_selected_hidden =
     }
 
 # Σελίδες: ρυθμίσεις, αρχική ρύθμιση, στίχοι, μεταδεδομένα
-settings_locked_count = { $count } ρυθμίσεις είναι κλειδωμένες εκτός εφαρμογής και δεν μπορούν να αλλάξουν εδώ.
+settings_locked_count =
+    { $count ->
+        [one] { $count } ρύθμιση είναι κλειδωμένη εκτός εφαρμογής και δεν μπορεί να αλλάξει εδώ.
+       *[other] { $count } ρυθμίσεις είναι κλειδωμένες εκτός εφαρμογής και δεν μπορούν να αλλάξουν εδώ.
+    }
 theme_delete_body = Το «{ $name }» θα διαγραφεί οριστικά.
 theme_delete_in_use_body = Το «{ $name }» θα διαγραφεί οριστικά και το Kopuz θα επιστρέψει στο προεπιλεγμένο θέμα.
 theme_name_required = Δώστε ένα όνομα στο θέμα πριν το αποθηκεύσετε.
 theme_contrast_low = Το κείμενο δυσκολεύει την ανάγνωση σε αυτό το φόντο (αντίθεση { $ratio }:1, στόχος 4,5:1).
 custom_font_overridden = Δεν χρησιμοποιείται: στη θέση της μπαίνει η γραμματοσειρά διεπαφής { $font } από την ενότητα Διεπαφή.
 reduce_animations_overrides_motion = Όσο είναι ενεργή, η ρύθμιση Κίνηση στη Διεπαφή δεν έχει επίδραση.
-interface_motion_overridden = Η Μείωση κίνησης είναι ενεργή στην Εμφάνιση, οπότε η κίνηση είναι απενεργοποιημένη ό,τι κι αν δηλώνει αυτή η ρύθμιση.
+interface_motion_overridden = Η Μείωση κίνησης είναι ενεργή στην Εμφάνιση, οπότε η κίνηση παραμένει απενεργοποιημένη.
 interface_font_overrides_file = Αυτή η οικογένεια χρησιμοποιείται αντί για το αρχείο προσαρμοσμένης γραμματοσειράς που επιλέχθηκε στην Εμφάνιση.
 eq_applies_when_on = Ενεργοποιήστε τον ισοσταθμιστή για να ακούσετε αυτές τις αλλαγές.
 logs_open_failed = Δεν ήταν δυνατό το άνοιγμα του φακέλου αρχείων καταγραφής: { $error }
@@ -1511,11 +1519,15 @@ onboarding_connect_slow = Αυτό διαρκεί περισσότερο από 
 onboarding_skip_hint = Μπορείτε να εκτελέσετε ξανά τη ρύθμιση από τις Ρυθμίσεις, Γενικά.
 onboarding_source_removed = Αφαιρέθηκε το { $name }.
 onboarding_ready_no_source = Μπορείτε να προσθέσετε μουσική οποτεδήποτε από τις Ρυθμίσεις, Βιβλιοθήκη.
-onboarding_ready_title = Όλα έτοιμα
+onboarding_ready_title = Η ρύθμιση ολοκληρώθηκε
 palette_search_failed = Δεν ήταν δυνατή η αναζήτηση
 downloads_status = Λήψεις: { $pending } σε αναμονή, { $failed } απέτυχαν
 metadata_batch_progress = Αποθήκευση { $done } από { $total }…
-metadata_batch_saved = Ενημερώθηκαν { $count } κομμάτια.
+metadata_batch_saved =
+    { $count ->
+        [one] Ενημερώθηκε { $count } κομμάτι.
+       *[other] Ενημερώθηκαν { $count } κομμάτια.
+    }
 cover_read_failed = Δεν ήταν δυνατή η ανάγνωση της εικόνας: { $error }
 more_options = Περισσότερες επιλογές
 folder_name_required = Απαιτείται όνομα φακέλου

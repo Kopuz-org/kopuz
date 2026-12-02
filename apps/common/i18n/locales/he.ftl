@@ -1420,7 +1420,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # פקודות רשימות השמעה וסרגל הצד
-tracks_removed_from_playlist = הוסרו { $count } שירים מרשימת ההשמעה
+tracks_removed_from_playlist =
+    { $count ->
+        [one] הוסר { $count } שיר מרשימת ההשמעה
+       *[other] הוסרו { $count } שירים מרשימת ההשמעה
+    }
 playlist_track_move_up = הזזת השיר למעלה ברשימת ההשמעה
 playlist_track_move_down = הזזת השיר למטה ברשימת ההשמעה
 panel_move_up = הזזה למעלה בסרגל הצד
@@ -1454,9 +1458,9 @@ step_down = הקטנה
 step_up = הגדלה
 seek_position = מיקום הניגון
 form_discard_title = לבטל את השינויים?
-form_discard_body = מה ששיניתם כאן עדיין לא נשמר.
+form_discard_body = השינויים שלא נשמרו יאבדו.
 color_invalid = הזינו צבע בפורמט #rrggbb.
-remove_cover_body = התמונה הנוכחית תוסר. אפשר לבחור תמונה אחרת מאוחר יותר.
+remove_cover_body = התמונה הנוכחית תוסר.
 radio_live = שידור חי
 radio_connecting = מתחבר…
 radio_no_streams = לתחנה הזו אין זרמים
@@ -1491,14 +1495,18 @@ radio_selected_hidden =
     }
 
 # דפים: הגדרות, התחלה, מילים, מטא-נתונים
-settings_locked_count = { $count } הגדרות נעולות מחוץ לאפליקציה ואי אפשר לשנות אותן כאן.
+settings_locked_count =
+    { $count ->
+        [one] { $count } הגדרה נעולה מחוץ לאפליקציה ואי אפשר לשנות אותה כאן.
+       *[other] { $count } הגדרות נעולות מחוץ לאפליקציה ואי אפשר לשנות אותן כאן.
+    }
 theme_delete_body = “{ $name }” יימחק לצמיתות.
 theme_delete_in_use_body = “{ $name }” יימחק לצמיתות, ו-Kopuz יחזור לערכת הנושא ברירת המחדל.
 theme_name_required = יש לתת שם לערכת הנושא לפני השמירה.
 theme_contrast_low = הטקסט קשה לקריאה על הרקע הזה (ניגודיות { $ratio }:1, היעד הוא 4.5:1).
 custom_font_overridden = לא בשימוש: גופן הממשק { $font } שתחת "ממשק" מחליף אותו.
 reduce_animations_overrides_motion = כל עוד האפשרות הזו פעילה, להגדרת התנועה שתחת "ממשק" אין השפעה.
-interface_motion_overridden = הפחתת אנימציות פעילה תחת "מראה", לכן התנועה כבויה ללא קשר להגדרה הזו.
+interface_motion_overridden = הפחתת אנימציות פעילה תחת "מראה", לכן התנועה נשארת כבויה.
 interface_font_overrides_file = משפחת הגופנים הזו בשימוש במקום קובץ הגופן המותאם שנבחר תחת "מראה".
 eq_applies_when_on = הפעילו את האקולייזר כדי לשמוע את השינויים האלה.
 logs_open_failed = לא ניתן לפתוח את תיקיית היומנים: { $error }
@@ -1519,11 +1527,15 @@ onboarding_connect_slow = זה לוקח יותר זמן מהרגיל. בדקו �
 onboarding_skip_hint = אפשר להפעיל שוב את ההגדרה מההגדרות, בקטע כללי.
 onboarding_source_removed = { $name } הוסר.
 onboarding_ready_no_source = אפשר להוסיף מוזיקה בכל זמן מההגדרות, בקטע ספרייה.
-onboarding_ready_title = הכול מוכן
+onboarding_ready_title = ההגדרה הושלמה
 palette_search_failed = לא ניתן לחפש
 downloads_status = הורדות: { $pending } בתור, { $failed } נכשלו
 metadata_batch_progress = שומר { $done } מתוך { $total }…
-metadata_batch_saved = עודכנו { $count } שירים.
+metadata_batch_saved =
+    { $count ->
+        [one] עודכן { $count } שיר.
+       *[other] עודכנו { $count } שירים.
+    }
 cover_read_failed = לא ניתן לקרוא את התמונה: { $error }
 more_options = אפשרויות נוספות
 folder_name_required = נדרש שם תיקייה

@@ -1420,7 +1420,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = Se quitaron { $count } canciones de la lista de reproducción
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Se quitó { $count } canción de la lista de reproducción
+       *[other] Se quitaron { $count } canciones de la lista de reproducción
+    }
 playlist_track_move_up = Subir la canción en la lista de reproducción
 playlist_track_move_down = Bajar la canción en la lista de reproducción
 panel_move_up = Subir en la barra lateral
@@ -1452,9 +1456,9 @@ step_down = Disminuir
 step_up = Aumentar
 seek_position = Posición de reproducción
 form_discard_title = ¿Descartar los cambios?
-form_discard_body = Lo que cambiaste aquí todavía no se ha guardado.
+form_discard_body = Se perderán los cambios sin guardar.
 color_invalid = Introduce un color en formato #rrggbb.
-remove_cover_body = Se quitará la imagen actual. Puedes elegir otra más tarde.
+remove_cover_body = Se quitará la imagen actual.
 radio_live = En vivo
 radio_connecting = Conectando…
 radio_no_streams = Esta emisora no tiene streams
@@ -1488,14 +1492,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = { $count } ajustes están fijados fuera de la app y no se pueden cambiar aquí.
+settings_locked_count =
+    { $count ->
+        [one] { $count } ajuste está fijado fuera de la app y no se puede cambiar aquí.
+       *[other] { $count } ajustes están fijados fuera de la app y no se pueden cambiar aquí.
+    }
 theme_delete_body = «{ $name }» se eliminará para siempre.
 theme_delete_in_use_body = «{ $name }» se eliminará para siempre y Kopuz vuelve al tema predeterminado.
 theme_name_required = Ponle un nombre al tema antes de guardarlo.
 theme_contrast_low = El texto es difícil de leer sobre este fondo (contraste { $ratio }:1, busca 4,5:1).
 custom_font_overridden = No se usa: en su lugar está la fuente de interfaz { $font } en Interfaz.
 reduce_animations_overrides_motion = Mientras esto esté activado, el ajuste Movimiento de Interfaz no tiene efecto.
-interface_motion_overridden = «Reducir animaciones» está activado en Apariencia, así que el movimiento está desactivado sin importar este ajuste.
+interface_motion_overridden = «Reducir animaciones» está activado en Apariencia, así que el movimiento sigue desactivado.
 interface_font_overrides_file = Se usa esta familia en lugar del archivo de fuente personalizado elegido en Apariencia.
 eq_applies_when_on = Activa el ecualizador para oír estos cambios.
 logs_open_failed = No se pudo abrir la carpeta de registros: { $error }
@@ -1516,11 +1524,15 @@ onboarding_connect_slow = Esto tarda más de lo habitual. Revisa la dirección o
 onboarding_skip_hint = Puedes volver a ejecutar la configuración desde Ajustes, General.
 onboarding_source_removed = Se quitó { $name }.
 onboarding_ready_no_source = Puedes añadir música en cualquier momento desde Ajustes, Biblioteca.
-onboarding_ready_title = Todo listo
+onboarding_ready_title = Configuración completada
 palette_search_failed = No se pudo buscar
 downloads_status = Descargas: { $pending } en cola, { $failed } fallidas
 metadata_batch_progress = Guardando { $done } de { $total }…
-metadata_batch_saved = Se actualizaron { $count } canciones.
+metadata_batch_saved =
+    { $count ->
+        [one] Se actualizó { $count } canción.
+       *[other] Se actualizaron { $count } canciones.
+    }
 cover_read_failed = No se pudo leer la imagen: { $error }
 more_options = Más opciones
 folder_name_required = El nombre de la carpeta es obligatorio

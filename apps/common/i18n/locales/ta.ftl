@@ -1417,7 +1417,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # பிளேலிஸ்ட் & பக்கப்பட்டி கட்டளைகள்
-tracks_removed_from_playlist = பிளேலிஸ்டிலிருந்து { $count } பாடல்கள் நீக்கப்பட்டன
+tracks_removed_from_playlist =
+    { $count ->
+        [one] பிளேலிஸ்டிலிருந்து { $count } பாடல் நீக்கப்பட்டது
+       *[other] பிளேலிஸ்டிலிருந்து { $count } பாடல்கள் நீக்கப்பட்டன
+    }
 playlist_track_move_up = பிளேலிஸ்டில் பாடலை மேலே நகர்த்து
 playlist_track_move_down = பிளேலிஸ்டில் பாடலை கீழே நகர்த்து
 panel_move_up = பக்கப்பட்டியில் மேலே நகர்த்து
@@ -1449,9 +1453,9 @@ step_down = குறை
 step_up = அதிகரி
 seek_position = இயக்க நிலை
 form_discard_title = மாற்றங்களை நிராகரிக்கவா?
-form_discard_body = இங்கு நீங்கள் செய்த மாற்றங்கள் இன்னும் சேமிக்கப்படவில்லை.
+form_discard_body = சேமிக்கப்படாத மாற்றங்கள் இழக்கப்படும்.
 color_invalid = நிறத்தை #rrggbb வடிவில் உள்ளிடவும்.
-remove_cover_body = தற்போதைய படம் நீக்கப்படும். பின்னர் வேறொன்றைத் தேர்வு செய்யலாம்.
+remove_cover_body = தற்போதைய படம் அகற்றப்படும்.
 radio_live = நேரலை
 radio_connecting = இணைக்கிறது…
 radio_no_streams = இந்த நிலையத்தில் ஸ்ட்ரீம்கள் இல்லை
@@ -1485,14 +1489,18 @@ radio_selected_hidden =
     }
 
 # பக்கங்கள்: அமைப்புகள், தொடக்க அமைப்பு, வரிகள், மெட்டாடேட்டா
-settings_locked_count = ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்புகளை இங்கே மாற்ற முடியாது.
+settings_locked_count =
+    { $count ->
+        [one] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்பை இங்கே மாற்ற முடியாது.
+       *[other] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்புகளை இங்கே மாற்ற முடியாது.
+    }
 theme_delete_body = “{ $name }” நிரந்தரமாக நீக்கப்படும்.
 theme_delete_in_use_body = “{ $name }” நிரந்தரமாக நீக்கப்படும், மேலும் Kopuz இயல்புருவுக்குத் திரும்பும்.
 theme_name_required = சேமிப்பதற்கு முன் தீமுக்கு ஒரு பெயர் கொடுக்கவும்.
 theme_contrast_low = இந்தப் பின்னணியில் உரையைப் படிப்பது கடினம் (மாறுபாடு { $ratio }:1, இலக்கு 4.5:1).
 custom_font_overridden = பயன்பாட்டில் இல்லை: “இடைமுகம்” கீழ் உள்ள { $font } எழுத்துரு அதற்குப் பதிலாக உள்ளது.
 reduce_animations_overrides_motion = இது இயக்கத்தில் இருக்கும்போது, “இடைமுகம்” கீழ் உள்ள இயக்க அமைப்பு செயல்படாது.
-interface_motion_overridden = “தோற்றம்” கீழ் அனிமேஷன் குறைப்பு இயக்கத்தில் உள்ளது, எனவே இயக்கம் அணைக்கப்பட்டுள்ளது.
+interface_motion_overridden = “தோற்றம்” கீழ் அனிமேஷன் குறைப்பு இயக்கத்தில் உள்ளது, எனவே இயக்கம் அணைந்தே இருக்கும்.
 interface_font_overrides_file = “தோற்றம்” கீழ் தேர்ந்த தனிப்பயன் எழுத்துரு கோப்புக்குப் பதிலாக இந்தக் குடும்பம் பயன்படுத்தப்படுகிறது.
 eq_applies_when_on = இந்த மாற்றங்களைக் கேட்க சமநிலைப்படுத்தியை இயக்கவும்.
 logs_open_failed = பதிவுகள் கோப்புறையைத் திறக்க முடியவில்லை: { $error }
@@ -1513,11 +1521,15 @@ onboarding_connect_slow = இது வழக்கத்தை விட அத
 onboarding_skip_hint = அமைப்புகளில், General இலிருந்து அமைவை மீண்டும் இயக்கலாம்.
 onboarding_source_removed = { $name } அகற்றப்பட்டது.
 onboarding_ready_no_source = அமைப்புகளில், Library இலிருந்து எப்போது வேண்டுமானாலும் இசையைச் சேர்க்கலாம்.
-onboarding_ready_title = எல்லாம் தயார்
+onboarding_ready_title = அமைப்பு முடிந்தது
 palette_search_failed = தேட முடியவில்லை
 downloads_status = பதிவிறக்கங்கள்: { $pending } வரிசையில், { $failed } தோல்வி
 metadata_batch_progress = { $total } இல் { $done } சேமிக்கப்படுகிறது…
-metadata_batch_saved = { $count } பாடல்கள் புதுப்பிக்கப்பட்டன.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } பாடல் புதுப்பிக்கப்பட்டது.
+       *[other] { $count } பாடல்கள் புதுப்பிக்கப்பட்டன.
+    }
 cover_read_failed = அந்தப் படத்தைப் படிக்க முடியவில்லை: { $error }
 more_options = கூடுதல் விருப்பங்கள்
 folder_name_required = கோப்புறையின் பெயர் தேவை

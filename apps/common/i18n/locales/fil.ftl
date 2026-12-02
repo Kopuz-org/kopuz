@@ -1373,7 +1373,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Mga command ng Playlist at Sidebar
-tracks_removed_from_playlist = Inalis ang { $count } na track sa playlist
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Inalis ang { $count } na track sa playlist
+       *[other] Inalis ang { $count } na track sa playlist
+    }
 playlist_track_move_up = Ilipat pataas ang track sa playlist
 playlist_track_move_down = Ilipat pababa ang track sa playlist
 panel_move_up = Ilipat pataas sa sidebar
@@ -1405,9 +1409,9 @@ step_down = Bawasan
 step_up = Dagdagan
 seek_position = Posisyon ng pag-playback
 form_discard_title = Itapon ang mga pagbabago?
-form_discard_body = Hindi pa na-save ang mga binago mo rito.
+form_discard_body = Mawawala ang mga hindi pa nase-save na pagbabago.
 color_invalid = Maglagay ng kulay bilang #rrggbb.
-remove_cover_body = Aalisin ang kasalukuyang larawan. Puwede kang pumili ng iba mamaya.
+remove_cover_body = Aalisin ang kasalukuyang larawan.
 radio_live = Live
 radio_connecting = Kumokonekta…
 radio_no_streams = Walang stream ang istasyong ito
@@ -1441,14 +1445,18 @@ radio_selected_hidden =
     }
 
 # Mga page: Settings, Onboarding, Lyrics, Metadata
-settings_locked_count = { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+settings_locked_count =
+    { $count ->
+        [one] { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+       *[other] { $count } na setting ang naka-pin sa labas ng app at hindi mababago rito.
+    }
 theme_delete_body = Permanenteng mabubura ang “{ $name }”.
 theme_delete_in_use_body = Permanenteng mabubura ang “{ $name }”, at babalik ang Kopuz sa default na tema.
 theme_name_required = Bigyan ng pangalan ang tema bago ito i-save.
 theme_contrast_low = Mahirap basahin ang text sa background na ito (contrast { $ratio }:1, target ang 4.5:1).
 custom_font_overridden = Hindi ginagamit: papalitan ito ng interface font na { $font } sa ilalim ng Interface.
 reduce_animations_overrides_motion = Habang naka-on ito, walang epekto ang Motion setting sa ilalim ng Interface.
-interface_motion_overridden = Naka-on ang Reduce Animations sa ilalim ng Appearance, kaya naka-off ang motion anuman ang nakasaad dito.
+interface_motion_overridden = Naka-on ang Reduce Animations sa ilalim ng Appearance, kaya mananatiling naka-off ang motion.
 interface_font_overrides_file = Ang family na ito ang gagamitin sa halip na custom font file na pinili sa ilalim ng Appearance.
 eq_applies_when_on = I-on ang equalizer para marinig ang mga pagbabagong ito.
 logs_open_failed = Hindi mabuksan ang logs folder: { $error }
@@ -1469,11 +1477,15 @@ onboarding_connect_slow = Mas matagal ito kaysa karaniwan. Tingnan ang address, 
 onboarding_skip_hint = Puwede mong patakbuhin ulit ang setup mula sa Settings, General.
 onboarding_source_removed = Inalis ang { $name }.
 onboarding_ready_no_source = Puwede kang magdagdag ng music anumang oras sa Settings, Library.
-onboarding_ready_title = Handa ka na
+onboarding_ready_title = Tapos na ang setup
 palette_search_failed = Hindi ma-search
 downloads_status = Downloads: { $pending } ang naka-queue, { $failed } ang pumalya
 metadata_batch_progress = Sine-save ang { $done } sa { $total }…
-metadata_batch_saved = { $count } na track ang na-update.
+metadata_batch_saved =
+    { $count ->
+        [one] Na-update ang { $count } na track.
+       *[other] Na-update ang { $count } na track.
+    }
 cover_read_failed = Hindi mabasa ang larawang iyon: { $error }
 more_options = Iba pang opsyon
 folder_name_required = Kailangan ang pangalan ng folder

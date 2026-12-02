@@ -1409,7 +1409,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = Tog bort låtar från spellistan: { $count }
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Tog bort { $count } låt från spellistan
+       *[other] Tog bort { $count } låtar från spellistan
+    }
 playlist_track_move_up = Flytta låten uppåt i spellistan
 playlist_track_move_down = Flytta låten nedåt i spellistan
 panel_move_up = Flytta uppåt i sidofältet
@@ -1441,9 +1445,9 @@ step_down = Minska
 step_up = Öka
 seek_position = Uppspelningsposition
 form_discard_title = Kasta dina ändringar?
-form_discard_body = Det du ändrat här har inte sparats än.
+form_discard_body = Ändringar som inte sparats går förlorade.
 color_invalid = Ange en färg som #rrggbb.
-remove_cover_body = Den nuvarande bilden tas bort. Du kan välja en annan senare.
+remove_cover_body = Den nuvarande bilden tas bort.
 radio_live = Live
 radio_connecting = Ansluter…
 radio_no_streams = Den här stationen har inga strömmar
@@ -1477,14 +1481,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = Inställningar låsta utanför appen: { $count }. De kan inte ändras här.
+settings_locked_count =
+    { $count ->
+        [one] { $count } inställning är låst utanför appen och kan inte ändras här.
+       *[other] { $count } inställningar är låsta utanför appen och kan inte ändras här.
+    }
 theme_delete_body = ”{ $name }” tas bort för gott.
 theme_delete_in_use_body = ”{ $name }” tas bort för gott, och Kopuz går tillbaka till standardtemat.
 theme_name_required = Ge temat ett namn innan du sparar det.
 theme_contrast_low = Texten är svår att läsa mot den här bakgrunden (kontrast { $ratio }:1, sikta på 4,5:1).
 custom_font_overridden = Används inte: typsnittet { $font } under Gränssnitt ersätter det.
 reduce_animations_overrides_motion = Så länge det här är på har inställningen Rörelse under Gränssnitt ingen effekt.
-interface_motion_overridden = Minska animationer är på under Utseende, så rörelsen är av oavsett vad den här inställningen säger.
+interface_motion_overridden = Minska animationer är på under Utseende, så rörelsen förblir av.
 interface_font_overrides_file = Den här familjen används i stället för typsnittsfilen som valts under Utseende.
 eq_applies_when_on = Slå på equalizern för att höra ändringarna.
 logs_open_failed = Kunde inte öppna loggmappen: { $error }
@@ -1505,11 +1513,15 @@ onboarding_connect_slow = Det tar längre tid än vanligt. Kontrollera adressen 
 onboarding_skip_hint = Du kan köra installationen igen under Inställningar, Allmänt.
 onboarding_source_removed = { $name } borttagen.
 onboarding_ready_no_source = Du kan lägga till musik när som helst under Inställningar, Bibliotek.
-onboarding_ready_title = Allt är klart
+onboarding_ready_title = Konfigurationen är klar
 palette_search_failed = Kunde inte söka
 downloads_status = Nedladdningar: { $pending } i kö, { $failed } misslyckade
 metadata_batch_progress = Sparar { $done } av { $total }…
-metadata_batch_saved = Uppdaterade låtar: { $count }.
+metadata_batch_saved =
+    { $count ->
+        [one] Uppdaterade { $count } låt.
+       *[other] Uppdaterade { $count } låtar.
+    }
 cover_read_failed = Kunde inte läsa bilden: { $error }
 more_options = Fler alternativ
 folder_name_required = Mappnamn krävs

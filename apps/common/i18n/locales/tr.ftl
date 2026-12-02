@@ -1368,7 +1368,11 @@ hub_key_copied = Kurtarma kodu kopyalandı
 hub_key_needed = Şifreleme anahtarı gerekli
 
 # Playlist & Sidebar commands
-tracks_removed_from_playlist = Çalma listesinden { $count } parça kaldırıldı
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Çalma listesinden { $count } parça kaldırıldı
+       *[other] Çalma listesinden { $count } parça kaldırıldı
+    }
 playlist_track_move_up = Parçayı çalma listesinde yukarı taşı
 playlist_track_move_down = Parçayı çalma listesinde aşağı taşı
 panel_move_up = Kenar çubuğunda yukarı taşı
@@ -1400,9 +1404,9 @@ step_down = Azalt
 step_up = Artır
 seek_position = Oynatma konumu
 form_discard_title = Değişiklikler silinsin mi?
-form_discard_body = Burada yaptığın değişiklikler henüz kaydedilmedi.
+form_discard_body = Kaydedilmemiş değişikliklerin kaybolacak.
 color_invalid = Rengi #rrggbb biçiminde gir.
-remove_cover_body = Mevcut resim kaldırılacak. Daha sonra başka bir resim seçebilirsin.
+remove_cover_body = Mevcut resim kaldırılacak.
 radio_live = Canlı
 radio_connecting = Bağlanıyor…
 radio_no_streams = Bu istasyonun yayını yok
@@ -1436,14 +1440,18 @@ radio_selected_hidden =
     }
 
 # Pages: settings, onboarding, lyrics, metadata
-settings_locked_count = Uygulama dışında sabitlenmiş ayarlar: { $count }. Bunlar burada değiştirilemez.
+settings_locked_count =
+    { $count ->
+        [one] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+       *[other] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+    }
 theme_delete_body = “{ $name }” kalıcı olarak silinecek.
 theme_delete_in_use_body = “{ $name }” kalıcı olarak silinecek ve Kopuz varsayılan temaya geçecek.
 theme_name_required = Kaydetmeden önce temaya bir ad ver.
 theme_contrast_low = Bu arka planda metin okunması zor (kontrast { $ratio }:1, hedef 4,5:1).
 custom_font_overridden = Kullanılmıyor: Arayüz altındaki { $font } yazı tipi bunun yerine geçer.
 reduce_animations_overrides_motion = Bu açık olduğu sürece Arayüz altındaki Hareket ayarı etkisizdir.
-interface_motion_overridden = Görünüm altında Animasyonları azalt açık, bu yüzden bu ayar ne derse desin hareket kapalı.
+interface_motion_overridden = Görünüm altında Animasyonları azalt açık, bu yüzden hareket kapalı kalır.
 interface_font_overrides_file = Görünüm altında seçilen özel yazı tipi dosyası yerine bu yazı ailesi kullanılır.
 eq_applies_when_on = Bu değişiklikleri duymak için ekolayzeri aç.
 logs_open_failed = Günlükler klasörü açılamadı: { $error }
@@ -1464,11 +1472,15 @@ onboarding_connect_slow = Bu normalden uzun sürüyor. Adresi kontrol et ya da y
 onboarding_skip_hint = Kurulumu Ayarlar, Genel bölümünden yeniden çalıştırabilirsin.
 onboarding_source_removed = { $name } kaldırıldı.
 onboarding_ready_no_source = Müzik eklemeyi istediğin zaman Ayarlar, Kitaplık bölümünden yapabilirsin.
-onboarding_ready_title = Hazırsın
+onboarding_ready_title = Kurulum tamamlandı
 palette_search_failed = Arama yapılamadı
 downloads_status = İndirmeler: { $pending } sırada, { $failed } başarısız
 metadata_batch_progress = { $done } / { $total } kaydediliyor…
-metadata_batch_saved = Parçalar güncellendi: { $count }.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } parça güncellendi.
+       *[other] { $count } parça güncellendi.
+    }
 cover_read_failed = Resim okunamadı: { $error }
 more_options = Diğer seçenekler
 folder_name_required = Klasör adı gerekli

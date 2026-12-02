@@ -1378,7 +1378,11 @@ hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
 
 # 재생목록 및 사이드바 명령
-tracks_removed_from_playlist = 재생목록에서 곡 { $count }개를 제거했습니다
+tracks_removed_from_playlist =
+    { $count ->
+        [one] 재생목록에서 곡 { $count }개를 제거했습니다
+       *[other] 재생목록에서 곡 { $count }개를 제거했습니다
+    }
 playlist_track_move_up = 재생목록에서 곡을 위로 이동
 playlist_track_move_down = 재생목록에서 곡을 아래로 이동
 panel_move_up = 사이드바에서 위로 이동
@@ -1410,9 +1414,9 @@ step_down = 줄이기
 step_up = 늘리기
 seek_position = 재생 위치
 form_discard_title = 변경 사항을 버리시겠습니까?
-form_discard_body = 여기서 바꾼 내용은 아직 저장되지 않았습니다.
+form_discard_body = 저장하지 않은 변경 사항은 사라집니다.
 color_invalid = 색상은 #rrggbb 형식으로 입력하세요.
-remove_cover_body = 현재 사진이 제거됩니다. 나중에 다른 사진을 고를 수 있습니다.
+remove_cover_body = 현재 사진이 제거됩니다.
 radio_live = 라이브
 radio_connecting = 연결 중…
 radio_no_streams = 이 방송국에는 스트림이 없습니다
@@ -1446,14 +1450,18 @@ radio_selected_hidden =
     }
 
 # 페이지: 설정, 온보딩, 가사, 메타데이터
-settings_locked_count = 설정 { $count }개는 앱 밖에서 고정되어 있어 여기서 바꿀 수 없습니다.
+settings_locked_count =
+    { $count ->
+        [one] 설정 { $count }개는 앱 밖에서 고정되어 있어 여기서 바꿀 수 없습니다.
+       *[other] 설정 { $count }개는 앱 밖에서 고정되어 있어 여기서 바꿀 수 없습니다.
+    }
 theme_delete_body = “{ $name }”이(가) 영구적으로 삭제됩니다.
 theme_delete_in_use_body = “{ $name }”이(가) 영구적으로 삭제되고, Kopuz는 기본 테마로 돌아갑니다.
 theme_name_required = 저장하기 전에 테마 이름을 입력하세요.
 theme_contrast_low = 이 배경에서는 글자가 잘 보이지 않습니다(대비 { $ratio }:1, 4.5:1 이상을 권장합니다).
 custom_font_overridden = 사용되지 않음: 인터페이스의 글꼴 { $font }이(가) 대신 사용됩니다.
 reduce_animations_overrides_motion = 이 옵션이 켜져 있으면 인터페이스의 움직임 설정은 적용되지 않습니다.
-interface_motion_overridden = 모양의 애니메이션 줄이기가 켜져 있어 설정과 관계없이 움직임이 꺼집니다.
+interface_motion_overridden = 모양의 애니메이션 줄이기가 켜져 있어 움직임은 계속 꺼집니다.
 interface_font_overrides_file = 모양에서 고른 사용자 지정 글꼴 파일 대신 이 글꼴 계열이 사용됩니다.
 eq_applies_when_on = 이 변경 사항을 들으려면 이퀄라이저를 켜세요.
 logs_open_failed = 로그 폴더를 열 수 없습니다: { $error }
@@ -1474,11 +1482,15 @@ onboarding_connect_slow = 평소보다 오래 걸리고 있습니다. 주소를 
 onboarding_skip_hint = 설정의 일반에서 설정을 언제든지 다시 실행할 수 있습니다.
 onboarding_source_removed = { $name }을(를) 제거했습니다.
 onboarding_ready_no_source = 설정의 라이브러리에서 언제든지 음악을 추가할 수 있습니다.
-onboarding_ready_title = 준비가 끝났습니다
+onboarding_ready_title = 설정이 완료되었습니다
 palette_search_failed = 검색할 수 없습니다
 downloads_status = 다운로드: 대기 { $pending }개, 실패 { $failed }개
 metadata_batch_progress = { $done }/{ $total } 저장 중…
-metadata_batch_saved = { $count }곡을 업데이트했습니다.
+metadata_batch_saved =
+    { $count ->
+        [one] { $count }곡을 업데이트했습니다.
+       *[other] { $count }곡을 업데이트했습니다.
+    }
 cover_read_failed = 이미지를 읽을 수 없습니다: { $error }
 more_options = 더 보기
 folder_name_required = 폴더 이름을 입력하세요
