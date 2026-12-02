@@ -1,5 +1,6 @@
 use std::io::{self, Read, Seek, SeekFrom};
 
+use crate::source::SourceError;
 use crate::stream::stream_buffer::BufferProgressCallback;
 
 pub(crate) struct SmbStream {
@@ -38,7 +39,35 @@ impl SmbStream {
     pub(crate) fn length(&self) -> u64 {
         self.length
     }
+
+    /// The whole file. `read` blocks on the runtime, so this awaits the same
+    /// reads instead, for a caller already on it.
+    pub(crate) async fn read_all(mut self) -> Result<Vec<u8>, SourceError> {
+        let Some(reader) = self.reader.take() else {
+            return Err(SourceError::Backend("SMB file is closed".into()));
+        };
+        let length = self.length;
+        let read = async {
+            let mut bytes = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+            while (bytes.len() as u64) < length {
+                let chunk =
+                    super::call(reader.read_at(bytes.len() as u64, WHOLE_FILE_CHUNK)).await?;
+                if chunk.is_empty() {
+                    return Err(SourceError::Backend(
+                        "SMB file changed while reading".into(),
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(bytes)
+        }
+        .await;
+        let _ = super::call(reader.close()).await;
+        read
+    }
 }
+
+const WHOLE_FILE_CHUNK: u64 = 1024 * 1024;
 
 impl Read for SmbStream {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {

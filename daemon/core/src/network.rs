@@ -110,6 +110,14 @@ pub fn cacheable(sources: &server::sources::Sources) -> bool {
         )
 }
 
+/// Whether the active source's next song can be fetched whole for a plugin
+/// that mixes from audio: what the offline cache takes, and an SMB share,
+/// which the cache leaves out only because it is no slower than a copy.
+pub fn mix_fetchable(sources: &server::sources::Sources) -> bool {
+    let service = sources.server.as_ref().map(|server| server.service);
+    cacheable(sources) || service == Some(config::MusicService::Smb)
+}
+
 /// Where to look when the internet is down, best first: the default folder library, the other folder libraries, then the servers on this network.
 pub fn local_candidates(
     settings: &config::Settings,
@@ -265,6 +273,18 @@ mod tests {
         );
         assert!(needs_internet(&active("a-spotify-client-id", Spotify)));
         assert!(!needs_internet(&server::sources::Sources::default()));
+    }
+
+    #[test]
+    fn an_smb_share_is_fetched_for_mixes_though_never_cached() {
+        use config::MusicService::*;
+        assert!(mix_fetchable(&active("smb://192.168.1.15/music", Smb)));
+        assert!(mix_fetchable(&active(
+            "https://jelly.example.com",
+            Jellyfin
+        )));
+        assert!(!mix_fetchable(&active("a-spotify-client-id", Spotify)));
+        assert!(!mix_fetchable(&server::sources::Sources::default()));
     }
 
     fn urls(n: usize) -> Vec<String> {
