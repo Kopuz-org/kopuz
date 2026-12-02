@@ -6335,7 +6335,7 @@ async fn a_plan_in_time_replaces_one_that_came_too_late() {
 
 #[tokio::test]
 async fn undo_puts_back_the_replaced_queue_where_it_was() {
-    let harness = harness(|_| {});
+    let mut harness = harness(|_| {});
     let api = &harness.api;
     api.set_queue(from_context(QueueMode::Replace, album("long")))
         .await
@@ -6350,11 +6350,19 @@ async fn undo_puts_back_the_replaced_queue_where_it_was() {
             && matches!(state.intent, Intent::Committed { .. })
     })
     .await;
-    api.player_command(PlayerCommand::Seek {
-        position_ms: 42_000,
+    api.player_command(PlayerCommand::Seek { position_ms: 3_000 })
+        .await
+        .expect("seek");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = harness.engine_events.recv().await {
+            if matches!(event, EngineEvent::Position { position, .. } if position >= Duration::from_secs(3)) {
+                return;
+            }
+        }
+        panic!("engine events closed before the seek");
     })
     .await
-    .expect("seek");
+    .expect("seek landed on the engine");
     api.player_command(PlayerCommand::Pause)
         .await
         .expect("pause");
@@ -6382,7 +6390,7 @@ async fn undo_puts_back_the_replaced_queue_where_it_was() {
         .position
         .expect("anchor");
     assert!(
-        anchor.ms.abs_diff(42_000) < 1_000,
+        anchor.ms.abs_diff(3_000) < 1_000,
         "restored at {}ms",
         anchor.ms
     );
