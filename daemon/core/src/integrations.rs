@@ -386,6 +386,8 @@ struct DiscordState {
     listen_shown: bool,
     db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
+    /// Fetches a server track's cover (signed, within the source's hosts) for upload.
+    artwork: Arc<crate::ArtworkService>,
 }
 
 type Listen = (config::MusicService, Vec<String>);
@@ -406,6 +408,42 @@ impl DiscordState {
     fn wants_listen(&self, options: PresenceOptions) -> bool {
         options.listen_button && self.listen.is_some()
     }
+}
+
+/// A Subsonic track's own `getCoverArt` image, fetched with the server's
+/// credentials and put on a public host, since Discord cannot reach a private
+/// server and must not see a signed URL.
+async fn uploaded_server_cover(
+    artwork: &crate::ArtworkService,
+    sources: &server::sources::Sources,
+    track: &reader::Track,
+) -> Option<String> {
+    let cover = reader::CoverRef::for_track(track);
+    if !needs_server_fetch(&cover) {
+        return None;
+    }
+    let server = sources.server.as_ref();
+    let cover_key = format!(
+        "{}|{cover:?}",
+        server.map_or("", |server| server.url.as_str())
+    );
+    match artwork.fetch_cover(server, cover, false).await {
+        Ok(payload) => {
+            discord_presence::cover_upload::uploaded_cover_url_for_bytes(&cover_key, payload.bytes)
+                .await
+        }
+        Err(error) => {
+            tracing::debug!(%error, "server cover unavailable for Discord");
+            None
+        }
+    }
+}
+
+/// Only a Subsonic cover needs fetching with the server's credentials; a public
+/// URL (Spotify, SoundCloud...) is left to the MusicBrainz/iTunes path. The ref
+/// carries ids, never a signed URL, so it is safe to use as a cache key.
+fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
+    matches!(cover, reader::CoverRef::SubsonicItem { .. })
 }
 
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
@@ -448,6 +486,7 @@ pub fn spawn_discord_presence(
     mut config: watch::Receiver<config::Settings>,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
     mut paused: watch::Receiver<bool>,
+    artwork: Arc<crate::ArtworkService>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
     let session = session.clone();
@@ -474,6 +513,7 @@ pub fn spawn_discord_presence(
             listen_shown: false,
             db,
             sources: sources.clone(),
+            artwork,
         };
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut keepalive = tokio::time::interval(Duration::from_secs(DISCORD_TICK_SECS));
@@ -665,7 +705,11 @@ fn project(
     let title = track.map(|t| t.title.clone()).unwrap_or_default();
     let artist = track.map(|t| t.artist.clone()).unwrap_or_default();
     let album = track.map(|t| t.album.clone()).unwrap_or_default();
-    let song_key = format!("{title}|{artist}|{album}");
+    // The source and the track's own key too, so a same-named song from another server, or a
+    // source switch mid-lookup, looks its cover up again.
+    let source_key = discord.sources.borrow().active.as_str().to_string();
+    let track_key = track.map_or("", |t| t.key.as_str());
+    let song_key = format!("{source_key}|{track_key}|{title}|{artist}|{album}");
     if song_key != discord.cover_song_key {
         discord.cancel_cover_lookup();
         discord.cover_song_key = song_key.clone();
@@ -709,6 +753,7 @@ fn project(
             let key = track.map(|t| t.key.clone()).unwrap_or_default();
             let upload_cover = options.upload_cover;
             let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
+            let artwork = discord.artwork.clone();
             discord.cover_task = Some(tokio::spawn(async move {
                 let mirror = session.queue_mirror().await;
                 let listen = listen_queue(db, &sources, &mirror, &key);
@@ -728,7 +773,9 @@ fn project(
                     Some(url) => Some(url),
                     None if session.offline().offline_mode() => None,
                     None => {
-                        let mbid = track.and_then(|track| track.musicbrainz_release_id);
+                        let mbid = track
+                            .as_ref()
+                            .and_then(|track| track.musicbrainz_release_id.clone());
                         let found = discord_presence::cover_art::resolve_cover_art_url_cached(
                             mbid.as_deref(),
                             &artist_c,
@@ -740,6 +787,12 @@ fn project(
                             (None, Some(path)) if upload_cover => {
                                 discord_presence::cover_upload::uploaded_cover_url(&path).await
                             }
+                            (None, None) if upload_cover => match track.as_ref() {
+                                Some(track) => {
+                                    uploaded_server_cover(&artwork, &sources, track).await
+                                }
+                                None => None,
+                            },
                             (None, _) => None,
                         }
                     }
@@ -1348,6 +1401,23 @@ async fn web_sign_in(_api_key: &str, _api_secret: &str) -> Result<String, ApiErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_subsonic_covers_are_fetched_for_discord() {
+        use reader::CoverRef;
+        assert!(needs_server_fetch(&CoverRef::SubsonicItem {
+            item_id: "al-1".into()
+        }));
+        assert!(!needs_server_fetch(&CoverRef::JellyfinItem {
+            item_id: "abc".into(),
+            tag: None
+        }));
+        assert!(!needs_server_fetch(&CoverRef::EmbeddedUrl(
+            "https://i.scdn.co/image/abc".into()
+        )));
+        assert!(!needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
+        assert!(!needs_server_fetch(&CoverRef::None));
+    }
 
     fn youtube(token: &str, anonymous: bool) -> server::sources::Sources {
         let mut sources = server::sources::Sources {
