@@ -2007,6 +2007,8 @@ impl Session {
         self.pending_resume = None;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
+        // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
+        self.engine_released = true;
         self.phase = ApiPhase::Idle;
         self.buffered.clear();
         self.position = Some(PositionAnchor {
