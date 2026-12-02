@@ -40,7 +40,7 @@ modules:
     build-commands:
       - install -Dm755 -t ${FLATPAK_DEST}/bin usr/bin/kopuz usr/bin/kopuzd usr/bin/kopuzctl
       - install -Dm644 -t ${FLATPAK_DEST}/share/applications usr/share/applications/${FLATPAK_ID}.desktop
-      - install -Dm644 -t ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps usr/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 -t ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps usr/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
       - install -Dm644 -t ${FLATPAK_DEST}/share/metainfo usr/share/metainfo/${FLATPAK_ID}.metainfo.xml
       - mkdir -p ${FLATPAK_DEST}/plugins
     sources:
