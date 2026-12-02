@@ -900,6 +900,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = ക്യൂ മാറ്റി
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1414,3 +1415,126 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# പ്ലേലിസ്റ്റ്, സൈഡ്ബാർ കമാൻഡുകൾ
+tracks_removed_from_playlist =
+    { $count ->
+        [one] പ്ലേലിസ്റ്റിൽ നിന്ന് { $count } ട്രാക്ക് നീക്കി
+       *[other] പ്ലേലിസ്റ്റിൽ നിന്ന് { $count } ട്രാക്കുകൾ നീക്കി
+    }
+playlist_track_move_up = പ്ലേലിസ്റ്റിൽ ട്രാക്ക് മുകളിലേക്ക് നീക്കുക
+playlist_track_move_down = പ്ലേലിസ്റ്റിൽ ട്രാക്ക് താഴേക്ക് നീക്കുക
+panel_move_up = സൈഡ്ബാറിൽ മുകളിലേക്ക് നീക്കുക
+panel_move_down = സൈഡ്ബാറിൽ താഴേക്ക് നീക്കുക
+panel_reset_order = സൈഡ്ബാർ ക്രമം പുനഃസജ്ജമാക്കുക
+panel_order_reset = സൈഡ്ബാർ ക്രമം പുനഃസജ്ജമാക്കി
+switch_to_source = { $source } ലേക്ക് മാറുക
+delete_from_disk = ഡിസ്കിൽ നിന്ന് ഇല്ലാതാക്കുക
+remove_from_library = ലൈബ്രറിയിൽ നിന്ന് നീക്കം ചെയ്യുക
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” ഡിസ്കിൽ നിന്ന് ഇല്ലാതാക്കും. ഇത് പഴയപടിയാക്കാനാകില്ല.
+       *[other] { $count } ട്രാക്കുകൾ ഡിസ്കിൽ നിന്ന് ഇല്ലാതാക്കും. ഇത് പഴയപടിയാക്കാനാകില്ല.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” നിങ്ങളുടെ ലൈബ്രറിയിൽ നിന്ന് നീക്കം ചെയ്യും.
+       *[other] { $count } ട്രാക്കുകൾ നിങ്ങളുടെ ലൈബ്രറിയിൽ നിന്ന് നീക്കം ചെയ്യും.
+    }
+album_delete_disk_body = “{ $name }”-ഉം അതിലെ ട്രാക്കുകളും ഡിസ്കിൽ നിന്ന് ഇല്ലാതാക്കും. ഇത് പഴയപടിയാക്കാനാകില്ല.
+album_delete_cache_body = “{ $name }” കാഷെയിൽ നിന്ന് നീക്കം ചെയ്യും.
+playlist_delete_local_body = “{ $name }” ഇല്ലാതാക്കും. അതിലെ ട്രാക്കുകൾ നിങ്ങളുടെ ലൈബ്രറിയിൽ തുടരും.
+folder_delete_body = “{ $name }” ഫോൾഡർ ഇല്ലാതാക്കും. അതിലുള്ള പ്ലേലിസ്റ്റുകൾ സൂക്ഷിക്കും.
+shortcuts_reassign = പകരം ഇവിടെ ഉപയോഗിക്കുക
+
+# പൊതു ഘടകങ്ങൾ
+unmute = ശബ്ദം ഓൺ ചെയ്യുക
+step_down = കുറയ്ക്കുക
+step_up = കൂട്ടുക
+seek_position = പ്ലേബാക്ക് സ്ഥാനം
+form_discard_title = മാറ്റങ്ങൾ ഒഴിവാക്കണോ?
+form_discard_body = സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ നഷ്ടപ്പെടും.
+color_invalid = നിറം #rrggbb രൂപത്തിൽ നൽകുക.
+remove_cover_body = നിലവിലെ ചിത്രം നീക്കം ചെയ്യും.
+radio_live = ലൈവ്
+radio_connecting = ബന്ധിപ്പിക്കുന്നു…
+radio_no_streams = ഈ സ്റ്റേഷനിൽ സ്ട്രീമുകൾ ഇല്ല
+radio_pin = തിരഞ്ഞെടുത്തതിലേക്ക് ചേർക്കുക
+radio_unpin = തിരഞ്ഞെടുത്തതിൽ നിന്ന് നീക്കുക
+radio_more_streams = എല്ലാ { $count } സ്ട്രീമുകളും കാണിക്കുക
+radio_fewer_streams = കുറച്ച് സ്ട്രീമുകൾ കാണിക്കുക
+column_move_left = { $column } ഇടത്തേക്ക് നീക്കുക
+column_move_right = { $column } വലത്തേക്ക് നീക്കുക
+
+# പേജുകൾ: ഹോം, ലൈബ്രറി, പ്ലേലിസ്റ്റുകൾ, റേഡിയോ
+reset_home_confirm = ഹോമിലെ എല്ലാ വിഭാഗങ്ങളും അവയുടെ സ്ഥാനത്ത് തിരികെ വെച്ച് മറച്ചവ വീണ്ടും കാണിക്കണോ?
+hero_shorter = ഫീച്ചർ ചെയ്ത ആൽബം ചെറുതാക്കുക
+hero_taller = ഫീച്ചർ ചെയ്ത ആൽബം ഉയരമുള്ളതാക്കുക
+for_you_failed = നിങ്ങളുടെ മിക്സ് ലോഡ് ചെയ്യാനായില്ല
+source_signed_out_discover = Discover ബ്രൗസ് ചെയ്യാൻ { $source } ൽ സൈൻ ഇൻ ചെയ്യുക.
+server_playlist_detail = സെർവർ പ്ലേലിസ്റ്റ് · { $detail }
+cd_rip_hide = മറയ്ക്കുക
+cd_rip_runs_on = റിപ്പിംഗ് പശ്ചാത്തലത്തിൽ തുടരും.
+no_artists_found = ലൈബ്രറിയിൽ ഇതുവരെ കലാകാരന്മാരില്ല
+playlist_tracks_unavailable = ഈ ട്രാക്കുകൾ ഇതുവരെ ലൈബ്രറിയിലില്ല
+playlist_tracks_unavailable_detail = ലൈബ്രറി സമന്വയിച്ചു കഴിഞ്ഞാൽ ഇവ കാണിക്കും.
+playlist_folder_empty = ഈ ഫോൾഡർ ശൂന്യമാണ്
+playlist_folder_empty_detail = ഒരു പ്ലേലിസ്റ്റ് അതിന്റെ മെനുവിൽ നിന്ന് ഇവിടേക്ക് നീക്കുക.
+radio_no_stations = ഇപ്പോൾ സ്റ്റേഷനുകൾ ലഭ്യമല്ല
+radio_showing_top = മുൻനിര { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } തിരഞ്ഞെടുത്ത സ്റ്റേഷൻ നിങ്ങളുടെ തിരയൽ മറച്ചിരിക്കുന്നു
+       *[other] { $count } തിരഞ്ഞെടുത്ത സ്റ്റേഷനുകൾ നിങ്ങളുടെ തിരയൽ മറച്ചിരിക്കുന്നു
+    }
+
+# പേജുകൾ: ക്രമീകരണങ്ങൾ, ഓൺബോർഡിംഗ്, വരികൾ, മെറ്റാഡാറ്റ
+settings_locked_count =
+    { $count ->
+        [one] ആപ്പിന് പുറത്ത് പിൻ ചെയ്ത { $count } ക്രമീകരണം ഇവിടെ മാറ്റാനാവില്ല.
+       *[other] ആപ്പിന് പുറത്ത് പിൻ ചെയ്ത { $count } ക്രമീകരണങ്ങൾ ഇവിടെ മാറ്റാനാവില്ല.
+    }
+theme_delete_body = “{ $name }” എന്നെന്നേക്കുമായി ഇല്ലാതാക്കും.
+theme_delete_in_use_body = “{ $name }” എന്നെന്നേക്കുമായി ഇല്ലാതാക്കും, Kopuz സ്ഥിര തീമിലേക്ക് മടങ്ങും.
+theme_name_required = സേവ് ചെയ്യുന്നതിന് മുമ്പ് തീമിന് ഒരു പേര് നൽകുക.
+theme_contrast_low = ഈ പശ്ചാത്തലത്തിൽ വാചകം വായിക്കാൻ പ്രയാസമാണ് (കോൺട്രാസ്റ്റ് { $ratio }:1, ലക്ഷ്യം 4.5:1).
+custom_font_overridden = ഉപയോഗത്തിലില്ല: “ഇന്റർഫേസ്” ലെ { $font } ഇന്റർഫേസ് ഫോണ്ട് ഇതിന് പകരമാകുന്നു.
+reduce_animations_overrides_motion = ഇത് ഓണായിരിക്കുമ്പോൾ “ഇന്റർഫേസ്” ലെ മോഷൻ ക്രമീകരണത്തിന് ഫലമില്ല.
+interface_motion_overridden = “രൂപഭാവ”ത്തിൽ ആനിമേഷൻ കുറയ്ക്കൽ ഓണാണ്, അതിനാൽ മോഷൻ ഓഫായി തന്നെ തുടരും.
+interface_font_overrides_file = “രൂപഭാവ”ത്തിൽ തിരഞ്ഞെടുത്ത കസ്റ്റം ഫോണ്ട് ഫയലിന് പകരം ഈ ഫോണ്ട് ഫാമിലി ഉപയോഗിക്കുന്നു.
+eq_applies_when_on = ഈ മാറ്റങ്ങൾ കേൾക്കാൻ ഈക്വലൈസർ ഓൺ ചെയ്യുക.
+logs_open_failed = ലോഗ് ഫോൾഡർ തുറക്കാനായില്ല: { $error }
+logs_export_failed = ലോഗുകൾ എക്സ്പോർട്ട് ചെയ്യാനായില്ല: { $error }
+logs_exported = ലോഗുകൾ എക്സ്പോർട്ട് ചെയ്തു.
+plugin_remove_body = { $name } Kopuz-ൽ നിന്ന് നീക്കം ചെയ്യും. അത് ചേർത്ത സോഴ്സുകളും ഇന്റഗ്രേഷനുകളും പ്രവർത്തനം നിർത്തും.
+source_delete_body = “{ $name }” ഉം അതിന്റെ സൈൻ-ഇന്നും നീക്കം ചെയ്യും, അതിലെ ട്രാക്കുകൾ ലൈബ്രറിയിൽ നിന്ന് പോകും.
+folder_removed = ഈ സോഴ്സിൽ നിന്ന് { $folder } നീക്കി.
+radio_registry_removed = { $url } നീക്കി.
+radio_registry_enabled = { $url } ഓണാണ്.
+radio_registry_url = രജിസ്ട്രി URL
+username_required = യൂസർനെയിം നൽകുക.
+password_required = പാസ്‌വേഡ് നൽകുക.
+music_upload_read_failed = ആ ഫയൽ വായിക്കാനായില്ല: { $error }
+lyrics_load_failed = വരികൾ ലോഡ് ചെയ്യാനായില്ല
+lyrics_idle = പാട്ട് പ്ലേ ചെയ്യുമ്പോൾ വരികൾ ഇവിടെ കാണിക്കും.
+onboarding_connect_slow = ഇത് പതിവിലും കൂടുതൽ സമയമെടുക്കുന്നു. വിലാസം പരിശോധിക്കുക, അല്ലെങ്കിൽ വീണ്ടും ശ്രമിക്കുക.
+onboarding_skip_hint = ക്രമീകരണങ്ങളിൽ, General ൽ നിന്ന് സെറ്റപ്പ് വീണ്ടും പ്രവർത്തിപ്പിക്കാം.
+onboarding_source_removed = { $name } നീക്കി.
+onboarding_ready_no_source = ക്രമീകരണങ്ങളിൽ, Library ൽ നിന്ന് എപ്പോൾ വേണമെങ്കിലും സംഗീതം ചേർക്കാം.
+onboarding_ready_title = സെറ്റപ്പ് പൂർത്തിയായി
+palette_search_failed = തിരയാനായില്ല
+downloads_status = ഡൗൺലോഡുകൾ: { $pending } ക്യൂവിൽ, { $failed } പരാജയപ്പെട്ടു
+metadata_batch_progress = { $total } ൽ { $done } സേവ് ചെയ്യുന്നു…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } ട്രാക്ക് അപ്ഡേറ്റ് ചെയ്തു.
+       *[other] { $count } ട്രാക്കുകൾ അപ്ഡേറ്റ് ചെയ്തു.
+    }
+cover_read_failed = ആ ചിത്രം വായിക്കാനായില്ല: { $error }
+more_options = കൂടുതൽ ഓപ്ഷനുകൾ
+folder_name_required = ഫോൾഡർ പേര് ആവശ്യമാണ്
+playlist_link_required = ഒരു പ്ലേലിസ്റ്റ് ലിങ്ക് പേസ്റ്റ് ചെയ്യുക
+prompt_answer_required = ഒരു ഉത്തരം നൽകുക
+onboarding_connect_slow_no_address = ഇത് പതിവിലും കൂടുതൽ സമയമെടുക്കുന്നു. കുറച്ച് കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക.
+listening_show_stats = കേൾവി സ്ഥിതിവിവരക്കണക്കുകൾ കാണിക്കുക
+listening_hide_stats = കേൾവി സ്ഥിതിവിവരക്കണക്കുകൾ മറയ്ക്കുക

@@ -868,6 +868,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = キューを置き換えました
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1381,3 +1382,126 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# プレイリストとサイドバーのコマンド
+tracks_removed_from_playlist =
+    { $count ->
+        [one] プレイリストから { $count } 曲を削除しました
+       *[other] プレイリストから { $count } 曲を削除しました
+    }
+playlist_track_move_up = プレイリスト内で曲を上へ移動
+playlist_track_move_down = プレイリスト内で曲を下へ移動
+panel_move_up = サイドバーで上へ移動
+panel_move_down = サイドバーで下へ移動
+panel_reset_order = サイドバーの順序をリセット
+panel_order_reset = サイドバーの順序をリセットしました
+switch_to_source = { $source } に切り替え
+delete_from_disk = ディスクから削除
+remove_from_library = ライブラリから削除
+delete_tracks_disk_body =
+    { $count ->
+        [one] 「{ $name }」をディスクから削除します。元に戻せません。
+       *[other] { $count } 曲をディスクから削除します。元に戻せません。
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] 「{ $name }」をライブラリから削除します。
+       *[other] { $count } 曲をライブラリから削除します。
+    }
+album_delete_disk_body = 「{ $name }」とその曲をディスクから削除します。元に戻せません。
+album_delete_cache_body = 「{ $name }」をキャッシュから削除します。
+playlist_delete_local_body = 「{ $name }」を削除します。収録曲はライブラリに残ります。
+folder_delete_body = フォルダー「{ $name }」を削除します。中のプレイリストは残ります。
+shortcuts_reassign = 代わりにここで使う
+
+# 共通コンポーネント
+unmute = ミュートを解除
+step_down = 減らす
+step_up = 増やす
+seek_position = 再生位置
+form_discard_title = 変更を破棄しますか？
+form_discard_body = 保存されていない変更は失われます。
+color_invalid = 色は #rrggbb の形式で入力してください。
+remove_cover_body = 現在の画像が削除されます。
+radio_live = ライブ
+radio_connecting = 接続中…
+radio_no_streams = この局にはストリームがありません
+radio_pin = 選択中に追加
+radio_unpin = 選択中から削除
+radio_more_streams = すべての { $count } 件のストリームを表示
+radio_fewer_streams = ストリームを少なく表示
+column_move_left = { $column } を左へ移動
+column_move_right = { $column } を右へ移動
+
+# ページ: ホーム、ライブラリ、プレイリスト、ラジオ
+reset_home_confirm = ホームのすべてのセクションを元の位置に戻し、非表示のものも再表示しますか？
+hero_shorter = 注目のアルバムを低くする
+hero_taller = 注目のアルバムを高くする
+for_you_failed = ミックスを読み込めませんでした
+source_signed_out_discover = { $source } にサインインすると発見を閲覧できます。
+server_playlist_detail = サーバーのプレイリスト · { $detail }
+cd_rip_hide = 隠す
+cd_rip_runs_on = 取り込みはバックグラウンドで続けられます。
+no_artists_found = ライブラリにアーティストがまだありません
+playlist_tracks_unavailable = これらの曲はまだライブラリにありません
+playlist_tracks_unavailable_detail = ライブラリの同期が完了すると表示されます。
+playlist_folder_empty = このフォルダーは空です
+playlist_folder_empty_detail = プレイリストのメニューからここへ移動してください。
+radio_no_stations = 現在利用できる局がありません
+radio_showing_top = 上位 { $count } 件
+radio_selected_hidden =
+    { $count ->
+        [one] 検索により選択中の局 { $count } 件が隠れています
+       *[other] 検索により選択中の局 { $count } 件が隠れています
+    }
+
+# ページ: 設定、初期設定、歌詞、メタデータ
+settings_locked_count =
+    { $count ->
+        [one] { $count } 件の設定はアプリの外で固定されており、ここでは変更できません。
+       *[other] { $count } 件の設定はアプリの外で固定されており、ここでは変更できません。
+    }
+theme_delete_body = 「{ $name }」は完全に削除されます。
+theme_delete_in_use_body = 「{ $name }」は完全に削除され、Kopuz はデフォルトのテーマに戻ります。
+theme_name_required = 保存する前にテーマの名前を入力してください。
+theme_contrast_low = この背景では文字が読みにくくなっています（コントラスト { $ratio }:1、目安は 4.5:1）。
+custom_font_overridden = 使われていません：インターフェースで選んだフォント { $font } が代わりに使われます。
+reduce_animations_overrides_motion = これがオンの間、インターフェースの「動き」の設定は効果がありません。
+interface_motion_overridden = 外観の「アニメーションを減らす」がオンのため、動きはオフのままです。
+interface_font_overrides_file = 外観で選んだカスタムフォントファイルの代わりに、このフォントファミリーが使われます。
+eq_applies_when_on = これらの変更を聴くにはイコライザーをオンにしてください。
+logs_open_failed = ログフォルダーを開けませんでした: { $error }
+logs_export_failed = ログを書き出せませんでした: { $error }
+logs_exported = ログを書き出しました。
+plugin_remove_body = { $name } を Kopuz から削除します。追加したソースと連携機能は動かなくなります。
+source_delete_body = 「{ $name }」とそのサインインを削除し、その曲はライブラリから外れます。
+folder_removed = このソースから { $folder } を削除しました。
+radio_registry_removed = { $url } を削除しました。
+radio_registry_enabled = { $url } はオンです。
+radio_registry_url = レジストリ URL
+username_required = ユーザー名を入力してください。
+password_required = パスワードを入力してください。
+music_upload_read_failed = ファイルを読み込めませんでした: { $error }
+lyrics_load_failed = 歌詞を読み込めませんでした
+lyrics_idle = 曲の再生中、ここに歌詞が表示されます。
+onboarding_connect_slow = いつもより時間がかかっています。アドレスを確認するか、もう一度お試しください。
+onboarding_skip_hint = セットアップは「設定」の「一般」からいつでも再実行できます。
+onboarding_source_removed = { $name } を削除しました。
+onboarding_ready_no_source = 音楽は「設定」の「ライブラリ」からいつでも追加できます。
+onboarding_ready_title = セットアップが完了しました
+palette_search_failed = 検索できませんでした
+downloads_status = ダウンロード: 待機中 { $pending } 件、失敗 { $failed } 件
+metadata_batch_progress = { $done } / { $total } 件を保存中…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } 曲を更新しました。
+       *[other] { $count } 曲を更新しました。
+    }
+cover_read_failed = 画像を読み込めませんでした: { $error }
+more_options = その他のオプション
+folder_name_required = フォルダー名を入力してください
+playlist_link_required = プレイリストのリンクを貼り付けてください
+prompt_answer_required = 回答を入力してください
+onboarding_connect_slow_no_address = いつもより時間がかかっています。しばらくしてからもう一度お試しください。
+listening_show_stats = 再生統計を表示
+listening_hide_stats = 再生統計を非表示

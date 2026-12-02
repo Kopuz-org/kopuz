@@ -441,6 +441,9 @@ pub trait ReadStore: Send + Sync {
         page: Page,
     ) -> Result<Listing<ArtistRow>, DbError>;
 
+    /// Every name `query` selects, in its order, for the jump rail's letter offsets.
+    async fn artist_sort_names(&self, query: &ArtistQuery) -> Result<Vec<String>, DbError>;
+
     /// What each artist renders without a photo: its first covered album, else its first credited track's cover.
     async fn artist_fallback_covers(
         &self,
@@ -476,6 +479,9 @@ pub trait ReadStore: Send + Sync {
         query: &AlbumQuery,
         page: Page,
     ) -> Result<Listing<reader::Album>, DbError>;
+
+    /// Every title `query` selects, in its order, for the jump rail's letter offsets.
+    async fn album_sort_titles(&self, query: &AlbumQuery) -> Result<Vec<String>, DbError>;
 
     /// At most `limit` albums for a source, most recently added first, on the
     /// same order as [`TrackSort::DateAdded`]. It is its own query because

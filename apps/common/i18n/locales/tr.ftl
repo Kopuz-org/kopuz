@@ -862,6 +862,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Sıra değiştirildi
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1365,3 +1366,126 @@ hub_key_code_hint = Bu kodu güvenli bir yerde sakla. Kodu bilen herkes eşitlen
 hub_key_copy = Kopyala
 hub_key_copied = Kurtarma kodu kopyalandı
 hub_key_needed = Şifreleme anahtarı gerekli
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Çalma listesinden { $count } parça kaldırıldı
+       *[other] Çalma listesinden { $count } parça kaldırıldı
+    }
+playlist_track_move_up = Parçayı çalma listesinde yukarı taşı
+playlist_track_move_down = Parçayı çalma listesinde aşağı taşı
+panel_move_up = Kenar çubuğunda yukarı taşı
+panel_move_down = Kenar çubuğunda aşağı taşı
+panel_reset_order = Kenar çubuğu sırasını sıfırla
+panel_order_reset = Kenar çubuğu sırası sıfırlandı
+switch_to_source = { $source } kaynağına geç
+delete_from_disk = Diskten sil
+remove_from_library = Kitaplıktan kaldır
+delete_tracks_disk_body =
+    { $count ->
+        [1] “{ $name }” diskten silinecek. Bu işlem geri alınamaz.
+       *[other] { $count } parça diskten silinecek. Bu işlem geri alınamaz.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] “{ $name }” kitaplıktan kaldırılacak.
+       *[other] { $count } parça kitaplıktan kaldırılacak.
+    }
+album_delete_disk_body = “{ $name }” ve parçaları diskten silinecek. Bu işlem geri alınamaz.
+album_delete_cache_body = “{ $name }” önbellekten kaldırılacak.
+playlist_delete_local_body = “{ $name }” silinecek. Parçaları kitaplıkta kalır.
+folder_delete_body = “{ $name }” klasörü silinecek. İçindeki çalma listeleri korunur.
+shortcuts_reassign = Bunun yerine burada kullan
+
+# Shared components
+unmute = Sesi aç
+step_down = Azalt
+step_up = Artır
+seek_position = Oynatma konumu
+form_discard_title = Değişiklikler silinsin mi?
+form_discard_body = Kaydedilmemiş değişikliklerin kaybolacak.
+color_invalid = Rengi #rrggbb biçiminde gir.
+remove_cover_body = Mevcut resim kaldırılacak.
+radio_live = Canlı
+radio_connecting = Bağlanıyor…
+radio_no_streams = Bu istasyonun yayını yok
+radio_pin = Seçilenlere ekle
+radio_unpin = Seçilenlerden kaldır
+radio_more_streams = Tüm { $count } yayını göster
+radio_fewer_streams = Daha az yayın göster
+column_move_left = { $column } sütununu sola taşı
+column_move_right = { $column } sütununu sağa taşı
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Ana sayfadaki tüm bölümler yerlerine geri konsun ve gizlenenler yeniden gösterilsin mi?
+hero_shorter = Öne çıkan albümü kısalt
+hero_taller = Öne çıkan albümü uzat
+for_you_failed = Miksin yüklenemedi
+source_signed_out_discover = Discover'a göz atmak için { $source } hesabına giriş yap.
+server_playlist_detail = Sunucu çalma listesi · { $detail }
+cd_rip_hide = Gizle
+cd_rip_runs_on = Dönüştürme arka planda devam eder.
+no_artists_found = Kitaplığında henüz sanatçı yok
+playlist_tracks_unavailable = Bu parçalar henüz kitaplıkta yok
+playlist_tracks_unavailable_detail = Kitaplık eşitlendikten sonra görünürler.
+playlist_folder_empty = Bu klasör boş
+playlist_folder_empty_detail = Menüsünden bir çalma listesini buraya taşı.
+radio_no_stations = Şu anda kullanılabilir istasyon yok
+radio_showing_top = İlk { $count }
+radio_selected_hidden =
+    { $count ->
+        [1] Aramanın gizlediği { $count } seçili istasyon var
+       *[other] Aramanın gizlediği { $count } seçili istasyon var
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+       *[other] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+    }
+theme_delete_body = “{ $name }” kalıcı olarak silinecek.
+theme_delete_in_use_body = “{ $name }” kalıcı olarak silinecek ve Kopuz varsayılan temaya geçecek.
+theme_name_required = Kaydetmeden önce temaya bir ad ver.
+theme_contrast_low = Bu arka planda metin okunması zor (kontrast { $ratio }:1, hedef 4,5:1).
+custom_font_overridden = Kullanılmıyor: Arayüz altındaki { $font } yazı tipi bunun yerine geçer.
+reduce_animations_overrides_motion = Bu açık olduğu sürece Arayüz altındaki Hareket ayarı etkisizdir.
+interface_motion_overridden = Görünüm altında Animasyonları azalt açık, bu yüzden hareket kapalı kalır.
+interface_font_overrides_file = Görünüm altında seçilen özel yazı tipi dosyası yerine bu yazı ailesi kullanılır.
+eq_applies_when_on = Bu değişiklikleri duymak için ekolayzeri aç.
+logs_open_failed = Günlükler klasörü açılamadı: { $error }
+logs_export_failed = Günlükler dışa aktarılamadı: { $error }
+logs_exported = Günlükler dışa aktarıldı.
+plugin_remove_body = { $name } Kopuz'dan kaldırılır. Eklediği kaynaklar ve entegrasyonlar çalışmayı durdurur.
+source_delete_body = “{ $name }” ve oturum bilgisi kaldırılır, parçaları kitaplıktan çıkar.
+folder_removed = { $folder } bu kaynaktan kaldırıldı.
+radio_registry_removed = { $url } kaldırıldı.
+radio_registry_enabled = { $url } açık.
+radio_registry_url = Kayıt defteri adresi
+username_required = Kullanıcı adını gir.
+password_required = Parolanı gir.
+music_upload_read_failed = Dosya okunamadı: { $error }
+lyrics_load_failed = Şarkı sözleri yüklenemedi
+lyrics_idle = Bir şarkı çalarken şarkı sözleri burada görünür.
+onboarding_connect_slow = Bu normalden uzun sürüyor. Adresi kontrol et ya da yeniden dene.
+onboarding_skip_hint = Kurulumu Ayarlar, Genel bölümünden yeniden çalıştırabilirsin.
+onboarding_source_removed = { $name } kaldırıldı.
+onboarding_ready_no_source = Müzik eklemeyi istediğin zaman Ayarlar, Kitaplık bölümünden yapabilirsin.
+onboarding_ready_title = Kurulum tamamlandı
+palette_search_failed = Arama yapılamadı
+downloads_status = İndirmeler: { $pending } sırada, { $failed } başarısız
+metadata_batch_progress = { $done } / { $total } kaydediliyor…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } parça güncellendi.
+       *[other] { $count } parça güncellendi.
+    }
+cover_read_failed = Resim okunamadı: { $error }
+more_options = Diğer seçenekler
+folder_name_required = Klasör adı gerekli
+playlist_link_required = Bir playlist bağlantısı yapıştır
+prompt_answer_required = Bir yanıt gir
+onboarding_connect_slow_no_address = Bu normalden uzun sürüyor. Birazdan tekrar dene.
+listening_show_stats = Dinleme istatistiklerini göster
+listening_hide_stats = Dinleme istatistiklerini gizle

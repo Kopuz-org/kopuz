@@ -708,6 +708,20 @@ impl api::LibraryApi for LocalApi {
         self.library()?.artists(query, page).await
     }
 
+    async fn album_letters(
+        &self,
+        query: api::AlbumQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        self.library()?.album_letters(query).await
+    }
+
+    async fn artist_letters(
+        &self,
+        query: api::ArtistQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        self.library()?.artist_letters(query).await
+    }
+
     async fn catalog(&self, continuation: Option<String>) -> Result<api::CatalogPage, ApiError> {
         let continuation = continuation.as_deref();
         self.recovering(|| async move { self.catalog()?.catalog(continuation).await })

@@ -2215,6 +2215,47 @@ async fn an_artist_key_the_library_files_nothing_under_opens_nothing_on_both_tra
 }
 
 #[tokio::test]
+async fn album_letters_agree_across_transports() {
+    let pair = spawn_pair().await;
+    let by_title = api::AlbumQuery {
+        sort: vec![config::SortCriterion::new(
+            config::AlbumSortField::Title,
+            config::SortDirection::Asc,
+        )],
+        ..api::AlbumQuery::default()
+    };
+    let by_name = api::ArtistQuery {
+        sort: vec![config::SortCriterion::new(
+            config::ArtistSortField::Name,
+            config::SortDirection::Asc,
+        )],
+        ..api::ArtistQuery::default()
+    };
+    assert_eq!(
+        pair.local
+            .album_letters(by_title.clone())
+            .await
+            .expect("local"),
+        pair.wire.album_letters(by_title).await.expect("wire"),
+    );
+    assert_eq!(
+        pair.local
+            .artist_letters(by_name.clone())
+            .await
+            .expect("local"),
+        pair.wire.artist_letters(by_name).await.expect("wire"),
+    );
+    assert!(
+        pair.wire
+            .album_letters(api::AlbumQuery::default())
+            .await
+            .expect("wire")
+            .is_empty(),
+        "no title order, no rail"
+    );
+}
+
+#[tokio::test]
 async fn library_reads_agree_across_transports() {
     let pair = spawn_pair().await;
     let all = Page {
@@ -2880,6 +2921,49 @@ async fn queue_snapshot_and_edits_agree_across_transports() {
             .err()
             .map(|error| error.code),
     );
+}
+
+#[tokio::test]
+async fn undo_replace_agrees_across_transports() {
+    let pair = spawn_pair().await;
+    let replace = |keys: &[&str]| SetQueueRequest {
+        mode: QueueMode::Replace,
+        context: QueueContext::Tracks {
+            keys: keys.iter().map(|key| (*key).to_string()).collect(),
+        },
+        start_index: Some(0),
+        shuffle: Some(false),
+    };
+
+    pair.local
+        .set_queue(replace(&["/lib/a.flac", "/lib/b.flac"]))
+        .await
+        .expect("queue A");
+    pair.local
+        .set_queue(replace(&["/lib/c.flac"]))
+        .await
+        .expect("queue B");
+
+    pair.wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect("undo over the wire");
+    let snapshot = pair.local.queue_snapshot().await.expect("snapshot");
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["/lib/a.flac", "/lib/b.flac"],
+    );
+
+    let error = pair
+        .wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("nothing left to put back");
+    assert_eq!(error.code, api::ErrorCode::NotFound);
 }
 
 /// Neither transport may queue nothing and answer success.

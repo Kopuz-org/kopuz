@@ -123,6 +123,8 @@ pub enum QueueEdit {
     },
     /// Randomise only what plays after the current track: under shuffle the permutation tail (unshuffled order untouched), otherwise the queue order itself.
     ShuffleUpcoming,
+    /// Put back the queue the last replace threw away, with its place, position, origin and play state; `NotFound` when none is held.
+    UndoReplace,
 }
 
 #[derive(Debug, Clone, PartialEq)]

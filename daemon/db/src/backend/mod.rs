@@ -291,6 +291,10 @@ impl ReadStore for Native {
         queries::artists_page(&self.pool(), query, page).await
     }
 
+    async fn artist_sort_names(&self, query: &crate::ArtistQuery) -> Result<Vec<String>, DbError> {
+        queries::artist_sort_names(&self.pool(), query).await
+    }
+
     async fn artist_fallback_covers(
         &self,
         source: &crate::Source,
@@ -336,6 +340,10 @@ impl ReadStore for Native {
         page: crate::Page,
     ) -> Result<crate::Listing<reader::Album>, DbError> {
         queries::albums_page(&self.pool(), query, page).await
+    }
+
+    async fn album_sort_titles(&self, query: &crate::AlbumQuery) -> Result<Vec<String>, DbError> {
+        queries::album_sort_titles(&self.pool(), query).await
     }
 
     async fn albums_recently_added(

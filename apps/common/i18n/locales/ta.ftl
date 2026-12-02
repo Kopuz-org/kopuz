@@ -900,6 +900,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = வரிசை மாற்றப்பட்டது
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1414,3 +1415,126 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# பிளேலிஸ்ட் & பக்கப்பட்டி கட்டளைகள்
+tracks_removed_from_playlist =
+    { $count ->
+        [one] பிளேலிஸ்டிலிருந்து { $count } பாடல் நீக்கப்பட்டது
+       *[other] பிளேலிஸ்டிலிருந்து { $count } பாடல்கள் நீக்கப்பட்டன
+    }
+playlist_track_move_up = பிளேலிஸ்டில் பாடலை மேலே நகர்த்து
+playlist_track_move_down = பிளேலிஸ்டில் பாடலை கீழே நகர்த்து
+panel_move_up = பக்கப்பட்டியில் மேலே நகர்த்து
+panel_move_down = பக்கப்பட்டியில் கீழே நகர்த்து
+panel_reset_order = பக்கப்பட்டி வரிசையை மீட்டமை
+panel_order_reset = பக்கப்பட்டி வரிசை மீட்டமைக்கப்பட்டது
+switch_to_source = { $source } க்கு மாறு
+delete_from_disk = வட்டிலிருந்து நீக்கு
+remove_from_library = நூலகத்திலிருந்து அகற்று
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+       *[other] { $count } பாடல்கள் வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” உங்கள் நூலகத்திலிருந்து அகற்றப்படும்.
+       *[other] { $count } பாடல்கள் உங்கள் நூலகத்திலிருந்து அகற்றப்படும்.
+    }
+album_delete_disk_body = “{ $name }” மற்றும் அதன் பாடல்கள் வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+album_delete_cache_body = “{ $name }” தற்காலிக சேமிப்பிலிருந்து அகற்றப்படும்.
+playlist_delete_local_body = “{ $name }” நீக்கப்படும். அதன் பாடல்கள் உங்கள் நூலகத்திலேயே இருக்கும்.
+folder_delete_body = “{ $name }” கோப்புறை நீக்கப்படும். அதிலுள்ள பிளேலிஸ்ட்கள் வைக்கப்படும்.
+shortcuts_reassign = அதற்கு பதில் இங்கே பயன்படுத்து
+
+# பகிரப்பட்ட கூறுகள்
+unmute = ஒலியை இயக்கு
+step_down = குறை
+step_up = அதிகரி
+seek_position = இயக்க நிலை
+form_discard_title = மாற்றங்களை நிராகரிக்கவா?
+form_discard_body = சேமிக்கப்படாத மாற்றங்கள் இழக்கப்படும்.
+color_invalid = நிறத்தை #rrggbb வடிவில் உள்ளிடவும்.
+remove_cover_body = தற்போதைய படம் அகற்றப்படும்.
+radio_live = நேரலை
+radio_connecting = இணைக்கிறது…
+radio_no_streams = இந்த நிலையத்தில் ஸ்ட்ரீம்கள் இல்லை
+radio_pin = தேர்ந்தவற்றில் சேர்
+radio_unpin = தேர்ந்தவற்றிலிருந்து நீக்கு
+radio_more_streams = எல்லா { $count } ஸ்ட்ரீம்களையும் காட்டு
+radio_fewer_streams = குறைவான ஸ்ட்ரீம்களைக் காட்டு
+column_move_left = { $column } ஐ இடப்புறம் நகர்த்து
+column_move_right = { $column } ஐ வலப்புறம் நகர்த்து
+
+# பக்கங்கள்: முகப்பு, நூலகம், பிளேலிஸ்ட்கள், வானொலி
+reset_home_confirm = முகப்பின் ஒவ்வொரு பகுதியையும் அதன் இடத்திற்குத் திருப்பி, மறைக்கப்பட்டவற்றை மீண்டும் காட்டவா?
+hero_shorter = சிறப்பு ஆல்பத்தைக் குறை
+hero_taller = சிறப்பு ஆல்பத்தை உயர்த்து
+for_you_failed = உங்கள் மிக்ஸை ஏற்ற முடியவில்லை
+source_signed_out_discover = Discover உலாவ { $source } இல் உள்நுழையவும்.
+server_playlist_detail = சேவையக பிளேலிஸ்ட் · { $detail }
+cd_rip_hide = மறை
+cd_rip_runs_on = பின்னணியில் ரிப்பிங் தொடரும்.
+no_artists_found = உங்கள் நூலகத்தில் இன்னும் கலைஞர்கள் இல்லை
+playlist_tracks_unavailable = இந்தப் பாடல்கள் இன்னும் உங்கள் நூலகத்தில் இல்லை
+playlist_tracks_unavailable_detail = நூலகம் ஒத்திசைந்த பின் இவை தோன்றும்.
+playlist_folder_empty = இந்தக் கோப்புறை காலியாக உள்ளது
+playlist_folder_empty_detail = ஒரு பிளேலிஸ்டை அதன் மெனுவிலிருந்து இங்கே நகர்த்து.
+radio_no_stations = இப்போது நிலையங்கள் எதுவும் இல்லை
+radio_showing_top = முதல் { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } தேர்ந்த நிலையம் உங்கள் தேடலால் மறைக்கப்பட்டுள்ளது
+       *[other] { $count } தேர்ந்த நிலையங்கள் உங்கள் தேடலால் மறைக்கப்பட்டுள்ளன
+    }
+
+# பக்கங்கள்: அமைப்புகள், தொடக்க அமைப்பு, வரிகள், மெட்டாடேட்டா
+settings_locked_count =
+    { $count ->
+        [one] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்பை இங்கே மாற்ற முடியாது.
+       *[other] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்புகளை இங்கே மாற்ற முடியாது.
+    }
+theme_delete_body = “{ $name }” நிரந்தரமாக நீக்கப்படும்.
+theme_delete_in_use_body = “{ $name }” நிரந்தரமாக நீக்கப்படும், மேலும் Kopuz இயல்புருவுக்குத் திரும்பும்.
+theme_name_required = சேமிப்பதற்கு முன் தீமுக்கு ஒரு பெயர் கொடுக்கவும்.
+theme_contrast_low = இந்தப் பின்னணியில் உரையைப் படிப்பது கடினம் (மாறுபாடு { $ratio }:1, இலக்கு 4.5:1).
+custom_font_overridden = பயன்பாட்டில் இல்லை: “இடைமுகம்” கீழ் உள்ள { $font } எழுத்துரு அதற்குப் பதிலாக உள்ளது.
+reduce_animations_overrides_motion = இது இயக்கத்தில் இருக்கும்போது, “இடைமுகம்” கீழ் உள்ள இயக்க அமைப்பு செயல்படாது.
+interface_motion_overridden = “தோற்றம்” கீழ் அனிமேஷன் குறைப்பு இயக்கத்தில் உள்ளது, எனவே இயக்கம் அணைந்தே இருக்கும்.
+interface_font_overrides_file = “தோற்றம்” கீழ் தேர்ந்த தனிப்பயன் எழுத்துரு கோப்புக்குப் பதிலாக இந்தக் குடும்பம் பயன்படுத்தப்படுகிறது.
+eq_applies_when_on = இந்த மாற்றங்களைக் கேட்க சமநிலைப்படுத்தியை இயக்கவும்.
+logs_open_failed = பதிவுகள் கோப்புறையைத் திறக்க முடியவில்லை: { $error }
+logs_export_failed = பதிவுகளை ஏற்றுமதி செய்ய முடியவில்லை: { $error }
+logs_exported = பதிவுகள் ஏற்றுமதி செய்யப்பட்டன.
+plugin_remove_body = { $name } Kopuz இலிருந்து அகற்றப்படும். அது சேர்த்த மூலங்களும் ஒருங்கிணைப்புகளும் வேலை செய்யாது.
+source_delete_body = “{ $name }” மற்றும் அதன் உள்நுழைவு அகற்றப்படும், அதன் பாடல்கள் உங்கள் நூலகத்திலிருந்து வெளியேறும்.
+folder_removed = இந்த மூலத்திலிருந்து { $folder } அகற்றப்பட்டது.
+radio_registry_removed = { $url } அகற்றப்பட்டது.
+radio_registry_enabled = { $url } இயக்கத்தில் உள்ளது.
+radio_registry_url = பதிவேட்டு URL
+username_required = உங்கள் பயனர் பெயரை உள்ளிடவும்.
+password_required = உங்கள் கடவுச்சொல்லை உள்ளிடவும்.
+music_upload_read_failed = அந்தக் கோப்பைப் படிக்க முடியவில்லை: { $error }
+lyrics_load_failed = பாடல் வரிகளை ஏற்ற முடியவில்லை
+lyrics_idle = பாடல் இயங்கும்போது வரிகள் இங்கே தோன்றும்.
+onboarding_connect_slow = இது வழக்கத்தை விட அதிக நேரம் எடுக்கிறது. முகவரியைச் சரிபார்க்கவும் அல்லது மீண்டும் முயலவும்.
+onboarding_skip_hint = அமைப்புகளில், General இலிருந்து அமைவை மீண்டும் இயக்கலாம்.
+onboarding_source_removed = { $name } அகற்றப்பட்டது.
+onboarding_ready_no_source = அமைப்புகளில், Library இலிருந்து எப்போது வேண்டுமானாலும் இசையைச் சேர்க்கலாம்.
+onboarding_ready_title = அமைப்பு முடிந்தது
+palette_search_failed = தேட முடியவில்லை
+downloads_status = பதிவிறக்கங்கள்: { $pending } வரிசையில், { $failed } தோல்வி
+metadata_batch_progress = { $total } இல் { $done } சேமிக்கப்படுகிறது…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } பாடல் புதுப்பிக்கப்பட்டது.
+       *[other] { $count } பாடல்கள் புதுப்பிக்கப்பட்டன.
+    }
+cover_read_failed = அந்தப் படத்தைப் படிக்க முடியவில்லை: { $error }
+more_options = கூடுதல் விருப்பங்கள்
+folder_name_required = கோப்புறையின் பெயர் தேவை
+playlist_link_required = ஒரு பிளேலிஸ்ட் இணைப்பை ஒட்டவும்
+prompt_answer_required = ஒரு பதிலை உள்ளிடவும்
+onboarding_connect_slow_no_address = இது வழக்கத்தை விட அதிக நேரம் எடுக்கிறது. சிறிது நேரத்தில் மீண்டும் முயலவும்.
+listening_show_stats = கேட்கும் புள்ளிவிவரங்களைக் காட்டு
+listening_hide_stats = கேட்கும் புள்ளிவிவரங்களை மறை

@@ -400,6 +400,7 @@ impl SessionHandle {
             next_token: 0,
             current_token: 0,
             pending_resume: None,
+            replaced: None,
             engine_released: false,
             pending_transition: None,
             armed_transition: None,
@@ -803,6 +804,13 @@ struct PendingResumeState {
     position_ms: u64,
 }
 
+/// The queue a replace threw away, and how it was playing, for `QueueEdit::UndoReplace`.
+struct Replaced {
+    snapshot: db::QueueSnapshot,
+    position_ms: u64,
+    playing: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransitionStage {
     Loading,
@@ -832,6 +840,8 @@ struct Session {
     next_token: u64,
     current_token: u64,
     pending_resume: Option<PendingResumeState>,
+    /// One slot: a newer replace overwrites it, an undo or a source switch empties it.
+    replaced: Option<Box<Replaced>>,
     /// A paused version switch stopped the engine for good: whatever session
     /// it still reports is the old cut, so resuming loads the swapped one.
     engine_released: bool,
@@ -966,6 +976,7 @@ impl Session {
                 result,
             } => self.apply_radio_page(feed, cursor, *result, state_tx),
             SessionCmd::RestoreQueue(snapshot, reply) => {
+                self.replaced = None;
                 let result = self.handle_restore(*snapshot, state_tx);
                 let _ = reply.send(result);
             }
@@ -977,11 +988,14 @@ impl Session {
             } => {
                 let current = self.queue_rev == queue_rev && self.sources.active == source;
                 let result = match current {
-                    true => self.handle_restore(*snapshot, state_tx).map(|ack| {
-                        // Unlike a restore from disk, nothing has stored this queue here yet.
-                        self.queue_dirty = true;
-                        Some(ack)
-                    }),
+                    true => {
+                        self.replaced = None;
+                        self.handle_restore(*snapshot, state_tx).map(|ack| {
+                            // Unlike a restore from disk, nothing has stored this queue here yet.
+                            self.queue_dirty = true;
+                            Some(ack)
+                        })
+                    }
                     false => Ok(None),
                 };
                 let _ = reply.send(result);
@@ -1362,6 +1376,7 @@ impl Session {
                 self.rearm_gapless();
                 Ok(self.publish(state_tx, true))
             }
+            QueueEdit::UndoReplace => self.undo_replace(state_tx),
             QueueEdit::Jump { index } => {
                 let mut candidate = self.model.clone();
                 let position = candidate
@@ -1447,6 +1462,37 @@ impl Session {
         }
     }
 
+    /// Restore the held queue through the same path a startup restore takes, then pick its exact place and play state back up.
+    fn undo_replace(
+        &mut self,
+        state_tx: &watch::Sender<PlayerState>,
+    ) -> Result<CommandAck, ApiError> {
+        let Some(replaced) = self.replaced.take() else {
+            return Err(ApiError::new(
+                api::ErrorCode::NotFound,
+                "no replaced queue to put back",
+            ));
+        };
+        let Replaced {
+            mut snapshot,
+            position_ms,
+            playing,
+        } = *replaced;
+        snapshot.progress_secs = position_ms / 1000;
+        self.materializer.register_restored(&snapshot.queue);
+        let mut ack = self.handle_restore(snapshot, state_tx)?;
+        if let Some(pending) = self.pending_resume.as_mut() {
+            pending.position_ms = position_ms;
+        }
+        // Unlike a restore from disk, nothing has stored this queue, locally or on the server.
+        self.queue_dirty = true;
+        self.remote_loaded = None;
+        if playing {
+            ack = self.handle_player_command(PlayerCommand::Play, state_tx)?;
+        }
+        Ok(ack)
+    }
+
     async fn handle_set_queue(
         &mut self,
         request: SetQueueRequest,
@@ -1483,6 +1529,11 @@ impl Session {
             .names_container()
             .then(|| request.context.clone());
         let was_empty = self.model.is_empty();
+        let replacing = (request.mode == QueueMode::Replace && !was_empty).then(|| Replaced {
+            snapshot: self.snapshot(),
+            position_ms: self.resume_ms(),
+            playing: self.phase == ApiPhase::Playing,
+        });
         match request.mode {
             QueueMode::Replace => {
                 let mut candidate = self.model.clone();
@@ -1509,8 +1560,10 @@ impl Session {
                     }
                     self.set_radio_feed(more);
                     self.origin = origin.clone();
+                    self.replaced = replacing.map(Box::new);
                 } else {
                     self.model = candidate;
+                    self.replaced = None;
                     self.stop_playback();
                     self.set_radio_feed(None);
                     self.origin = None;
@@ -1954,6 +2007,8 @@ impl Session {
         self.pending_resume = None;
         self.set_intent(PlaybackIntent::Stopped);
         self.player.stop();
+        // The stop is async on the engine thread; mark it released so an immediate Play loads instead of adopting the old token.
+        self.engine_released = true;
         self.phase = ApiPhase::Idle;
         self.buffered.clear();
         self.position = Some(PositionAnchor {
@@ -2365,6 +2420,7 @@ impl Session {
         next: &server::sources::Sources,
         state_tx: &watch::Sender<PlayerState>,
     ) {
+        self.replaced = None;
         let (resumed, unread) = match self.queue_store.clone() {
             Some(store) => {
                 self.settle_persists().await;
@@ -2642,18 +2698,20 @@ impl Session {
         (position, pending.is_some())
     }
 
+    /// Where the current track is as the listener sees it: the live engine while audible, else the last anchor.
+    fn resume_ms(&self) -> u64 {
+        if self.phase == ApiPhase::Playing && !self.intent.is_loading() {
+            self.displayed_position().as_millis() as u64
+        } else {
+            self.position
+                .map(|position| position.ms)
+                .unwrap_or_default()
+        }
+    }
+
     fn store_pending_resume(&mut self) {
         if let Some(track) = self.model.current_track() {
-            // The displayed progress, like the hooks progress signal: the live
-            // engine position only while audibly playing; otherwise the last
-            // published anchor, which is what a restore or a pause seeded.
-            let position_ms = if self.phase == ApiPhase::Playing && !self.intent.is_loading() {
-                self.displayed_position().as_millis() as u64
-            } else {
-                self.position
-                    .map(|position| position.ms)
-                    .unwrap_or_default()
-            };
+            let position_ms = self.resume_ms();
             self.pending_resume = Some(PendingResumeState {
                 track_key: track.id.uid(),
                 position_ms: position_ms.min(track.duration.saturating_mul(1000)),

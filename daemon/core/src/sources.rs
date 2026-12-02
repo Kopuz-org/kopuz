@@ -250,6 +250,7 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
                 id: page.id,
                 label: api::Text::key(page.label),
                 icon: api::Icon::Class(page.icon.to_string()),
+                landing: page.landing,
             })
             .collect(),
         search_filters: source

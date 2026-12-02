@@ -862,6 +862,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = 播放队列已替换
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1375,3 +1376,126 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# 播放列表与侧边栏命令
+tracks_removed_from_playlist =
+    { $count ->
+        [one] 已从播放列表中移除 { $count } 首曲目
+       *[other] 已从播放列表中移除 { $count } 首曲目
+    }
+playlist_track_move_up = 在播放列表中上移曲目
+playlist_track_move_down = 在播放列表中下移曲目
+panel_move_up = 在侧边栏中上移
+panel_move_down = 在侧边栏中下移
+panel_reset_order = 重置侧边栏顺序
+panel_order_reset = 侧边栏顺序已重置
+switch_to_source = 切换到 { $source }
+delete_from_disk = 从磁盘删除
+remove_from_library = 从媒体库中移除
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }”将从磁盘删除。此操作无法撤销。
+       *[other] { $count } 首曲目将从磁盘删除。此操作无法撤销。
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }”将从你的媒体库中移除。
+       *[other] { $count } 首曲目将从你的媒体库中移除。
+    }
+album_delete_disk_body = “{ $name }”及其曲目将从磁盘删除。此操作无法撤销。
+album_delete_cache_body = “{ $name }”将从缓存中移除。
+playlist_delete_local_body = “{ $name }”将被删除。其中的曲目会保留在你的媒体库中。
+folder_delete_body = 文件夹“{ $name }”将被删除。其中的播放列表会保留。
+shortcuts_reassign = 改为在此处使用
+
+# 通用组件
+unmute = 取消静音
+step_down = 减小
+step_up = 增大
+seek_position = 播放位置
+form_discard_title = 放弃更改？
+form_discard_body = 未保存的更改将会丢失。
+color_invalid = 请以 #rrggbb 格式输入颜色。
+remove_cover_body = 当前图片将被删除。
+radio_live = 直播
+radio_connecting = 连接中…
+radio_no_streams = 此电台没有可用的流
+radio_pin = 添加到已选
+radio_unpin = 从已选中移除
+radio_more_streams = 显示全部 { $count } 个流
+radio_fewer_streams = 显示较少的流
+column_move_left = 将 { $column } 左移
+column_move_right = 将 { $column } 右移
+
+# 页面：首页、媒体库、播放列表、电台
+reset_home_confirm = 将首页的每个板块恢复到原位置，并重新显示隐藏的板块？
+hero_shorter = 让精选专辑更矮
+hero_taller = 让精选专辑更高
+for_you_failed = 无法加载你的混音
+source_signed_out_discover = 登录 { $source } 以浏览“发现”。
+server_playlist_detail = 服务器播放列表 · { $detail }
+cd_rip_hide = 隐藏
+cd_rip_runs_on = 抓取将在后台继续。
+no_artists_found = 你的媒体库中还没有艺人
+playlist_tracks_unavailable = 这些曲目还不在你的媒体库中
+playlist_tracks_unavailable_detail = 媒体库同步完成后会显示。
+playlist_folder_empty = 此文件夹为空
+playlist_folder_empty_detail = 从播放列表的菜单中将播放列表移动到这里。
+radio_no_stations = 目前没有可用的电台
+radio_showing_top = 前 { $count } 个
+radio_selected_hidden =
+    { $count ->
+        [one] 有 { $count } 个已选电台被搜索隐藏
+       *[other] 有 { $count } 个已选电台被搜索隐藏
+    }
+
+# 页面：设置、引导、歌词、元数据
+settings_locked_count =
+    { $count ->
+        [one] 有 { $count } 项设置在应用外被固定，无法在此更改。
+       *[other] 有 { $count } 项设置在应用外被固定，无法在此更改。
+    }
+theme_delete_body = “{ $name }”将被永久删除。
+theme_delete_in_use_body = “{ $name }”将被永久删除，Kopuz 会切换回默认主题。
+theme_name_required = 保存主题前请先为其命名。
+theme_contrast_low = 此背景上的文字难以阅读（对比度 { $ratio }:1，建议达到 4.5:1）。
+custom_font_overridden = 未生效：“界面”下的界面字体 { $font } 将替代它。
+reduce_animations_overrides_motion = 开启时，“界面”下的动态效果设置不会生效。
+interface_motion_overridden = “外观”下已开启“减少动画”，因此动态效果将保持关闭。
+interface_font_overrides_file = 使用此字体系列，而不是在“外观”下选择的自定义字体文件。
+eq_applies_when_on = 开启均衡器即可听到这些更改。
+logs_open_failed = 无法打开日志文件夹：{ $error }
+logs_export_failed = 无法导出日志：{ $error }
+logs_exported = 日志已导出。
+plugin_remove_body = 将从 Kopuz 中移除 { $name }。它添加的音源和集成功能将停止工作。
+source_delete_body = “{ $name }”及其登录信息将被移除，其中的曲目也会从你的媒体库中移出。
+folder_removed = 已从此音源中移除 { $folder }。
+radio_registry_removed = 已移除 { $url }。
+radio_registry_enabled = { $url } 已开启。
+radio_registry_url = 注册表 URL
+username_required = 请输入用户名。
+password_required = 请输入密码。
+music_upload_read_failed = 无法读取该文件：{ $error }
+lyrics_load_failed = 无法加载歌词
+lyrics_idle = 播放歌曲时，歌词会显示在这里。
+onboarding_connect_slow = 耗时比平时长。请检查地址，或重试。
+onboarding_skip_hint = 你可以之后在“设置”→“常规”中重新运行设置。
+onboarding_source_removed = 已移除 { $name }。
+onboarding_ready_no_source = 你随时可以在“设置”→“媒体库”中添加音乐。
+onboarding_ready_title = 设置完成
+palette_search_failed = 无法搜索
+downloads_status = 下载：{ $pending } 个排队中，{ $failed } 个失败
+metadata_batch_progress = 正在保存 { $done } / { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] 已更新 { $count } 首曲目。
+       *[other] 已更新 { $count } 首曲目。
+    }
+cover_read_failed = 无法读取该图片：{ $error }
+more_options = 更多选项
+folder_name_required = 需要文件夹名称
+playlist_link_required = 请粘贴播放列表链接
+prompt_answer_required = 请输入答案
+onboarding_connect_slow_no_address = 耗时比平时长。请稍后重试。
+listening_show_stats = 显示听歌统计
+listening_hide_stats = 隐藏听歌统计

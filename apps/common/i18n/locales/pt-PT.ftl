@@ -900,6 +900,7 @@ job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Fila substituída
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -1414,3 +1415,126 @@ hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your 
 hub_key_copy = Copy
 hub_key_copied = Recovery code copied
 hub_key_needed = Needs encryption key
+
+# Comandos de lista e barra lateral
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } faixa removida da lista de reprodução
+       *[other] { $count } faixas removidas da lista de reprodução
+    }
+playlist_track_move_up = Mover faixa para cima na lista de reprodução
+playlist_track_move_down = Mover faixa para baixo na lista de reprodução
+panel_move_up = Mover para cima na barra lateral
+panel_move_down = Mover para baixo na barra lateral
+panel_reset_order = Repor ordem da barra lateral
+panel_order_reset = Ordem da barra lateral reposta
+switch_to_source = Mudar para { $source }
+delete_from_disk = Apagar do disco
+remove_from_library = Remover da biblioteca
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” será apagada do disco. Esta ação não pode ser anulada.
+       *[other] { $count } faixas serão apagadas do disco. Esta ação não pode ser anulada.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” será removida da biblioteca.
+       *[other] { $count } faixas serão removidas da biblioteca.
+    }
+album_delete_disk_body = “{ $name }” e as suas faixas serão apagadas do disco. Esta ação não pode ser anulada.
+album_delete_cache_body = “{ $name }” será removido da cache.
+playlist_delete_local_body = “{ $name }” será apagada. As suas faixas continuam na biblioteca.
+folder_delete_body = A pasta “{ $name }” será apagada. As listas que contém são mantidas.
+shortcuts_reassign = Usar aqui
+
+# Componentes partilhados
+unmute = Reativar som
+step_down = Diminuir
+step_up = Aumentar
+seek_position = Posição de reprodução
+form_discard_title = Descartar as alterações?
+form_discard_body = As alterações não guardadas serão perdidas.
+color_invalid = Introduza uma cor no formato #rrggbb.
+remove_cover_body = A imagem atual será removida.
+radio_live = Em direto
+radio_connecting = A ligar…
+radio_no_streams = Esta estação não tem streams
+radio_pin = Adicionar aos selecionados
+radio_unpin = Remover dos selecionados
+radio_more_streams = Mostrar todos os { $count } streams
+radio_fewer_streams = Mostrar menos streams
+column_move_left = Mover { $column } para a esquerda
+column_move_right = Mover { $column } para a direita
+
+# Páginas: início, biblioteca, listas, rádio
+reset_home_confirm = Repor cada secção do Início no lugar e mostrar de novo as ocultas?
+hero_shorter = Tornar o álbum em destaque mais baixo
+hero_taller = Tornar o álbum em destaque mais alto
+for_you_failed = Não foi possível carregar a sua mistura
+source_signed_out_discover = Inicie sessão em { $source } para explorar o Descobrir.
+server_playlist_detail = Lista do servidor · { $detail }
+cd_rip_hide = Ocultar
+cd_rip_runs_on = A extração continua em segundo plano.
+no_artists_found = Ainda não há artistas na sua biblioteca
+playlist_tracks_unavailable = Estas faixas ainda não estão na sua biblioteca
+playlist_tracks_unavailable_detail = Aparecem quando a biblioteca for sincronizada.
+playlist_folder_empty = Esta pasta está vazia
+playlist_folder_empty_detail = Mova uma lista para aqui a partir do menu.
+radio_no_stations = Nenhuma estação disponível de momento
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } estação selecionada oculta pela pesquisa
+       *[other] { $count } estações selecionadas ocultas pela pesquisa
+    }
+
+# Páginas: definições, configuração inicial, letras, metadados
+settings_locked_count =
+    { $count ->
+        [one] { $count } definição está fixada fora da aplicação e não pode ser alterada aqui.
+       *[other] { $count } definições estão fixadas fora da aplicação e não podem ser alteradas aqui.
+    }
+theme_delete_body = “{ $name }” será apagado definitivamente.
+theme_delete_in_use_body = “{ $name }” será apagado definitivamente e o Kopuz volta ao tema predefinido.
+theme_name_required = Dê um nome ao tema antes de o guardar.
+theme_contrast_low = O texto é difícil de ler neste fundo (contraste { $ratio }:1, o ideal é 4,5:1).
+custom_font_overridden = Não está em uso: o tipo de letra da interface { $font }, em Interface, toma o seu lugar.
+reduce_animations_overrides_motion = Enquanto isto estiver ativo, a definição Movimento em Interface não tem efeito.
+interface_motion_overridden = Reduzir animações está ativo em Aparência, por isso o movimento continua desligado.
+interface_font_overrides_file = Esta família é usada em vez do ficheiro de tipo de letra personalizado escolhido em Aparência.
+eq_applies_when_on = Ative o equalizador para ouvir estas alterações.
+logs_open_failed = Não foi possível abrir a pasta dos registos: { $error }
+logs_export_failed = Não foi possível exportar os registos: { $error }
+logs_exported = Registos exportados.
+plugin_remove_body = { $name } é removido do Kopuz. As fontes e integrações que acrescentou deixam de funcionar.
+source_delete_body = “{ $name }” e o seu início de sessão são removidos, e as faixas saem da biblioteca.
+folder_removed = { $folder } removida desta fonte.
+radio_registry_removed = { $url } removido.
+radio_registry_enabled = { $url } está ativo.
+radio_registry_url = URL do registo
+username_required = Introduza o seu nome de utilizador.
+password_required = Introduza a sua palavra-passe.
+music_upload_read_failed = Não foi possível ler este ficheiro: { $error }
+lyrics_load_failed = Não foi possível carregar as letras
+lyrics_idle = As letras aparecem aqui quando uma música estiver a tocar.
+onboarding_connect_slow = Isto está a demorar mais do que o habitual. Verifique o endereço ou tente novamente.
+onboarding_skip_hint = Pode voltar a executar a configuração em Definições, Geral.
+onboarding_source_removed = { $name } removido.
+onboarding_ready_no_source = Pode adicionar música a qualquer momento em Definições, Biblioteca.
+onboarding_ready_title = Configuração concluída
+palette_search_failed = Não foi possível pesquisar
+downloads_status = Transferências: { $pending } em fila, { $failed } com falha
+metadata_batch_progress = A guardar { $done } de { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } faixa atualizada.
+       *[other] { $count } faixas atualizadas.
+    }
+cover_read_failed = Não foi possível ler esta imagem: { $error }
+more_options = Mais opções
+folder_name_required = O nome da pasta é obrigatório
+playlist_link_required = Cole a ligação de uma lista de reprodução
+prompt_answer_required = Introduza uma resposta
+onboarding_connect_slow_no_address = Isto está a demorar mais do que o habitual. Tente novamente daqui a pouco.
+listening_show_stats = Mostrar estatísticas de audição
+listening_hide_stats = Ocultar estatísticas de audição
