@@ -163,6 +163,9 @@ pub fn queue_edit_to_proto(value: &api::QueueEdit) -> QueueEditRequest {
         api::QueueEdit::ShuffleUpcoming => {
             queue_edit_request::Op::ShuffleUpcoming(queue_edit_request::ShuffleUpcoming {})
         }
+        api::QueueEdit::UndoReplace => {
+            queue_edit_request::Op::UndoReplace(queue_edit_request::UndoReplace {})
+        }
     };
     QueueEditRequest { op: Some(op) }
 }
@@ -189,6 +192,7 @@ pub fn queue_edit_from_proto(value: &QueueEditRequest) -> Option<api::QueueEdit>
             keys: replace.keys.clone(),
         },
         queue_edit_request::Op::ShuffleUpcoming(_) => api::QueueEdit::ShuffleUpcoming,
+        queue_edit_request::Op::UndoReplace(_) => api::QueueEdit::UndoReplace,
     })
 }
 
@@ -290,6 +294,7 @@ mod tests {
             },
             api::QueueEdit::ReplaceUpcoming { keys: Vec::new() },
             api::QueueEdit::ShuffleUpcoming,
+            api::QueueEdit::UndoReplace,
         ];
         for edit in edits {
             let back = queue_edit_from_proto(&queue_edit_to_proto(&edit)).expect("edit survives");

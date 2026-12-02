@@ -642,12 +642,15 @@ message QueueEditRequest {
     ClearUpcoming clear_upcoming = 6;
     ReplaceUpcoming replace_upcoming = 7;
     ShuffleUpcoming shuffle_upcoming = 8;
+    // The queue the last replace threw away, held by the daemon.
+    UndoReplace undo_replace = 9;
   }
   message ClearUpcoming {}
   message ReplaceUpcoming {
     repeated string keys = 1;
   }
   message ShuffleUpcoming {}
+  message UndoReplace {}
   message Jump {
     uint32 index = 1;
   }

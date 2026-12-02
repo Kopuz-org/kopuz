@@ -2923,6 +2923,49 @@ async fn queue_snapshot_and_edits_agree_across_transports() {
     );
 }
 
+#[tokio::test]
+async fn undo_replace_agrees_across_transports() {
+    let pair = spawn_pair().await;
+    let replace = |keys: &[&str]| SetQueueRequest {
+        mode: QueueMode::Replace,
+        context: QueueContext::Tracks {
+            keys: keys.iter().map(|key| (*key).to_string()).collect(),
+        },
+        start_index: Some(0),
+        shuffle: Some(false),
+    };
+
+    pair.local
+        .set_queue(replace(&["/lib/a.flac", "/lib/b.flac"]))
+        .await
+        .expect("queue A");
+    pair.local
+        .set_queue(replace(&["/lib/c.flac"]))
+        .await
+        .expect("queue B");
+
+    pair.wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect("undo over the wire");
+    let snapshot = pair.local.queue_snapshot().await.expect("snapshot");
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["/lib/a.flac", "/lib/b.flac"],
+    );
+
+    let error = pair
+        .wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("nothing left to put back");
+    assert_eq!(error.code, api::ErrorCode::NotFound);
+}
+
 /// Neither transport may queue nothing and answer success.
 #[tokio::test]
 async fn a_queue_from_an_unresolved_id_is_refused_identically() {

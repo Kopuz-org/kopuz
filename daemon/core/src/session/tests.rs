@@ -6332,3 +6332,146 @@ async fn a_plan_in_time_replaces_one_that_came_too_late() {
         "armed {pulled:?} in, not in the last second"
     );
 }
+
+#[tokio::test]
+async fn undo_puts_back_the_replaced_queue_where_it_was() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(from_context(QueueMode::Replace, album("long")))
+        .await
+        .expect("replace");
+    wait_committed(api).await;
+    api.queue_edit(QueueEdit::Jump { index: 1 })
+        .await
+        .expect("jump");
+    wait_state(api, "the jumped-to track", |state| {
+        state.queue.index == Some(1)
+            && state.phase == ApiPhase::Playing
+            && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    api.player_command(PlayerCommand::Seek {
+        position_ms: 42_000,
+    })
+    .await
+    .expect("seek");
+    api.player_command(PlayerCommand::Pause)
+        .await
+        .expect("pause");
+    let before = queue_keys(api).await;
+
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    assert_ne!(queue_keys(api).await, before);
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+
+    let snapshot = api.queue_snapshot().await.expect("snapshot");
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect::<Vec<_>>(),
+        before
+    );
+    assert_eq!(snapshot.position, Some(1));
+    assert_eq!(snapshot.context, Some(album("long")));
+    let anchor = api
+        .player_state()
+        .await
+        .expect("state")
+        .position
+        .expect("anchor");
+    assert!(
+        anchor.ms.abs_diff(42_000) < 1_000,
+        "restored at {}ms",
+        anchor.ms
+    );
+}
+
+#[tokio::test]
+async fn undo_resumes_playing_when_the_replaced_queue_was_playing() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-0", "long-1"]))
+        .await
+        .expect("replace");
+    wait_committed(api).await;
+    let playing = api.player_state().await.expect("state").track;
+
+    api.set_queue(replace(&["long-2"])).await.expect("replace");
+    wait_committed(api).await;
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+
+    let state = wait_committed(api).await;
+    assert_eq!(state.phase, ApiPhase::Playing);
+    assert_eq!(
+        state.track.map(|track| track.key),
+        playing.map(|track| track.key)
+    );
+}
+
+#[tokio::test]
+async fn undo_with_nothing_held_is_not_found() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("nothing held");
+    assert_eq!(error.code, ErrorCode::NotFound);
+
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    api.set_queue(replace(&["t-1"])).await.expect("replace");
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("already put back");
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn replacing_an_empty_queue_holds_nothing() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("the first replace threw nothing away");
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn adding_to_a_queue_keeps_the_held_one() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["a-0", "a-1"]))
+        .await
+        .expect("replace");
+    let a = queue_keys(api).await;
+    api.set_queue(replace(&["b-0"])).await.expect("replace");
+    api.set_queue(enqueue(QueueMode::Append, &["x"]))
+        .await
+        .expect("append");
+
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    assert_eq!(queue_keys(api).await, a);
+}
+
+#[tokio::test]
+async fn a_refused_replace_keeps_the_held_queue() {
+    let harness = harness(|config| config.playback.skip_explicit = true);
+    let api = &harness.api;
+    api.set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("replace");
+    let a = queue_keys(api).await;
+    api.set_queue(replace(&["track-2"])).await.expect("replace");
+    api.set_queue(replace(&["explicit-5"]))
+        .await
+        .expect_err("a queue of only explicit tracks");
+
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    assert_eq!(queue_keys(api).await, a);
+}
