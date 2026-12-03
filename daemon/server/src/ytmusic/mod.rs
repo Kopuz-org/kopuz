@@ -367,9 +367,7 @@ impl YouTubeMusicClient {
                 return Ok(());
             };
             let resp: Value = innertube::browse("VLLM", cookies).await?;
-            if !has_playlist_shelf(&resp) {
-                return Err("Sign-in prompt returned — cookies expired".to_string());
-            }
+            liked_music_answered(&resp)?;
             // YT's continuation pagination commonly repeats one or more tracks at page
             // boundaries; dedup against a video-id set across the entire stream so the
             // callback always sees unique tracks.
@@ -423,9 +421,7 @@ impl YouTubeMusicClient {
             match continuation {
                 None => {
                     let resp: Value = innertube::browse("VLLM", cookies).await?;
-                    if !has_playlist_shelf(&resp) {
-                        return Err("Sign-in prompt returned — cookies expired".to_string());
-                    }
+                    liked_music_answered(&resp)?;
                     Ok(search::walk_playlist_shelf(&resp))
                 }
                 Some(token) => {
@@ -669,6 +665,14 @@ fn session_in(json: &Value) -> SessionCheck {
     }
 }
 
+fn liked_music_answered(json: &Value) -> Result<(), String> {
+    match session_in(json) {
+        SessionCheck::Valid => Ok(()),
+        SessionCheck::SignedOut => Err(innertube::SIGNED_OUT.to_string()),
+        SessionCheck::Unknown(error) => Err(error),
+    }
+}
+
 fn has_playlist_shelf(json: &Value) -> bool {
     json.pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents")
         .or_else(|| {
@@ -801,6 +805,20 @@ mod session_tests {
     fn a_sign_in_prompt_is_a_signed_out_session() {
         let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"messageRenderer": {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}}]}}}}]}}});
         assert_eq!(session_in(&page), SessionCheck::SignedOut);
+    }
+
+    #[test]
+    fn liked_music_behind_a_sign_in_prompt_is_a_signed_out_answer() {
+        let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"messageRenderer": {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}}]}}}}]}}});
+        assert_eq!(
+            liked_music_answered(&page).unwrap_err(),
+            innertube::SIGNED_OUT
+        );
+        let neither = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": []}}});
+        assert_ne!(
+            liked_music_answered(&neither).unwrap_err(),
+            innertube::SIGNED_OUT
+        );
     }
 
     /// The answer YouTube gives a stale client, or gives anyone during an

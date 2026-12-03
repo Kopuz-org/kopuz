@@ -29,7 +29,7 @@ pub struct YtPlaylistSummary {
 pub async fn list_playlists(cookies: &str) -> Result<Vec<YtPlaylistSummary>, String> {
     let resp: Value = innertube::browse("FEmusic_liked_playlists", cookies).await?;
     if has_sign_in_endpoint(&resp) {
-        return Err("Sign-in prompt returned — cookies expired".to_string());
+        return Err(innertube::SIGNED_OUT.to_string());
     }
 
     let items = resp
