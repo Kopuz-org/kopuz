@@ -122,6 +122,21 @@ impl Upstream for Network {
     }
 }
 
+pub(crate) type SessionRepair = std::sync::OnceLock<std::sync::Weak<SourceService>>;
+
+pub(crate) async fn recovering_through<T, A>(
+    recovery: &SessionRepair,
+    mut attempt: impl FnMut() -> A,
+) -> Result<T, ApiError>
+where
+    A: Future<Output = Result<T, ApiError>>,
+{
+    match recovery.get().and_then(std::sync::Weak::upgrade) {
+        Some(sources) => sources.recovering(attempt).await,
+        None => attempt().await,
+    }
+}
+
 fn auth_expired<T>(result: &Result<T, ApiError>) -> bool {
     matches!(result, Err(error) if error.code == ErrorCode::SourceAuthExpired)
 }
@@ -2457,6 +2472,43 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
         assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=fresh"));
+    }
+
+    #[tokio::test]
+    async fn a_background_sync_repairs_the_session_through_its_attached_sources() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let fixture = signed_in(upstream.clone()).await;
+        let repair = SessionRepair::new();
+        let _ = repair.set(Arc::downgrade(&fixture.sources));
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = recovering_through(&repair, || async {
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(expired());
+            }
+            Ok(fixture.token().await)
+        })
+        .await
+        .expect("retried");
+
+        assert_eq!(answer.as_deref(), Some("SAPISID=fresh"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(upstream.recoveries(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_background_sync_without_sources_answers_as_it_is() {
+        let repair = SessionRepair::new();
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer: Result<(), ApiError> = recovering_through(&repair, || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(expired())
+        })
+        .await;
+
+        assert_eq!(answer.unwrap_err().code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

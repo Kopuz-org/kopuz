@@ -828,7 +828,8 @@ impl MediaSource for YtSource {
             .stream_liked_songs(|page| {
                 ids.extend(page.into_iter().map(|t| t.id.key().into_owned()));
             })
-            .await?;
+            .await
+            .map_err(session_error)?;
         Ok(ids)
     }
 
@@ -845,7 +846,8 @@ impl MediaSource for YtSource {
         let mut out: Vec<PlaylistMeta> = self
             .client
             .list_playlists()
-            .await?
+            .await
+            .map_err(session_error)?
             .into_iter()
             .map(|s| PlaylistMeta {
                 id: s.id,
@@ -914,7 +916,11 @@ impl MediaSource for YtSource {
         &self,
         cursor: Option<String>,
     ) -> Result<FavoritesPage, SourceError> {
-        let (tracks, next) = self.client.liked_songs_page(cursor.as_deref()).await?;
+        let (tracks, next) = self
+            .client
+            .liked_songs_page(cursor.as_deref())
+            .await
+            .map_err(session_error)?;
         Ok(FavoritesPage { tracks, next })
     }
 }

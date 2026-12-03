@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 
-use api::{ApiError, JobKind, Table};
+use api::{ApiError, ErrorCode, JobKind, Table};
 use reader::models::Track;
 use server::source::{ActiveSource, FavoritesSync};
 
@@ -81,10 +81,12 @@ impl super::FavoritesService {
                 if let Some(ctx) = ctx {
                     ctx.progress("importing favorites", None, None, None);
                 }
-                let ids = source
-                    .fetch_favorites()
-                    .await
-                    .map_err(super::source_error)?;
+                let ids = self
+                    .fetch_from(
+                        &source,
+                        |source| async move { source.fetch_favorites().await },
+                    )
+                    .await?;
 
                 source
                     .replace_favorites_clean(&ids)
@@ -99,6 +101,36 @@ impl super::FavoritesService {
             FavoritesSync::Paginated => self.pull_paginated(ctx, &source).await?,
         }
         Ok(true)
+    }
+
+    async fn fetch_from<T, F, A>(&self, captured: &ActiveSource, fetch: F) -> Result<T, ApiError>
+    where
+        F: Fn(ActiveSource) -> A,
+        A: Future<Output = Result<T, server::source::SourceError>>,
+    {
+        let mut retry = false;
+        crate::sources::recovering_through(&self.recovery, || {
+            let current = if std::mem::replace(&mut retry, true) {
+                self.same_source(captured)
+            } else {
+                Ok(captured.clone())
+            };
+            let fetch = &fetch;
+            async move { fetch(current?).await.map_err(super::source_error) }
+        })
+        .await
+    }
+
+    fn same_source(&self, captured: &ActiveSource) -> Result<ActiveSource, ApiError> {
+        let fresh = self.active_source();
+        if fresh.source() == captured.source() {
+            Ok(fresh)
+        } else {
+            Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the active source changed during the favorites pull",
+            ))
+        }
     }
 
     async fn pull_paginated(
@@ -120,10 +152,12 @@ impl super::FavoritesService {
             if ctx.is_some_and(|ctx| ctx.cancelled()) {
                 return Ok(());
             }
-            let page = source
-                .fetch_favorites_page(cursor.clone())
-                .await
-                .map_err(super::source_error)?;
+            let page = self
+                .fetch_from(source, |source| {
+                    let cursor = cursor.clone();
+                    async move { source.fetch_favorites_page(cursor).await }
+                })
+                .await?;
             let next = page.next.clone();
 
             let fresh: Vec<Track> = page

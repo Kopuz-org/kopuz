@@ -24,6 +24,7 @@ pub struct PlaylistService {
     db: db::Db,
     session: SessionHandle,
     favorites: std::sync::OnceLock<Arc<crate::FavoritesService>>,
+    recovery: crate::sources::SessionRepair,
 }
 
 fn db_error(error: db::DbError) -> ApiError {
@@ -36,7 +37,12 @@ impl PlaylistService {
             db,
             session,
             favorites: std::sync::OnceLock::new(),
+            recovery: crate::sources::SessionRepair::new(),
         })
+    }
+
+    pub fn attach_sources(&self, sources: &Arc<crate::SourceService>) {
+        let _ = self.recovery.set(Arc::downgrade(sources));
     }
 
     /// Late-bound like the artwork service's siblings; without it a sync skips the favorites pull.
@@ -467,10 +473,17 @@ impl PlaylistService {
     ) -> Result<api::JobRef, ApiError> {
         let service = self.clone();
         runner.start_as(api::JobKind::PlaylistSync, trigger, move |ctx| async move {
-            let source = service.active_source();
-            let source_id = source.source().clone();
-            let result = service.sync(&ctx, &source).await;
-            if result.is_ok() && !ctx.cancelled() {
+            let mut synced = None;
+            let result = crate::sources::recovering_through(&service.recovery, || {
+                let source = service.active_source();
+                synced = Some(source.source().clone());
+                let (service, ctx) = (&service, &ctx);
+                async move { service.sync(ctx, &source).await }
+            })
+            .await;
+            if let (Ok(()), Some(source_id)) = (&result, synced)
+                && !ctx.cancelled()
+            {
                 crate::auto_sync::mark_synced(&service.db, api::JobKind::PlaylistSync, &source_id)
                     .await;
             }
