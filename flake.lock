@@ -18,11 +18,11 @@
     "kopuz-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1796164406,
-        "narHash": "sha256-wJI92s1xsMozz0LjpD3Nan1TnjVC8yyAHjABCyAqyfU=",
+        "lastModified": 1796255708,
+        "narHash": "sha256-rdXvI9q5xyxtY9PrjzD1ukilmEewiiloMirWbnmthSo=",
         "owner": "Kopuz-org",
         "repo": "kopuz-gpui",
-        "rev": "ad8dce0da62517c720e08190996dbe2081b5d061",
+        "rev": "b95324814c4bf1ead5a2e92ceb86a7689a99f7a5",
         "type": "github"
       },
       "original": {
