@@ -1,9 +1,6 @@
 [submodule "packaging/flatpak"]
 	path = packaging/flatpak
 	url = https://github.com/Kopuz-org/kopuz-flatpak.git
-[submodule "apps/kopuz"]
-	path = apps/kopuz
-	url = https://github.com/Kopuz-org/kopuz-gpui.git
 [submodule "apps/legacy"]
 	path = apps/legacy
 	url = https://github.com/Kopuz-org/kopuz-legacy.git

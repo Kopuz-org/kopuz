@@ -311,9 +311,9 @@ cargo install --locked dioxus-cli
 
 #### Developing Kopuz
 
-Uygulamalar kendi depolarındadır: [kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui)
-ve [kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). Bu depoda `apps/kopuz` ve
-`apps/legacy` alt modülleri olarak bulunurlar.
+GPUI uygulaması bu depoda, `apps/kopuz` altındadır. Dioxus uygulaması
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy) deposundadır ve burada `apps/legacy`
+alt modülü olarak bulunur.
 
 ```bash
 # Clone the repository with its submodules

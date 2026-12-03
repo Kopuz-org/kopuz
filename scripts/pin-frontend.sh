@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: pin-frontend.sh [--no-lock] <frontend dir> [version]. Ties a frontend submodule (apps/kopuz, apps/legacy) to this
+# Usage: pin-frontend.sh [--no-lock] <frontend dir> [version]. Ties a frontend workspace (apps/kopuz, apps/legacy) to this
 # kopuz checkout for a release or package build: its Kopuz-org/kopuz git dependencies become path dependencies
 # on this tree, kopuz's version (or the one given) replaces its 0.0.0, and its lockfiles follow. Kopuz
 # has one version and one daemon contract, and a frontend ships with the ones it is released beside.
@@ -62,7 +62,7 @@ for workspace in "${workspaces[@]}"; do
         -e '}'
     done
   done
-  if grep -q 'github.com/Kopuz-org/kopuz"' "$workspace"/Cargo.toml "$workspace"/*/Cargo.toml 2>/dev/null; then
+  if grep -q 'git = "https://github.com/Kopuz-org/kopuz"' "$workspace"/Cargo.toml "$workspace"/*/Cargo.toml 2>/dev/null; then
     echo "pin-frontend.sh: $workspace still names kopuz by git; a crate it uses is not in this checkout" >&2
     exit 1
   fi

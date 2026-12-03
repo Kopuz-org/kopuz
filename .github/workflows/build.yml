@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # The frontends' i18n keys live in their submodules.
+      # The legacy app's i18n keys live in its submodule.
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -34,8 +34,8 @@ jobs:
       - name: Check the shared, daemon and apps layer boundaries
         run: nix shell nixpkgs#nushell --command nu scripts/check_layers.nu
 
-      # The flake builds the apps from flake.lock, everything else from the submodules: they must agree.
-      - name: Check flake.lock pins the apps at their submodule commits
+      # The flake builds the legacy app from flake.lock, everything else from its submodule: they must agree.
+      - name: Check flake.lock pins the legacy app at its submodule commit
         run: scripts/flake-apps.sh check
 
       # The comparison needs a master to read; a shallow checkout carries none.
@@ -48,7 +48,8 @@ jobs:
       - name: Check no proto number changed meaning
         run: nix shell nixpkgs#nushell --command nu scripts/check_proto_numbers.nu
 
-  # Both apps, built against this checkout: a change here that breaks one fails before it merges.
+  # The legacy app, built against this checkout: a change here that breaks it fails before it merges. The GPUI app
+  # is in this tree, so lint and pr-clippy check it like the rest.
   apps:
     runs-on: ubuntu-22.04
     env:
@@ -79,15 +80,11 @@ jobs:
         with:
           key: apps
 
-      - name: Pin the apps to this checkout
-        run: |
-          bash scripts/pin-frontend.sh apps/kopuz
-          bash scripts/pin-frontend.sh apps/legacy
+      - name: Pin the legacy app to this checkout
+        run: bash scripts/pin-frontend.sh apps/legacy
 
-      - name: Check both apps
-        run: |
-          cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets -- -D warnings
-          cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Check the legacy app
+        run: cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
 
   # Pull requests only check; master pushes and nightlies do the builds, linking and packaging.
   # Each system evaluates on its own runner: the pinned app sources are built during evaluation, and a Linux
@@ -106,7 +103,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      # The flake builds the frontends from its inputs, which locale-parity checks against the submodules.
+      # The flake builds the legacy app from its input, which locale-parity checks against the submodule.
       - uses: actions/checkout@v4
 
       - uses: DeterminateSystems/nix-installer-action@main
@@ -131,6 +128,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       SQLX_OFFLINE: true
+      # The GPUI workspace builds into the same target dir, so the cache below holds it too.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
     steps:
       - uses: actions/checkout@v4
@@ -146,6 +145,10 @@ jobs:
       - name: Run Clippy
         shell: bash
         run: cargo clippy --workspace --all-targets ${{ matrix.mode == 'release' && '--release' || '' }} -- -D warnings
+
+      - name: Run Clippy on the GPUI app
+        shell: bash
+        run: cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets ${{ matrix.mode == 'release' && '--release' || '' }} -- -D warnings
 
   push-build:
     if: github.event_name == 'push'
@@ -179,7 +182,7 @@ jobs:
   windows-build:
     if: github.event_name == 'push'
     runs-on: windows-latest
-    # The frontends build in their submodules into this target dir.
+    # The frontends build in their own workspaces into this target dir.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 

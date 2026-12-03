@@ -307,10 +307,9 @@ cargo install --locked dioxus-cli
 
 #### Desenvolver o Kopuz
 
-As aplicações vivem em repositórios próprios:
-[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) e
-[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). Aqui estão como os submódulos
-`apps/kopuz` e `apps/legacy`.
+A aplicação GPUI vive neste repositório, em `apps/kopuz`. A aplicação Dioxus vive em
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy) e está aqui como o submódulo
+`apps/legacy`.
 
 ```bash
 # Clone the repository with its submodules

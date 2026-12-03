@@ -47,8 +47,11 @@ jobs:
   rust-lint:
     env:
       SQLX_OFFLINE: true
+      # The GPUI workspace builds into the same target dir, so the cache below holds it too.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     runs-on: ubuntu-22.04
-    # Three builds that share nothing, so they run side by side instead of one after another.
+    # Builds that share nothing, so they run side by side instead of one after another. The GPUI app is a workspace
+    # of its own in apps/kopuz and gets the same three.
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +62,12 @@ jobs:
             run: cargo clippy --workspace --all-targets --release -- -D warnings
           - check: test
             run: cargo test --workspace --locked
+          - check: gpui-clippy
+            run: apps/kopuz/scripts/check_hover.sh && cargo fmt --all --check --manifest-path apps/kopuz/Cargo.toml && cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets -- -D warnings
+          - check: gpui-clippy-release
+            run: cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets --release -- -D warnings
+          - check: gpui-test
+            run: cargo test --manifest-path apps/kopuz/Cargo.toml --workspace --locked
     name: rust-lint (${{ matrix.check }})
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +99,7 @@ jobs:
 
       # Linking the test binaries is most of what mold speeds up.
       - uses: rui314/setup-mold@v1
-        if: matrix.check == 'test'
+        if: endsWith(matrix.check, 'test')
 
       - name: Run ${{ matrix.check }}
         run: ${{ matrix.run }}

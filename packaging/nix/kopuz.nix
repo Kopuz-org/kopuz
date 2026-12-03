@@ -18,12 +18,10 @@
   freetype,
   kopuzd,
   runCommand,
-  # The GPUI app's source: the apps/kopuz submodule, or the pinned kopuz-gpui input where a fetch left it out.
-  appSrc,
 }:
 let
-  # The GPUI app (the apps/kopuz submodule), with kopuzd and kopuzctl beside it in bin/, where the app looks for
-  # the daemon. It builds against this tree's contract crates: pin-frontend.sh points it here.
+  # The GPUI app (apps/kopuz), with kopuzd and kopuzctl beside it in bin/, where the app looks for
+  # the daemon. It builds against this tree's contract crates by path; pin-frontend.sh stamps the version.
   pname = "kopuz";
   inherit ((lib.importTOML ../../Cargo.toml).workspace.package) version;
 
@@ -38,14 +36,10 @@ let
     freetype
   ];
 
-  # The app's manifests name kopuz by git; pinned, they name this tree. Done before crane sees the source, which
-  # rewrites every manifest for its deps build.
+  # The version is stamped before crane sees the source, which rewrites every manifest for its deps build.
   src = runCommand "kopuz-pinned-source" { } ''
     cp -r ${rawSrc} $out
     chmod -R u+w $out
-    rm -rf $out/apps/kopuz
-    cp -r ${appSrc} $out/apps/kopuz
-    chmod -R u+w $out/apps/kopuz
     cd $out
     bash scripts/pin-frontend.sh --no-lock apps/kopuz ${version}
   '';
@@ -67,7 +61,7 @@ let
     ++ gpuiLibs;
     strictDeps = true;
     doCheck = false;
-    # Not --locked: pinning moves the app's version and the contract crates' paths, and cargo follows offline.
+    # Not --locked: pinning moves the app's version, and cargo follows offline.
     cargoExtraArgs = "--manifest-path apps/kopuz/Cargo.toml -p kopuz";
     # The app is its own workspace; this keeps its build, and the deps build it reuses, in crane's target/.
     CARGO_TARGET_DIR = "target";
@@ -75,7 +69,7 @@ let
     cargoVendorDir = craneLib.vendorMultipleCargoDeps {
       cargoLockList = [
         ../../Cargo.lock
-        "${appSrc}/Cargo.lock"
+        ../../apps/kopuz/Cargo.lock
       ];
     };
   };
@@ -94,6 +88,7 @@ let
           # The Android app in apps/kopuz/mobile embeds the daemon, so pinning that workspace needs its crates.
           (s + /daemon)
           (s + /apps/common)
+          (s + /apps/kopuz)
           # A dev-dependency of daemon/kopuzd, so the root workspace loads.
           (s + /apps/cli)
           (s + /data)
@@ -110,7 +105,7 @@ let
     inherit (commonArgs) src;
     extraDummyScript = ''
       rm -rf $out/apps/kopuz/vendor/gpui-pre-linux
-      cp -r ${appSrc}/vendor/gpui-pre-linux $out/apps/kopuz/vendor/gpui-pre-linux
+      cp -r ${../../apps/kopuz/vendor/gpui-pre-linux} $out/apps/kopuz/vendor/gpui-pre-linux
       chmod -R u+w $out/apps/kopuz/vendor/gpui-pre-linux
     '';
   };

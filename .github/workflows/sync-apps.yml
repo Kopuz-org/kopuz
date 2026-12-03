@@ -1,7 +1,7 @@
 name: Sync apps
 
-# Keeps apps/kopuz and apps/legacy at their repositories' master, so master, every nightly and the next release
-# carry the apps as they are. A move is committed only once both apps build against this kopuz.
+# Keeps apps/legacy at its repository's master, so master, every nightly and the next release
+# carry it as it is. A move is committed only once it builds against this kopuz.
 on:
   schedule:
     - cron: "17 * * * *"
@@ -30,7 +30,7 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@main
 
-      - name: Move the apps to their master
+      - name: Move the legacy app to its master
         id: move
         run: |
           bash scripts/sync-apps.sh
@@ -61,15 +61,12 @@ jobs:
         with:
           key: apps
 
-      - name: Check both apps build against this kopuz
+      - name: Check the legacy app builds against this kopuz
         if: steps.move.outputs.moved == 'true'
         run: |
-          bash scripts/pin-frontend.sh apps/kopuz
           bash scripts/pin-frontend.sh apps/legacy
-          cargo clippy --manifest-path apps/kopuz/Cargo.toml --workspace --all-targets -- -D warnings
           cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
-          # Pinning edited the apps' own files; the commit takes only where they point.
-          git -C apps/kopuz checkout -- .
+          # Pinning edited the app's own files; the commit takes only where it points.
           git -C apps/legacy checkout -- .
 
       - name: Commit the move to master
@@ -77,8 +74,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "meta: move the apps to their current master"
-          # master may have moved while the apps built; the move sits on top of it either way.
+          git commit -m "meta: move apps/legacy to its current master"
+          # master may have moved while the app built; the move sits on top of it either way.
           for _ in 1 2 3; do
             git pull --rebase --quiet origin master && git push origin HEAD:master && exit 0
             sleep 5
