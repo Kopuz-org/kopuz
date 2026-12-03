@@ -386,7 +386,11 @@ jobs:
 
           dmg="dist/Kopuz-Legacy-${VERSION}-aarch64.dmg"
           hdiutil create -volname "Kopuz Legacy" -srcfolder dist/KopuzLegacy.app -ov -format UDZO "$dmg"
-          hdiutil verify "$dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil verify "$dmg" && break
+            [[ $attempt == 5 ]] && exit 1
+            sleep 10
+          done
           shasum -a 256 "$dmg" > "${dmg}.sha256"
 
       - name: Upload macOS packages
@@ -480,7 +484,11 @@ jobs:
 
           dmg="dist/${ASSET}_${VERSION}_aarch64.dmg"
           hdiutil create -volname "$PRODUCT" -srcfolder "dist/${PRODUCT}.app" -ov -format UDZO "$dmg"
-          hdiutil verify "$dmg"
+          for attempt in 1 2 3 4 5; do
+            hdiutil verify "$dmg" && break
+            [[ $attempt == 5 ]] && exit 1
+            sleep 10
+          done
           shasum -a 256 "$dmg" > "${dmg}.sha256"
 
       - name: Upload macOS packages
