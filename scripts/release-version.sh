@@ -7,7 +7,7 @@
 #   v<ver>-nightly.YYYYMMDD[.N] Kopuz Nightly, the GPUI app alone under its own name
 #
 # Cargo.toml keeps the version being worked towards, so a beta or nightly carries its tag's version in this build
-# only; nothing is committed. Kopuz has one version, this one: the frontend submodules (apps/kopuz, apps/legacy)
+# only; nothing is committed. Kopuz has one version, this one: the frontends (apps/kopuz, and the apps/legacy submodule)
 # carry 0.0.0 and are pinned to it, and to this checkout's crates, by scripts/pin-frontend.sh. Shared by the bash, macOS and Windows (Git Bash) jobs, so only portable sed, and no
 # CR from a Windows jq.
 set -euo pipefail
@@ -52,7 +52,7 @@ if [[ "$channel" != release ]]; then
   fi
 fi
 
-# A release tag before the frontends were submodules has neither, and builds them from its own tree.
+# A release tag before the frontends had workspaces of their own has neither, and builds them from its own tree.
 for frontend in apps/kopuz apps/legacy; do
   if [[ -f "$frontend/Cargo.toml" ]] && grep -q '^\[workspace\]' "$frontend/Cargo.toml"; then
     bash scripts/pin-frontend.sh "$frontend" "$version"

@@ -20,7 +20,7 @@ jobs:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: ubuntu-22.04
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -169,7 +169,7 @@ jobs:
   linux:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: ubuntu-22.04
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -301,7 +301,7 @@ jobs:
   macos-legacy:
     if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: macos-15
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -393,7 +393,7 @@ jobs:
   macos:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: macos-15
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -489,7 +489,7 @@ jobs:
     # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
     if: ${{ !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
     runs-on: windows-latest
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -625,7 +625,7 @@ jobs:
   windows:
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: windows-latest
-    # The frontends build in their submodules into this target dir, so every path below stays as it was.
+    # The frontends build in their own workspaces into this target dir, so every path below stays as it was.
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
@@ -860,7 +860,7 @@ jobs:
           if-no-files-found: error
 
   source:
-    # GitHub's tag archive leaves the frontend submodules out, so the source packages build from this one.
+    # GitHub's tag archive leaves the legacy submodule out, so the source packages build from this one.
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: ubuntu-latest
 

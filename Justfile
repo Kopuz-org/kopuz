@@ -1,4 +1,4 @@
-# The GPUI frontend (the apps/kopuz submodule): `just gpui run`, `just gpui check`, and the rest.
+# The GPUI frontend (apps/kopuz): `just gpui run`, `just gpui check`, and the rest.
 mod gpui "apps/kopuz/justfile"
 # The legacy Dioxus frontend (the apps/legacy submodule): `just legacy serve`, `just legacy build`, and the rest.
 mod legacy "apps/legacy/justfile"

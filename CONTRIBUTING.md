@@ -23,10 +23,9 @@
 <!--toc:end-->
 
 Kopuz is a Rust music player. This repository holds the daemon, the media
-backends, the shared crates and the packaging; the GPUI app lives in
-[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and the Dioxus app in
-[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy), carried here as the
-`apps/kopuz` and `apps/legacy` submodules. Contributions are welcome when they are
+backends, the shared crates, the packaging and the GPUI app in `apps/kopuz`; the
+Dioxus app lives in [kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy),
+carried here as the `apps/legacy` submodule. Contributions are welcome when they are
 small enough to review, tested against the path they touch, and honest about the
 platforms they were checked on.
 
@@ -91,8 +90,9 @@ nix build .#checks.x86_64-linux.default
 
 Use `just serve` for normal desktop development; it regenerates Tailwind CSS and
 runs the legacy app on a debug daemon of its own, and `just gpui run` does the
-same for the GPUI app. A change to an app is a pull request in that app's
-repository; once it merges, a pull request here moves the submodule to it. Use `just build` when checking release packaging paths. If your
+same for the GPUI app. A change to the GPUI app is a pull request here. A change
+to the legacy app is a pull request in its repository; once it merges, a pull
+request here moves the submodule to it. Use `just build` when checking release packaging paths. If your
 change touches translations, run:
 
 ```bash
@@ -123,8 +123,8 @@ Kopuz uses Rust 2024 and workspace lints from `Cargo.toml`.
 
 - Prefer the existing crate boundaries under `shared/`, `daemon/` and `apps/`
   over new shared layers.
-- Keep UI code in the style each app already uses, in its own repository:
-  Dioxus in kopuz-legacy, GPUI in kopuz-gpui.
+- Keep UI code in the style each app already uses:
+  Dioxus in kopuz-legacy, GPUI in `apps/kopuz`.
 - Keep media-source behavior behind the existing source/provider abstractions
   instead of hardcoding one service into unrelated UI.
 - Use `tracing` for diagnostics. Workspace Clippy denies `println!` and

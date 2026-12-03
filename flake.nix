@@ -2,14 +2,9 @@
   description = "Kopuz - A modern music player";
 
   inputs = {
-    # The frontends (the apps/kopuz and apps/legacy submodules) build from these inputs, which scripts/flake-apps.sh
-    # keeps at the submodules' commits. Not `self.submodules`: that refuses a checkout whose submodules are not
-    # all initialised, and fetches every one, packaging/flatpak too. Build a local app change with
-    # `--override-input kopuz-gpui ./apps/kopuz` (or kopuz-legacy ./apps/legacy).
-    kopuz-gpui = {
-      url = "github:Kopuz-org/kopuz-gpui";
-      flake = false;
-    };
+    # The legacy app (the apps/legacy submodule) builds from this input, which scripts/flake-apps.sh keeps at the
+    # submodule's commit. Not `self.submodules`: that refuses a checkout whose submodules are not all initialised,
+    # and fetches every one, packaging/flatpak too. Build a local change with `--override-input kopuz-legacy ./apps/legacy`.
     kopuz-legacy = {
       url = "github:Kopuz-org/kopuz-legacy";
       flake = false;
@@ -28,7 +23,6 @@
       nixpkgs,
       rust-overlay,
       crane,
-      kopuz-gpui,
       kopuz-legacy,
     }:
     let
@@ -39,7 +33,7 @@
         "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      # A `path:` flake carries the submodules' files; a git or `github:` one leaves them to the inputs.
+      # A `path:` flake carries the submodule's files; a git or `github:` one leaves them to the input.
       appSource =
         name: input:
         if builtins.pathExists (./apps + "/${name}/Cargo.toml") then ./apps + "/${name}" else input;
@@ -88,7 +82,6 @@
           kopuz = pkgs.callPackage ./packaging/nix/kopuz.nix {
             inherit craneLib gitRev;
             inherit (self.packages.${system}) kopuzd;
-            appSrc = appSource "kopuz" kopuz-gpui;
           };
         }
       );

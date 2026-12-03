@@ -2,15 +2,15 @@
 
 A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust + Dioxus
 music player; one Cargo workspace holds the daemon, laid out by layer under
-`shared/`, `daemon/` and `apps/`, and its two frontends are submodules with
-workspaces of their own (see Directory Structure). See
+`shared/`, `daemon/` and `apps/`, and its two frontends have workspaces of their
+own, the GPUI one in this tree and the legacy one a submodule (see Directory Structure). See
 `CONTRIBUTING.md` for the human process and the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki) for platform setup.
 
 ## Commands
 
 - **Submodules:** `git submodule update --init --recursive` after a clone or a
-  pull that moves `apps/kopuz` or `apps/legacy`.
+  pull that moves `apps/legacy`.
 - **Serve (dev):** `just serve` (= `just legacy serve`) — regenerates Tailwind, then
   `dx serve` for the legacy app on a debug `kopuzd` and a socket of its own.
   Debug builds use a separate `kopuz-debug.db`, so this never touches real data
@@ -99,16 +99,16 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
   on `shared/`; `apps/cli` on `shared/` and `apps/common/`, never on `daemon/`.
 
-The two app frontends are git submodules, each its own repo and Cargo workspace,
-outside this one: `apps/kopuz` is
-[kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui) and `apps/legacy` is
-[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). They reach `kopuzd`
-over its socket and start it through `client::launch` when nothing answers. Their
-manifests name this repo's contract crates by git and carry version `0.0.0`;
+The two app frontends are Cargo workspaces of their own, outside this one.
+`apps/kopuz` lives in this repo and names its contract crates by path;
+`apps/legacy` is a git submodule,
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy), whose manifests name
+them by git. They reach `kopuzd` over its socket and start it through
+`client::launch` when nothing answers. Both carry version `0.0.0`;
 `scripts/pin-frontend.sh` points them at this checkout and stamps its version,
 which the release, the Nix packages and the AUR source packages all run. Kopuz
-has one version: this workspace's. A change to a frontend is a commit in its repo,
-then a submodule bump here.
+has one version: this workspace's. A change to the GPUI app is a commit here; a
+change to the legacy app is a commit in its repo, then a submodule bump here.
 
 - `apps/legacy` — the legacy Dioxus app, package and binary `kopuz-legacy`
   (its `kopuz` crate, plus `hooks`, `pages`, `components`, `kopuz_route`).

@@ -1,0 +1,87 @@
+[workspace]
+members = ["crates/*"]
+# The Android app is its own workspace (mobile/), with its own lockfile and [patch].
+exclude = ["vendor/*", "mobile"]
+resolver = "3"
+
+[workspace.package]
+# Kopuz has one version, the root workspace's: scripts/pin-frontend.sh stamps it here for a release.
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "EUPL-1.2"
+repository = "https://github.com/Kopuz-org/kopuz"
+homepage = "https://kopuz.moe"
+
+[workspace.dependencies]
+# The daemon contract, from this checkout.
+api = { package = "kopuz-api", path = "../../shared/api" }
+client = { package = "kopuz-client", path = "../../apps/common/client" }
+config = { package = "kopuz-config", path = "../../shared/config" }
+i18n = { package = "kopuz-i18n", path = "../../apps/common/i18n" }
+proto = { package = "kopuz-proto", path = "../../shared/proto" }
+utils = { package = "kopuz-utils", path = "../../shared/utils" }
+
+commands = { path = "crates/commands" }
+link = { path = "crates/link" }
+store = { path = "crates/store" }
+primitives = { path = "crates/primitives" }
+theme = { path = "crates/theme" }
+
+gpui-kit = "0.6.4"
+anyhow = "1"
+futures = "0.3"
+directories = "6.0"
+fluent-bundle = "0.16"
+image = { version = "0.25", default-features = false, features = [
+  "jpeg",
+  "png",
+  "webp",
+] }
+percent-encoding = "2.3.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = [
+  "rt",
+  "time",
+  "sync",
+  "macros",
+  "io-util",
+] }
+toml = "0.8"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = [
+  "env-filter",
+  "fmt",
+  "json",
+] }
+url = "2.5"
+winres = "0.1"
+block2 = "0.6"
+core-foundation = "0.10"
+core-video = "0.5"
+dispatch2 = "0.3"
+objc2 = "0.6.4"
+objc2-av-foundation = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3.2"
+
+[workspace.lints.clippy]
+print_stdout = "deny"
+print_stderr = "deny"
+
+[profile.release]
+strip = "symbols"
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# The gpui-pre snapshot of zed's gpui_linux, vendored with fixes of our own.
+[patch.crates-io]
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

@@ -254,9 +254,9 @@ cargo install --locked dioxus-cli
 
 #### Kopuz വികസിപ്പിക്കൽ
 
-ആപ്പുകൾ സ്വന്തം റിപ്പോസിറ്ററികളിലാണ്: [kopuz-gpui](https://github.com/Kopuz-org/kopuz-gpui),
-[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy). ഇവിടെ അവ `apps/kopuz`, `apps/legacy`
-എന്നീ submodules ആണ്.
+GPUI ആപ്പ് ഈ റിപ്പോസിറ്ററിയിൽ `apps/kopuz`-ൽ ആണ്. Dioxus ആപ്പ്
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy)-ലാണ്; ഇവിടെ അത് `apps/legacy`
+എന്ന submodule ആണ്.
 
 ```bash
 # submodules ഉൾപ്പെടെ റിപ്പോസിറ്ററി ക്ലോൺ ചെയ്യുക

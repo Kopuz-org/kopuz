@@ -1,7 +1,7 @@
 [workspace]
 members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 # daemon/plugins holds crates but is not one; its crates are listed by name.
-# The frontends are submodules with workspaces of their own (apps/kopuz, apps/legacy); see scripts/pin-frontend.sh.
+# The frontends have workspaces of their own: apps/kopuz in this tree, apps/legacy a submodule; see scripts/pin-frontend.sh.
 exclude = ["daemon/plugins", "apps/kopuz", "apps/legacy"]
 default-members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 resolver = "3"

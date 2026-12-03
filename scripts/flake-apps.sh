@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Usage: flake-apps.sh [check | sync]. The apps are submodules, and the flake builds them from its inputs instead.
-# `check` (the default) fails unless flake.lock pins each input to its submodule's commit;
-# `sync` relocks the inputs to those commits. Run `sync` after moving a submodule.
+# Usage: flake-apps.sh [check | sync]. The legacy app is a submodule, and the flake builds it from its input instead.
+# `check` (the default) fails unless flake.lock pins the input to its submodule's commit;
+# `sync` relocks the input to that commit. Run `sync` after moving the submodule.
 set -euo pipefail
 cd "$(dirname -- "$0")/.."
 
-apps=("apps/kopuz kopuz-gpui" "apps/legacy kopuz-legacy")
+apps=("apps/legacy kopuz-legacy")
 
 # The index's commit, so a staged submodule move counts before it is committed.
 submodule_rev() {
@@ -28,7 +28,7 @@ case "${1:-check}" in
         failed=1
       fi
     done
-    ((failed == 0)) && echo "flake.lock pins both apps at their submodule commits"
+    ((failed == 0)) && echo "flake.lock pins the legacy app at its submodule commit"
     exit "$failed"
     ;;
   sync)
