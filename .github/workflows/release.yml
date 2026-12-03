@@ -251,6 +251,14 @@ jobs:
         run: |
           set -euo pipefail
 
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          if [[ ! -f "$tools/AppRun-x86_64" ]]; then
+            curl -fsSL -o "$tools/AppRun-x86_64" \
+              https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          fi
+          chmod 755 "$tools/AppRun-x86_64"
+
           if [[ "$NIGHTLY" == true ]]; then
             config=packaging/kopuz-nightly/kopuz-nightly.ci.toml
             sed "s/@VERSION@/${VERSION}/" packaging/kopuz-nightly/kopuz-nightly.toml > "$config"
