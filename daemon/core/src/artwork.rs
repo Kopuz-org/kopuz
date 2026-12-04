@@ -33,6 +33,9 @@ const REMOTE_ARTWORK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ARTWORK_REDIRECTS: usize = 10;
 /// A cover cached by item id rather than URL never sees its URL change, so it is fetched again after this.
 const REMOTE_ARTWORK_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How many remote covers download at once. A grid of covers otherwise opens a
+/// connection per tile, which on HTTP/1.1 servers runs past macOS's 256 open files.
+const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
 /// The version an [`ArtworkRef`] carries: a hash of the resolved cover
 /// reference, so it changes when and only when the picture would -- a photo
@@ -166,6 +169,7 @@ pub struct ArtworkService {
     radio: OnceLock<Arc<crate::radio::RadioService>>,
     cache_dir: PathBuf,
     http: reqwest::Client,
+    downloads: tokio::sync::Semaphore,
 }
 
 #[derive(Debug)]
@@ -240,6 +244,7 @@ impl ArtworkService {
             radio: OnceLock::new(),
             cache_dir,
             http: utils::http::client(),
+            downloads: tokio::sync::Semaphore::new(MAX_CONCURRENT_DOWNLOADS),
         })
     }
 
@@ -494,6 +499,11 @@ impl ArtworkService {
         hq: bool,
         reach: Option<&server::plugins::Reach>,
     ) -> Result<(Vec<u8>, &'static str), ApiError> {
+        let _permit = self
+            .downloads
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal("artwork downloads have shut down"))?;
         let mut response = get(&self.http, url, reach)
             .await?
             .error_for_status()
@@ -747,6 +757,91 @@ mod tests {
         let small = THUMB_MAX / 4;
         let (bytes, _) = resize_remote(jpeg_of(small), false).await;
         assert_eq!(edge_of(&bytes), small, "shrinking only ever goes down");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_burst_of_remote_covers_opens_a_bounded_number_of_connections() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const COVERS: usize = MAX_CONCURRENT_DOWNLOADS * 3;
+        let root = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&root.path().join("library.db")).await.expect("db");
+        let library = Arc::new(crate::LibraryService::new(
+            db.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            root.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("player");
+        let session = crate::SessionHandle::spawn_with_player(
+            library,
+            player,
+            crate::PlaybackServices::default(),
+        );
+        let service = ArtworkService::new(db, session, root.path().join("cache"));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let open = Arc::new(AtomicUsize::new(0));
+        let most_open = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let jpeg = Arc::new(jpeg_of(8));
+        {
+            let (open, most_open, release) = (open.clone(), most_open.clone(), release.clone());
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                    most_open.fetch_max(now, Ordering::SeqCst);
+                    let (open, release, jpeg) = (open.clone(), release.clone(), jpeg.clone());
+                    tokio::spawn(async move {
+                        let _ = stream.read(&mut [0u8; 4096]).await;
+                        release.notified().await;
+                        open.fetch_sub(1, Ordering::SeqCst);
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            jpeg.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(&jpeg).await;
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+        }
+
+        let fetches: Vec<_> = (0..COVERS)
+            .map(|index| {
+                let service = service.clone();
+                let cover = CoverRef::EmbeddedUrl(format!("http://{address}/{index}.jpg"));
+                tokio::spawn(async move { service.fetch_cover(None, cover, false).await })
+            })
+            .collect();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while open.load(Ordering::SeqCst) < MAX_CONCURRENT_DOWNLOADS {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the first downloads connect");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+
+        let releasing = tokio::spawn(async move {
+            loop {
+                release.notify_waiters();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        for fetch in fetches {
+            fetch.await.expect("join").expect("every cover arrives");
+        }
+        releasing.abort();
+        assert_eq!(most_open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
     }
 
     #[test]
