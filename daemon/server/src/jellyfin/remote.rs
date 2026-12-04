@@ -459,9 +459,9 @@ impl JellyfinClient {
                     };
                     match frame {
                         Ok(Message::Text(text)) => match parse_ws_message(text.as_str()) {
-                            WsMessage::KeepAlive => {
-                                let _ = sink.send(Message::text(r#"{"MessageType":"KeepAlive"}"#)).await;
-                            }
+                            // The server's KeepAlive answers ours; replying to it starts
+                            // an echo loop, so only the heartbeat sends KeepAlive.
+                            WsMessage::KeepAlive => {}
                             WsMessage::ForceKeepAlive(server_secs) => {
                                 let next_secs = (server_secs / 2).clamp(10, 60);
                                 if next_secs != keepalive_secs {
@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_remote_socket_receives_commands_and_replies_to_keepalive() {
+    async fn run_remote_socket_receives_commands_and_does_not_echo_keepalive() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .expect("bind");
@@ -580,12 +580,18 @@ mod tests {
             let reply = ws.next().await.expect("reply").expect("text");
             assert!(reply.to_text().unwrap().contains("KeepAlive"));
 
+            ws.send(Message::text(r#"{"MessageType":"KeepAlive"}"#))
+                .await
+                .expect("send server keepalive");
             ws.send(Message::text(
                 r#"{"MessageType":"Playstate","Data":{"Command":"PlayPause"}}"#,
             ))
             .await
             .expect("send playpause");
             ws.send(Message::Close(None)).await.expect("close");
+            while let Some(Ok(frame)) = ws.next().await {
+                assert!(!frame.is_text(), "client echoed a server frame: {frame:?}");
+            }
         });
 
         let client =
