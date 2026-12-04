@@ -103,8 +103,42 @@ fn flavor_identity(flavor: Flavor) -> Option<AppIdentity> {
     })
 }
 
+/// macOS starts an app's children at 256 open files, which a library's worth of
+/// cover fetches, the database and the plugin watcher can use up together.
+#[cfg(target_os = "macos")]
+fn raise_open_file_limit() {
+    const WANTED: libc::rlim_t = 4096;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit and setrlimit only read and write the struct passed in.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return;
+    }
+    let target = WANTED.min(limit.rlim_max);
+    if limit.rlim_cur >= target {
+        return;
+    }
+    let previous = limit.rlim_cur;
+    limit.rlim_cur = target;
+    // SAFETY: as above.
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0 {
+        tracing::debug!(previous, target, "raised the open file limit");
+    } else {
+        tracing::warn!(
+            previous,
+            target,
+            error = %std::io::Error::last_os_error(),
+            "could not raise the open file limit"
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let _log_guard = kopuzd::init_logging();
+    #[cfg(target_os = "macos")]
+    raise_open_file_limit();
 
     let args = match parse_args(std::env::args().skip(1), std::env::var("KOPUZ_APP_ID").ok()) {
         Ok(args) => args,

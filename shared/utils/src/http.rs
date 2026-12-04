@@ -22,6 +22,12 @@ pub fn offline() -> bool {
 /// stream, which reqwest reports only as "error sending request".
 const MAX_RESPONSE_HEADER_BYTES: u32 = 256 * 1024;
 
+/// Idle connections kept per host, and for how long. reqwest keeps every one
+/// for 90 seconds by default, so a burst of requests to an HTTP/1.1 server
+/// holds that many sockets open long after it ends.
+const MAX_IDLE_PER_HOST: usize = 16;
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A client builder on rustls, kept off the internet in offline mode.
 pub fn builder() -> reqwest::ClientBuilder {
     internet_builder().dns_resolver(Arc::new(OfflineGate))
@@ -32,6 +38,8 @@ pub fn internet_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_rustls()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
 }
 
 /// A rustls client with reqwest's defaults; panics where `reqwest::Client::new` would.
@@ -47,6 +55,8 @@ pub fn blocking_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .tls_backend_rustls()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
         .dns_resolver(Arc::new(OfflineGate))
 }
 
@@ -56,6 +66,8 @@ pub fn native_tls_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_native()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
         .dns_resolver(Arc::new(OfflineGate))
 }
 
