@@ -112,8 +112,9 @@ impl Router {
 
 fn build(route: &Route, window: &mut Window, cx: &mut Context<Shell>) -> Page {
     match route.clone() {
-        Route::Home | Route::Downloader => {
-            Page::freezable(cx.new(|cx| page_home::Home::new(window, cx)))
+        Route::Home => Page::freezable(cx.new(|cx| page_home::Home::new(window, cx))),
+        Route::Downloader => {
+            Page::from(cx.new(|cx| status::DownloadsPage::new(window, cx))).surviving_switch()
         }
         // One browsing destination: the landing, genres and results are the same entity.
         Route::Search | Route::Discover => {

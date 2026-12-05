@@ -632,14 +632,17 @@ impl Render for TopBar {
                     false => rail.border_r_1(),
                 })
                 .border_color(style::white(style::BORDER_SOFT, cx))
-                .when(traffic_lights.is_some(), |rail| {
-                    rail.child(
-                        frame::drag_region("nav-rail-drag", window, cx)
-                            .w_full()
-                            .h(RAIL_TRAFFIC_LIGHTS)
-                            .flex_shrink_0(),
-                    )
-                })
+                .when(
+                    traffic_lights.is_some() && !self.controls_on_top(),
+                    |rail| {
+                        rail.child(
+                            frame::drag_region("nav-rail-drag", window, cx)
+                                .w_full()
+                                .h(RAIL_TRAFFIC_LIGHTS)
+                                .flex_shrink_0(),
+                        )
+                    },
+                )
                 .when(!self.controls_on_top(), |rail| {
                     rail.child(history).child(search)
                 })

@@ -363,40 +363,49 @@ impl Render for CatalogSearch {
             .child(self.chips(cx))
             .child(
                 div()
-                    .id("catalog-search")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| this.page_on_scroll(cx)))
                     .child(
-                        v_flex()
-                            .w_full()
-                            .pb_10()
-                            .gap_8()
-                            .children(correction)
-                            .child(body)
-                            .when(self.paging, |page| {
-                                page.child(
-                                    components::Loading::new()
-                                        .label(t("discover_more_loading"))
-                                        .compact(),
-                                )
-                            })
-                            .when(self.stalled.is_some() && !self.paging, |page| {
-                                page.child(
-                                    components::EmptyState::failed(
-                                        t("discover_more_failed"),
-                                        cx.listener(|this, _, _, cx| {
-                                            if let Some(token) = this.stalled.take() {
-                                                this.load_more(token, cx);
-                                            }
-                                        }),
-                                    )
-                                    .compact(),
-                                )
-                            }),
-                    ),
+                        div()
+                            .id("catalog-search")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .on_scroll_wheel(cx.listener(|this, _, _, cx| this.page_on_scroll(cx)))
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .pb_10()
+                                    .gap_8()
+                                    .children(correction)
+                                    .child(body)
+                                    .when(self.paging, |page| {
+                                        page.child(
+                                            components::Loading::new()
+                                                .label(t("discover_more_loading"))
+                                                .compact(),
+                                        )
+                                    })
+                                    .when(self.stalled.is_some() && !self.paging, |page| {
+                                        page.child(
+                                            components::EmptyState::failed(
+                                                t("discover_more_failed"),
+                                                cx.listener(|this, _, _, cx| {
+                                                    if let Some(token) = this.stalled.take() {
+                                                        this.load_more(token, cx);
+                                                    }
+                                                }),
+                                            )
+                                            .compact(),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(components::scroll::bar(
+                        "catalog-search-scrollbar",
+                        &self.scroll,
+                    )),
             )
     }
 }

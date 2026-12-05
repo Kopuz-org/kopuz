@@ -28,6 +28,7 @@ use store::layout::NavPosition;
 use store::{DownloadsModel, ItemState, JobsModel, LayoutModel, Navigator, Notices};
 
 pub use banner::ConnectionBanner;
+pub use downloads::DownloadsPage;
 pub use loader::Loader;
 pub use logo::release as release_logo;
 pub use network::NetworkBanner;
@@ -345,6 +346,10 @@ impl StatusCluster {
                         cx,
                     )
                     .on_click(move |_, _, cx| {
+                        if which == Which::Downloads {
+                            Navigator::navigate(store::Route::Downloader, cx);
+                            return;
+                        }
                         let cluster = cluster.clone();
                         cx.defer(move |cx| {
                             cluster.update(cx, |this, cx| this.set_open(Some(which), cx));
@@ -356,7 +361,7 @@ impl StatusCluster {
 
     /// A phone's cluster, laid over the header's overflow button: no buttons of its own, only the
     /// badge that says something wants looking at, and the corner its popovers hang from.
-    fn render_phone(&self, popovers: [AnyElement; 3], cx: &App) -> AnyElement {
+    fn render_phone(&self, popovers: [AnyElement; 2], cx: &App) -> AnyElement {
         let badge = match (self.unseen, self.failed) {
             (0, 0) => None,
             (0, failed) => self.badge(failed, cx.theme().danger, cx),
@@ -408,15 +413,10 @@ impl Render for StatusCluster {
                 ],
             ),
         };
-        let downloads = self.popover(
-            Which::Downloads,
-            "status-downloads",
-            icons::DOWNLOAD,
-            downloads_tip,
-            self.downloads.clone().into(),
-            window,
-            cx,
-        );
+        let downloads = self
+            .trigger("status-downloads", icons::DOWNLOAD, downloads_tip, cx)
+            .on_click(|_, _, cx| Navigator::navigate(store::Route::Downloader, cx))
+            .into_any_element();
         let centre = self.popover(
             Which::Centre,
             "status-notifications",
@@ -427,7 +427,7 @@ impl Render for StatusCluster {
             cx,
         );
         if self.phone_width.is_some() {
-            return self.render_phone([jobs, downloads, centre], cx);
+            return self.render_phone([jobs, centre], cx);
         }
         let queued = self.badge(self.pending, cx.theme().primary, cx);
         let failed = self.corner_badge(self.failed, cx.theme().danger, true, cx);

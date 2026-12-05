@@ -117,18 +117,13 @@ impl Route {
             Route::Albums | Route::Artists | Route::Playlists => Route::Library,
             // Search and Discover are one destination; two keys would cache two of it.
             Route::Search => Route::Discover,
-            // Until the URL tool is a dialog off the downloads popover, it has nowhere of its own.
-            Route::Downloader => Route::Home,
             other => other,
         }
     }
 
     /// What a redirected route was asking for, for the view that has to honour it instead.
     pub fn intent(&self) -> Option<&'static str> {
-        match self {
-            Route::Downloader => Some("downloads"),
-            _ => None,
-        }
+        None
     }
 
     /// The route a nav destination opens; the names are `layout::DESTINATIONS`.
@@ -493,7 +488,7 @@ mod tests {
         }
         assert_eq!(Route::Playlists.redirect(), Route::Library);
         assert_eq!(Route::Search.redirect(), Route::Discover);
-        assert_eq!(Route::Downloader.redirect(), Route::Home);
+        assert_eq!(Route::Downloader.redirect(), Route::Downloader);
     }
 
     #[test]
@@ -505,6 +500,7 @@ mod tests {
             Route::Activity,
             Route::Discover,
             Route::Radio,
+            Route::Downloader,
         ] {
             assert_eq!(route.clone().redirect(), route);
         }
@@ -512,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_redirect_says_what_it_was_after() {
-        assert_eq!(Route::Downloader.intent(), Some("downloads"));
+        assert_eq!(Route::Downloader.intent(), None);
         assert_eq!(Route::Activity.intent(), None);
         assert_eq!(Route::Favorites.intent(), None);
         assert_eq!(Route::Library.intent(), None);
@@ -528,6 +524,7 @@ mod tests {
                     | Route::Library
                     | Route::Favorites
                     | Route::Activity
+                    | Route::Downloader
                     | Route::Discover
                     | Route::Radio
             ));

@@ -1374,6 +1374,7 @@ impl Render for Palette {
                                         cx.notify();
                                     }
                                 }))
+                                .relative()
                                 .child(
                                     uniform_list(
                                         "palette-list",
@@ -1402,7 +1403,11 @@ impl Render for Palette {
                                     )
                                     .track_scroll(&self.scroll)
                                     .size_full(),
-                                ),
+                                )
+                                .child(components::scroll::bar(
+                                    "palette-list-scrollbar",
+                                    &self.scroll,
+                                )),
                         )
                     })
                     .when(!touch, |panel| panel.child(self.footer(cx))),

@@ -16,6 +16,7 @@ use components::tile_grid as card_grid;
 
 pub struct PlaylistFolder {
     id: SharedString,
+    scroll: gpui_kit::ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -24,6 +25,7 @@ impl PlaylistFolder {
         let subscriptions = vec![cx.observe(&PlaylistsModel::global(cx), |_, _, cx| cx.notify())];
         Self {
             id,
+            scroll: gpui_kit::ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -75,23 +77,33 @@ impl Render for PlaylistFolder {
             .when(compact, |page| page.px_4().pt_4())
             .child(breadcrumb(self.id.clone(), folder.name.clone(), cx))
             .child(
-                v_flex()
-                    .id("folder-body")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .pb_20()
-                    .overflow_y_scroll()
-                    .child(if inside.is_empty() {
-                        EmptyState::new(t("playlist_folder_empty"))
-                            .icon(icons::FOLDER)
-                            .detail(t("playlist_folder_empty_detail"))
-                            .flex()
-                            .into_any_element()
-                    } else {
-                        card_grid()
-                            .children(inside.iter().map(playlist_card))
-                            .into_any_element()
-                    }),
+                    .child(
+                        v_flex()
+                            .id("folder-body")
+                            .size_full()
+                            .pb_20()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(if inside.is_empty() {
+                                EmptyState::new(t("playlist_folder_empty"))
+                                    .icon(icons::FOLDER)
+                                    .detail(t("playlist_folder_empty_detail"))
+                                    .flex()
+                                    .into_any_element()
+                            } else {
+                                card_grid()
+                                    .children(inside.iter().map(playlist_card))
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(components::scroll::bar(
+                        "folder-body-scrollbar",
+                        &self.scroll,
+                    )),
             )
     }
 }
