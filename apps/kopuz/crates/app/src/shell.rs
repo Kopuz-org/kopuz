@@ -749,11 +749,11 @@ impl Render for Shell {
             self.toasts_at = spot;
             place_toasts(cx);
         }
-        // System colors follows the playing cover, which changes without the config changing.
-        if self.applied_theme.0 == theme::SYSTEM {
-            self.system_ease.follow(window, cx);
+        // Cover-derived themes follow the playing cover, which changes without the config changing.
+        if theme::is_dynamic(&self.applied_theme.0) {
+            self.system_ease.follow(&self.applied_theme.0, window, cx);
         } else {
-            // Picking System again snaps to its scheme, as picking any theme does.
+            // Picking a cover-derived theme again snaps to its scheme, as picking any theme does.
             self.system_ease = Default::default();
         }
         self.accent_ease.follow(window, cx);

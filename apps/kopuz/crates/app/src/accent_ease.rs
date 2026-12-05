@@ -81,7 +81,7 @@ impl AccentEase {
             (Some(_), None) => self.seed.and_then(|seed| seed.vibrant),
             (_, swatches) => swatches.map(|swatches| swatches.vibrant),
         };
-        let system = store::ConfigModel::global(cx).read(cx).config().ui.theme == theme::SYSTEM;
+        let system = theme::is_dynamic(&store::ConfigModel::global(cx).read(cx).config().ui.theme);
         Seed {
             theme: accent,
             background,
