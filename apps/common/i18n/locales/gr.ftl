@@ -1315,6 +1315,7 @@ interface_notifications_track_in_app = Μέσα στην εφαρμογή
 interface_notifications_track_desktop = Ειδοποίηση επιφάνειας εργασίας
 player_on_other_display = Πρόγραμμα αναπαραγωγής στην άλλη οθόνη
 import_playlist_link = Εισαγωγή συνδέσμου λίστας Spotify
+listening_day = 24 ώρες
 listening_week = 7 ημέρες
 listening_month = 30 ημέρες
 listening_year = Έτος

@@ -1329,6 +1329,7 @@ interface_notifications_track_in_app = داخل التطبيق
 interface_notifications_track_desktop = إشعار سطح المكتب
 player_on_other_display = المشغّل على الشاشة الأخرى
 import_playlist_link = استيراد رابط قائمة تشغيل Spotify
+listening_day = 24 ساعة
 listening_week = 7 أيام
 listening_month = 30 يومًا
 listening_year = سنة

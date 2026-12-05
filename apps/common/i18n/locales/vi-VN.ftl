@@ -1272,6 +1272,7 @@ interface_notifications_track_in_app = Trong ứng dụng
 interface_notifications_track_desktop = Thông báo trên màn hình
 player_on_other_display = Trình phát trên màn hình kia
 import_playlist_link = Nhập liên kết danh sách phát Spotify
+listening_day = 24 giờ
 listening_week = 7 ngày
 listening_month = 30 ngày
 listening_year = Năm

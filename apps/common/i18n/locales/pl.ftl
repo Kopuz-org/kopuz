@@ -1341,6 +1341,7 @@ interface_notifications_track_in_app = W aplikacji
 interface_notifications_track_desktop = Powiadomienie systemowe
 player_on_other_display = Odtwarzacz na drugim ekranie
 import_playlist_link = Importuj link do playlisty Spotify
+listening_day = 24 godziny
 listening_week = 7 dni
 listening_month = 30 dni
 listening_year = Rok

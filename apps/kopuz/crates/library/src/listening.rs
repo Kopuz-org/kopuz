@@ -12,7 +12,8 @@ use store::Link;
 /// Shorter windows than this fold the panel and drop the stat cards, so the list keeps its rows.
 pub(crate) const ROOMY: Pixels = px(820.);
 
-const RANGES: [(Option<u32>, &str); 4] = [
+const RANGES: [(Option<u32>, &str); 5] = [
+    (Some(1), "listening_day"),
     (Some(7), "listening_week"),
     (Some(30), "listening_month"),
     (Some(365), "listening_year"),
@@ -206,7 +207,7 @@ impl Render for ListeningPanel {
             let days = self.days;
             v_flex()
                 .gap_4()
-                .when(!stats.days.is_empty(), |body| {
+                .when(!stats.days.is_empty() && days != Some(1), |body| {
                     body.child(Self::chart(stats, days, cx))
                 })
                 .when(stats.plays == 0, |body| {

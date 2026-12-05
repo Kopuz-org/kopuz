@@ -1317,6 +1317,7 @@ interface_notifications_track_in_app = செயலியில்
 interface_notifications_track_desktop = டெஸ்க்டாப் அறிவிப்பு
 player_on_other_display = மற்ற திரையில் பிளேயர்
 import_playlist_link = Spotify பிளேலிஸ்ட் இணைப்பை இறக்குமதி செய்
+listening_day = 24 மணிநேரம்
 listening_week = 7 நாட்கள்
 listening_month = 30 நாட்கள்
 listening_year = ஆண்டு

@@ -1278,6 +1278,7 @@ interface_notifications_track_in_app = 应用内
 interface_notifications_track_desktop = 桌面通知
 player_on_other_display = 在另一块屏幕上显示播放器
 import_playlist_link = 导入 Spotify 播放列表链接
+listening_day = 24 小时
 listening_week = 7 天
 listening_month = 30 天
 listening_year = 一年

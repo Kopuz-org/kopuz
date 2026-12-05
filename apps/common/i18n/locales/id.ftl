@@ -1272,6 +1272,7 @@ interface_notifications_track_in_app = Di aplikasi
 interface_notifications_track_desktop = Notifikasi desktop
 player_on_other_display = Pemutar di layar lain
 import_playlist_link = Impor tautan daftar putar Spotify
+listening_day = 24 jam
 listening_week = 7 hari
 listening_month = 30 hari
 listening_year = Tahun

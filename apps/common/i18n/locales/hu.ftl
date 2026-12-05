@@ -1279,6 +1279,7 @@ interface_notifications_track_in_app = Az alkalmazásban
 interface_notifications_track_desktop = Asztali értesítés
 player_on_other_display = Lejátszó a másik kijelzőn
 import_playlist_link = Spotify-lejátszási lista linkjének importálása
+listening_day = 24 óra
 listening_week = 7 nap
 listening_month = 30 nap
 listening_year = Év

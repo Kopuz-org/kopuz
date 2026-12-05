@@ -1320,6 +1320,7 @@ interface_notifications_track_in_app = בתוך האפליקציה
 interface_notifications_track_desktop = התראת שולחן עבודה
 player_on_other_display = הנגן במסך השני
 import_playlist_link = ייבוא קישור לרשימת השמעה של Spotify
+listening_day = 24 שעות
 listening_week = 7 ימים
 listening_month = 30 ימים
 listening_year = שנה

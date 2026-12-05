@@ -1309,6 +1309,7 @@ interface_notifications_track_in_app = I appen
 interface_notifications_track_desktop = Skrivbordsnotis
 player_on_other_display = Spelaren på den andra skärmen
 import_playlist_link = Importera länk till Spotify-spellista
+listening_day = 24 timmar
 listening_week = 7 dagar
 listening_month = 30 dagar
 listening_year = År

@@ -1284,6 +1284,7 @@ interface_notifications_track_in_app = アプリ内
 interface_notifications_track_desktop = デスクトップ通知
 player_on_other_display = もう一方の画面でプレーヤーを表示
 import_playlist_link = Spotify プレイリストのリンクを読み込む
+listening_day = 24時間
 listening_week = 7日間
 listening_month = 30日間
 listening_year = 1年
