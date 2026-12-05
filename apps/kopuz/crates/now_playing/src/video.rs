@@ -48,6 +48,7 @@ pub(crate) struct Framed;
 /// The muted picture of the music video playing, following the engine's playhead.
 pub(crate) struct MusicVideo {
     key: String,
+    #[cfg(target_os = "macos")]
     framed: bool,
     #[cfg(target_os = "macos")]
     picture: Option<mac::Picture>,
@@ -77,6 +78,7 @@ impl MusicVideo {
         let player = cx.observe(&PlayerModel::global(cx), |this, _, cx| this.follow(cx));
         Self {
             key,
+            #[cfg(target_os = "macos")]
             framed: false,
             #[cfg(target_os = "macos")]
             picture,
