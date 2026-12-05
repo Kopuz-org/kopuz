@@ -17,7 +17,7 @@ use std::time::Duration;
 use api::{JobKind, JobState, Page, ServiceInfo, SourceInfo, SourceState, Table, TrackFilter};
 use components::format::{t, t_with};
 use components::{StepFrame, Stepper};
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -668,7 +668,7 @@ impl Render for FirstRun {
                 cx.listener(|this: &mut Self, _, _, cx| this.start_listening(cx)),
             ),
         };
-        v_flex()
+        div()
             .id("first-run")
             .size_full()
             .overflow_y_scroll()

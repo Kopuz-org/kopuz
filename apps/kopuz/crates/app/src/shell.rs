@@ -189,6 +189,8 @@ pub struct Shell {
     phone_bar: bool,
     // The bar height and sheet state the toasts were last placed for.
     toasts_at: (Pixels, bool),
+    // Painted bounds of `content_frame` so wheel events in its side margins forward into the page.
+    page_frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
     // On its own timer: GPUI only renders on a change, and an idle app is when covers want releasing.
     _heartbeat: Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -389,6 +391,7 @@ impl Shell {
             handover: None,
             phone_bar: now_playing::has_content(cx),
             toasts_at: (px(0.), false),
+            page_frame_bounds: std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default())),
             _heartbeat: Self::heartbeat(window, cx),
             _subscriptions: subscriptions,
         }
@@ -698,8 +701,12 @@ impl Shell {
             .size_full()
             .track_focus(&self.focus)
             .key_context("FirstRun")
+            .on_scroll_wheel(|event, _, _| components::scroll::saw_wheel(event))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .when(theme::mobile::is_touch(cx), |shell| {
+                shell.child(components::phone::touch_gestures())
+            })
             .child(
                 safe_area(v_flex(), cx)
                     .size_full()
@@ -710,6 +717,7 @@ impl Shell {
                             .w_full()
                             .flex_1()
                             .min_h_0()
+                            .overflow_hidden()
                             .child(self.first_run.clone()),
                     )
                     .child(
@@ -982,13 +990,7 @@ impl Render for Shell {
                                 // The banners push the page down; a disconnect dims it rather than
                                 // replacing the window, so what was on screen stays on screen.
                                 .child(banners)
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .child(topbar::content_frame(cx).h_full().child(page)),
-                                )
+                                .child(page_viewport(page, self.page_frame_bounds.clone(), cx))
                                 .children(queue_overlay)
                                 .child(self.overlays.clone())
                                 .child(self.debug_overlay.clone()),
@@ -1057,6 +1059,46 @@ impl Render for Shell {
         // Compact has no top bar to drag the window by.
         framed(shell, compact, window, cx)
     }
+}
+
+/// Wraps `content_frame(cx)` so wheel events in the empty side margins outside
+/// a centred page still scroll the page column.
+fn page_viewport(
+    page: gpui_kit::AnyElement,
+    frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
+    cx: &gpui_kit::App,
+) -> gpui_kit::Div {
+    let measure = frame_bounds.clone();
+    div()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .on_scroll_wheel(move |event: &gpui_kit::ScrollWheelEvent, window, cx| {
+            let bounds = frame_bounds.get();
+            if bounds.size.width <= px(0.) {
+                return;
+            }
+            if event.position.x >= bounds.left() && event.position.x <= bounds.right() {
+                return;
+            }
+            let mut forwarded = event.clone();
+            forwarded.position.x = bounds.center().x;
+            cx.stop_propagation();
+            window.defer(cx, move |window, cx| {
+                window.dispatch_event(gpui_kit::PlatformInput::ScrollWheel(forwarded), cx);
+            });
+        })
+        .child(
+            topbar::content_frame(cx)
+                .h_full()
+                .relative()
+                .child(page)
+                .child(
+                    gpui_kit::canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                ),
+        )
 }
 
 /// `content` kept out of the status bar, the cutout and the gesture bar on a phone; unchanged on desktop.
@@ -1165,5 +1207,68 @@ mod tests {
         assert_eq!(pane_gaps(px(16.), 3, true), px(56.));
         assert_eq!(pane_gaps(px(16.), 3, false), px(80.));
         assert_eq!(pane_gaps(px(0.), 4, false), px(0.));
+    }
+
+    struct SideScrollFixture {
+        scroll: gpui_kit::ScrollHandle,
+        frame_bounds: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<Pixels>>>,
+    }
+
+    impl Render for SideScrollFixture {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui_kit::StatefulInteractiveElement as _;
+            let page = div()
+                .id("fixture-page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().w_full().h(px(2000.)))
+                .into_any_element();
+            v_flex().w(px(1600.)).h(px(600.)).child(page_viewport(
+                page,
+                self.frame_bounds.clone(),
+                cx,
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn wheel_in_side_margins_scrolls_the_centred_page(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            i18n::init("en");
+            link::init(
+                link::Address::Socket("/nonexistent/kopuz.sock".into()),
+                false,
+                cx,
+            )
+            .expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+        });
+        let scroll = gpui_kit::ScrollHandle::new();
+        let frame_bounds = std::rc::Rc::new(std::cell::Cell::new(gpui_kit::Bounds::default()));
+        let (_, cx) = cx.add_window_view(|_, _| SideScrollFixture {
+            scroll: scroll.clone(),
+            frame_bounds: frame_bounds.clone(),
+        });
+        cx.run_until_parked();
+        let bounds = frame_bounds.get();
+        assert!(
+            bounds.left() > px(10.),
+            "standard page width should leave a left margin in a 1600px viewport"
+        );
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: gpui_kit::point(px(5.), px(200.)),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-120.))),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(
+            scroll.offset().y < px(0.),
+            "scrolling in the empty side margin must scroll the centred page"
+        );
     }
 }

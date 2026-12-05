@@ -27,9 +27,6 @@ const BACKGROUND_DIM: f32 = 0.45;
 // However the palette sits, a resting line keeps WCAG's large-text ratio and a backing vocal a little under it.
 const DIM_RATIO: f32 = theme::AA_LARGE;
 const BACKGROUND_RATIO: f32 = 2.4;
-// The Dioxus lit line's `scale(1.12)`, and `scale(1.06)` once a duet pushes the lines to the edges.
-const LIT_SCALE: f32 = 1.12;
-const TURN_LIT_SCALE: f32 = 1.06;
 // `leading-snug` on the small print of a background line.
 const SNUG: f32 = 1.375;
 // A romanized reading sits under its line, quieter than the words it reads.
@@ -235,13 +232,11 @@ impl RenderOnce for LyricLine {
         let hover = resting_ink(rest, backdrop, DIM_HOVER * tint * fade, DIM_RATIO);
         let group = SharedString::from(format!("lyric-{}", self.index));
         let scale = self.scale;
+        // Keep the same text size between resting and lit lines so activating a
+        // line never re-wraps or splits words onto an extra line.
         let size = scale
             * if background {
                 measures.background
-            } else if lit && turned {
-                measures.text * TURN_LIT_SCALE
-            } else if lit {
-                measures.text * LIT_SCALE
             } else {
                 measures.text
             };
