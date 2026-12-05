@@ -12,26 +12,12 @@ use gpui_kit::{
 const BAND: f32 = 0.088;
 // GPUI paints with no per-layer opacity, so the band is stepped through this many translucent slices.
 const FEATHER_STEPS: usize = 5;
-// `0 0 (4 + glow * 6)px rgba(255,255,255,glow * 0.3)`, stood in for by copies of the glyphs set around them.
-const GLOW_ALPHA: f32 = 0.3;
-const GLOW_RADIUS: (f32, f32) = (1.5, 2.5);
-const GLOW_OFFSETS: [(f32, f32); 8] = [
-    (1., 0.),
-    (-1., 0.),
-    (0., 1.),
-    (0., -1.),
-    (0.7, 0.7),
-    (-0.7, 0.7),
-    (0.7, -0.7),
-    (-0.7, -0.7),
-];
 
-/// One sung word or syllable: its byte range of the line, how far the voice is through it, and how brightly it glows.
+/// One sung word or syllable: its byte range of the line and how far the voice is through it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Syllable {
     pub range: Range<usize>,
     pub fill: f32,
-    pub glow: f32,
 }
 
 /// One visual row of the wrapped text: its byte range, shaped line, and where it is drawn.
@@ -278,13 +264,9 @@ impl Element for KaraokeText {
         let line_height = layout.line_height();
         let align = window.text_style().text_align;
         let (rows, height) = self.rows(align);
-        let paint = |lines: &[WrappedLine],
-                     nudge: gpui_kit::Point<Pixels>,
-                     mask,
-                     window: &mut Window,
-                     cx: &mut App| {
+        let paint = |lines: &[WrappedLine], mask, window: &mut Window, cx: &mut App| {
             window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-                let mut origin = text_bounds.origin + nudge;
+                let mut origin = text_bounds.origin;
                 for line in lines {
                     if let Err(error) =
                         line.paint(origin, line_height, align, Some(text_bounds), window, cx)
@@ -296,29 +278,12 @@ impl Element for KaraokeText {
             });
         };
 
-        // The glow sits under the glyphs, so it is laid down before the fill.
-        for syllable in self.syllables.iter().filter(|syllable| syllable.glow > 0.) {
-            let glow = syllable.glow.min(1.);
-            let radius = px(GLOW_RADIUS.0 + GLOW_RADIUS.1 * glow);
-            let ink = self.color.alpha(self.color.a * GLOW_ALPHA * glow / 3.);
-            let halo = self.shape(ink, window);
-            for segment in Self::segments(&syllable.range, &rows, height) {
-                let mask = Bounds::new(
-                    segment.origin - point(radius * 2., radius * 2.),
-                    segment.size + size(radius * 4., radius * 4.),
-                );
-                for (dx, dy) in GLOW_OFFSETS {
-                    paint(&halo, point(radius * dx, radius * dy), mask, window, cx);
-                }
-            }
-        }
-
         let masks = self.masks(&rows, height);
         // The solid fill uses the layer shaped in prepaint; each feather step gets one of its own.
         let mut layers: Vec<(f32, Vec<WrappedLine>)> = Vec::new();
         for (mask, alpha) in masks {
             if alpha >= 1. {
-                paint(&self.bright, point(px(0.), px(0.)), mask, window, cx);
+                paint(&self.bright, mask, window, cx);
                 continue;
             }
             let index = match layers.iter().position(|(held, _)| *held == alpha) {
@@ -329,7 +294,7 @@ impl Element for KaraokeText {
                     layers.len() - 1
                 }
             };
-            paint(&layers[index].1, point(px(0.), px(0.)), mask, window, cx);
+            paint(&layers[index].1, mask, window, cx);
         }
     }
 }
@@ -380,7 +345,6 @@ mod tests {
                 vec![Syllable {
                     range: 0..self.text.len(),
                     fill: self.fill,
-                    glow: self.fill,
                 }],
             );
             *self.layout.borrow_mut() = Some(karaoke.text.layout().clone());

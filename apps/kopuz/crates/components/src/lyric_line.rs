@@ -15,7 +15,7 @@ use gpui_kit::{
 use crate::{KaraokeText, Syllable, icons, motion};
 
 // A background line is quieter than a main one even once it is lit.
-const BACKGROUND_ALPHA: f32 = 0.7;
+const BACKGROUND_ALPHA: f32 = 0.65;
 const INTERLUDE_BAR: gpui_kit::Pixels = px(72.);
 // A line the voice has left, and under the pointer; above the Dioxus `text-white/40` so it reads on light themes too.
 const DIM: f32 = 0.6;
@@ -23,7 +23,7 @@ const DIM_HOVER: f32 = 0.85;
 // What a lit line's words wear before the voice reaches them: the Dioxus wipe's unsung 45%.
 const UNSUNG: f32 = 0.45;
 // A background line is quieter still.
-const BACKGROUND_DIM: f32 = 0.45;
+const BACKGROUND_DIM: f32 = 0.38;
 // However the palette sits, a resting line keeps WCAG's large-text ratio and a backing vocal a little under it.
 const DIM_RATIO: f32 = theme::AA_LARGE;
 const BACKGROUND_RATIO: f32 = 2.4;
@@ -64,10 +64,10 @@ const PANEL: Measures = Measures {
     turn_width: 18.,
     note: px(20.),
 };
-// `text-2xl` lines in `min(100%, 38rem)`, backing vocals `text-xl`, readings `text-base`.
+// `text-2xl` lines in `min(100%, 38rem)`, backing vocals `text-lg`, readings `text-base`.
 const SHEET: Measures = Measures {
     text: 1.5,
-    background: 1.25,
+    background: 1.125,
     reading: 1.,
     width: 38.,
     turn_width: 34.,
@@ -250,6 +250,13 @@ impl RenderOnce for LyricLine {
                 measures.width
             }))
             .py_0p5()
+            // Main lines breathe apart like legacy's `gap-4`; a backing vocal tucks tightly under its parent line.
+            .when(self.index > 0 && background, |row| {
+                if large { row.mt_1() } else { row.mt_0p5() }
+            })
+            .when(self.index > 0 && !background, |row| {
+                if large { row.mt_4() } else { row.mt_3() }
+            })
             .when(!folded, |row| row.opacity(self.opacity))
             .cursor_pointer()
             .group(group.clone())
