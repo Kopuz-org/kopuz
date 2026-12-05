@@ -308,6 +308,10 @@ impl Discover {
                 .when(stale, |body| {
                     body.child(div().absolute().inset_0().occlude())
                 })
+                .child(components::scroll::bar(
+                    "discover-results-scrollbar",
+                    &self.scroll,
+                ))
                 .into_any_element()
         };
 

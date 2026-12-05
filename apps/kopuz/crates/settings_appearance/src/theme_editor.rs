@@ -1,6 +1,6 @@
 //! The custom theme editor: the saved list, thirteen color rows, a preview card, save and delete.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use components::format::{t, t_with};
 use components::{
@@ -9,13 +9,14 @@ use components::{
 use config::{CustomTheme, CustomThemeOp, SettingsEdit, UiEdit};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
     SharedString, Styled, Subscription, Window, px, rems,
 };
-use store::ConfigModel;
+use link::Link;
+use store::{ConfigModel, Notices};
 
 /// Narrower than this the saved themes sit over the form: the 13rem list, `gap_6` and a 600px form.
 const SPLIT_MIN: Pixels = px(832.);
@@ -81,11 +82,16 @@ fn theme_id(name: &str, taken: &HashMap<String, CustomTheme>) -> String {
 pub struct ThemeEditor {
     selected: Option<String>,
     name: Entity<InputState>,
+    author: Entity<InputState>,
+    description: Entity<InputState>,
     rows: Vec<(&'static str, Entity<ColorField>)>,
     vars: HashMap<String, String>,
     // What was last loaded or saved; anything else on screen is an edit nobody has kept yet.
     baseline: (String, HashMap<String, String>),
     name_problem: Option<SharedString>,
+    author_problem: Option<SharedString>,
+    sharing: bool,
+    publishing: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,10 +99,20 @@ impl ThemeEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let vars = default_vars();
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("my_custom_theme")));
+        let author = cx
+            .new(|cx| InputState::new(window, cx).placeholder(t("theme_share_author_placeholder")));
+        let description = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("theme_share_description_placeholder"))
+        });
         let mut subscriptions = vec![
             cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify()),
             cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && this.name_problem.take().is_some() {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&author, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) && this.author_problem.take().is_some() {
                     cx.notify();
                 }
             }),
@@ -115,9 +131,14 @@ impl ThemeEditor {
         Self {
             selected: None,
             name,
+            author,
+            description,
             rows,
             baseline: (String::new(), vars.clone()),
             name_problem: None,
+            author_problem: None,
+            sharing: false,
+            publishing: false,
             vars,
             _subscriptions: subscriptions,
         }
@@ -350,6 +371,61 @@ impl ThemeEditor {
         .detach();
     }
 
+    fn publish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.publishing {
+            return;
+        }
+        let name = self.name.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.name_problem = Some(t("theme_name_required"));
+            self.name.update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        let author = self.author.read(cx).value().trim().to_string();
+        if author.is_empty() {
+            self.author_problem = Some(t("theme_share_author_required"));
+            self.author.update(cx, |state, cx| state.focus(window, cx));
+            cx.notify();
+            return;
+        }
+        let description = self.description.read(cx).value().trim().to_string();
+        let vars: BTreeMap<String, String> = self
+            .vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let submission = api::ThemeSubmission {
+            name,
+            author,
+            description,
+            vars,
+        };
+        self.publishing = true;
+        cx.notify();
+        let call = Link::global(cx)
+            .call(move |api| async move { api.submit_community_theme(submission).await });
+        cx.spawn(async move |this, cx| {
+            let result = call.await;
+            this.update(cx, |this, cx| {
+                this.publishing = false;
+                match result {
+                    Ok(_) => {
+                        this.sharing = false;
+                        Notices::info(t("theme_share_published"), cx);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "publishing community theme failed");
+                        Notices::failed(&error, cx);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The worse ratio of text and muted text on the background, when it is under AA.
     fn low_contrast(&self) -> Option<f32> {
         let colors = ::theme::Colors::from_vars(&self.vars)?;
@@ -514,6 +590,16 @@ impl Render for ThemeEditor {
                                         cx.listener(|this, _, window, cx| this.import(window, cx)),
                                     ),
                             )
+                            .child(
+                                Button::new("share-theme-marketplace")
+                                    .custom(style::soft_button(cx.theme().foreground, cx))
+                                    .icon(icons::icon(icons::SHARE))
+                                    .label(t("theme_share_marketplace"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.sharing = !this.sharing;
+                                        cx.notify();
+                                    })),
+                            )
                             .when(self.selected.is_some(), |actions| {
                                 actions.child(
                                     Button::new("delete-theme")
@@ -555,7 +641,71 @@ impl Render for ThemeEditor {
                                         })),
                                 )
                             }),
-                    ),
+                    )
+                    .when(self.sharing, |form| {
+                        let author_problem = self.author_problem.clone();
+                        form.child(
+                            Panel::new(t("theme_share_marketplace")).child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .gap_1()
+                                            .child(
+                                                gpui_kit::div()
+                                                    .text_xs()
+                                                    .text_color(style::slate_400(cx))
+                                                    .child(t("theme_share_author")),
+                                            )
+                                            .child(Input::new(&self.author))
+                                            .children(author_problem.map(FieldProblem::new)),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .w_full()
+                                            .gap_1()
+                                            .child(
+                                                gpui_kit::div()
+                                                    .text_xs()
+                                                    .text_color(style::slate_400(cx))
+                                                    .child(t("theme_share_description")),
+                                            )
+                                            .child(Input::new(&self.description)),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("publish-theme-submit")
+                                                    .primary()
+                                                    .loading(self.publishing)
+                                                    .disabled(self.publishing)
+                                                    .label(t("theme_share_publish"))
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.publish(window, cx)
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                Button::new("publish-theme-cancel")
+                                                    .custom(style::soft_button(
+                                                        cx.theme().foreground,
+                                                        cx,
+                                                    ))
+                                                    .disabled(self.publishing)
+                                                    .label(t("cancel"))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.sharing = false;
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    ),
+                            ),
+                        )
+                    }),
             )
     }
 }

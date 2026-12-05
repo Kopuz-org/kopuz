@@ -26,6 +26,11 @@ pub use system::{SYSTEM, system_colors};
 /// The theme id for the default palette under a gradient cast by the playing cover.
 pub const ALBUM_ART: &str = "album-art";
 
+/// Whether `name` builds its palette dynamically from the playing cover art.
+pub fn is_dynamic(name: &str) -> bool {
+    name == SYSTEM || name == ALBUM_ART
+}
+
 /// A built-in Kopuz theme: the same thirteen colors the themes and the editor use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
@@ -299,14 +304,13 @@ pub fn apply_config(config: &Ui, window: Option<&mut Window>, cx: &mut App) {
         return;
     }
     // Built from the playing cover, which is only readable mid-render: the shell's frame asks `system_target` and eases to it.
-    if name == SYSTEM {
+    if is_dynamic(name) {
         reset_system(cx);
         if let Some(window) = window {
             window.refresh();
         }
         return;
     }
-    // Album art keeps the default's colours; the cover's light behind the window is `ambient`'s.
     apply_named("default", window, cx);
 }
 

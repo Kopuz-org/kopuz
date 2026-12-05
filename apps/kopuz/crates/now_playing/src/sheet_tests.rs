@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::size;
 use gpui_kit::{Render, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _};
 
 struct Harness {
@@ -46,30 +47,47 @@ impl Render for Harness {
 #[test]
 fn a_tall_stage_keeps_the_preset_hero() {
     let stage = Some(size(px(720.), px(1440.)));
-    assert_eq!(hero_side(px(560.), stage, 0.6), px(560.));
+    assert_eq!(hero_side(Some(px(560.)), stage, 0.6), px(560.));
 }
 
 #[test]
 fn a_narrow_stage_shrinks_the_hero_to_its_width_share() {
     let stage = Some(size(px(600.), px(1440.)));
-    assert!(hero_side(px(560.), stage, 0.6) <= px(468.));
+    assert!(hero_side(Some(px(560.)), stage, 0.6) <= px(468.));
 }
 
 #[test]
 fn a_short_stage_shrinks_the_hero_to_its_height_share() {
     let stage = Some(size(px(1200.), px(500.)));
-    assert_eq!(hero_side(px(560.), stage, 0.5), px(210.));
+    assert_eq!(hero_side(Some(px(560.)), stage, 0.5), px(210.));
 }
 
 #[test]
 fn an_unmeasured_stage_keeps_the_preset() {
-    assert_eq!(hero_side(px(420.), None, 0.5), px(420.));
+    assert_eq!(hero_side(Some(px(420.)), None, 0.5), px(420.));
+    assert_eq!(hero_side(None, None, 0.68), px(420.));
 }
 
 #[test]
 fn a_stage_smaller_than_its_padding_leaves_no_negative_hero() {
     let stage = Some(size(px(60.), px(60.)));
-    assert_eq!(hero_side(px(420.), stage, 0.5), px(0.));
+    assert_eq!(hero_side(Some(px(420.)), stage, 0.5), px(0.));
+    assert_eq!(hero_side(None, stage, 0.68), px(0.));
+}
+
+#[test]
+fn auto_hero_scales_up_on_large_stage_and_leaves_room_on_small_stage() {
+    let large = hero_side(None, Some(size(px(1200.), px(1360.))), 0.68);
+    let compact = hero_side(None, Some(size(px(800.), px(600.))), 0.68);
+    assert!(
+        large > px(700.),
+        "auto should fill large stages, got {large:?}"
+    );
+    assert!(
+        compact <= px(300.),
+        "auto should reserve room for controls on short stages, got {compact:?}"
+    );
+    assert!(compact > px(200.));
 }
 
 #[test]

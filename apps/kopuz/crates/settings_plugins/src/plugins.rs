@@ -1,22 +1,33 @@
-//! Plugins: the ones the daemon runs, and the community marketplace it installs more from.
+//! Marketplace: community plugins and community themes.
 
 use api::{PluginCatalog, PluginInfo, PluginOrigin, Table};
 use components::format::{t, t_with};
-use components::{Badge, BadgeTone, EmptyState, Heading, Loading, SectionHeading};
+use components::{
+    Badge, BadgeTone, EmptyState, Heading, Loading, SectionHeading, Segment, Segmented,
+};
 use components::{icons, style};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Task, Window, div, px, rems,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div, px, rems,
 };
 use link::Link;
 use store::{Invalidation, Navigator, Notices, Route, TablesChanged};
 
+use crate::themes::CommunityThemes;
 use crate::ui;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MarketSection {
+    Plugins,
+    Themes,
+}
+
 pub struct Plugins {
+    section: MarketSection,
+    themes: Entity<CommunityThemes>,
     catalog: Option<PluginCatalog>,
     /// Why the last read of the catalog failed, while there is no catalog to show.
     failed: Option<SharedString>,
@@ -29,7 +40,7 @@ pub struct Plugins {
 }
 
 impl Plugins {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Plugins swapped in from the plugin directory arrive as a change to the plugins table.
         let subscription = cx.subscribe(
             &Invalidation::global(cx),
@@ -39,7 +50,10 @@ impl Plugins {
                 }
             },
         );
+        let themes = cx.new(|cx| CommunityThemes::new(window, cx));
         let mut this = Self {
+            section: MarketSection::Plugins,
+            themes,
             catalog: None,
             failed: None,
             busy: None,
@@ -387,6 +401,36 @@ fn hosts(network: &[String]) -> String {
 
 impl Render for Plugins {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let switcher = Segmented::new("marketplace-section")
+            .segments([
+                Segment::new("plugins").label(t("plugins")),
+                Segment::new("themes").label(t("marketplace_themes")),
+            ])
+            .selected(Some(match self.section {
+                MarketSection::Plugins => 0,
+                MarketSection::Themes => 1,
+            }))
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                let next = match index {
+                    1 => MarketSection::Themes,
+                    _ => MarketSection::Plugins,
+                };
+                if this.section != next {
+                    this.section = next;
+                    if next == MarketSection::Themes {
+                        this.themes.update(cx, |themes, cx| themes.refetch(cx));
+                    }
+                    cx.notify();
+                }
+            }));
+
+        if self.section == MarketSection::Themes {
+            return ui::section(t("marketplace"))
+                .opaque()
+                .child(switcher)
+                .child(self.themes.clone());
+        }
+
         let room = components::measure::width(("plugins-width", cx.entity_id()), window, cx);
         self.narrow = components::phone::is_compact(cx)
             || room.below_or(
@@ -410,17 +454,21 @@ impl Render for Plugins {
             .child(ui::hint(t("plugins_description"), cx));
         if let Some(reason) = self.failed.clone().filter(|_| self.catalog.is_none()) {
             let retry = cx.listener(|this, _, _, cx| this.refetch(cx));
-            return ui::section(t("plugins")).opaque().child(
-                card.child(
-                    EmptyState::failed(t("settings_read_failed"), retry)
-                        .detail(reason)
-                        .compact(),
-                ),
-            );
+            return ui::section(t("marketplace"))
+                .opaque()
+                .child(switcher)
+                .child(
+                    card.child(
+                        EmptyState::failed(t("settings_read_failed"), retry)
+                            .detail(reason)
+                            .compact(),
+                    ),
+                );
         }
         if self.catalog.is_none() {
-            return ui::section(t("plugins"))
+            return ui::section(t("marketplace"))
                 .opaque()
+                .child(switcher)
                 .child(card.child(Loading::new().compact()));
         }
         card = card.child(SectionHeading::new(t("plugins_installed")).heading(Heading::Group));
@@ -443,6 +491,9 @@ impl Render for Plugins {
         for plugin in &available {
             card = card.child(self.row(plugin, cx));
         }
-        ui::section(t("plugins")).opaque().child(card)
+        ui::section(t("marketplace"))
+            .opaque()
+            .child(switcher)
+            .child(card)
     }
 }

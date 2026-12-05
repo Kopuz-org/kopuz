@@ -7,11 +7,9 @@ mod mac;
 use api::{PlayerCommand, TrackVersion};
 use components::format::t;
 use components::{Segment, Segmented, style};
-#[cfg(target_os = "macos")]
-use gpui_kit::ParentElement as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, Styled as _,
-    Subscription, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div,
 };
 use link::Link;
 use store::{Chrome, PlayerModel, SourcesModel};
@@ -50,6 +48,7 @@ pub(crate) struct Framed;
 /// The muted picture of the music video playing, following the engine's playhead.
 pub(crate) struct MusicVideo {
     key: String,
+    #[cfg(target_os = "macos")]
     framed: bool,
     #[cfg(target_os = "macos")]
     picture: Option<mac::Picture>,
@@ -79,6 +78,7 @@ impl MusicVideo {
         let player = cx.observe(&PlayerModel::global(cx), |this, _, cx| this.follow(cx));
         Self {
             key,
+            #[cfg(target_os = "macos")]
             framed: false,
             #[cfg(target_os = "macos")]
             picture,
@@ -97,16 +97,15 @@ impl MusicVideo {
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
     }
-
-    /// Whether a frame has been decoded, so the cover standing in for it can go.
-    pub(crate) fn framed(&self) -> bool {
-        self.framed
-    }
 }
 
 impl Render for MusicVideo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let surface = div().size_full().rounded_xl().bg(style::black(1., cx));
+        let surface = div()
+            .size_full()
+            .rounded_xl()
+            .overflow_hidden()
+            .bg(style::black(1., cx));
         #[cfg(target_os = "macos")]
         if self.picture.is_some() {
             self.follow(cx);
@@ -117,10 +116,21 @@ impl Render for MusicVideo {
             }
             // Frames arrive on the decoder's clock, not GPUI's, so it is asked for one every frame it is shown.
             window.request_animation_frame();
-            return surface.children(frame.map(|frame| gpui_kit::surface(frame).size_full()));
+            return match frame {
+                Some(frame) => surface.child(gpui_kit::surface(frame).size_full()),
+                None => surface
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(components::Loading::new().compact()),
+            };
         }
         let _ = window;
         surface
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(components::Loading::new().compact())
     }
 }
 

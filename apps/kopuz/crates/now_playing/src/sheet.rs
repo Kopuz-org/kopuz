@@ -16,7 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Size, Styled, Window, div, point, px, relative, rems, size,
+    ParentElement as _, Pixels, Size, Styled, Window, div, point, px, relative, rems,
 };
 use store::layout::{Backdrop, SheetTab, Side};
 use store::{Chrome, ConfigModel, actions};
@@ -297,13 +297,18 @@ impl NowPlaying {
         let landed = owner.clone();
         let hero = store::layout(cx).sheet.cover;
         let stage_size = self.stage.map(|bounds| bounds.size);
-        let side = hero_side(px(hero.side()), stage_size, hero.max_height());
+        let side = hero_in_box(hero.side().map(px), stage_size);
         let extent = self.root.map_or(window.viewport_size(), |root| root.size);
         let stacked = is_stacked(extent);
         let version = crate::video::current_version(cx);
         let video = self.video();
         let open = self.detached || Chrome::global(cx).read(cx).is_sheet_open();
         let detached = self.detached;
+        let top_inset = if cfg!(target_os = "macos") && !window.is_fullscreen() {
+            px(38.)
+        } else {
+            px(20.)
+        };
 
         v_flex()
             .relative()
@@ -311,87 +316,126 @@ impl NowPlaying {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .items_center()
-            .justify_center()
-            .gap_6()
-            .p_10()
             .child(
-                div().absolute().top_6().left_6().child(
-                    IconButton::new("sheet-close", icons::CHEVRON_DOWN)
-                        .size(CLOSE)
-                        .glyph(CLOSE_GLYPH)
-                        // Over a bright cover a bare glyph disappears, so the button carries a scrim of its own.
-                        .tone(IconTone::Scrim)
-                        // A tooltip re-shown during the fade-out outlives the button, so it is offered only while open.
-                        .when(open, |button| button.tooltip(t("close")))
-                        .on_click(move |_, _, cx| match detached {
-                            true => crate::stage::close_stage(cx),
-                            false => Chrome::global(cx)
-                                .update(cx, |chrome, cx| chrome.set_sheet(false, cx)),
-                        }),
-                ),
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .pt(top_inset)
+                    .px_6()
+                    .pb_2()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        IconButton::new("sheet-close", icons::CHEVRON_DOWN)
+                            .size(CLOSE)
+                            .glyph(CLOSE_GLYPH)
+                            // Over a bright cover a bare glyph disappears, so the button carries a scrim of its own.
+                            .tone(IconTone::Scrim)
+                            // A tooltip re-shown during the fade-out outlives the button, so it is offered only while open.
+                            .when(open, |button| button.tooltip(t("close")))
+                            .on_click(move |_, _, cx| match detached {
+                                true => crate::stage::close_stage(cx),
+                                false => Chrome::global(cx)
+                                    .update(cx, |chrome, cx| chrome.set_sheet(false, cx)),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .justify_center()
+                            .children(version.map(|version| self.version_switch(version, cx))),
+                    )
+                    .child(div().size(CLOSE).flex_shrink_0()),
             )
-            .children(version.map(|version| self.version_switch(version, cx)))
             .child(
-                // The hero cover is drawn by the flying layer; this only says where it lands.
+                // Dedicated middle slot for cover or video: measured on its own so Auto fills it
+                // while the header above and multimedia controls below stay completely stationary.
                 div()
-                    .id("sheet-hero-slot")
-                    .max_h(relative(hero.max_height()))
-                    .max_w(relative(HERO_WIDTH))
-                    .map(|slot| match video {
-                        Some(video) => {
-                            let room = stage_size.map_or(Pixels::MAX, |stage| {
-                                (stage.width - STAGE_PAD * 2.) * HERO_WIDTH
-                            });
-                            let width = (side * VIDEO_ASPECT).min(room);
-                            slot.flex_shrink_0()
-                                .w(width)
-                                .h(width / VIDEO_ASPECT)
-                                .child(video)
-                        }
-                        None => match slot_box(side, stacked) {
-                            SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
-                            SlotBox::Fill { width, max } => {
-                                slot.w(width).max_h(max).flex_1().min_h_0()
-                            }
-                        },
-                    })
-                    .on_prepaint(move |bounds, _, cx| {
-                        owner
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_10()
+                    .py_3()
+                    .child(
+                        // The hero cover is drawn by the flying layer; this only says where it lands.
+                        div()
+                            .id("sheet-hero-slot")
+                            .map(|slot| match video {
+                                Some(video) => {
+                                    let (max_w, max_h) =
+                                        stage_size.map_or((side * VIDEO_ASPECT, side), |area| {
+                                            (
+                                                ((area.width - STAGE_PAD * 2.) * HERO_WIDTH)
+                                                    .max(px(0.)),
+                                                (area.height - px(24.)).max(px(0.)),
+                                            )
+                                        });
+                                    let width =
+                                        (side * VIDEO_ASPECT).min(max_w).min(max_h * VIDEO_ASPECT);
+                                    slot.flex_shrink_0()
+                                        .w(width)
+                                        .h(width / VIDEO_ASPECT)
+                                        .child(video)
+                                }
+                                None => match slot_box(side, stacked) {
+                                    SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
+                                    SlotBox::Fill { width, max } => {
+                                        slot.w(width).max_h(max).flex_1().min_h_0()
+                                    }
+                                },
+                            })
+                            .on_prepaint(move |bounds, _, cx| {
+                                owner
+                                    .update(cx, |this, cx| {
+                                        // A closing sheet's cover is headed for the bar, not back to this slot.
+                                        if this.sheet_focus.open && this.hero != Some(bounds) {
+                                            this.hero = Some(bounds);
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            }),
+                    )
+                    .on_prepaint(move |bounds, window, cx| {
+                        landed
                             .update(cx, |this, cx| {
-                                // A closing sheet's cover is headed for the bar, not back to this slot.
-                                if this.sheet_focus.open && this.hero != Some(bounds) {
-                                    this.hero = Some(bounds);
+                                if this.stage != Some(bounds) {
+                                    this.stage = Some(bounds);
                                     cx.notify();
+                                    window.request_animation_frame();
                                 }
                             })
                             .ok();
                     }),
             )
-            .children(track.map(|track| self.title_block(&track, swap, window, cx)))
-            .when(!use_bar, |stage| {
-                stage.child(
-                    v_flex()
-                        .w_full()
-                        .max_w(rems(COLUMN))
-                        .items_center()
-                        .gap_4()
-                        .children(self.seek.clone())
-                        .child(self.transport(TransportMetrics::HERO, true, cx))
-                        .child(self.volume_control(true, cx)),
-                )
-            })
-            .on_prepaint(move |bounds, window, cx| {
-                landed
-                    .update(cx, |this, cx| {
-                        if this.stage != Some(bounds) {
-                            this.stage = Some(bounds);
-                            cx.notify();
-                            window.request_animation_frame();
-                        }
-                    })
-                    .ok();
-            })
+            .child(
+                // Stationary multimedia block pinned to the bottom of the stage.
+                v_flex()
+                    .flex_shrink_0()
+                    .w_full()
+                    .items_center()
+                    .gap_5()
+                    .px_10()
+                    .pb_8()
+                    .pt_2()
+                    .children(track.map(|track| self.title_block(&track, swap, window, cx)))
+                    .when(!use_bar, |footer| {
+                        footer.child(
+                            v_flex()
+                                .w_full()
+                                .max_w(rems(COLUMN))
+                                .items_center()
+                                .gap_4()
+                                .children(self.seek.clone())
+                                .child(self.transport(TransportMetrics::HERO, true, cx))
+                                .child(self.volume_control(true, cx)),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 
@@ -449,15 +493,15 @@ impl NowPlaying {
                     .child(marks)
                     .child(sheet_menu(track)),
             )
-            .when_some(stats(track, cx), |block, stats| {
-                block.child(
-                    div()
-                        .pt_1()
-                        .text_xs()
-                        .text_color(style::slate_400(cx))
-                        .child(stats),
-                )
-            })
+            .child(
+                // Fixed height so tracks with or without bitrate never shift the multimedia controls.
+                div()
+                    .h(px(20.))
+                    .pt_1()
+                    .text_xs()
+                    .text_color(style::slate_400(cx))
+                    .children(stats(track, cx)),
+            )
     }
 
     /// The cover itself, drawn once, travelling between the bar's slot and the hero's.
@@ -476,8 +520,8 @@ impl NowPlaying {
             .as_ref()
             .map(|track| menus::menu_for(track_target(track)));
         let bar = crate::cover_slot(cx);
-        // A video's own frames replace the cover once they come; until then the cover stands in for them.
-        if open && self.video().is_some_and(|video| video.read(cx).framed()) {
+        // A video stage owns the hero slot immediately so the flying cover never overlaps the video box or seek bar while buffering.
+        if open && self.video().is_some() {
             return None;
         }
         // Before the hero has been laid out there is nowhere to fly to, so it starts in the bar.
@@ -585,16 +629,45 @@ impl NowPlaying {
     }
 }
 
-/// The hero's side: its preset, held inside the stage's padded box by width share and height share.
-fn hero_side(preset: Pixels, stage: Option<Size<Pixels>>, max_height: f32) -> Pixels {
-    let Some(stage) = stage else {
-        return preset;
+/// Size of the hero cover inside its dedicated middle slot (between the stationary header and footer).
+fn hero_in_box(preset: Option<Pixels>, area: Option<Size<Pixels>>) -> Pixels {
+    let Some(area) = area else {
+        return preset.unwrap_or(AUTO_FALLBACK_SIDE);
     };
-    let inner = size(stage.width - STAGE_PAD * 2., stage.height - STAGE_PAD * 2.);
-    preset
-        .min(inner.width * HERO_WIDTH)
-        .min(inner.height * max_height)
-        .max(px(0.))
+    let max_w = ((area.width - STAGE_PAD * 2.) * HERO_WIDTH).max(px(0.));
+    let max_h = (area.height - px(24.)).max(px(0.));
+    let fit = max_w.min(max_h);
+    match preset {
+        Some(cap) => cap.min(fit),
+        None => fit,
+    }
+    .max(px(0.))
+}
+
+/// The hero's side: its preset, held inside the stage's padded box by width share and height share.
+/// Minimum vertical room reserved under the cover for title, seek bar, transport and volume in `Auto` mode.
+#[cfg(test)]
+const AUTO_CONTROLS_RESERVE: Pixels = px(310.);
+/// Fallback cover side for `Auto` before the stage is first measured.
+const AUTO_FALLBACK_SIDE: Pixels = px(420.);
+
+#[cfg(test)]
+fn hero_side(preset: Option<Pixels>, stage: Option<Size<Pixels>>, max_height: f32) -> Pixels {
+    let Some(stage) = stage else {
+        return preset.unwrap_or(AUTO_FALLBACK_SIDE);
+    };
+    let inner = gpui_kit::size(stage.width - STAGE_PAD * 2., stage.height - STAGE_PAD * 2.);
+    let max_w = inner.width * HERO_WIDTH;
+    let max_h = match preset {
+        Some(_) => inner.height * max_height,
+        None => (inner.height * max_height).min(inner.height - AUTO_CONTROLS_RESERVE),
+    };
+    let fit = max_w.min(max_h);
+    match preset {
+        Some(cap) => cap.min(fit),
+        None => fit,
+    }
+    .max(px(0.))
 }
 
 /// How the hero slot is sized: a fixed square beside the panel, or, stacked, as much of `side` as the rest leaves.

@@ -1659,6 +1659,28 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::plugin_panels_to_proto(&panels)))
     }
 
+    async fn get_community_themes(
+        &self,
+        _request: Request<proto::GetCommunityThemesRequest>,
+    ) -> Result<Response<proto::ThemeCatalog>, Status> {
+        let catalog = self.0.api.community_themes().await.map_err(failed)?;
+        Ok(Response::new(convert::theme_catalog_to_proto(&catalog)))
+    }
+
+    async fn submit_community_theme(
+        &self,
+        request: Request<proto::ThemeSubmission>,
+    ) -> Result<Response<proto::CommunityTheme>, Status> {
+        let submission = convert::theme_submission_from_proto(request.get_ref());
+        let theme = self
+            .0
+            .api
+            .submit_community_theme(submission)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::community_theme_to_proto(&theme)))
+    }
+
     async fn render_plugin_panel(
         &self,
         request: Request<proto::RenderPluginPanelRequest>,

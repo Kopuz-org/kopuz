@@ -88,6 +88,9 @@ impl Category {
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
+        if slug == "marketplace" {
+            return Some(Category::Plugins);
+        }
         Self::ALL
             .iter()
             .copied()
@@ -101,7 +104,7 @@ impl Category {
             Category::Interface => "settings_interface",
             Category::Library => "settings_library",
             Category::Connectivity => "settings_connectivity",
-            Category::Plugins => "plugins",
+            Category::Plugins => "marketplace",
             Category::Offline => "settings_offline",
             Category::Metadata => "settings_metadata",
             Category::Player => "settings_player",
@@ -507,11 +510,22 @@ impl Render for Settings {
                     }),
             );
         let body = match disc {
-            false => page.size_full().into_any_element(),
+            false => {
+                components::scroll::with_bar("settings-scrollbar", &self.scroll, page.size_full())
+                    .into_any_element()
+            }
             true => h_flex()
                 .size_full()
                 .child(self.disc(cx))
-                .child(page.flex_1().min_w_0().h_full())
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(page.size_full())
+                        .child(components::scroll::bar("settings-scrollbar", &self.scroll)),
+                )
                 .into_any_element(),
         };
         div()

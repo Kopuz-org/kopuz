@@ -445,7 +445,7 @@ impl Actor {
             }
             Command::Stop { pause_device } => self.handle_stop(pause_device),
             Command::SetVolume(volume) => {
-                let gain = volume.clamp(0.0, 1.0).powi(3);
+                let gain = volume_gain(volume);
                 self.volume
                     .store(super::rt::volume_bits(gain), Ordering::Relaxed);
             }
@@ -1800,4 +1800,43 @@ fn mix_lead_samples(config: SinkConfig) -> u64 {
 /// The worker hit EOF and the callback has played all it wrote.
 fn drained(session: &Session) -> bool {
     session.eof && session.played.load(Ordering::Relaxed) >= session.written.load(Ordering::Relaxed)
+}
+
+/// Maps a slider position in `0.0..=1.0` to linear amplitude using a
+/// normalized logarithmic (dB) taper across a 30 dB range so low levels
+/// (5%..20%) stay audible instead of dropping to near-silence like a cubic curve.
+fn volume_gain(volume: f32) -> f32 {
+    let v = volume.clamp(0.0, 1.0);
+    if v <= 0.0 {
+        return 0.0;
+    }
+    const RANGE_DB: f32 = 30.0;
+    let base = 10.0_f32.powf(RANGE_DB / 20.0);
+    (base.powf(v) - 1.0) / (base - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::volume_gain;
+
+    #[test]
+    fn volume_gain_is_logarithmic_and_audible_at_low_levels() {
+        assert_eq!(volume_gain(0.0), 0.0);
+        assert_eq!(volume_gain(-0.5), 0.0);
+        assert!((volume_gain(1.0) - 1.0).abs() < 1e-6);
+        assert!((volume_gain(1.5) - 1.0).abs() < 1e-6);
+
+        // Strictly increasing across the range.
+        let low = volume_gain(0.1);
+        let twenty = volume_gain(0.2);
+        let mid = volume_gain(0.5);
+        assert!(low > 0.01, "10% should remain audible, got {low}");
+        assert!(
+            twenty > 0.03,
+            "20% should remain clearly audible, got {twenty}"
+        );
+        assert!(low < twenty && twenty < mid && mid < 1.0);
+        // Logarithmic: 50% sits well below linear 0.5 for smooth perceptual steps.
+        assert!(mid < 0.25, "50% should attenuate perceptually, got {mid}");
+    }
 }

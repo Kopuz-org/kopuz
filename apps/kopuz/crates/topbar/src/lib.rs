@@ -262,9 +262,7 @@ impl TopBar {
     }
 
     pub fn controls_on_top(&self) -> bool {
-        self.controls_up_top
-            && self.position() == NavPosition::Left
-            && skin::arrangement().nav == Nav::Strip
+        self.controls_up_top && self.position() == NavPosition::Left
     }
 
     fn source_switcher(&self, collapsed: bool, cx: &App) -> Option<AnyElement> {
@@ -634,14 +632,17 @@ impl Render for TopBar {
                     false => rail.border_r_1(),
                 })
                 .border_color(style::white(style::BORDER_SOFT, cx))
-                .when(traffic_lights.is_some(), |rail| {
-                    rail.child(
-                        frame::drag_region("nav-rail-drag", window, cx)
-                            .w_full()
-                            .h(RAIL_TRAFFIC_LIGHTS)
-                            .flex_shrink_0(),
-                    )
-                })
+                .when(
+                    traffic_lights.is_some() && !self.controls_on_top(),
+                    |rail| {
+                        rail.child(
+                            frame::drag_region("nav-rail-drag", window, cx)
+                                .w_full()
+                                .h(RAIL_TRAFFIC_LIGHTS)
+                                .flex_shrink_0(),
+                        )
+                    },
+                )
                 .when(!self.controls_on_top(), |rail| {
                     rail.child(history).child(search)
                 })
@@ -706,6 +707,7 @@ impl TopBar {
                 .child(entry_strip(section.label, section.entries.to_vec(), lit))
         });
         let traffic_lights = frame::traffic_lights(window, cx);
+        let controls_on_top = self.controls_on_top();
 
         v_flex()
             .h_full()
@@ -720,7 +722,7 @@ impl TopBar {
                 false => sidebar.border_r_1(),
             })
             .border_color(style::white(style::BORDER_SOFT, cx))
-            .when(traffic_lights.is_some(), |sidebar| {
+            .when(traffic_lights.is_some() && !controls_on_top, |sidebar| {
                 sidebar.child(
                     frame::drag_region("nav-sidebar-drag", window, cx)
                         .w_full()
@@ -728,7 +730,7 @@ impl TopBar {
                         .flex_shrink_0(),
                 )
             })
-            .when(show_source_toggle, |sidebar| {
+            .when(show_source_toggle && !controls_on_top, |sidebar| {
                 sidebar.child(
                     div().w_full().px_2().pb_1().child(
                         SourceSwitcher::new(sources, status)
@@ -737,7 +739,9 @@ impl TopBar {
                     ),
                 )
             })
-            .child(div().w_full().px_2().pb_2().child(search))
+            .when(!controls_on_top, |sidebar| {
+                sidebar.child(div().w_full().px_2().pb_2().child(search))
+            })
             .child(
                 v_flex()
                     .id("nav-sidebar-entries")
@@ -761,23 +765,25 @@ impl TopBar {
             .when(self.rail.is_some(), |sidebar| {
                 sidebar.child(self.rail_room().px_1())
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .px_2()
-                    .pb_2()
-                    .gap_1()
-                    .items_center()
-                    .justify_between()
-                    .child(history)
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .children(self.activity.clone())
-                            .children(offline::indicator(false, cx)),
-                    ),
-            )
+            .when(!controls_on_top, |sidebar| {
+                sidebar.child(
+                    h_flex()
+                        .w_full()
+                        .px_2()
+                        .pb_2()
+                        .gap_1()
+                        .items_center()
+                        .justify_between()
+                        .child(history)
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .children(self.activity.clone())
+                                .children(offline::indicator(false, cx)),
+                        ),
+                )
+            })
             .into_any_element()
     }
 }

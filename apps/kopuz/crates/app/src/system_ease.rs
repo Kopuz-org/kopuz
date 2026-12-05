@@ -14,7 +14,7 @@ pub struct SystemEase {
 
 impl SystemEase {
     /// Take up a new scheme when there is one, then apply where the ease stands; call it from a render.
-    pub fn follow(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn follow(&mut self, name: &str, window: &mut Window, cx: &mut App) {
         if let Some(to) = theme::system_target(window, cx) {
             let shown = theme::colors(cx);
             // The first scheme has nothing of its own on screen to come from, and an appearance flip is not a recolour.
@@ -34,7 +34,7 @@ impl SystemEase {
             Some(from) if amount < 1. => theme::mix(from, to, amount),
             _ => to.clone(),
         };
-        theme::apply_easing(theme::SYSTEM, &colors, to, Some(window), cx);
+        theme::apply_easing(name, &colors, to, Some(window), cx);
         self.landed = amount >= 1.;
     }
 }

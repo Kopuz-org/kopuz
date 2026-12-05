@@ -477,25 +477,29 @@ impl Render for Landing {
                 .into_any_element(),
         };
         let genres = self.genre_grid(window, cx);
-        div()
-            .id("discover")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(
-                v_flex()
-                    .w_full()
-                    .px_8()
-                    .pt_8()
-                    .pb_10()
-                    .gap_8()
-                    .when(::theme::mobile::is_compact(cx), |column| {
-                        column.px_4().pt_4().gap_6()
-                    })
-                    .child(self.header(cx))
-                    .child(body)
-                    .children(genres),
-            )
+        components::scroll::with_bar(
+            "discover-scrollbar",
+            &self.scroll,
+            div()
+                .id("discover")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .px_8()
+                        .pt_8()
+                        .pb_10()
+                        .gap_8()
+                        .when(::theme::mobile::is_compact(cx), |column| {
+                            column.px_4().pt_4().gap_6()
+                        })
+                        .child(self.header(cx))
+                        .child(body)
+                        .children(genres),
+                ),
+        )
     }
 }
 

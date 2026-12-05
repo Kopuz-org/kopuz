@@ -341,32 +341,44 @@ impl AlbumDetail {
             .into_any_element()
         });
         div()
-            .id("album-tracks")
+            .relative()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(header)
-            .children(empty)
-            .children(self.groups.iter().map(|group| {
-                let section = TrackSection::new(
-                    format!("album-disc-{}", group.disc.unwrap_or(0)),
-                    group.list.clone(),
-                )
-                .gap(px(0.));
-                match group.disc {
-                    Some(disc) => section.heading(
-                        SectionHeading::new(t_with("disc_heading", &[("number", disc.into())]))
-                            .heading(Heading::Group)
-                            .icon(icons::DISC),
-                    ),
-                    None => section,
-                }
-            }))
-            // Inside the scroll, after the tracks: the list fills the page, so beside it a panel would squeeze it.
-            .when(!self.plugin_panels.read(cx).is_empty(cx), |body| {
-                body.child(div().mt_12().child(self.plugin_panels.clone()))
-            })
+            .child(
+                div()
+                    .id("album-tracks")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(header)
+                    .children(empty)
+                    .children(self.groups.iter().map(|group| {
+                        let section = TrackSection::new(
+                            format!("album-disc-{}", group.disc.unwrap_or(0)),
+                            group.list.clone(),
+                        )
+                        .gap(px(0.));
+                        match group.disc {
+                            Some(disc) => section.heading(
+                                SectionHeading::new(t_with(
+                                    "disc_heading",
+                                    &[("number", disc.into())],
+                                ))
+                                .heading(Heading::Group)
+                                .icon(icons::DISC),
+                            ),
+                            None => section,
+                        }
+                    }))
+                    // Inside the scroll, after the tracks: the list fills the page, so beside it a panel would squeeze it.
+                    .when(!self.plugin_panels.read(cx).is_empty(cx), |body| {
+                        body.child(div().mt_12().child(self.plugin_panels.clone()))
+                    }),
+            )
+            .child(components::scroll::bar(
+                "album-tracks-scrollbar",
+                &self.scroll,
+            ))
             .into_any_element()
     }
 

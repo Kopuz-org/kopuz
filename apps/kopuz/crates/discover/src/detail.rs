@@ -398,6 +398,10 @@ impl Render for CatalogArtist {
             .relative()
             .size_full()
             .child(scroller)
+            .child(components::scroll::bar(
+                "catalog-artist-scrollbar",
+                &self.scroll,
+            ))
             .on_prepaint(move |_, _, cx| {
                 let scrolled = -scroll.offset().y;
                 owner

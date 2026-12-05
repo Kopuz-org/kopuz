@@ -19,7 +19,7 @@ use api::{
 };
 use components::dialogs::{self, ConfirmKind};
 use components::format::t;
-use components::{EmptyState, PageHeader, TitleSize, focus, icons, skin, style};
+use components::{EmptyState, focus, icons, skin, style};
 use config::{AlbumSortField, ListenNowStyle, SortCriterion, SortDirection};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -583,7 +583,7 @@ impl Render for Home {
             true => state.flex(),
             false => state,
         };
-        focus::space_plays(
+        let page = focus::space_plays(
             v_flex()
                 .id("home")
                 .key_context("Home")
@@ -616,7 +616,8 @@ impl Render for Home {
         .when(bare && offline, |page| {
             page.child(fit(EmptyState::offline()))
         })
-        .children(empty.map(fit))
+        .children(empty.map(fit));
+        components::scroll::with_bar("home-scrollbar", &self.page, page)
     }
 }
 
@@ -671,10 +672,11 @@ impl Home {
                         })),
                 ),
         };
-        PageHeader::new(t("home"))
-            .size(TitleSize::Display)
-            .flush()
-            .action(actions)
+        h_flex()
+            .w_full()
+            .justify_end()
+            .items_center()
+            .child(actions)
             .into_any_element()
     }
 

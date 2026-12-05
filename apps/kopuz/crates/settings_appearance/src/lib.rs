@@ -556,20 +556,20 @@ pub fn theme_options(cfg: &Settings) -> Vec<ThemeOption> {
             colors: palette.into(),
         })
         .collect();
-    // System colours follow the cover; the example shows them as they start, before anything plays.
-    options.push(ThemeOption {
-        id: theme::SYSTEM.to_string(),
-        label: t("system_colors"),
-        colors: theme::system_colors(None, true),
-    });
-    // Album art keeps the default's colours under the cover's light, so the default is what its example shows.
-    if let Some(palette) = theme::palette("default") {
+    // System colours follow the cover; not offered on macOS.
+    if cfg!(not(target_os = "macos")) {
         options.push(ThemeOption {
-            id: theme::ALBUM_ART.to_string(),
-            label: t("album_art_gradient"),
-            colors: palette.into(),
+            id: theme::SYSTEM.to_string(),
+            label: t("system_colors"),
+            colors: theme::system_colors(None, true),
         });
     }
+    // Album art builds a cover-derived palette under the cover's full ambient light.
+    options.push(ThemeOption {
+        id: theme::ALBUM_ART.to_string(),
+        label: t("album_art_gradient"),
+        colors: theme::system_colors(None, true),
+    });
     // A generator's palette recolours the default, so the default is what its example shows.
     if cfg!(not(target_os = "android"))
         && let Some(palette) = theme::palette("default")

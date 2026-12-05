@@ -30,7 +30,6 @@ const INTERLUDE_MIN: f64 = 5.0;
 const LINE_ASSUMED_MAX: f64 = 7.0;
 // A chunk runs until the next one starts, which over a pause is far longer than the syllable.
 const MAX_WIPE: f64 = 1.2;
-const GLOW_DECAY: f64 = 0.6;
 const BACKGROUND_ALPHA: f32 = 0.7;
 const SLIDE: Duration = Duration::from_millis(720);
 // Past this the list has moved under us (a remount or a resize), so re-park rather than wait.
@@ -309,16 +308,25 @@ fn chunk_fill(chunk: &Chunk, time: f64) -> f32 {
     fill.clamp(0.0, 1.0) as f32
 }
 
-/// Lit while the syllable is being sung, then settling over [`GLOW_DECAY`].
-fn chunk_glow(chunk: &Chunk, time: f64) -> f32 {
-    let glow = if time < chunk.start {
-        0.0
-    } else if time <= chunk.end {
-        1.0
-    } else {
-        1.0 - (time - chunk.end) / GLOW_DECAY
-    };
-    glow.clamp(0.0, 1.0) as f32
+/// Per-syllable fills for a line, kept monotonic left-to-right so an earlier chunk
+/// never stays dimmed after a later chunk has already begun to light.
+fn line_syllables(chunks: &[Chunk], time: f64) -> Vec<components::Syllable> {
+    let mut fills: Vec<components::Syllable> = chunks
+        .iter()
+        .map(|chunk| components::Syllable {
+            range: chunk.range.clone(),
+            fill: chunk_fill(chunk, time),
+        })
+        .collect();
+    let mut later_started = false;
+    for syllable in fills.iter_mut().rev() {
+        if later_started {
+            syllable.fill = 1.0;
+        } else if syllable.fill > 0.0 {
+            later_started = true;
+        }
+    }
+    fills
 }
 
 enum Lyrics {
@@ -653,7 +661,8 @@ impl LyricsView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .px_2()
+            .when(self.large, |el| el.px_8())
+            .when(!self.large, |el| el.px_4())
             .py_2()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -790,15 +799,7 @@ impl Render for LineClock {
             };
             row = row.interlude(progress);
         } else {
-            let fills = line
-                .chunks
-                .iter()
-                .map(|chunk| components::Syllable {
-                    range: chunk.range.clone(),
-                    fill: chunk_fill(chunk, time),
-                    glow: chunk_glow(chunk, time),
-                })
-                .collect();
+            let fills = line_syllables(&line.chunks, time);
             row = row.karaoke(fills);
             // A frame request re-renders only this line, and only while a syllable is filling.
             if line.chunks.len() > 1 && PlayerModel::global(cx).read(cx).is_playing() {
@@ -1019,15 +1020,26 @@ impl Render for LyricsView {
             window.request_animation_frame();
         }
 
-        v_flex().relative().size_full().child(body).when(
-            matches!(self.lyrics, Lyrics::Synced { .. }) && !self.auto_sync,
-            |panel| {
-                panel.child(
-                    components::FollowButton::new("lyrics-sync")
-                        .on_click(cx.listener(|this, _, _, cx| this.rearm(cx))),
-                )
-            },
-        )
+        let scrollable = matches!(
+            self.lyrics,
+            Lyrics::Plain(_) | Lyrics::Read(_) | Lyrics::Synced { .. }
+        );
+        v_flex()
+            .relative()
+            .size_full()
+            .child(body)
+            .when(scrollable, |panel| {
+                panel.child(components::scroll::bar("lyrics-scrollbar", &self.scroll))
+            })
+            .when(
+                matches!(self.lyrics, Lyrics::Synced { .. }) && !self.auto_sync,
+                |panel| {
+                    panel.child(
+                        components::FollowButton::new("lyrics-sync")
+                            .on_click(cx.listener(|this, _, _, cx| this.rearm(cx))),
+                    )
+                },
+            )
     }
 }
 
@@ -1224,9 +1236,32 @@ mod tests {
         assert_eq!(chunk_fill(&chunk, 0.5), 0.0);
         assert_eq!(chunk_fill(&chunk, 1.25), 0.5);
         assert_eq!(chunk_fill(&chunk, 9.0), 1.0);
-        assert_eq!(chunk_glow(&chunk, 0.5), 0.0);
-        assert_eq!(chunk_glow(&chunk, chunk.end), 1.0);
-        assert_eq!(chunk_glow(&chunk, chunk.end + GLOW_DECAY), 0.0);
+    }
+
+    #[test]
+    fn earlier_chunks_finish_once_a_later_chunk_starts() {
+        let chunks = [
+            Chunk {
+                start: 1.0,
+                end: 1.3,
+                range: 0..5,
+            },
+            // Overlapping fallback span that outlasts the next chunk.
+            Chunk {
+                start: 1.3,
+                end: 1.65,
+                range: 5..7,
+            },
+            Chunk {
+                start: 1.35,
+                end: 1.45,
+                range: 7..13,
+            },
+        ];
+        let fills = line_syllables(&chunks, 1.4);
+        assert_eq!(fills[0].fill, 1.0);
+        assert_eq!(fills[1].fill, 1.0);
+        assert!(fills[2].fill > 0.0 && fills[2].fill < 1.0);
     }
 
     #[test]

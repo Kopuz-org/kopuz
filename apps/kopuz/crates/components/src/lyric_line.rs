@@ -15,7 +15,7 @@ use gpui_kit::{
 use crate::{KaraokeText, Syllable, icons, motion};
 
 // A background line is quieter than a main one even once it is lit.
-const BACKGROUND_ALPHA: f32 = 0.7;
+const BACKGROUND_ALPHA: f32 = 0.65;
 const INTERLUDE_BAR: gpui_kit::Pixels = px(72.);
 // A line the voice has left, and under the pointer; above the Dioxus `text-white/40` so it reads on light themes too.
 const DIM: f32 = 0.6;
@@ -23,13 +23,10 @@ const DIM_HOVER: f32 = 0.85;
 // What a lit line's words wear before the voice reaches them: the Dioxus wipe's unsung 45%.
 const UNSUNG: f32 = 0.45;
 // A background line is quieter still.
-const BACKGROUND_DIM: f32 = 0.45;
+const BACKGROUND_DIM: f32 = 0.38;
 // However the palette sits, a resting line keeps WCAG's large-text ratio and a backing vocal a little under it.
 const DIM_RATIO: f32 = theme::AA_LARGE;
 const BACKGROUND_RATIO: f32 = 2.4;
-// The Dioxus lit line's `scale(1.12)`, and `scale(1.06)` once a duet pushes the lines to the edges.
-const LIT_SCALE: f32 = 1.12;
-const TURN_LIT_SCALE: f32 = 1.06;
 // `leading-snug` on the small print of a background line.
 const SNUG: f32 = 1.375;
 // A romanized reading sits under its line, quieter than the words it reads.
@@ -67,10 +64,10 @@ const PANEL: Measures = Measures {
     turn_width: 18.,
     note: px(20.),
 };
-// `text-2xl` lines in `min(100%, 38rem)`, backing vocals `text-xl`, readings `text-base`.
+// `text-2xl` lines in `min(100%, 38rem)`, backing vocals `text-lg`, readings `text-base`.
 const SHEET: Measures = Measures {
     text: 1.5,
-    background: 1.25,
+    background: 1.125,
     reading: 1.,
     width: 38.,
     turn_width: 34.,
@@ -235,13 +232,11 @@ impl RenderOnce for LyricLine {
         let hover = resting_ink(rest, backdrop, DIM_HOVER * tint * fade, DIM_RATIO);
         let group = SharedString::from(format!("lyric-{}", self.index));
         let scale = self.scale;
+        // Keep the same text size between resting and lit lines so activating a
+        // line never re-wraps or splits words onto an extra line.
         let size = scale
             * if background {
                 measures.background
-            } else if lit && turned {
-                measures.text * TURN_LIT_SCALE
-            } else if lit {
-                measures.text * LIT_SCALE
             } else {
                 measures.text
             };
@@ -255,6 +250,13 @@ impl RenderOnce for LyricLine {
                 measures.width
             }))
             .py_0p5()
+            // Main lines breathe apart like legacy's `gap-4`; a backing vocal tucks tightly under its parent line.
+            .when(self.index > 0 && background, |row| {
+                if large { row.mt_1() } else { row.mt_0p5() }
+            })
+            .when(self.index > 0 && !background, |row| {
+                if large { row.mt_4() } else { row.mt_3() }
+            })
             .when(!folded, |row| row.opacity(self.opacity))
             .cursor_pointer()
             .group(group.clone())
@@ -320,14 +322,16 @@ impl RenderOnce for LyricLine {
                                 .bg(sung.alpha(tint)),
                         ),
                 ),
-            Body::Karaoke(fills) if lit => body
-                .child(KaraokeText::new(
-                    self.text,
-                    sung.alpha(tint),
-                    sung.alpha(UNSUNG * tint),
-                    fills,
-                ))
-                .children(reading),
+            Body::Karaoke(fills) if lit => {
+                // Unsung words start grayed out in the resting text colour; the full sung colour wipes in per word.
+                let unsung = if background {
+                    resting_ink(rest, backdrop, BACKGROUND_DIM, BACKGROUND_RATIO)
+                } else {
+                    resting_ink(rest, backdrop, UNSUNG, DIM_RATIO)
+                };
+                body.child(KaraokeText::new(self.text, sung.alpha(tint), unsung, fills))
+                    .children(reading)
+            }
             Body::Karaoke(_) | Body::Words => match blur {
                 Some(radius) => body
                     .child(blurred(self.text, base, hover, radius, group))

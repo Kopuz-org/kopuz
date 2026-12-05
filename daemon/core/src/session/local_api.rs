@@ -32,6 +32,7 @@ pub struct LocalApi {
         HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
     pub(super) video: Option<Arc<crate::video::VideoService>>,
     pub(super) plugins: Arc<crate::plugins::PluginService>,
+    pub(super) themes: Arc<crate::themes::ThemeService>,
 }
 
 impl LocalApi {
@@ -87,6 +88,7 @@ impl LocalApi {
             external_controllers: HashMap::new(),
             video: None,
             plugins: Arc::new(crate::plugins::PluginService::default()),
+            themes: Arc::new(crate::themes::ThemeService::default()),
         }
     }
 
@@ -1105,6 +1107,17 @@ impl api::PluginApi for LocalApi {
             .plugins()
             .render_panel(&plugin, &id, target)
             .await
+    }
+
+    async fn community_themes(&self) -> Result<api::ThemeCatalog, ApiError> {
+        Ok(self.themes.catalog().await)
+    }
+
+    async fn submit_community_theme(
+        &self,
+        submission: api::ThemeSubmission,
+    ) -> Result<api::CommunityTheme, ApiError> {
+        self.themes.submit(submission).await
     }
 }
 

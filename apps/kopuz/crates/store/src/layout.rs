@@ -573,27 +573,30 @@ pub enum QueueStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HeroSize {
-    Small,
     #[default]
+    Auto,
+    Small,
     Medium,
     Large,
     ExtraLarge,
 }
 
 impl HeroSize {
-    /// The cover's side in pixels, before the window's height caps it.
-    pub fn side(self) -> f32 {
+    /// The cover's side in pixels before the window caps it, or `None` for `Auto` (fill available stage space).
+    pub fn side(self) -> Option<f32> {
         match self {
-            Self::Small => 320.,
-            Self::Medium => 420.,
-            Self::Large => 540.,
-            Self::ExtraLarge => 960.,
+            Self::Auto => None,
+            Self::Small => Some(320.),
+            Self::Medium => Some(420.),
+            Self::Large => Some(540.),
+            Self::ExtraLarge => Some(960.),
         }
     }
 
     /// The share of the sheet's height the cover may take, so the title and transport still fit under it.
     pub fn max_height(self) -> f32 {
         match self {
+            Self::Auto => 0.68,
             Self::Small | Self::Medium => 0.5,
             Self::Large => 0.58,
             Self::ExtraLarge => 0.72,

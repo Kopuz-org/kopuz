@@ -49,6 +49,7 @@ pub struct ArtistDetail {
     about_open: bool,
     // The About view is picked per page; tracks or albums is the remembered pref.
     showing_about: bool,
+    about_scroll: gpui_kit::ScrollHandle,
     list: Entity<TrackList>,
     column: Option<(Column, SortDirection)>,
     // Derived once per change, not once per frame.
@@ -166,6 +167,7 @@ impl ArtistDetail {
             info,
             about_open: false,
             showing_about: false,
+            about_scroll: gpui_kit::ScrollHandle::new(),
             list,
             column: None,
             keys: Rc::from([]),
@@ -444,11 +446,21 @@ impl ArtistDetail {
             .child(toolbar)
             .child(
                 div()
-                    .id("artist-about")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(about),
+                    .child(
+                        div()
+                            .id("artist-about")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.about_scroll)
+                            .child(about),
+                    )
+                    .child(components::scroll::bar(
+                        "artist-about-scrollbar",
+                        &self.about_scroll,
+                    )),
             )
             .into_any_element()
     }

@@ -26,10 +26,12 @@ const SETTLED: Pixels = px(0.5);
 
 thread_local! {
     static PRECISE: Cell<bool> = const { Cell::new(false) };
+    static WHEEL_SEQ: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn saw_wheel(event: &ScrollWheelEvent) {
     PRECISE.set(matches!(event.delta, ScrollDelta::Pixels(_)));
+    WHEEL_SEQ.set(WHEEL_SEQ.get().wrapping_add(1));
 }
 
 fn follow(id: ElementId, target: Pixels, window: &mut Window, cx: &mut App) -> Pixels {
@@ -39,11 +41,60 @@ fn follow(id: ElementId, target: Pixels, window: &mut Window, cx: &mut App) -> P
     }
 }
 
+/// Overlays a vertical scrollbar for `handle` on the right edge of its `relative()` parent.
+pub fn bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+) -> AnyElement {
+    bar_with_right(id, handle, px(0.))
+}
+
+/// Overlays a vertical scrollbar shifted by `right` (negative values place it into a parent's right padding gutter).
+pub fn bar_with_right<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+    right: Pixels,
+) -> AnyElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right(right)
+        .child(
+            gpui_kit::component::scroll::Scrollbar::vertical(handle)
+                .id(id)
+                .mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
+                .viewport_from_layout()
+                .styles(|styles| {
+                    styles
+                        .track(|style| style.bg(gpui_kit::transparent_black()))
+                        .track_hover(|style| style.bg(gpui_kit::transparent_black()))
+                        .track_active(|style| style.bg(gpui_kit::transparent_black()))
+                }),
+        )
+        .into_any_element()
+}
+
+/// Wraps a full-size scrollable view in a `relative()` frame with a vertical scrollbar overlay.
+pub fn with_bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+    content: impl gpui_kit::IntoElement,
+) -> gpui_kit::Div {
+    div()
+        .relative()
+        .size_full()
+        .child(content)
+        .child(bar(id, handle))
+}
+
 /// Where the wheel has put this scroller, and what was last drawn for it.
 #[derive(Default, Clone, Copy)]
 struct Glide {
     target: Pixels,
     drawn: Pixels,
+    wheel_seq: u64,
     started: bool,
 }
 
@@ -69,18 +120,29 @@ pub fn smooth(id: impl Into<ElementId>, handle: &ScrollHandle, window: &mut Wind
     let state = held(&id, "glide", window, cx);
     let offset = handle.offset();
     let limit = handle.max_offset().y;
+    let wheel_seq = WHEEL_SEQ.get();
+    let from_wheel = wheel_seq != state.1.wheel_seq;
 
-    let mut target = match state.1.started {
-        // Whatever GPUI added since the last frame is wheel the tween has not accounted for.
-        true => state.1.target + (offset.y - state.1.drawn),
-        false => offset.y,
+    let (mut target, snap) = match (state.1.started, from_wheel, offset.y != state.1.drawn) {
+        // A wheel event arrived since the last frame: accumulate its delta on top of the glide target.
+        (true, true, _) => (state.1.target + (offset.y - state.1.drawn), false),
+        // Offset changed without a wheel event (scrollbar drag or programmatic seek): treat as absolute and snap.
+        (true, false, true) => (offset.y, true),
+        // No new input: keep gliding toward the existing target.
+        (true, false, false) => (state.1.target, false),
+        (false, _, _) => (offset.y, false),
     };
     // Offsets run negative going down, and `max_offset` is a magnitude.
     target = target.clamp(-limit, px(0.));
 
-    let drawn = on_pixel(follow(id, target, window, cx), window.scale_factor(), limit);
+    let drawn = if snap {
+        let _ = transition(id, target, Transition::new(Duration::ZERO), window, cx);
+        on_pixel(target, window.scale_factor(), limit)
+    } else {
+        on_pixel(follow(id, target, window, cx), window.scale_factor(), limit)
+    };
     handle.set_offset(point(offset.x, drawn));
-    record(state, target, drawn, cx);
+    record(state, target, drawn, wheel_seq, cx);
 }
 
 /// The same glide sideways, settling on a multiple of `step` — a tile and its gap; `px(0.)` never settles.
@@ -110,7 +172,7 @@ pub fn smooth_x(
 
     let drawn = on_pixel(follow(id, target, window, cx), window.scale_factor(), limit);
     handle.set_offset(point(drawn, offset.y));
-    record(state, target, drawn, cx);
+    record(state, target, drawn, WHEEL_SEQ.get(), cx);
 }
 
 /// A row a list wants its page scroller to show. The page's glide lives in the page's own element
@@ -235,14 +297,21 @@ fn held(
 }
 
 /// Remember what this frame drew, so the next one can tell wheel from tween.
-fn record(state: (gpui_kit::Entity<Glide>, Glide), target: Pixels, drawn: Pixels, cx: &mut App) {
+fn record(
+    state: (gpui_kit::Entity<Glide>, Glide),
+    target: Pixels,
+    drawn: Pixels,
+    wheel_seq: u64,
+    cx: &mut App,
+) {
     let (entity, held) = state;
-    if held.target == target && held.drawn == drawn && held.started {
+    if held.target == target && held.drawn == drawn && held.wheel_seq == wheel_seq && held.started {
         return;
     }
     entity.update(cx, |glide, _| {
         glide.target = target;
         glide.drawn = drawn;
+        glide.wheel_seq = wheel_seq;
         glide.started = true;
     });
 }

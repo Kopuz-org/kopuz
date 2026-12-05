@@ -44,8 +44,9 @@ fn split_budget(budget: f32, queue: f32, history: f32) -> (f32, f32) {
 /// The popover asking to stand down, because what it opened wants the screen.
 pub(crate) struct Dismiss;
 
-/// The downloads popover's body.
+/// The downloads popover's body, also used as the content of [`DownloadsPage`].
 pub struct DownloadsList {
+    full_page: bool,
     scroll: UniformListScrollHandle,
     past_scroll: UniformListScrollHandle,
     history: Entity<Query<Vec<DownloadHistoryEntry>>>,
@@ -56,7 +57,15 @@ pub struct DownloadsList {
 impl EventEmitter<Dismiss> for DownloadsList {}
 
 impl DownloadsList {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_mode(false, window, cx)
+    }
+
+    pub fn full_page(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_mode(true, window, cx)
+    }
+
+    fn with_mode(full_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let downloads = DownloadsModel::global(cx);
         let jobs = JobsModel::global(cx);
         let history =
@@ -64,6 +73,7 @@ impl DownloadsList {
         let formats =
             cx.new(|cx| Query::new(&[], |api| async move { api.download_formats().await }, cx));
         Self {
+            full_page,
             scroll: UniformListScrollHandle::new(),
             past_scroll: UniformListScrollHandle::new(),
             history: history.clone(),
@@ -214,16 +224,22 @@ impl Render for DownloadsList {
         let formats = self.formats.clone();
         let fetched = past.read(cx).value().map_or(0, Vec::len);
         let row = row_height().to_f64() as f32;
-        let (queue_h, history_h) = match ::theme::mobile::is_compact(cx) {
-            true => {
-                let chrome = SECTION_ROW
-                    * (u8::from(fetched > 0) + u8::from(failed > 0 && running.is_none())) as f32;
-                split_budget(list - chrome, row * count as f32, row * fetched as f32)
+        let (queue_h, history_h) = if self.full_page {
+            let budget = (window.viewport_size().height.to_f64() as f32 - 260.).max(240.);
+            split_budget(budget, row * count as f32, row * fetched as f32)
+        } else {
+            match ::theme::mobile::is_compact(cx) {
+                true => {
+                    let chrome = SECTION_ROW
+                        * (u8::from(fetched > 0) + u8::from(failed > 0 && running.is_none()))
+                            as f32;
+                    split_budget(list - chrome, row * count as f32, row * fetched as f32)
+                }
+                false => (
+                    list.min(row * count as f32),
+                    (list * HISTORY_SHARE).min(row * fetched as f32),
+                ),
             }
-            false => (
-                list.min(row * count as f32),
-                (list * HISTORY_SHARE).min(row * fetched as f32),
-            ),
         };
         let heading = h_flex()
             .gap_1p5()
@@ -260,18 +276,30 @@ impl Render for DownloadsList {
             })
             .when(count > 0, |body| {
                 body.child(
-                    uniform_list(
-                        "download-rows",
-                        count,
-                        cx.processor(move |this, range: Range<usize>, _, cx| {
-                            let queue = downloads.read(cx).queue();
-                            range
-                                .filter_map(|index| queue.get(index).map(|item| this.row(item, cx)))
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&self.scroll)
-                    .h(px(queue_h)),
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(queue_h))
+                        .child(
+                            uniform_list(
+                                "download-rows",
+                                count,
+                                cx.processor(move |this, range: Range<usize>, _, cx| {
+                                    let queue = downloads.read(cx).queue();
+                                    range
+                                        .filter_map(|index| {
+                                            queue.get(index).map(|item| this.row(item, cx))
+                                        })
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(&self.scroll)
+                            .size_full(),
+                        )
+                        .child(components::scroll::bar(
+                            "download-rows-scrollbar",
+                            &self.scroll,
+                        )),
                 )
             })
             .when(failed > 0 && running.is_none(), |body| {
@@ -313,28 +341,90 @@ impl Render for DownloadsList {
                         )),
                 )
                 .child(
-                    uniform_list(
-                        "url-download-rows",
-                        fetched,
-                        cx.processor(move |this, range: Range<usize>, _, cx| {
-                            let past = past.read(cx).value().map(Vec::as_slice).unwrap_or_default();
-                            let formats = formats
-                                .read(cx)
-                                .value()
-                                .map(Vec::as_slice)
-                                .unwrap_or_default();
-                            range
-                                .filter_map(|index| {
-                                    past.get(index)
-                                        .map(|entry| this.past_row(entry, formats, cx))
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .track_scroll(&self.past_scroll)
-                    .h(px(history_h)),
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(history_h))
+                        .child(
+                            uniform_list(
+                                "url-download-rows",
+                                fetched,
+                                cx.processor(move |this, range: Range<usize>, _, cx| {
+                                    let past = past
+                                        .read(cx)
+                                        .value()
+                                        .map(Vec::as_slice)
+                                        .unwrap_or_default();
+                                    let formats = formats
+                                        .read(cx)
+                                        .value()
+                                        .map(Vec::as_slice)
+                                        .unwrap_or_default();
+                                    range
+                                        .filter_map(|index| {
+                                            past.get(index)
+                                                .map(|entry| this.past_row(entry, formats, cx))
+                                        })
+                                        .collect::<Vec<_>>()
+                                }),
+                            )
+                            .track_scroll(&self.past_scroll)
+                            .size_full(),
+                        )
+                        .child(components::scroll::bar(
+                            "url-download-rows-scrollbar",
+                            &self.past_scroll,
+                        )),
                 )
             })
+    }
+}
+
+/// Dedicated Downloads page: active download queue, URL downloader trigger, and download history.
+pub struct DownloadsPage {
+    list: Entity<DownloadsList>,
+    scroll: gpui_kit::ScrollHandle,
+}
+
+impl DownloadsPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let list = cx.new(|cx| DownloadsList::full_page(window, cx));
+        list.update(cx, |list, cx| list.opened(cx));
+        Self {
+            list,
+            scroll: gpui_kit::ScrollHandle::new(),
+        }
+    }
+}
+
+impl Render for DownloadsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+        components::scroll::smooth("downloads-page-scroll", &self.scroll, window, cx);
+        let compact = ::theme::mobile::is_compact(cx);
+        let body = div()
+            .id("downloads-page")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                components::page()
+                    .h_auto()
+                    .pb_10()
+                    .gap_6()
+                    .when(compact, |page| page.px_4().pt_4().gap_4())
+                    .child(components::PageHeader::new(t("downloads")).flush())
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(style::radius_lg())
+                            .border_1()
+                            .border_color(style::white(style::BORDER, cx))
+                            .overflow_hidden()
+                            .child(self.list.clone()),
+                    ),
+            );
+        components::scroll::with_bar("downloads-page-scrollbar", &self.scroll, body)
     }
 }
 

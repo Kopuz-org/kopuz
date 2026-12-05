@@ -1,6 +1,7 @@
-//! The Plugins settings: what the daemon runs, and the marketplace it installs more from.
+//! The Marketplace settings: community plugins and community themes.
 
 mod plugins;
+mod themes;
 mod ui;
 
 pub use plugins::Plugins;
