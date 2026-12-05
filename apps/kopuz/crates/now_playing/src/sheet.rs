@@ -491,8 +491,8 @@ impl NowPlaying {
             .as_ref()
             .map(|track| menus::menu_for(track_target(track)));
         let bar = crate::cover_slot(cx);
-        // A video's own frames replace the cover once they come; until then the cover stands in for them.
-        if open && self.video().is_some_and(|video| video.read(cx).framed()) {
+        // A video stage owns the hero slot immediately so the flying cover never overlaps the video box or seek bar while buffering.
+        if open && self.video().is_some() {
             return None;
         }
         // Before the hero has been laid out there is nowhere to fly to, so it starts in the bar.

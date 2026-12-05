@@ -97,16 +97,15 @@ impl MusicVideo {
         #[cfg(not(target_os = "macos"))]
         let _ = cx;
     }
-
-    /// Whether a frame has been decoded, so the cover standing in for it can go.
-    pub(crate) fn framed(&self) -> bool {
-        self.framed
-    }
 }
 
 impl Render for MusicVideo {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let surface = div().size_full().rounded_xl().bg(style::black(1., cx));
+        let surface = div()
+            .size_full()
+            .rounded_xl()
+            .overflow_hidden()
+            .bg(style::black(1., cx));
         #[cfg(target_os = "macos")]
         if self.picture.is_some() {
             self.follow(cx);
@@ -117,10 +116,21 @@ impl Render for MusicVideo {
             }
             // Frames arrive on the decoder's clock, not GPUI's, so it is asked for one every frame it is shown.
             window.request_animation_frame();
-            return surface.children(frame.map(|frame| gpui_kit::surface(frame).size_full()));
+            return match frame {
+                Some(frame) => surface.child(gpui_kit::surface(frame).size_full()),
+                None => surface
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(components::Loading::new().compact()),
+            };
         }
         let _ = window;
         surface
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(components::Loading::new().compact())
     }
 }
 
