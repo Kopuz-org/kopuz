@@ -7,11 +7,9 @@ mod mac;
 use api::{PlayerCommand, TrackVersion};
 use components::format::t;
 use components::{Segment, Segmented, style};
-#[cfg(target_os = "macos")]
-use gpui_kit::ParentElement as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, Styled as _,
-    Subscription, Window, div,
+    App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div,
 };
 use link::Link;
 use store::{Chrome, PlayerModel, SourcesModel};

@@ -16,7 +16,7 @@ use gpui_kit::component::{ActiveTheme as _, FocusTrapElement as _, h_flex, v_fle
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Size, Styled, Window, div, point, px, relative, rems, size,
+    ParentElement as _, Pixels, Size, Styled, Window, div, point, px, relative, rems,
 };
 use store::layout::{Backdrop, SheetTab, Side};
 use store::{Chrome, ConfigModel, actions};
@@ -297,7 +297,7 @@ impl NowPlaying {
         let landed = owner.clone();
         let hero = store::layout(cx).sheet.cover;
         let stage_size = self.stage.map(|bounds| bounds.size);
-        let side = hero_side(hero.side().map(px), stage_size, hero.max_height());
+        let side = hero_in_box(hero.side().map(px), stage_size);
         let extent = self.root.map_or(window.viewport_size(), |root| root.size);
         let stacked = is_stacked(extent);
         let version = crate::video::current_version(cx);
@@ -349,28 +349,33 @@ impl NowPlaying {
                     .child(div().size(CLOSE).flex_shrink_0()),
             )
             .child(
-                v_flex()
+                // Dedicated middle slot for cover or video: measured on its own so Auto fills it
+                // while the header above and multimedia controls below stay completely stationary.
+                div()
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .flex()
                     .items_center()
                     .justify_center()
-                    .gap_5()
                     .px_10()
-                    .pb_8()
-                    .pt_2()
+                    .py_3()
                     .child(
                         // The hero cover is drawn by the flying layer; this only says where it lands.
                         div()
                             .id("sheet-hero-slot")
-                            .max_h(relative(hero.max_height()))
-                            .max_w(relative(HERO_WIDTH))
                             .map(|slot| match video {
                                 Some(video) => {
-                                    let room = stage_size.map_or(Pixels::MAX, |stage| {
-                                        (stage.width - STAGE_PAD * 2.) * HERO_WIDTH
-                                    });
-                                    let width = (side * VIDEO_ASPECT).min(room);
+                                    let (max_w, max_h) =
+                                        stage_size.map_or((side * VIDEO_ASPECT, side), |area| {
+                                            (
+                                                ((area.width - STAGE_PAD * 2.) * HERO_WIDTH)
+                                                    .max(px(0.)),
+                                                (area.height - px(24.)).max(px(0.)),
+                                            )
+                                        });
+                                    let width =
+                                        (side * VIDEO_ASPECT).min(max_w).min(max_h * VIDEO_ASPECT);
                                     slot.flex_shrink_0()
                                         .w(width)
                                         .h(width / VIDEO_ASPECT)
@@ -395,19 +400,6 @@ impl NowPlaying {
                                     .ok();
                             }),
                     )
-                    .children(track.map(|track| self.title_block(&track, swap, window, cx)))
-                    .when(!use_bar, |stage| {
-                        stage.child(
-                            v_flex()
-                                .w_full()
-                                .max_w(rems(COLUMN))
-                                .items_center()
-                                .gap_4()
-                                .children(self.seek.clone())
-                                .child(self.transport(TransportMetrics::HERO, true, cx))
-                                .child(self.volume_control(true, cx)),
-                        )
-                    })
                     .on_prepaint(move |bounds, window, cx| {
                         landed
                             .update(cx, |this, cx| {
@@ -418,6 +410,30 @@ impl NowPlaying {
                                 }
                             })
                             .ok();
+                    }),
+            )
+            .child(
+                // Stationary multimedia block pinned to the bottom of the stage.
+                v_flex()
+                    .flex_shrink_0()
+                    .w_full()
+                    .items_center()
+                    .gap_5()
+                    .px_10()
+                    .pb_8()
+                    .pt_2()
+                    .children(track.map(|track| self.title_block(&track, swap, window, cx)))
+                    .when(!use_bar, |footer| {
+                        footer.child(
+                            v_flex()
+                                .w_full()
+                                .max_w(rems(COLUMN))
+                                .items_center()
+                                .gap_4()
+                                .children(self.seek.clone())
+                                .child(self.transport(TransportMetrics::HERO, true, cx))
+                                .child(self.volume_control(true, cx)),
+                        )
                     }),
             )
             .into_any_element()
@@ -477,15 +493,15 @@ impl NowPlaying {
                     .child(marks)
                     .child(sheet_menu(track)),
             )
-            .when_some(stats(track, cx), |block, stats| {
-                block.child(
-                    div()
-                        .pt_1()
-                        .text_xs()
-                        .text_color(style::slate_400(cx))
-                        .child(stats),
-                )
-            })
+            .child(
+                // Fixed height so tracks with or without bitrate never shift the multimedia controls.
+                div()
+                    .h(px(20.))
+                    .pt_1()
+                    .text_xs()
+                    .text_color(style::slate_400(cx))
+                    .children(stats(track, cx)),
+            )
     }
 
     /// The cover itself, drawn once, travelling between the bar's slot and the hero's.
@@ -613,17 +629,34 @@ impl NowPlaying {
     }
 }
 
+/// Size of the hero cover inside its dedicated middle slot (between the stationary header and footer).
+fn hero_in_box(preset: Option<Pixels>, area: Option<Size<Pixels>>) -> Pixels {
+    let Some(area) = area else {
+        return preset.unwrap_or(AUTO_FALLBACK_SIDE);
+    };
+    let max_w = ((area.width - STAGE_PAD * 2.) * HERO_WIDTH).max(px(0.));
+    let max_h = (area.height - px(24.)).max(px(0.));
+    let fit = max_w.min(max_h);
+    match preset {
+        Some(cap) => cap.min(fit),
+        None => fit,
+    }
+    .max(px(0.))
+}
+
 /// The hero's side: its preset, held inside the stage's padded box by width share and height share.
 /// Minimum vertical room reserved under the cover for title, seek bar, transport and volume in `Auto` mode.
+#[cfg(test)]
 const AUTO_CONTROLS_RESERVE: Pixels = px(310.);
 /// Fallback cover side for `Auto` before the stage is first measured.
 const AUTO_FALLBACK_SIDE: Pixels = px(420.);
 
+#[cfg(test)]
 fn hero_side(preset: Option<Pixels>, stage: Option<Size<Pixels>>, max_height: f32) -> Pixels {
     let Some(stage) = stage else {
         return preset.unwrap_or(AUTO_FALLBACK_SIDE);
     };
-    let inner = size(stage.width - STAGE_PAD * 2., stage.height - STAGE_PAD * 2.);
+    let inner = gpui_kit::size(stage.width - STAGE_PAD * 2., stage.height - STAGE_PAD * 2.);
     let max_w = inner.width * HERO_WIDTH;
     let max_h = match preset {
         Some(_) => inner.height * max_height,

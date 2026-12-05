@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::size;
 use gpui_kit::{Render, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _};
 
 struct Harness {
