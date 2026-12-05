@@ -322,14 +322,16 @@ impl RenderOnce for LyricLine {
                                 .bg(sung.alpha(tint)),
                         ),
                 ),
-            Body::Karaoke(fills) if lit => body
-                .child(KaraokeText::new(
-                    self.text,
-                    sung.alpha(tint),
-                    sung.alpha(UNSUNG * tint),
-                    fills,
-                ))
-                .children(reading),
+            Body::Karaoke(fills) if lit => {
+                // Unsung words start grayed out in the resting text colour; the full sung colour wipes in per word.
+                let unsung = if background {
+                    resting_ink(rest, backdrop, BACKGROUND_DIM, BACKGROUND_RATIO)
+                } else {
+                    resting_ink(rest, backdrop, UNSUNG, DIM_RATIO)
+                };
+                body.child(KaraokeText::new(self.text, sung.alpha(tint), unsung, fills))
+                    .children(reading)
+            }
             Body::Karaoke(_) | Body::Words => match blur {
                 Some(radius) => body
                     .child(blurred(self.text, base, hover, radius, group))
