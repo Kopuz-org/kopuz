@@ -461,7 +461,7 @@ impl ArtworkService {
     ) -> Result<ArtworkPayload, ApiError> {
         let cache_path = self.cache_dir.join(format!(
             "remote_{}_{cache_name}",
-            if hq { "hq" } else { "thumb" },
+            if hq { "hq2" } else { "thumb" },
         ));
         let cached = read_cached(&cache_path).await;
         let fresh = tokio::fs::metadata(&cache_path)
@@ -504,6 +504,23 @@ impl ArtworkService {
             .acquire()
             .await
             .map_err(|_| ApiError::internal("artwork downloads have shut down"))?;
+        let candidates = hq_candidates(url, hq);
+        let mut last_error = None;
+        for candidate in &candidates {
+            match self.download_one(candidate, hq, reach).await {
+                Ok(image) => return Ok(image),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| ApiError::not_found("artwork not found")))
+    }
+
+    async fn download_one(
+        &self,
+        url: &str,
+        hq: bool,
+        reach: Option<&server::plugins::Reach>,
+    ) -> Result<(Vec<u8>, &'static str), ApiError> {
         let mut response = get(&self.http, url, reach)
             .await?
             .error_for_status()
@@ -537,6 +554,38 @@ impl ArtworkService {
             content_type,
         }
     }
+}
+
+/// Ordered artwork URLs to try when `hq` is requested: highest quality first, falling back to `url`.
+fn hq_candidates(url: &str, hq: bool) -> Vec<String> {
+    if !hq {
+        return vec![url.to_string()];
+    }
+    let mut out = Vec::new();
+    if let Ok(parsed) = reqwest::Url::parse(url) {
+        let host = parsed.host_str().unwrap_or_default();
+        if matches!(
+            host,
+            "lh3.googleusercontent.com" | "yt3.googleusercontent.com"
+        ) && let Some(index) = url.rfind('=')
+            && (url[index..].starts_with("=w") || url[index..].starts_with("=s"))
+        {
+            out.push(format!("{}=w1200-h1200-l90-rj", &url[..index]));
+        } else if matches!(host, "i.ytimg.com" | "i9.ytimg.com")
+            && let Some(mut segments) = parsed.path_segments()
+            && matches!(segments.next(), Some("vi" | "vi_webp"))
+            && let Some(video_id) = segments.next().filter(|id| !id.is_empty())
+        {
+            out.push(format!(
+                "https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"
+            ));
+            out.push(format!("https://i.ytimg.com/vi/{video_id}/sddefault.jpg"));
+        }
+    }
+    if !out.iter().any(|candidate| candidate == url) {
+        out.push(url.to_string());
+    }
+    out
 }
 
 /// A cached remote cover. Bytes that are no picture, e.g. an error answer
@@ -1100,6 +1149,29 @@ pub mod settings {
             assert_eq!(
                 config.library.cover_fetch_strategy,
                 FetchStrategy::MusicBrainzOnly
+            );
+        }
+
+        #[test]
+        fn hq_candidates_upgrade_youtube_and_google_thumbnails_with_fallback() {
+            let yt = "https://i.ytimg.com/vi/7pY2y3ABo_Y/hqdefault.jpg?sqp=abc";
+            assert_eq!(
+                super::super::hq_candidates(yt, true),
+                vec![
+                    "https://i.ytimg.com/vi/7pY2y3ABo_Y/maxresdefault.jpg",
+                    "https://i.ytimg.com/vi/7pY2y3ABo_Y/sddefault.jpg",
+                    yt,
+                ]
+            );
+            assert_eq!(super::super::hq_candidates(yt, false), vec![yt]);
+
+            let lh3 = "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj";
+            assert_eq!(
+                super::super::hq_candidates(lh3, true),
+                vec![
+                    "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
+                    lh3,
+                ]
             );
         }
     }
