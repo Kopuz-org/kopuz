@@ -1,5 +1,5 @@
 # The kopuz checkout this app lives in: the daemon, the contract crates and the dev shell come from there.
-kopuz_dir := justfile_directory() / "../.."
+kopuz_dir := source_directory() / "../.."
 # Everything runs inside kopuz's flake: a bare binary dies on NoWaylandLib.
 nix := "nix develop " + kopuz_dir + " --command"
 target := env_var_or_default("CARGO_TARGET_DIR", "target")
@@ -9,7 +9,7 @@ socket := env_var_or_default("KOPUZ_SOCKET", runtime_dir / "kopuzd-dev.sock")
 shared_socket := env_var_or_default("KOPUZ_SOCKET", runtime_dir / "kopuz" / "kopuzd.sock")
 
 _default:
-    @just --list --justfile {{ justfile() }}
+    @just --list --justfile {{ source_file() }}
 
 # The daemon, from the kopuz checkout, into this app's target dir.
 _kopuzd profile="debug":
