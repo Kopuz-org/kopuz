@@ -1081,11 +1081,20 @@ fn page_viewport(
             if event.position.x >= bounds.left() && event.position.x <= bounds.right() {
                 return;
             }
+            let original_position = event.position;
             let mut forwarded = event.clone();
             forwarded.position.x = bounds.center().x;
             cx.stop_propagation();
             window.defer(cx, move |window, cx| {
                 window.dispatch_event(gpui_kit::PlatformInput::ScrollWheel(forwarded), cx);
+                // Restore the real pointer position so hover hit testing does not stick on a centred row.
+                window.dispatch_event(
+                    gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                        position: original_position,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
             });
         })
         .child(
