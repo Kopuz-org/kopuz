@@ -202,9 +202,14 @@ impl Library {
                         .size_full()
                         .when_some(crate::phone_clearance(cx), |list, inset| list.pb(inset)),
                     )
-                    .child(components::scroll::bar(
+                    .child(components::scroll::bar_with_right(
                         "library-tracks-scrollbar",
                         &self.scroll,
+                        if components::phone::is_compact(cx) {
+                            gpui_kit::px(0.)
+                        } else {
+                            gpui_kit::px(-12.)
+                        },
                     )),
             )
             .child(room.probe())

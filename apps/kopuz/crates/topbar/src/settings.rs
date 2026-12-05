@@ -137,8 +137,7 @@ impl Render for Navigation {
                             .flatten(),
                     )
                     .children(
-                        (position == NavPosition::Left
-                            && components::skin::arrangement().nav == components::skin::Nav::Strip)
+                        (components::skin::nav_position(position) == NavPosition::Left)
                             .then(|| {
                                 toggle_row(
                                     "interface-nav-controls-up-top",

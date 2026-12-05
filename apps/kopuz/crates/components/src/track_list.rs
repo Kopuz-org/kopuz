@@ -785,7 +785,16 @@ impl Render for TrackList {
                 .size_full(),
             )
             .when(self.page.is_none(), |list| {
-                list.child(crate::scroll::bar("track-list-scrollbar", &self.scroll))
+                let right = if crate::phone::is_compact(cx) {
+                    px(0.)
+                } else {
+                    px(-12.)
+                };
+                list.child(crate::scroll::bar_with_right(
+                    "track-list-scrollbar",
+                    &self.scroll,
+                    right,
+                ))
             })
             .when_some(self.page.clone(), |list, page| {
                 let painted = self.painted.clone();

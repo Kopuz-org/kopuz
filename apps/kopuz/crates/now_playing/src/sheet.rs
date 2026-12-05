@@ -297,7 +297,7 @@ impl NowPlaying {
         let landed = owner.clone();
         let hero = store::layout(cx).sheet.cover;
         let stage_size = self.stage.map(|bounds| bounds.size);
-        let side = hero_side(px(hero.side()), stage_size, hero.max_height());
+        let side = hero_side(hero.side().map(px), stage_size, hero.max_height());
         let extent = self.root.map_or(window.viewport_size(), |root| root.size);
         let stacked = is_stacked(extent);
         let version = crate::video::current_version(cx);
@@ -586,15 +586,27 @@ impl NowPlaying {
 }
 
 /// The hero's side: its preset, held inside the stage's padded box by width share and height share.
-fn hero_side(preset: Pixels, stage: Option<Size<Pixels>>, max_height: f32) -> Pixels {
+/// Minimum vertical room reserved under the cover for title, seek bar and transport in `Auto` mode.
+const AUTO_CONTROLS_RESERVE: Pixels = px(220.);
+/// Fallback cover side for `Auto` before the stage is first measured.
+const AUTO_FALLBACK_SIDE: Pixels = px(420.);
+
+fn hero_side(preset: Option<Pixels>, stage: Option<Size<Pixels>>, max_height: f32) -> Pixels {
     let Some(stage) = stage else {
-        return preset;
+        return preset.unwrap_or(AUTO_FALLBACK_SIDE);
     };
     let inner = size(stage.width - STAGE_PAD * 2., stage.height - STAGE_PAD * 2.);
-    preset
-        .min(inner.width * HERO_WIDTH)
-        .min(inner.height * max_height)
-        .max(px(0.))
+    let max_w = inner.width * HERO_WIDTH;
+    let max_h = match preset {
+        Some(_) => inner.height * max_height,
+        None => (inner.height * max_height).min(inner.height - AUTO_CONTROLS_RESERVE),
+    };
+    let fit = max_w.min(max_h);
+    match preset {
+        Some(cap) => cap.min(fit),
+        None => fit,
+    }
+    .max(px(0.))
 }
 
 /// How the hero slot is sized: a fixed square beside the panel, or, stacked, as much of `side` as the rest leaves.

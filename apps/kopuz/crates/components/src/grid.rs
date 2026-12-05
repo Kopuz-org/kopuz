@@ -422,12 +422,21 @@ impl<V: 'static> Bands<'_, V> {
             }
             _ => list.into_any_element(),
         };
-        let list = crate::scroll::with_bar(
-            SharedString::from(format!("{}-scrollbar", grid.id)),
-            &grid.scroll,
-            list,
-        )
-        .into_any_element();
+        let right = if crate::phone::is_compact(cx) || self.rail.is_some() {
+            px(0.)
+        } else {
+            px(-12.)
+        };
+        let list = div()
+            .relative()
+            .size_full()
+            .child(list)
+            .child(crate::scroll::bar_with_right(
+                SharedString::from(format!("{}-scrollbar", grid.id)),
+                &grid.scroll,
+                right,
+            ))
+            .into_any_element();
         match self.rail {
             Some(rail) => h_flex()
                 .size_full()

@@ -44,13 +44,32 @@ pub fn bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
     id: impl Into<ElementId>,
     handle: &H,
 ) -> AnyElement {
+    bar_with_right(id, handle, px(0.))
+}
+
+/// Overlays a vertical scrollbar shifted by `right` (negative values place it into a parent's right padding gutter).
+pub fn bar_with_right<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+    right: Pixels,
+) -> AnyElement {
     div()
         .absolute()
-        .inset_0()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right(right)
         .child(
             gpui_kit::component::scroll::Scrollbar::vertical(handle)
                 .id(id)
-                .viewport_from_layout(),
+                .mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
+                .viewport_from_layout()
+                .styles(|styles| {
+                    styles
+                        .track(|style| style.bg(gpui_kit::transparent_black()))
+                        .track_hover(|style| style.bg(gpui_kit::transparent_black()))
+                        .track_active(|style| style.bg(gpui_kit::transparent_black()))
+                }),
         )
         .into_any_element()
 }

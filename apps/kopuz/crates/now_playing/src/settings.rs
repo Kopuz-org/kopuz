@@ -330,6 +330,7 @@ impl Render for SheetSettings {
                                 "sheet-cover",
                                 &sheet.cover,
                                 vec![
+                                    (HeroSize::Auto, t("replay_gain_mode_auto")),
                                     (HeroSize::Small, t("interface_player_cover_small")),
                                     (HeroSize::Medium, t("interface_player_cover_medium")),
                                     (HeroSize::Large, t("interface_player_cover_large")),

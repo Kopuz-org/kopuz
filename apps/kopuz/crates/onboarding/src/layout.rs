@@ -29,7 +29,7 @@ pub(crate) fn card(cx: &App) -> Div {
                 |value, cx| LayoutModel::edit(cx, |layout| layout.nav.position = value),
             ))
     });
-    let controls = (strip && position == NavPosition::Left).then(|| {
+    let controls = (skin::nav_position(position) == NavPosition::Left).then(|| {
         toggle_row(
             "onboarding-nav-controls-up-top",
             t("interface_nav_controls_up_top"),
