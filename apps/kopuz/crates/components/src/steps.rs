@@ -247,14 +247,18 @@ impl RenderOnce for StepFrame {
             window,
             cx,
         );
+        let compact = crate::phone::is_compact(cx);
         v_flex()
             .w_full()
             .min_h_full()
-            .pt(optical_top(window.viewport_size().height))
+            .flex_shrink_0()
+            .when(compact, |frame| frame.pt_6().px_4())
+            .when(!compact, |frame| {
+                frame.pt(optical_top(window.viewport_size().height)).px_8()
+            })
             .pb_12()
             .max_w(column_width())
             .mx_auto()
-            .px_8()
             .gap_6()
             .child(
                 v_flex()
@@ -471,14 +475,79 @@ impl RenderOnce for ChoiceCard {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::px;
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollDelta,
+        ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement as _, Styled as _,
+        TestAppContext, TouchPhase, Window, div, point, px,
+    };
 
-    use super::optical_top;
+    use super::{StepFrame, optical_top};
 
     #[test]
     fn the_header_sits_at_the_same_place_on_every_step() {
         assert_eq!(optical_top(px(600.)), px(48.));
         assert_eq!(optical_top(px(900.)), px(72.));
         assert_eq!(optical_top(px(1440.)), px(112.));
+    }
+
+    struct TallOnboarding {
+        scroll: ScrollHandle,
+    }
+
+    impl Render for TallOnboarding {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            gpui_kit::component::v_flex().size_full().child(
+                div().w_full().flex_1().min_h_0().overflow_hidden().child(
+                    div()
+                        .id("first-run")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(
+                            StepFrame::new("appearance", "Appearance", "")
+                                .next("Continue", false, |_, _, _| {})
+                                .child(div().w_full().h(px(1400.))),
+                        ),
+                ),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_step_scrolls_to_reach_its_footer(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            i18n::init("en");
+            link::init(
+                link::Address::Socket("/nonexistent/kopuz.sock".into()),
+                false,
+                cx,
+            )
+            .expect("an unconnected link");
+            store::init(cx);
+            theme::apply_named("default", None, cx);
+            theme::mobile::set_mobile(Default::default(), cx);
+        });
+        let scroll = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view(|_, _| TallOnboarding {
+            scroll: scroll.clone(),
+        });
+        cx.run_until_parked();
+        assert!(
+            scroll.max_offset().y > px(0.),
+            "tall onboarding step must overflow vertically"
+        );
+        cx.simulate_event(ScrollWheelEvent {
+            position: point(px(100.), px(200.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert!(
+            scroll.offset().y < px(0.),
+            "scrolling down must move the onboarding viewport"
+        );
     }
 }

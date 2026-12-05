@@ -784,6 +784,9 @@ impl Render for TrackList {
                 .flex_1()
                 .size_full(),
             )
+            .when(self.page.is_none(), |list| {
+                list.child(crate::scroll::bar("track-list-scrollbar", &self.scroll))
+            })
             .when_some(self.page.clone(), |list, page| {
                 let painted = self.painted.clone();
                 list.relative().child(

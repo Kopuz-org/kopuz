@@ -591,19 +591,28 @@ impl Render for PlaylistsPanel {
                 .min_h_0()
                 .child(EmptyState::new(t("no_playlists_yet")).icon(icons::LIST))
                 .into_any_element(),
-            _ => uniform_list(
-                "playlists-panel-list",
-                count,
-                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                    range.map(|index| this.row(index, window, cx)).collect()
-                }),
-            )
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .when(!self.merged, |list| list.px_2())
-            .py_1()
-            .into_any_element(),
+            _ => div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    uniform_list(
+                        "playlists-panel-list",
+                        count,
+                        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                            range.map(|index| this.row(index, window, cx)).collect()
+                        }),
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full()
+                    .when(!self.merged, |list| list.px_2())
+                    .py_1(),
+                )
+                .child(components::scroll::bar(
+                    "playlists-panel-scrollbar",
+                    &self.scroll,
+                ))
+                .into_any_element(),
         };
         if self.merged {
             return self

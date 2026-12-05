@@ -554,26 +554,30 @@ impl Render for CatalogPage {
         }
         components::scroll::smooth("catalog-page-scroll", &self.scroll, window, cx);
         let header = self.header(cx);
-        div()
-            .id("catalog-page")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .on_scroll_wheel(cx.listener(|this, _, _, cx| this.page_on_scroll(cx)))
-            .child(
-                v_flex()
-                    .w_full()
-                    .px_8()
-                    .pt_8()
-                    .pb_10()
-                    .gap_8()
-                    .when(::theme::mobile::is_compact(cx), |column| {
-                        column.px_4().pt_4().gap_6()
-                    })
-                    .child(header)
-                    .child(content),
-            )
-            .into_any_element()
+        components::scroll::with_bar(
+            "catalog-page-scrollbar",
+            &self.scroll,
+            div()
+                .id("catalog-page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll_wheel(cx.listener(|this, _, _, cx| this.page_on_scroll(cx)))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .px_8()
+                        .pt_8()
+                        .pb_10()
+                        .gap_8()
+                        .when(::theme::mobile::is_compact(cx), |column| {
+                            column.px_4().pt_4().gap_6()
+                        })
+                        .child(header)
+                        .child(content),
+                ),
+        )
+        .into_any_element()
     }
 }
 

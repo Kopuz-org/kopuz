@@ -181,23 +181,31 @@ impl Library {
                 column.child(slot)
             })
             .child(
-                div().flex_1().min_h_0().child(
-                    uniform_list(
-                        "library-table",
-                        count,
-                        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
-                            this.note_visible(&range, cx);
-                            this.ensure_window(&range, window, cx);
-                            let frame = this.frame(layout.clone(), stacked, cx);
-                            range
-                                .map(|index| this.line(index, grouped, height, &frame, cx))
-                                .collect()
-                        }),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        uniform_list(
+                            "library-table",
+                            count,
+                            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                                this.note_visible(&range, cx);
+                                this.ensure_window(&range, window, cx);
+                                let frame = this.frame(layout.clone(), stacked, cx);
+                                range
+                                    .map(|index| this.line(index, grouped, height, &frame, cx))
+                                    .collect()
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .size_full()
+                        .when_some(crate::phone_clearance(cx), |list, inset| list.pb(inset)),
                     )
-                    .track_scroll(&self.scroll)
-                    .size_full()
-                    .when_some(crate::phone_clearance(cx), |list, inset| list.pb(inset)),
-                ),
+                    .child(components::scroll::bar(
+                        "library-tracks-scrollbar",
+                        &self.scroll,
+                    )),
             )
             .child(room.probe())
             .into_any_element()
