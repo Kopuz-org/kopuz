@@ -315,23 +315,38 @@ impl NowPlaying {
             .justify_center()
             .gap_6()
             .p_10()
+            .pt_16()
             .child(
-                div().absolute().top_6().left_6().child(
-                    IconButton::new("sheet-close", icons::CHEVRON_DOWN)
-                        .size(CLOSE)
-                        .glyph(CLOSE_GLYPH)
-                        // Over a bright cover a bare glyph disappears, so the button carries a scrim of its own.
-                        .tone(IconTone::Scrim)
-                        // A tooltip re-shown during the fade-out outlives the button, so it is offered only while open.
-                        .when(open, |button| button.tooltip(t("close")))
-                        .on_click(move |_, _, cx| match detached {
-                            true => crate::stage::close_stage(cx),
-                            false => Chrome::global(cx)
-                                .update(cx, |chrome, cx| chrome.set_sheet(false, cx)),
-                        }),
-                ),
+                h_flex()
+                    .absolute()
+                    .top_6()
+                    .left_6()
+                    .right_6()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        IconButton::new("sheet-close", icons::CHEVRON_DOWN)
+                            .size(CLOSE)
+                            .glyph(CLOSE_GLYPH)
+                            // Over a bright cover a bare glyph disappears, so the button carries a scrim of its own.
+                            .tone(IconTone::Scrim)
+                            // A tooltip re-shown during the fade-out outlives the button, so it is offered only while open.
+                            .when(open, |button| button.tooltip(t("close")))
+                            .on_click(move |_, _, cx| match detached {
+                                true => crate::stage::close_stage(cx),
+                                false => Chrome::global(cx)
+                                    .update(cx, |chrome, cx| chrome.set_sheet(false, cx)),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .justify_center()
+                            .children(version.map(|version| self.version_switch(version, cx))),
+                    )
+                    .child(div().size(CLOSE).flex_shrink_0()),
             )
-            .children(version.map(|version| self.version_switch(version, cx)))
             .child(
                 // The hero cover is drawn by the flying layer; this only says where it lands.
                 div()
@@ -586,8 +601,8 @@ impl NowPlaying {
 }
 
 /// The hero's side: its preset, held inside the stage's padded box by width share and height share.
-/// Minimum vertical room reserved under the cover for title, seek bar and transport in `Auto` mode.
-const AUTO_CONTROLS_RESERVE: Pixels = px(220.);
+/// Minimum vertical room reserved under the cover for header, title, seek bar and transport in `Auto` mode.
+const AUTO_CONTROLS_RESERVE: Pixels = px(260.);
 /// Fallback cover side for `Auto` before the stage is first measured.
 const AUTO_FALLBACK_SIDE: Pixels = px(420.);
 
