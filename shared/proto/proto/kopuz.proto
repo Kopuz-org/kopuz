@@ -144,6 +144,8 @@ service Kopuz {
   rpc RunPluginAction(RunPluginActionRequest) returns (PluginActionAnswer);
   rpc GetPluginPanels(GetPluginPanelsRequest) returns (PluginPanelList);
   rpc RenderPluginPanel(RenderPluginPanelRequest) returns (PanelBlockList);
+  rpc GetCommunityThemes(GetCommunityThemesRequest) returns (ThemeCatalog);
+  rpc SubmitCommunityTheme(ThemeSubmission) returns (CommunityTheme);
 
   rpc GetSources(GetSourcesRequest) returns (SourceList);
   rpc GetServices(GetServicesRequest) returns (ServiceList);
@@ -2525,6 +2527,28 @@ message PluginCatalog {
   repeated PluginInfo plugins = 1;
   // Set when the marketplace could not be read.
   optional string marketplace_error = 2;
+}
+
+message GetCommunityThemesRequest {}
+
+message CommunityTheme {
+  string id = 1;
+  string name = 2;
+  string author = 3;
+  string description = 4;
+  map<string, string> vars = 5;
+}
+
+message ThemeCatalog {
+  repeated CommunityTheme themes = 1;
+  optional string marketplace_error = 2;
+}
+
+message ThemeSubmission {
+  string name = 1;
+  string author = 2;
+  string description = 3;
+  map<string, string> vars = 4;
 }
 
 

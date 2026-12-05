@@ -1081,6 +1081,29 @@ impl api::PluginApi for GrpcApi {
         Ok(convert::plugin_panels_from_proto(list.get_ref()))
     }
 
+    async fn community_themes(&self) -> Result<api::ThemeCatalog, ApiError> {
+        let catalog = self
+            .client()
+            .get_community_themes(Request::new(proto::GetCommunityThemesRequest {}))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::theme_catalog_from_proto(catalog.get_ref()))
+    }
+
+    async fn submit_community_theme(
+        &self,
+        submission: api::ThemeSubmission,
+    ) -> Result<api::CommunityTheme, ApiError> {
+        let theme = self
+            .client()
+            .submit_community_theme(Request::new(convert::theme_submission_to_proto(
+                &submission,
+            )))
+            .await
+            .map_err(wire_error)?;
+        Ok(convert::community_theme_from_proto(theme.get_ref()))
+    }
+
     async fn render_plugin_panel(
         &self,
         plugin: String,

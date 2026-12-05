@@ -67,9 +67,9 @@ pub use playlists::{
     PlaylistInfo, PlaylistPrivacy, PlaylistReorder,
 };
 pub use plugins::{
-    AUDIO_GRANT, ActionPlace, ActionTarget, LIBRARY_GRANT, PLAYBACK_GRANT, PanelBlock, PanelPlace,
-    PanelTarget, PluginAction, PluginCatalog, PluginInfo, PluginOrigin, PluginPanel, PluginUpdate,
-    STORAGE_GRANT,
+    AUDIO_GRANT, ActionPlace, ActionTarget, CommunityTheme, LIBRARY_GRANT, PLAYBACK_GRANT,
+    PanelBlock, PanelPlace, PanelTarget, PluginAction, PluginCatalog, PluginInfo, PluginOrigin,
+    PluginPanel, PluginUpdate, STORAGE_GRANT, ThemeCatalog, ThemeSubmission,
 };
 pub use prefs::{
     FrontendPref, MAX_PREF_ENTRIES_PER_CALL, MAX_PREF_FRONTEND_BYTES, MAX_PREF_KEY_BYTES,
@@ -787,6 +787,16 @@ pub trait PluginApi: Send + Sync {
         target: ActionTarget,
         input: Option<String>,
     ) -> Result<Option<String>, ApiError>;
+
+    /// Community themes offered by the marketplace. An unreachable index
+    /// returns an empty list with `marketplace_error` set.
+    async fn community_themes(&self) -> Result<ThemeCatalog, ApiError>;
+
+    /// Publish a custom theme from the in-app editor to the community marketplace.
+    async fn submit_community_theme(
+        &self,
+        submission: ThemeSubmission,
+    ) -> Result<CommunityTheme, ApiError>;
 
     /// The sections the integration plugins turned on fill, in the order
     /// their manifests list them. Changes with `Table::Plugins`.

@@ -88,6 +88,9 @@ impl Category {
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
+        if slug == "marketplace" {
+            return Some(Category::Plugins);
+        }
         Self::ALL
             .iter()
             .copied()
@@ -101,7 +104,7 @@ impl Category {
             Category::Interface => "settings_interface",
             Category::Library => "settings_library",
             Category::Connectivity => "settings_connectivity",
-            Category::Plugins => "plugins",
+            Category::Plugins => "marketplace",
             Category::Offline => "settings_offline",
             Category::Metadata => "settings_metadata",
             Category::Player => "settings_player",

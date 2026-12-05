@@ -77,6 +77,78 @@ pub fn plugin_catalog_from_proto(value: &PluginCatalog) -> api::PluginCatalog {
     }
 }
 
+pub fn community_theme_to_proto(value: &api::CommunityTheme) -> CommunityTheme {
+    CommunityTheme {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        author: value.author.clone(),
+        description: value.description.clone(),
+        vars: value
+            .vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    }
+}
+
+pub fn community_theme_from_proto(value: &CommunityTheme) -> api::CommunityTheme {
+    api::CommunityTheme {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        author: value.author.clone(),
+        description: value.description.clone(),
+        vars: value
+            .vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    }
+}
+
+pub fn theme_catalog_to_proto(value: &api::ThemeCatalog) -> ThemeCatalog {
+    ThemeCatalog {
+        themes: value.themes.iter().map(community_theme_to_proto).collect(),
+        marketplace_error: value.marketplace_error.clone(),
+    }
+}
+
+pub fn theme_catalog_from_proto(value: &ThemeCatalog) -> api::ThemeCatalog {
+    api::ThemeCatalog {
+        themes: value
+            .themes
+            .iter()
+            .map(community_theme_from_proto)
+            .collect(),
+        marketplace_error: value.marketplace_error.clone(),
+    }
+}
+
+pub fn theme_submission_to_proto(value: &api::ThemeSubmission) -> ThemeSubmission {
+    ThemeSubmission {
+        name: value.name.clone(),
+        author: value.author.clone(),
+        description: value.description.clone(),
+        vars: value
+            .vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    }
+}
+
+pub fn theme_submission_from_proto(value: &ThemeSubmission) -> api::ThemeSubmission {
+    api::ThemeSubmission {
+        name: value.name.clone(),
+        author: value.author.clone(),
+        description: value.description.clone(),
+        vars: value
+            .vars
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    }
+}
+
 fn action_place_to_proto(place: api::ActionPlace) -> ActionPlace {
     match place {
         api::ActionPlace::Palette => ActionPlace::Palette,

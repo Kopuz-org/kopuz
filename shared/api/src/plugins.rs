@@ -1,4 +1,6 @@
-//! Plugins: the ones the daemon runs, and what its marketplace offers.
+//! Plugins and community themes: what the daemon runs, and what the marketplace offers.
+
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PluginOrigin {
@@ -113,6 +115,31 @@ impl PluginUpdate {
 pub struct PluginCatalog {
     pub plugins: Vec<PluginInfo>,
     pub marketplace_error: Option<String>,
+}
+
+/// A community-shared theme listed in the marketplace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommunityTheme {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub vars: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThemeCatalog {
+    pub themes: Vec<CommunityTheme>,
+    pub marketplace_error: Option<String>,
+}
+
+/// A custom theme submitted from the in-app theme editor to the community marketplace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThemeSubmission {
+    pub name: String,
+    pub author: String,
+    pub description: String,
+    pub vars: BTreeMap<String, String>,
 }
 
 /// Where the app offers a plugin's action.

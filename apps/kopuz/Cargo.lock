@@ -7723,6 +7723,7 @@ dependencies = [
  "components",
  "gpui-kit",
  "kopuz-api",
+ "kopuz-config",
  "link",
  "store",
  "tracing",
