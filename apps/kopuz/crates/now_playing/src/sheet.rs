@@ -304,6 +304,11 @@ impl NowPlaying {
         let video = self.video();
         let open = self.detached || Chrome::global(cx).read(cx).is_sheet_open();
         let detached = self.detached;
+        let top_inset = if cfg!(target_os = "macos") && !window.is_fullscreen() {
+            px(38.)
+        } else {
+            px(20.)
+        };
 
         v_flex()
             .relative()
@@ -311,17 +316,13 @@ impl NowPlaying {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .items_center()
-            .justify_center()
-            .gap_6()
-            .p_10()
-            .pt_16()
             .child(
                 h_flex()
-                    .absolute()
-                    .top_6()
-                    .left_6()
-                    .right_6()
+                    .w_full()
+                    .flex_shrink_0()
+                    .pt(top_inset)
+                    .px_6()
+                    .pb_2()
                     .items_center()
                     .justify_between()
                     .child(
@@ -348,65 +349,77 @@ impl NowPlaying {
                     .child(div().size(CLOSE).flex_shrink_0()),
             )
             .child(
-                // The hero cover is drawn by the flying layer; this only says where it lands.
-                div()
-                    .id("sheet-hero-slot")
-                    .max_h(relative(hero.max_height()))
-                    .max_w(relative(HERO_WIDTH))
-                    .map(|slot| match video {
-                        Some(video) => {
-                            let room = stage_size.map_or(Pixels::MAX, |stage| {
-                                (stage.width - STAGE_PAD * 2.) * HERO_WIDTH
-                            });
-                            let width = (side * VIDEO_ASPECT).min(room);
-                            slot.flex_shrink_0()
-                                .w(width)
-                                .h(width / VIDEO_ASPECT)
-                                .child(video)
-                        }
-                        None => match slot_box(side, stacked) {
-                            SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
-                            SlotBox::Fill { width, max } => {
-                                slot.w(width).max_h(max).flex_1().min_h_0()
-                            }
-                        },
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_5()
+                    .px_10()
+                    .pb_8()
+                    .pt_2()
+                    .child(
+                        // The hero cover is drawn by the flying layer; this only says where it lands.
+                        div()
+                            .id("sheet-hero-slot")
+                            .max_h(relative(hero.max_height()))
+                            .max_w(relative(HERO_WIDTH))
+                            .map(|slot| match video {
+                                Some(video) => {
+                                    let room = stage_size.map_or(Pixels::MAX, |stage| {
+                                        (stage.width - STAGE_PAD * 2.) * HERO_WIDTH
+                                    });
+                                    let width = (side * VIDEO_ASPECT).min(room);
+                                    slot.flex_shrink_0()
+                                        .w(width)
+                                        .h(width / VIDEO_ASPECT)
+                                        .child(video)
+                                }
+                                None => match slot_box(side, stacked) {
+                                    SlotBox::Fixed(side) => slot.flex_shrink_0().size(side),
+                                    SlotBox::Fill { width, max } => {
+                                        slot.w(width).max_h(max).flex_1().min_h_0()
+                                    }
+                                },
+                            })
+                            .on_prepaint(move |bounds, _, cx| {
+                                owner
+                                    .update(cx, |this, cx| {
+                                        // A closing sheet's cover is headed for the bar, not back to this slot.
+                                        if this.sheet_focus.open && this.hero != Some(bounds) {
+                                            this.hero = Some(bounds);
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                            }),
+                    )
+                    .children(track.map(|track| self.title_block(&track, swap, window, cx)))
+                    .when(!use_bar, |stage| {
+                        stage.child(
+                            v_flex()
+                                .w_full()
+                                .max_w(rems(COLUMN))
+                                .items_center()
+                                .gap_4()
+                                .children(self.seek.clone())
+                                .child(self.transport(TransportMetrics::HERO, true, cx))
+                                .child(self.volume_control(true, cx)),
+                        )
                     })
-                    .on_prepaint(move |bounds, _, cx| {
-                        owner
+                    .on_prepaint(move |bounds, window, cx| {
+                        landed
                             .update(cx, |this, cx| {
-                                // A closing sheet's cover is headed for the bar, not back to this slot.
-                                if this.sheet_focus.open && this.hero != Some(bounds) {
-                                    this.hero = Some(bounds);
+                                if this.stage != Some(bounds) {
+                                    this.stage = Some(bounds);
                                     cx.notify();
+                                    window.request_animation_frame();
                                 }
                             })
                             .ok();
                     }),
             )
-            .children(track.map(|track| self.title_block(&track, swap, window, cx)))
-            .when(!use_bar, |stage| {
-                stage.child(
-                    v_flex()
-                        .w_full()
-                        .max_w(rems(COLUMN))
-                        .items_center()
-                        .gap_4()
-                        .children(self.seek.clone())
-                        .child(self.transport(TransportMetrics::HERO, true, cx))
-                        .child(self.volume_control(true, cx)),
-                )
-            })
-            .on_prepaint(move |bounds, window, cx| {
-                landed
-                    .update(cx, |this, cx| {
-                        if this.stage != Some(bounds) {
-                            this.stage = Some(bounds);
-                            cx.notify();
-                            window.request_animation_frame();
-                        }
-                    })
-                    .ok();
-            })
             .into_any_element()
     }
 
@@ -601,8 +614,8 @@ impl NowPlaying {
 }
 
 /// The hero's side: its preset, held inside the stage's padded box by width share and height share.
-/// Minimum vertical room reserved under the cover for header, title, seek bar and transport in `Auto` mode.
-const AUTO_CONTROLS_RESERVE: Pixels = px(260.);
+/// Minimum vertical room reserved under the cover for title, seek bar, transport and volume in `Auto` mode.
+const AUTO_CONTROLS_RESERVE: Pixels = px(310.);
 /// Fallback cover side for `Auto` before the stage is first measured.
 const AUTO_FALLBACK_SIDE: Pixels = px(420.);
 
