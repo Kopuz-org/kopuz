@@ -551,6 +551,7 @@ impl Render for QueueView {
             .child(
                 self.roving
                     .group(div().id("queue-list-group"), "QueueList")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -576,7 +577,11 @@ impl Render for QueueView {
                         .on_drop::<TrackDrag>(move |drag, _, cx| {
                             insert_at(end, drag.keys.to_vec(), cx)
                         }),
-                    ),
+                    )
+                    .child(components::scroll::bar(
+                        "queue-list-scrollbar",
+                        &self.scroll,
+                    )),
             )
             .when(!self.auto_follow, |panel| {
                 panel.child(

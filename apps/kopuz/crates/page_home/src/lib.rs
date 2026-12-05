@@ -583,7 +583,7 @@ impl Render for Home {
             true => state.flex(),
             false => state,
         };
-        focus::space_plays(
+        let page = focus::space_plays(
             v_flex()
                 .id("home")
                 .key_context("Home")
@@ -616,7 +616,8 @@ impl Render for Home {
         .when(bare && offline, |page| {
             page.child(fit(EmptyState::offline()))
         })
-        .children(empty.map(fit))
+        .children(empty.map(fit));
+        components::scroll::with_bar("home-scrollbar", &self.page, page)
     }
 }
 

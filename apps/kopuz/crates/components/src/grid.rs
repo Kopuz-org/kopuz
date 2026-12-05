@@ -422,6 +422,12 @@ impl<V: 'static> Bands<'_, V> {
             }
             _ => list.into_any_element(),
         };
+        let list = crate::scroll::with_bar(
+            SharedString::from(format!("{}-scrollbar", grid.id)),
+            &grid.scroll,
+            list,
+        )
+        .into_any_element();
         match self.rail {
             Some(rail) => h_flex()
                 .size_full()

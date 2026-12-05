@@ -507,11 +507,22 @@ impl Render for Settings {
                     }),
             );
         let body = match disc {
-            false => page.size_full().into_any_element(),
+            false => {
+                components::scroll::with_bar("settings-scrollbar", &self.scroll, page.size_full())
+                    .into_any_element()
+            }
             true => h_flex()
                 .size_full()
                 .child(self.disc(cx))
-                .child(page.flex_1().min_w_0().h_full())
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(page.size_full())
+                        .child(components::scroll::bar("settings-scrollbar", &self.scroll)),
+                )
                 .into_any_element(),
         };
         div()

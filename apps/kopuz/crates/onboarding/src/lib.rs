@@ -668,13 +668,17 @@ impl Render for FirstRun {
                 cx.listener(|this: &mut Self, _, _, cx| this.start_listening(cx)),
             ),
         };
-        div()
-            .id("first-run")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .bg(cx.theme().background)
-            .child(frame.child(div().w_full().track_focus(&self.body_focus).child(body)))
+        components::scroll::with_bar(
+            "first-run-scrollbar",
+            &self.scroll,
+            div()
+                .id("first-run")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .bg(cx.theme().background)
+                .child(frame.child(div().w_full().track_focus(&self.body_focus).child(body))),
+        )
     }
 }
 

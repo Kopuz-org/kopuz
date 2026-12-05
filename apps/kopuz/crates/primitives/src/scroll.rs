@@ -39,6 +39,35 @@ fn follow(id: ElementId, target: Pixels, window: &mut Window, cx: &mut App) -> P
     }
 }
 
+/// Overlays a vertical scrollbar for `handle` on the right edge of its `relative()` parent.
+pub fn bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+) -> AnyElement {
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            gpui_kit::component::scroll::Scrollbar::vertical(handle)
+                .id(id)
+                .viewport_from_layout(),
+        )
+        .into_any_element()
+}
+
+/// Wraps a full-size scrollable view in a `relative()` frame with a vertical scrollbar overlay.
+pub fn with_bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
+    id: impl Into<ElementId>,
+    handle: &H,
+    content: impl gpui_kit::IntoElement,
+) -> gpui_kit::Div {
+    div()
+        .relative()
+        .size_full()
+        .child(content)
+        .child(bar(id, handle))
+}
+
 /// Where the wheel has put this scroller, and what was last drawn for it.
 #[derive(Default, Clone, Copy)]
 struct Glide {
