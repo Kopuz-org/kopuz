@@ -92,21 +92,16 @@ async fn fetch_content(
 ) -> Result<(String, String), RegistryError> {
     let is_http = |s: &str| s.starts_with("http://") || s.starts_with("https://");
 
-    if is_http(url_or_path) || base_url_or_dir.is_some_and(is_http) {
-        {
-            let url = if is_http(url_or_path) {
-                url_or_path.to_string()
-            } else {
-                let base = base_url_or_dir
-                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                    .ok_or_else(|| {
-                        RegistryError::InvalidUrl(
-                            "Relative manifest URL requires an HTTP(S) base URL".to_string(),
-                        )
-                    })?;
-                format!("{}/{}", base, url_or_path.trim_start_matches("./"))
-            };
+    let http_url = if is_http(url_or_path) {
+        Some(url_or_path.to_string())
+    } else {
+        base_url_or_dir
+            .filter(|s| is_http(s))
+            .map(|base| format!("{}/{}", base, url_or_path.trim_start_matches("./")))
+    };
 
+    if let Some(url) = http_url {
+        {
             let client = utils::http::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -116,6 +111,8 @@ async fn fetch_content(
                 .get(&url)
                 .send()
                 .await
+                .map_err(|e| RegistryError::Network(e.to_string()))?
+                .error_for_status()
                 .map_err(|e| RegistryError::Network(e.to_string()))?
                 .text()
                 .await
@@ -200,6 +197,7 @@ impl StationRegistry {
                                 tracing::warn!("{}", msg);
                                 station_errors.push(msg);
                             } else {
+                                self.runtime_ids.remove(&manifest.id);
                                 self.stations.insert(manifest.id.clone(), manifest);
                             }
                         }

@@ -1,7 +1,6 @@
 //! Request signing and payloads for Libre.fm.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Serialize)]
 pub struct TrackMetadata<'a> {
@@ -10,9 +9,6 @@ pub struct TrackMetadata<'a> {
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) release_name: Option<&'a str>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) additional_info: Option<HashMap<&'a str, &'a str>>,
 }
 
 #[derive(Serialize)]

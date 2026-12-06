@@ -1,9 +1,9 @@
 //! The tonic shell over a running session: the gRPC wire.
 //!
-//! Reads and mutations are unary RPCs. Event delivery is a server-streaming
-//! subscription with a replay cursor, so the wire follows gRPC's native
-//! request/response and streaming semantics instead of simulating an HTTP
-//! request/response protocol inside a bidirectional stream.
+//! Reads and mutations are unary RPCs. Event delivery is a live server-streaming
+//! broadcast with a `Resync` greeting (no replay backlog), so the wire follows
+//! gRPC's native request/response and streaming semantics instead of simulating
+//! an HTTP request/response protocol inside a bidirectional stream.
 //! The reflection services are registered so `grpcurl` can list the schema,
 //! which is public in the repository anyway.
 

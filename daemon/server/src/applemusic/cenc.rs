@@ -41,9 +41,12 @@ fn read_box(data: &[u8], pos: usize) -> Option<(usize, usize, usize)> {
         if pos + 16 > data.len() {
             return None;
         }
-        let ext = u64be(data, pos + 8) as usize;
+        let ext = usize::try_from(u64be(data, pos + 8)).ok()?;
+        if ext < 16 {
+            return None;
+        }
         let body_start = pos + 16;
-        let body_end = pos + ext;
+        let body_end = pos.checked_add(ext)?;
         if body_end > data.len() {
             return None;
         }
@@ -397,14 +400,14 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
         let moof_start_pos = moof_pos as u64;
 
         let mdat_pos = moof_pos + moof_total;
-        let Some((_, _, mdat_total_size)) = read_box(data, mdat_pos) else {
+        let Some((mdat_body_start, mdat_body_end, mdat_total_size)) = read_box(data, mdat_pos)
+        else {
             break;
         };
         if box_type(data, mdat_pos) != MDAT {
             pos = moof_be;
             continue;
         }
-        let mdat_body_start = mdat_pos + 8;
         let mdat_payload_offset = mdat_body_start as u64;
 
         for (traf_pos, traf_bs, traf_be) in find_all_children(data, moof_bs, moof_be) {
@@ -456,7 +459,7 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
                 continue;
             }
 
-            let mdat_body_len = mdat_total_size.saturating_sub(8);
+            let mdat_body_len = mdat_body_end.saturating_sub(mdat_body_start);
             if mdat_body_start + mdat_body_len > data.len() {
                 continue;
             }

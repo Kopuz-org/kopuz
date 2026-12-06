@@ -52,18 +52,12 @@ impl Biquad {
         self.z2 = self.coeffs.b2 * sample - self.coeffs.a2 * output;
         output
     }
-
-    fn reset(&mut self) {
-        self.z1 = 0.0;
-        self.z2 = 0.0;
-    }
 }
 
 #[derive(Clone)]
 struct Band {
     frequency: f32,
     q: f32,
-    gain_db: f32,
     filters: Vec<Biquad>,
 }
 
@@ -72,32 +66,14 @@ impl Band {
         Self {
             frequency,
             q,
-            gain_db: 0.0,
             filters: vec![Biquad::new(Coefficients::identity()); channels.max(1)],
         }
     }
 
-    fn ensure_channels(&mut self, channels: usize, sample_rate: u32) {
-        let channels = channels.max(1);
-        if self.filters.len() == channels {
-            return;
-        }
-
-        let coeffs = self.current_coefficients(sample_rate);
-        self.filters = vec![Biquad::new(coeffs); channels];
-    }
-
     fn update_gain(&mut self, gain_db: f32, sample_rate: u32) {
-        self.gain_db = gain_db;
         let coeffs = peaking_coefficients(sample_rate, self.frequency, self.q, gain_db);
         for filter in &mut self.filters {
             filter.set_coefficients(coeffs);
-        }
-    }
-
-    fn reset_filters(&mut self) {
-        for filter in &mut self.filters {
-            filter.reset();
         }
     }
 
@@ -108,14 +84,6 @@ impl Band {
             self.filters.len().saturating_sub(1)
         };
         self.filters[index].process(sample)
-    }
-
-    fn current_coefficients(&self, sample_rate: u32) -> Coefficients {
-        if self.gain_db.abs() < 0.01 {
-            Coefficients::identity()
-        } else {
-            peaking_coefficients(sample_rate, self.frequency, self.q, self.gain_db)
-        }
     }
 }
 
@@ -138,13 +106,13 @@ impl Equalizer {
             }),
             output_gain: 1.0,
         };
-        equalizer.rebuild(false);
+        equalizer.rebuild();
         equalizer
     }
 
     pub fn set_settings(&mut self, settings: EqualizerSettings) {
         self.settings = settings;
-        self.rebuild(false);
+        self.rebuild();
     }
 
     pub fn process_in_place(&mut self, samples: &mut [f32]) {
@@ -166,7 +134,7 @@ impl Equalizer {
         }
     }
 
-    fn rebuild(&mut self, reset_filter_state: bool) {
+    fn rebuild(&mut self) {
         let resolved_bands = self.settings.resolved_bands();
         let max_boost = resolved_bands
             .iter()
@@ -177,17 +145,13 @@ impl Equalizer {
         self.output_gain = db_to_linear(self.settings.preamp_db - max_boost);
 
         for (band, gain) in self.bands.iter_mut().zip(resolved_bands) {
-            band.ensure_channels(self.channels, self.sample_rate);
             band.update_gain(gain, self.sample_rate);
-            if reset_filter_state {
-                band.reset_filters();
-            }
         }
     }
 }
 
 fn peaking_coefficients(sample_rate: u32, frequency: f32, q: f32, gain_db: f32) -> Coefficients {
-    if gain_db.abs() < 0.01 || sample_rate == 0 {
+    if gain_db.abs() < 0.01 || sample_rate == 0 || frequency >= sample_rate as f32 * 0.45 {
         return Coefficients::identity();
     }
 

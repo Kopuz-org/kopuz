@@ -924,8 +924,10 @@ fn reprobe_from_buffer(
         .map(|t| t.id)
         .ok_or_else(|| "no audio track after re-probe".to_string())?;
 
-    seek_reader(format.as_mut(), decoder, track_id, target);
-    Ok((format, track_id))
+    match seek_reader(format.as_mut(), decoder, track_id, target) {
+        SeekOutcome::Done => Ok((format, track_id)),
+        SeekOutcome::NeedsReprobe(_) => Err("seek after re-probe failed".to_string()),
+    }
 }
 
 pub(crate) fn parse_opushead_channels(extra: &[u8]) -> Option<u8> {

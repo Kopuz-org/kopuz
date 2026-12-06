@@ -292,7 +292,6 @@ impl HubSyncService {
 
     async fn push_pending(&self) -> Result<(), ApiError> {
         let (user_id, key) = self.hub.e2ee_key(SYNC_DOMAIN)?;
-        let hub_url = self.hub.hub_url().await;
         let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
 
         loop {
@@ -321,8 +320,7 @@ impl HubSyncService {
                 });
             }
 
-            let resp = self
-                .hub
+            self.hub
                 .authed_channel_rpc(|channel, token| {
                     let device_id = device_id.clone();
                     let ops = incoming.clone();
@@ -338,15 +336,6 @@ impl HubSyncService {
                 .hub_sync_ack_outbox(max_client_seq)
                 .await
                 .map_err(|e| ApiError::internal(format!("acking sync outbox: {e}")))?;
-            self.db
-                .hub_sync_advance_cursor(
-                    &user_id,
-                    &hub_url,
-                    resp.highest_server_seq,
-                    unix_now_secs(),
-                )
-                .await
-                .map_err(|e| ApiError::internal(format!("advancing sync cursor: {e}")))?;
         }
     }
 
@@ -378,7 +367,7 @@ impl HubSyncService {
                 })
                 .await?;
 
-            let mut max_seq = since.max(resp.latest_server_seq);
+            let mut max_seq = since;
             for op in &resp.ops {
                 max_seq = max_seq.max(op.server_seq);
                 if op.device_id == own_device_id {
@@ -387,6 +376,9 @@ impl HubSyncService {
                 if let Err(error) = self.apply_encrypted_op(&user_id, &key, op).await {
                     tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
                 }
+            }
+            if !resp.has_more {
+                max_seq = max_seq.max(resp.latest_server_seq);
             }
 
             self.db

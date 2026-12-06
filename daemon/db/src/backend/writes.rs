@@ -384,7 +384,7 @@ pub async fn upsert_albums(
     albums: &[Album],
 ) -> Result<(), DbError> {
     let src = source.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     for a in albums {
         upsert_album(&mut tx, src, a).await?;
     }
@@ -394,7 +394,7 @@ pub async fn upsert_albums(
 
 /// The artist an unlinked album is billed to when every track credits several of the same artist rows, matched by row, never by name.
 async fn credited_album_artist(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    conn: &mut sqlx::SqliteConnection,
     src: &str,
     album_id: &str,
 ) -> Result<Option<i64>, DbError> {
@@ -405,7 +405,7 @@ async fn credited_album_artist(
     )
     .bind(src)
     .bind(album_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(conn)
     .await?;
     Ok(album_artist_among(&credits))
 }
@@ -432,7 +432,7 @@ fn album_artist_among(credits: &[(i64, i64)]) -> Option<i64> {
 }
 
 async fn upsert_album(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    conn: &mut sqlx::SqliteConnection,
     src: &str,
     a: &Album,
 ) -> Result<(), DbError> {
@@ -450,10 +450,10 @@ async fn upsert_album(
         .filter(|id| !id.is_empty());
     let artist_pk = match (billed.is_empty(), artist_id) {
         (true, _) => None,
-        (false, Some(id)) => Some(file_artist(tx, src, billed, Some(id)).await?),
-        (false, None) => match credited_album_artist(tx, src, &a.id).await? {
+        (false, Some(id)) => Some(file_artist(conn, src, billed, Some(id)).await?),
+        (false, None) => match credited_album_artist(conn, src, &a.id).await? {
             Some(pk) => Some(pk),
-            None => Some(file_artist(tx, src, billed, None).await?),
+            None => Some(file_artist(conn, src, billed, None).await?),
         },
     };
 
@@ -475,7 +475,7 @@ async fn upsert_album(
             manual,
             artist_pk
         )
-        .execute(&mut **tx)
+        .execute(conn)
         .await?;
     Ok(())
 }

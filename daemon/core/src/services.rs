@@ -901,6 +901,9 @@ pub fn probe_target(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
         | MusicService::Subsonic
         | MusicService::Custom
         | MusicService::Nextcloud => probe_address(draft),
+        MusicService::Plugin if reads_folders(service, draft) => {
+            Ok(ProbeTarget::Folders(folder_paths(&draft.values)))
+        }
         MusicService::Plugin if asks_address => probe_address(draft),
         MusicService::YtMusic
         | MusicService::SoundCloud

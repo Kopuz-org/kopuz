@@ -244,8 +244,9 @@ impl DeviceChangeBehavior {
 
     pub fn from_value_str(value: &str) -> Self {
         match value {
+            "resume" => Self::Resume,
             "pause" => Self::Pause,
-            _ => Self::Resume,
+            _ => Self::default(),
         }
     }
 }
@@ -688,7 +689,8 @@ impl OfflineQuality {
             "192" => Self::Kbps192,
             "256" => Self::Kbps256,
             "320" => Self::Kbps320,
-            _ => Self::Original,
+            "original" => Self::Original,
+            _ => Self::default(),
         }
     }
 }

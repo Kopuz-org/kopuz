@@ -28,6 +28,8 @@ pub const LIBRARY_GRANT: &str = "$library:read";
 pub const AUDIO_GRANT: &str = "$audio:read";
 /// The same for keeping a store of its own.
 pub const STORAGE_GRANT: &str = "$storage:own";
+/// The same for reading user-chosen folders.
+pub const FOLDERS_GRANT: &str = "$folders:read";
 
 /// Everything installing `manifest` agrees to: the hosts it reaches, and the
 /// grants beyond them it asks for.
@@ -44,6 +46,9 @@ pub fn grants(manifest: &Manifest) -> BTreeSet<String> {
     }
     if manifest.permissions.keeps_storage() {
         agreed.insert(STORAGE_GRANT.to_string());
+    }
+    if manifest.permissions.reads_folders() {
+        agreed.insert(FOLDERS_GRANT.to_string());
     }
     agreed
 }
@@ -63,6 +68,9 @@ pub fn listing_grants(listing: &crate::market::Listing) -> BTreeSet<String> {
     }
     if listing.storage == crate::manifest::StorageAccess::Own {
         shown.insert(STORAGE_GRANT.to_string());
+    }
+    if listing.folders == crate::manifest::FolderAccess::Read {
+        shown.insert(FOLDERS_GRANT.to_string());
     }
     shown
 }

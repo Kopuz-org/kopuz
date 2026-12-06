@@ -471,9 +471,12 @@ pub async fn browse_continuation_maybe_auth(
         "context": { "client": context, "user": { "lockedSafetyMode": false } },
     });
     let mut req = http_client()
-        .post(format!(
-            "{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse?ctoken={continuation}&continuation={continuation}&prettyPrint=false"
-        ))
+        .post(format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse"))
+        .query(&[
+            ("ctoken", continuation),
+            ("continuation", continuation),
+            ("prettyPrint", "false"),
+        ])
         .header("User-Agent", client.user_agent)
         .header("Content-Type", "application/json")
         .header("X-Goog-Api-Format-Version", "1")
@@ -511,6 +514,7 @@ pub async fn visitor_id(cookies: Option<&str>) -> Result<String, String> {
         ))
         .header("User-Agent", client.user_agent)
         .header("Content-Type", "application/json")
+        .header("X-Goog-Api-Format-Version", "1")
         .header("X-YouTube-Client-Name", client.client_id)
         .header("X-YouTube-Client-Version", client.version())
         .header("X-Origin", ORIGIN_YOUTUBE_MUSIC)

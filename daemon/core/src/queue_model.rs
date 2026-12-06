@@ -180,9 +180,6 @@ impl QueueModel {
         if self.loop_mode == LoopMode::Track {
             return NextOutcome::Play(self.current);
         }
-        if self.shuffle && self.loop_mode == LoopMode::Queue && self.current + 1 >= queue_len {
-            self.start_new_round();
-        }
         let mut idx = self.current;
         for _ in 0..queue_len {
             if !Self::has_following_track(idx, queue_len, self.loop_mode) {
@@ -204,6 +201,12 @@ impl QueueModel {
 
     /// The tracks stepped over stay out of history.
     pub fn advance_next_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
+        if self.shuffle && self.loop_mode == LoopMode::Queue {
+            self.repair_shuffle_order();
+            if !self.shuffle_order.is_empty() && self.current + 1 >= self.shuffle_order.len() {
+                self.start_new_round();
+            }
+        }
         let outcome = self.peek_next_where(playable);
         if let NextOutcome::Play(idx) = outcome {
             self.push_history_dedup();
@@ -247,10 +250,32 @@ impl QueueModel {
     /// Jump to a physical index, recording history. With shuffle, the target
     /// becomes position 0 of a fresh permutation. Returns the logical position.
     pub fn jump_to(&mut self, physical_idx: usize) -> usize {
-        self.push_history_dedup();
-        self.current = physical_idx;
+        if self.items.is_empty() {
+            self.current = 0;
+            return 0;
+        }
+        let physical_idx = physical_idx.min(self.items.len() - 1);
         if self.shuffle {
+            self.repair_shuffle_order();
+            let mut physical_history: Vec<usize> = self
+                .history
+                .iter()
+                .filter_map(|&pos| self.shuffle_order.get(pos).copied())
+                .collect();
+            if let Some(&prev_phys) = self.shuffle_order.get(self.current)
+                && physical_history.last() != Some(&prev_phys)
+            {
+                physical_history.push(prev_phys);
+            }
+            self.current = physical_idx;
             self.rebuild_shuffle_order();
+            self.history = physical_history
+                .into_iter()
+                .filter_map(|phys| self.shuffle_order.iter().position(|&p| p == phys))
+                .collect();
+        } else {
+            self.push_history_dedup();
+            self.current = physical_idx;
         }
         self.current
     }
@@ -463,13 +488,23 @@ impl QueueModel {
     pub fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         if self.shuffle {
+            let physical_history = std::mem::take(&mut self.history);
             self.rebuild_shuffle_order();
+            self.history = physical_history
+                .into_iter()
+                .filter_map(|phys| self.shuffle_order.iter().position(|&p| p == phys))
+                .collect();
         } else {
             self.current = self
                 .shuffle_order
                 .get(self.current)
                 .copied()
                 .unwrap_or(self.current);
+            self.history = self
+                .history
+                .iter()
+                .filter_map(|&pos| self.shuffle_order.get(pos).copied())
+                .collect();
         }
     }
 
@@ -480,13 +515,13 @@ impl QueueModel {
     pub fn rebuild_shuffle_order(&mut self) {
         use rand::seq::SliceRandom;
         let queue_len = self.items.len();
-        let current_idx = self.current;
 
         if queue_len == 0 {
             self.shuffle_order = Vec::new();
             self.current = 0;
             return;
         }
+        let current_idx = self.current.min(queue_len - 1);
 
         let mut order: Vec<usize> = Vec::with_capacity(queue_len);
         order.push(current_idx);

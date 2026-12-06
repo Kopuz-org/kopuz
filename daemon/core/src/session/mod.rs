@@ -52,6 +52,7 @@ const RADIO_RECENT: usize = 50;
 /// The queue as `api::QueueSnapshot` reports it: tracks in play order, `position` a play-order index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct QueueMirrorSnapshot {
+    pub rev: u64,
     pub tracks: Vec<Track>,
     /// Unshuffled index of each play-order position; empty while shuffle is off.
     pub shuffle_order: Vec<usize>,
@@ -1058,6 +1059,7 @@ impl Session {
             SessionCmd::QueueMirror(reply) => {
                 let (tracks, shuffle_order) = self.model.play_order();
                 let _ = reply.send(QueueMirrorSnapshot {
+                    rev: self.queue_rev,
                     tracks,
                     shuffle_order,
                     position: self.model.current_position(),
@@ -1322,8 +1324,9 @@ impl Session {
                     return Err(ApiError::invalid_input("no track at that queue position"));
                 }
                 self.admit_offline(self.model.items().get(index))?;
-                let position = self.model.jump_to(index);
-                self.start_load(position, false);
+                let mut candidate = self.model.clone();
+                let position = candidate.jump_to(index);
+                self.start_immediate_load(candidate, position)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Insert { index, keys } => {
@@ -1332,7 +1335,13 @@ impl Session {
                     return Err(ApiError::invalid_input("queue position out of range"));
                 }
                 let tracks = self.materialize_keys(keys).await?;
+                let count = tracks.len();
                 self.model.insert_at(index, tracks);
+                if let Some(pending) = self.pending_transition.as_mut()
+                    && index <= pending.to_position
+                {
+                    pending.to_position += count;
+                }
                 self.rearm_gapless();
                 Ok(self.publish(state_tx, true))
             }

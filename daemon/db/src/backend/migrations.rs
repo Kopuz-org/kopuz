@@ -960,8 +960,7 @@ pub async fn finalize_migration(pool: &SqlitePool, config_dir: &Path) -> Result<
     let mut renamed = 0;
     for f in LEGACY_FILES {
         let src = config_dir.join(f);
-        if consumed.iter().any(|c| c == f) && src.exists() {
-            backup_aside(&src);
+        if consumed.iter().any(|c| c == f) && src.exists() && backup_aside(&src) {
             renamed += 1;
         }
     }
@@ -1526,7 +1525,7 @@ fn read_json_tolerant<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> 
 /// Rename `X.json` → `X.json.bak`. If a `.bak` already exists, the OLD one is
 /// aged to `.bak.<unix>` so the plain `.bak` is always the freshest copy —
 /// a later import never reads a `.bak`. Never deletes. Best-effort.
-fn backup_aside(src: &Path) {
+fn backup_aside(src: &Path) -> bool {
     let mut dst = src.as_os_str().to_os_string();
     dst.push(".bak");
     let dst = std::path::PathBuf::from(dst);
@@ -1535,12 +1534,14 @@ fn backup_aside(src: &Path) {
         aged.push(format!(".{}", now_secs()));
         if let Err(e) = std::fs::rename(&dst, std::path::PathBuf::from(aged)) {
             tracing::warn!(error = %e, "db: could not age old .bak aside");
-            return;
+            return false;
         }
     }
     if let Err(e) = std::fs::rename(src, &dst) {
         tracing::warn!(error = %e, src = %src.display(), "db: could not back up legacy json");
+        return false;
     }
+    true
 }
 
 // ---------------------------------------------------------------------------

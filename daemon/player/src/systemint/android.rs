@@ -415,7 +415,7 @@ fn resolve_artwork(url: &str) -> Option<String> {
         normalize_artwork(url)
     };
     tracing::trace!(
-        input = &url[..url.len().min(48)],
+        input = &url[..url.floor_char_boundary(48)],
         ?resolved,
         "resolve_artwork"
     );
@@ -475,28 +475,30 @@ fn data_url_to_file(url: &str) -> Option<String> {
 }
 
 fn percent_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.bytes().peekable();
-    while let Some(b) = chars.next() {
-        if b == b'%' {
-            let h1 = chars.next().map(hex_val).unwrap_or(0);
-            let h2 = chars.next().map(hex_val).unwrap_or(0);
-            out.push(char::from(h1 << 4 | h2));
-        } else if b == b'+' {
-            out.push(' ');
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(h1), Some(h2)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((h1 << 4) | h2);
+            i += 3;
         } else {
-            out.push(char::from(b));
+            out.push(bytes[i]);
+            i += 1;
         }
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
-fn hex_val(b: u8) -> u8 {
+fn hex_val(b: u8) -> Option<u8> {
     match b {
-        b'0'..=b'9' => b - b'0',
-        b'a'..=b'f' => b - b'a' + 10,
-        b'A'..=b'F' => b - b'A' + 10,
-        _ => 0,
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 

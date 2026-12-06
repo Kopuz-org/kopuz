@@ -1,6 +1,6 @@
 use super::metadata::{
     ScannedTrack, album_credit, album_id_is_current, folder_key, is_folder_album, make_album_id,
-    read_metadata, title_key, track_is_current,
+    read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
 use super::utils::is_artist_image_file;
@@ -33,18 +33,11 @@ pub async fn scan_directory(
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let existing_paths: HashSet<PathBuf> = library
-        .tracks
-        .iter()
-        .filter(|track| track_is_current(track))
-        .filter_map(|t| t.id.local_path().map(Path::to_path_buf))
-        .collect();
-
     let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
-        existing = existing_paths.len(),
+        existing = library.tracks.len(),
         "scanning library directory"
     );
 
@@ -468,6 +461,10 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
 async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
+    let mut visited = HashSet::new();
+    if let Ok(canon) = tokio::fs::canonicalize(root).await {
+        visited.insert(canon);
+    }
     let mut dirs = vec![root.to_path_buf()];
 
     while let Some(dir) = dirs.pop() {
@@ -483,7 +480,13 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
                 .map(|t| t.is_dir())
                 .unwrap_or(false);
             if is_dir {
-                dirs.push(path);
+                let canon = match tokio::fs::canonicalize(&path).await {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                };
+                if visited.insert(canon) {
+                    dirs.push(path);
+                }
             } else if is_artist_image_file(&path) {
                 artist_image_dirs.push((dir.clone(), path));
             } else if is_audio_file(&path) {

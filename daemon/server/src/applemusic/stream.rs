@@ -523,13 +523,17 @@ pub async fn resolve_and_decrypt(
     }
 
     let plaintext_cache = (cache_policy() == CachePolicy::Decrypted).then_some(cache_path);
-    track.begin_decrypt(cdm, cdm_session, key_id, progress, move |decrypted| {
-        if let Some(path) = plaintext_cache {
-            store_decrypted_blocking(&path, &decrypted);
-        }
-        hand_over(&decrypted, complete);
-    })?;
-    Ok(track)
+    tokio::task::spawn_blocking(move || {
+        track.begin_decrypt(cdm, cdm_session, key_id, progress, move |decrypted| {
+            if let Some(path) = plaintext_cache {
+                store_decrypted_blocking(&path, &decrypted);
+            }
+            hand_over(&decrypted, complete);
+        })?;
+        Ok(track)
+    })
+    .await
+    .map_err(|e| format!("decrypt task failed: {e}"))?
 }
 
 /// Play bytes we already hold, by licensing them again.
@@ -572,15 +576,19 @@ async fn licence_and_decrypt(
     sink.push(&encrypted);
     sink.finish();
     // Already cached here, so only a sink hears when it finishes.
-    track.begin_decrypt(cdm, cdm_session, key_id, progress, move |decrypted| {
-        if let Some(complete) = complete {
-            complete(crate::stream::stream_buffer::Captured {
-                bytes: decrypted,
-                content_type: Some("audio/mp4".into()),
-            });
-        }
-    })?;
-    Ok(track)
+    tokio::task::spawn_blocking(move || {
+        track.begin_decrypt(cdm, cdm_session, key_id, progress, move |decrypted| {
+            if let Some(complete) = complete {
+                complete(crate::stream::stream_buffer::Captured {
+                    bytes: decrypted,
+                    content_type: Some("audio/mp4".into()),
+                });
+            }
+        })?;
+        Ok(track)
+    })
+    .await
+    .map_err(|e| format!("decrypt task failed: {e}"))?
 }
 
 /// The whole track, decrypted, for storing offline.

@@ -423,7 +423,7 @@ pub fn album_info_from_proto(value: &AlbumInfo) -> api::AlbumInfo {
         title: value.title.clone(),
         artist: value.artist.clone(),
         genre: value.genre.clone(),
-        year: value.year as u16,
+        year: year_from_proto(value.year),
         artist_key: value.artist_key.clone(),
         artwork: value.artwork.as_ref().and_then(artwork_ref_from_proto),
     }

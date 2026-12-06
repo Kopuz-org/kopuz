@@ -160,9 +160,9 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
                 }
             },
             _ = tick.tick() => {
-                match clients.count() == 0 {
-                    true if playing
-                        && alone_since.get_or_insert_with(Instant::now).elapsed() >= APP_GONE_AFTER =>
+                match clients.count() == 0 && playing {
+                    true if alone_since.get_or_insert_with(Instant::now).elapsed()
+                        >= APP_GONE_AFTER =>
                     {
                         tracing::info!("every app is gone with music still playing; pausing it");
                         if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
@@ -324,18 +324,18 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         player::systemint::init();
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::spawn(move || {
-            let code = match runtime.block_on(run(args)) {
-                Ok(()) => 0,
-                Err(error) => {
-                    tracing::error!(%error, "kopuzd exited with an error");
-                    1
-                }
-            };
-            std::process::exit(code);
+            let result = runtime.block_on(run(args)).map_err(|e| e.to_string());
+            runtime.shutdown_background();
+            let _ = done_tx.send(result);
+            player::systemint::stop_main_loop();
         });
         player::systemint::park_main_loop();
-        Ok(())
+        match done_rx.try_recv() {
+            Ok(Ok(())) | Err(_) => Ok(()),
+            Ok(Err(error)) => Err(error.into()),
+        }
     }
 
     #[cfg(not(target_os = "macos"))]

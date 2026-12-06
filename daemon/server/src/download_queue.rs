@@ -87,7 +87,17 @@ mod tests {
     #[test]
     fn item_cancellation_survives_removal_until_explicitly_requeued() {
         let mut queue = DownloadQueue::default();
+        queue.items.push(DownloadItem {
+            id: "track".to_owned(),
+            title: "Song".to_owned(),
+            artist: "Artist".to_owned(),
+            status: DownloadStatus::Failed,
+            bytes_done: 0,
+            bytes_total: 100,
+        });
         queue.cancel_item("track");
+        queue.dismiss();
+        assert!(queue.items.is_empty());
         assert!(queue.is_item_cancelled("track"));
 
         queue.clear_item_cancellation("track");

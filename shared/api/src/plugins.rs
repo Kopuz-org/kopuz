@@ -60,6 +60,7 @@ impl PluginInfo {
             (LIBRARY_GRANT, self.reads_library),
             (AUDIO_GRANT, self.reads_audio),
             (STORAGE_GRANT, self.keeps_storage),
+            (FOLDERS_GRANT, self.reads_folders),
         ];
         for (grant, held) in asked {
             if held || adds(grant) {
@@ -92,8 +93,16 @@ pub const LIBRARY_GRANT: &str = "$library:read";
 pub const AUDIO_GRANT: &str = "$audio:read";
 /// In [`PluginUpdate::added_hosts`], no host: the update newly asks to keep a store of its own.
 pub const STORAGE_GRANT: &str = "$storage:own";
+/// In [`PluginUpdate::added_hosts`], no host: the update newly asks to read user-chosen folders.
+pub const FOLDERS_GRANT: &str = "$folders:read";
 
-const GRANTS: [&str; 4] = [PLAYBACK_GRANT, LIBRARY_GRANT, AUDIO_GRANT, STORAGE_GRANT];
+const GRANTS: [&str; 5] = [
+    PLAYBACK_GRANT,
+    LIBRARY_GRANT,
+    AUDIO_GRANT,
+    STORAGE_GRANT,
+    FOLDERS_GRANT,
+];
 
 impl PluginUpdate {
     /// The hosts it reaches that the installed version does not.

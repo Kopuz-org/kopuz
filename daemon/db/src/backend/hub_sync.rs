@@ -66,7 +66,7 @@ pub async fn enqueue_op(
     payload_json: &str,
     created_at: i64,
 ) -> Result<u64, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     sqlx::query(
         "INSERT INTO hub_sync_state (user_id, hub_url, last_server_seq, next_client_seq, last_synced_at) \
          VALUES (?1, ?2, 0, 1, 0) \
@@ -158,7 +158,7 @@ pub async fn try_apply_lww(
     device_id: &str,
     tombstone: bool,
 ) -> Result<bool, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     let existing: Option<(i64, String)> = sqlx::query_as(
         "SELECT hlc_ms, device_id FROM hub_sync_lww WHERE namespace = ?1 AND entity_key = ?2",
     )

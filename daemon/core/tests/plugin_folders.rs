@@ -97,7 +97,10 @@ async fn a_plugin_that_reads_folders_says_so_and_its_sources_take_folders() {
         .expect("listed");
     assert!(shown.reads_folders, "the Plugins page warns before install");
 
-    let installed = market.install("songs", &[]).await.expect("installed");
+    let installed = market
+        .install("songs", &shown.consent())
+        .await
+        .expect("installed");
     assert!(installed.reads_folders);
 
     // Its sources are folders, not an address.

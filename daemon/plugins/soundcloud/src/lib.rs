@@ -58,7 +58,7 @@ fn extract_attr<'a>(chunk: &'a str, attr: &str) -> Option<&'a str> {
 /// `client_id:"…"` (and occasionally as a quoted JSON key); both are covered.
 fn find_client_id(js: &str) -> Option<String> {
     for marker in ["client_id:\"", "\"client_id\":\"", "client_id=\""] {
-        if let Some(pos) = js.find(marker) {
+        for (pos, _) in js.match_indices(marker) {
             let id: String = js[pos + marker.len()..]
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric())
@@ -412,15 +412,18 @@ impl Source for SoundCloud {
         if self.token.is_none() {
             return Ok(TrackPage::last(Vec::new()));
         }
-        let url = match cursor {
-            Some(cursor) => cursor.to_string(),
-            None => format!(
-                "{API_V2}/users/{}/track_likes?client_id={}&limit=200&linked_partitioning=1",
-                self.signed_in_user()?,
-                self.client_id(false)?
-            ),
+        let json = match cursor {
+            Some(cursor) => self.json(self.get(cursor), "SoundCloud likes")?,
+            None => {
+                let user_id = self.signed_in_user()?;
+                self.with_client_id(|cid| {
+                    let url = format!(
+                        "{API_V2}/users/{user_id}/track_likes?client_id={cid}&limit=200&linked_partitioning=1"
+                    );
+                    self.json(self.get(&url), "SoundCloud likes")
+                })?
+            }
         };
-        let json = self.json(self.get(&url), "SoundCloud likes")?;
         let tracks = json
             .get("collection")
             .and_then(Value::as_array)
@@ -467,20 +470,23 @@ impl Source for SoundCloud {
         if self.token.is_none() {
             return Ok(Vec::new());
         }
-        let mut next = Some(format!(
-            "{API_V2}/users/{}/playlists?client_id={}&limit=50&linked_partitioning=1",
-            self.signed_in_user()?,
-            self.client_id(false)?
-        ));
+        let user_id = self.signed_in_user()?;
+        let first = self.with_client_id(|cid| {
+            let url = format!(
+                "{API_V2}/users/{user_id}/playlists?client_id={cid}&limit=50&linked_partitioning=1"
+            );
+            self.json(self.get(&url), "SoundCloud playlists")
+        })?;
         let mut out = Vec::new();
+        let mut next = Some(Ok(first));
         let mut pages = 0;
-        while let Some(url) = next.take() {
+        while let Some(page) = next.take() {
             if pages >= 10 {
                 kopuz_plugin_sdk::warn!("SoundCloud playlists pagination cap hit; list is partial");
                 break;
             }
             pages += 1;
-            let json = self.json(self.get(&url), "SoundCloud playlists")?;
+            let json = page?;
             for playlist in json
                 .get("collection")
                 .and_then(Value::as_array)
@@ -504,7 +510,7 @@ impl Source for SoundCloud {
                         .map(upscale_artwork),
                 });
             }
-            next = next_href(&json);
+            next = next_href(&json).map(|url| self.json(self.get(&url), "SoundCloud playlists"));
         }
         Ok(out)
     }
@@ -515,12 +521,14 @@ impl Source for SoundCloud {
         if self.token.is_none() {
             return Ok(Vec::new());
         }
+        let json = self.with_client_id(|cid| {
+            self.json(
+                self.get(&format!("{API_V2}/playlists/{playlist_id}"))
+                    .query(&[("client_id", cid)]),
+                "SoundCloud playlist",
+            )
+        })?;
         let cid = self.client_id(false)?;
-        let json = self.json(
-            self.get(&format!("{API_V2}/playlists/{playlist_id}"))
-                .query(&[("client_id", cid.as_str())]),
-            "SoundCloud playlist",
-        )?;
         let ids: Vec<u64> = json
             .get("tracks")
             .and_then(Value::as_array)

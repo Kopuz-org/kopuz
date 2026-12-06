@@ -218,17 +218,20 @@ fn client_for(
         .ok()
 }
 
+fn normalize_host(host: &str) -> String {
+    host.trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
 /// A host written as an address skips the lookup [`Gate`] filters, so it is
 /// held to the same rule here: on this machine or its network, only the
 /// configured server.
 fn local_literal(host: &str, server_host: Option<&str>) -> bool {
-    let normal = host.trim_end_matches('.').to_ascii_lowercase();
-    normal
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(local)
-        && server_host != Some(normal.as_str())
+    let normal = normalize_host(host);
+    normal.parse::<std::net::IpAddr>().is_ok_and(local)
+        && server_host.map(normalize_host).as_deref() != Some(normal.as_str())
 }
 
 /// Allowed names are checked before the lookup; this checks where they lead.
@@ -283,7 +286,7 @@ fn host_of(url: &str) -> Option<String> {
     reqwest::Url::parse(url)
         .ok()?
         .host_str()
-        .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        .map(normalize_host)
 }
 
 impl State {
@@ -472,12 +475,18 @@ impl details::Host for State {
     }
 }
 
+const MAX_DECRYPTIONS: usize = 256;
+const MAX_DECRYPTION_URL_BYTES: usize = 8192;
+
 impl decryption::Host for State {
     async fn aes_ctr(&mut self, url: String, key: Vec<u8>, iv: Vec<u8>, skip: u32) {
         let (Ok(key), Ok(iv)) = (key.try_into(), iv.try_into()) else {
             tracing::warn!(plugin = %self.plugin_id, "plugin stream key ignored: a key and an IV are 16 bytes each");
             return;
         };
+        if url.len() > MAX_DECRYPTION_URL_BYTES || self.decryptions.len() >= MAX_DECRYPTIONS {
+            return;
+        }
         self.decryptions.insert(url, Decryption { key, iv, skip });
     }
 }
@@ -489,7 +498,7 @@ impl tcp::Host for State {
         port: u16,
         timeout_ms: Option<u32>,
     ) -> Result<u32, tcp::TcpError> {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = normalize_host(&host);
         if !self.reaches(&host) {
             tracing::warn!(plugin = %self.plugin_id, %host, "plugin connection to an undeclared host refused");
             return Err(tcp::TcpError::Denied(format!(

@@ -461,11 +461,6 @@ impl YouTubeMusicClient {
     // hands an empty header to the parser, which the lower-level
     // discover/mix `post` and innertube::browse interpret as unauthenticated.
 
-    #[cfg(test)]
-    pub(crate) async fn acting_as(&self) -> Option<String> {
-        innertube::as_account(self.page_id.clone(), async { innertube::page_id() }).await
-    }
-
     /// Whether this client has cookies — i.e. the user is signed in rather than
     /// browsing YT anonymously.
     pub fn is_authenticated(&self) -> bool {
@@ -473,20 +468,25 @@ impl YouTubeMusicClient {
     }
 
     pub async fn fetch_track(&self, video_id: &str) -> Result<Option<Track>, String> {
-        mix::watch_track(video_id, self.cookies.as_deref()).await
+        self.account(async { mix::watch_track(video_id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn account_avatar(&self) -> Result<Option<String>, String> {
         let Some(cookies) = self.cookies.as_deref() else {
             return Ok(None);
         };
-        let menu = innertube::post(
-            clients::WEB_REMIX,
-            "account/account_menu",
-            serde_json::json!({}),
-            Some(cookies),
-        )
-        .await?;
+        let menu = self
+            .account(async {
+                innertube::post(
+                    clients::WEB_REMIX,
+                    "account/account_menu",
+                    serde_json::json!({}),
+                    Some(cookies),
+                )
+                .await
+            })
+            .await?;
         Ok(account_photo(&menu))
     }
 
@@ -547,15 +547,18 @@ impl YouTubeMusicClient {
 
     /// The library tabs and history come back without shelves when signed out.
     pub async fn browse_page(&self, id: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_page(id, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_page(id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn browse_continuation(&self, token: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_continuation(token, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_continuation(token, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn related(&self, video_id: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_related(video_id, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_related(video_id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn search_page(
@@ -563,14 +566,16 @@ impl YouTubeMusicClient {
         query: &str,
         filter: Option<&'static browse::search::Filter>,
     ) -> Result<browse::search::SearchPage, String> {
-        browse::fetch_search(query, filter, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_search(query, filter, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn search_suggestions(
         &self,
         query: &str,
     ) -> Result<Vec<browse::search::Suggestion>, String> {
-        browse::fetch_suggestions(query, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_suggestions(query, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn fetch_album_tracks(&self, browse_id: &str) -> Result<Vec<Track>, String> {

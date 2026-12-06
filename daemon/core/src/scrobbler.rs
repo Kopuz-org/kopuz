@@ -250,7 +250,9 @@ impl Scrobbler {
             return;
         }
 
-        if !offline && let (Some(source), Some(id)) = (&source, item_id.as_deref()) {
+        if !session.offline().offline_mode()
+            && let (Some(source), Some(id)) = (&source, item_id.as_deref())
+        {
             match source.scrobble(id).await {
                 Ok(_) => tracing::info!("scrobbled: {} - {}", track.artist, track.title),
                 Err(error) => tracing::warn!(%error, "scrobble failed"),

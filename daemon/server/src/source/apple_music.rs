@@ -365,6 +365,7 @@ impl MediaSource for AppleMusicSource {
             .add_to_playlist(playlist_id, item_refs)
             .await
             .map_err(SourceError::Backend)?;
+        super::mirror_added(&self.db, &self.source, playlist_id, item_refs).await?;
         Ok(item_refs.to_vec())
     }
 
@@ -373,10 +374,13 @@ impl MediaSource for AppleMusicSource {
         name: &str,
         item_refs: &[String],
     ) -> Result<String, SourceError> {
-        self.client
+        let id = self
+            .client
             .create_playlist(name, item_refs)
             .await
-            .map_err(SourceError::Backend)
+            .map_err(SourceError::Backend)?;
+        super::mirror_created(&self.db, &self.source, &id, name, item_refs).await?;
+        Ok(id)
     }
 
     async fn remove_from_playlist(

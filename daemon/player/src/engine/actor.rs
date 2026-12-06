@@ -667,8 +667,15 @@ impl Actor {
                 } else if let Some(fading) = self.fading.take_if(|f| f.token == token) {
                     // The outgoing side of a crossfade failing just ends its
                     // fade-out early; the incoming session is unaffected.
+                    let from_token = fading.token;
                     self.retire_session(fading);
                     self.publish();
+                    if let Some(current) = self.current.as_ref() {
+                        self.emit(Event::TrackSwitched {
+                            token: current.token,
+                            from_token,
+                        });
+                    }
                 } else if self.queued.as_ref().is_some_and(|q| q.token == token) {
                     self.drop_queued();
                     self.emit(Event::Error {
@@ -1144,14 +1151,28 @@ impl Actor {
     }
 
     fn handle_speed(&mut self, speed: f32) {
+        if !speed.is_finite() {
+            return;
+        }
         let permille = (speed.clamp(0.5, 2.0) * 1_000.).round() as u32;
         if self.speed.load(Ordering::Relaxed) == permille {
             return;
         }
-        let here = self.status.load().position();
+        let active = self.fading.as_ref().or(self.current.as_ref());
+        if active.is_some_and(|s| !s.seekable) {
+            return;
+        }
+        let status = self.status.load();
+        let here = if self.fading.is_some() {
+            status
+                .fading_position()
+                .unwrap_or_else(|| status.position())
+        } else {
+            status.position()
+        };
         self.speed.store(permille, Ordering::Relaxed);
-        if self.current.is_some() {
-            self.handle_seek(here, None, EndGuard::Keep);
+        if active.is_some() {
+            self.handle_seek(here, None, EndGuard::Off);
         }
         self.publish();
     }
@@ -1307,7 +1328,11 @@ impl Actor {
         let source_rate =
             self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
 
-        self.stop_fading();
+        let retired_fading = self.fading.take().map(|fading| {
+            let from_token = fading.token;
+            self.retire_session(fading);
+            from_token
+        });
         // The rebuilt callback starts without the queued ring; the outgoing
         // session then ends normally and the controller loads the next track.
         self.drop_queued();
@@ -1362,6 +1387,12 @@ impl Actor {
             }
         }
         self.publish();
+        if let (Some(from_token), Some(current)) = (retired_fading, self.current.as_ref()) {
+            self.emit(Event::TrackSwitched {
+                token: current.token,
+                from_token,
+            });
+        }
     }
 
     // ── periodic work ───────────────────────────────────────────────────

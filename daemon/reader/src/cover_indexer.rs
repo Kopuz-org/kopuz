@@ -118,13 +118,10 @@ fn resolve_local_cover(track_path: &Path, album_id: &str, cover_cache: &Path) ->
     }
 
     let parent = track_path.parent()?;
-    let stem = track_path.file_stem().and_then(|stem| stem.to_str());
-    if let Some(stem) = stem {
-        for extension in ["jpg", "jpeg", "png", "webp"] {
-            let candidate = parent.join(stem).with_extension(extension);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    for extension in ["jpg", "jpeg", "png", "webp"] {
+        let candidate = track_path.with_extension(extension);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
     find_folder_cover(parent)

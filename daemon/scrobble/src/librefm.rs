@@ -186,7 +186,6 @@ pub fn make_scrobble_at<'a>(
             artist_name: artist,
             track_name: track,
             release_name: release.filter(|s| !s.is_empty()),
-            additional_info: None,
         },
     }
 }
@@ -201,7 +200,6 @@ pub fn make_playing_now<'a>(
             artist_name: artist,
             track_name: track,
             release_name: release.filter(|s| !s.is_empty()),
-            additional_info: None,
         },
     }
 }

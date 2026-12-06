@@ -199,6 +199,12 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+enum CoverLookup {
+    Found(String),
+    NotFound,
+    TransientError,
+}
+
 /// Read-through over [`resolve_cover_art_url`]: the MusicBrainz/iTunes result
 /// (including "no cover", with a TTL) persists in the metadata cache so songs
 /// aren't re-resolved across restarts.
@@ -221,15 +227,21 @@ pub async fn resolve_cover_art_url_cached(
         }
     }
 
-    let resolved = resolve_cover_art_url(mbid, artist, album).await;
+    let lookup = resolve_cover_art_lookup(mbid, artist, album).await;
     if let Some(handle) = db::cache::get() {
-        let payload = match &resolved {
-            Some(url) => format!("url:{url}"),
-            None => format!("none:{}", now_unix()),
+        let payload = match &lookup {
+            CoverLookup::Found(url) => Some(format!("url:{url}")),
+            CoverLookup::NotFound => Some(format!("none:{}", now_unix())),
+            CoverLookup::TransientError => None,
         };
-        let _ = handle.meta_put(&key, COVER_META_KIND, &payload).await;
+        if let Some(payload) = payload {
+            let _ = handle.meta_put(&key, COVER_META_KIND, &payload).await;
+        }
     }
-    resolved
+    match lookup {
+        CoverLookup::Found(url) => Some(url),
+        CoverLookup::NotFound | CoverLookup::TransientError => None,
+    }
 }
 
 pub async fn resolve_cover_art_url(
@@ -237,6 +249,15 @@ pub async fn resolve_cover_art_url(
     artist: &str,
     album: &str,
 ) -> Option<String> {
+    match resolve_cover_art_lookup(mbid, artist, album).await {
+        CoverLookup::Found(url) => Some(url),
+        CoverLookup::NotFound | CoverLookup::TransientError => None,
+    }
+}
+
+async fn resolve_cover_art_lookup(mbid: Option<&str>, artist: &str, album: &str) -> CoverLookup {
+    let mut saw_error = false;
+
     if let Some(id) = mbid
         && !id.is_empty()
     {
@@ -244,12 +265,15 @@ pub async fn resolve_cover_art_url(
             Ok(true) => {
                 let url = cover_art_url(id);
                 tracing::info!("Resolved via embedded MBID -> {}", url);
-                return Some(url);
+                return CoverLookup::Found(url);
             }
             Ok(false) => {
                 tracing::warn!("Embedded MBID {} has no front cover, falling back", id)
             }
-            Err(e) => tracing::warn!("Error verifying MBID {}: {}", id, e),
+            Err(e) => {
+                saw_error = true;
+                tracing::warn!("Error verifying MBID {}: {}", id, e);
+            }
         }
     }
 
@@ -258,23 +282,32 @@ pub async fn resolve_cover_art_url(
             Ok(true) => {
                 let url = cover_art_url(&release_id);
                 tracing::info!("Resolved via MusicBrainz search -> {}", url);
-                return Some(url);
+                return CoverLookup::Found(url);
             }
             Ok(false) => tracing::warn!("Release {} has no front cover", release_id),
-            Err(e) => tracing::warn!("Error verifying release {}: {}", release_id, e),
+            Err(e) => {
+                saw_error = true;
+                tracing::warn!("Error verifying release {}: {}", release_id, e);
+            }
         },
         Ok(None) => tracing::info!(
             "No MusicBrainz match for artist=\"{}\" album=\"{}\"",
             artist,
             album
         ),
-        Err(e) => tracing::warn!("MusicBrainz search failed: {}", e),
+        Err(e) => {
+            saw_error = true;
+            tracing::warn!("MusicBrainz search failed: {}", e);
+        }
     }
 
     match resolve_via_itunes(artist, album).await {
-        Ok(Some(url)) => return Some(url),
+        Ok(Some(url)) => return CoverLookup::Found(url),
         Ok(None) => tracing::info!("No iTunes match"),
-        Err(e) => tracing::warn!("iTunes error: {}", e),
+        Err(e) => {
+            saw_error = true;
+            tracing::warn!("iTunes error: {}", e);
+        }
     }
 
     tracing::info!(
@@ -282,7 +315,11 @@ pub async fn resolve_cover_art_url(
         artist,
         album
     );
-    None
+    if saw_error {
+        CoverLookup::TransientError
+    } else {
+        CoverLookup::NotFound
+    }
 }
 
 #[cfg(test)]

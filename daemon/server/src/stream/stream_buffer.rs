@@ -309,7 +309,15 @@ impl StreamBuffer {
                                     whole = true;
                                     break;
                                 }
-                                Err(_) => break,
+                                Err(error) => {
+                                    let (lock, _) = &*state_clone;
+                                    let mut state = lock.lock().await;
+                                    state.error = Some((
+                                        request_kind(&error),
+                                        error.without_url().to_string(),
+                                    ));
+                                    break;
+                                }
                             };
                             if Arc::strong_count(&state_clone) == 1 {
                                 break;

@@ -166,7 +166,8 @@ impl SubsonicSource {
         &self,
         album_fallbacks: &HashMap<String, (String, String, String)>,
         on_progress: &Arc<dyn Fn(String) + Send + Sync>,
-    ) -> Option<(Vec<Track>, Vec<db::ServerTrackStats>, Vec<RemotePlayRecord>)> {
+    ) -> Result<Option<(Vec<Track>, Vec<db::ServerTrackStats>, Vec<RemotePlayRecord>)>, SourceError>
+    {
         let mut tracks = Vec::new();
         let mut track_stats = Vec::new();
         let mut play_history = Vec::new();
@@ -175,8 +176,8 @@ impl SubsonicSource {
         loop {
             let page = match self.client.search_all_songs_page(offset, SONG_PAGE).await {
                 Ok(page) => page,
-                Err(_) if offset == 0 => return None,
-                Err(_) => break,
+                Err(_) if offset == 0 => return Ok(None),
+                Err(error) => return Err(error),
             };
             if page.is_empty() {
                 break;
@@ -205,7 +206,7 @@ impl SubsonicSource {
                 break;
             }
         }
-        (!tracks.is_empty()).then_some((tracks, track_stats, play_history))
+        Ok((!tracks.is_empty()).then_some((tracks, track_stats, play_history)))
     }
 }
 
@@ -559,7 +560,7 @@ impl MediaSource for SubsonicSource {
 
         if let Some((tracks, track_stats, play_history)) = self
             .fetch_all_songs_via_search(&fallbacks, &on_progress)
-            .await
+            .await?
         {
             return Ok(LibrarySnapshot {
                 albums,

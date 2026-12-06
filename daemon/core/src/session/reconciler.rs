@@ -230,7 +230,8 @@ impl Session {
         }
         let next = self.peek_next_index();
         let next = next.and_then(|idx| self.model.track_at(idx));
-        if !self.should_crossfade(next) {
+        if !self.should_crossfade(next) || next.is_some_and(|track| self.sink_for(track).is_some())
+        {
             return false;
         }
 
@@ -250,19 +251,16 @@ impl Session {
         }
         let next = self.peek_next_index();
         let next = next.and_then(|idx| self.model.track_at(idx));
-        let (window, gapless) = if self.should_crossfade(next) {
-            (
-                Duration::from_secs(self.settings.playback.crossfade_seconds as u64),
-                false,
-            )
+        let window = if self.should_crossfade(next) {
+            Duration::from_secs(self.settings.playback.crossfade_seconds as u64)
         } else if self.should_play_gapless(next) {
-            (GAPLESS_PRELOAD, true)
+            GAPLESS_PRELOAD
         } else {
             return false;
         };
         // Handing a track to an integration stops the engine, so it waits for
         // the end of this one rather than cutting it short.
-        if gapless && next.is_some_and(|track| self.sink_for(track).is_some()) {
+        if next.is_some_and(|track| self.sink_for(track).is_some()) {
             return false;
         }
 

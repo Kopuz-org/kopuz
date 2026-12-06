@@ -177,9 +177,8 @@ impl RadioService {
     }
 
     /// Rebuild whenever the configured registries change, so a settings toggle
-    /// takes effect without a restart. Pins reload themselves through `pin`,
-    /// which is why the key ignores them: re-importing every registry for a
-    /// pin would cost a round of network for nothing.
+    /// takes effect without a restart. Pins trigger their own reload through `pin`,
+    /// so `registry_key` ignores them.
     pub fn watch_config(self: &Arc<Self>, mut config: watch::Receiver<config::Settings>) {
         let service = self.clone();
         let mut events = self.session.subscribe();

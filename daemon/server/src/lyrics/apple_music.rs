@@ -36,8 +36,7 @@ pub fn parse_ttml(ttml: &str) -> Option<Lyrics> {
 }
 
 /// Lazily fetch Apple Music lyrics from the amp-api. Called from the lyrics
-/// provider chain — never pre-fetched in the UI. Makes direct HTTP calls
-/// to avoid depending on the server crate.
+/// provider chain — never pre-fetched in the UI.
 pub(super) async fn fetch_apple_music_lyrics(
     auth: &super::request::AppleMusicLyricsAuth,
     reach: &super::ProviderReach,

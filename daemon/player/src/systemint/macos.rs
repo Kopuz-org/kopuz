@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn CFRunLoopGetMain() -> *mut std::ffi::c_void;
     fn CFRunLoopWakeUp(rl: *mut std::ffi::c_void);
     fn CFRunLoopRun();
+    fn CFRunLoopStop(rl: *mut std::ffi::c_void);
     fn CFRunLoopAddTimer(
         rl: *mut std::ffi::c_void,
         timer: *mut std::ffi::c_void,
@@ -57,6 +58,10 @@ unsafe extern "C" {
 /// installed by [`init`] never fire.
 pub fn park_main_loop() {
     unsafe { CFRunLoopRun() }
+}
+
+pub fn stop_main_loop() {
+    unsafe { CFRunLoopStop(CFRunLoopGetMain()) }
 }
 
 pub fn wake_run_loop() {

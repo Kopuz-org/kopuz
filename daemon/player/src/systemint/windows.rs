@@ -210,23 +210,36 @@ fn fill_tip(buf: &mut [u16; 260], text: &str) {
 }
 
 fn make_icon(kind: TaskbarIconKind) -> Option<HICON> {
-    let icon_path = find_toolbar_icon(kind)?;
-    let mut wide_path: Vec<u16> = icon_path.as_os_str().encode_wide().collect();
-    wide_path.push(0);
+    static PREV_ICON: OnceLock<Option<isize>> = OnceLock::new();
+    static PLAY_ICON: OnceLock<Option<isize>> = OnceLock::new();
+    static PAUSE_ICON: OnceLock<Option<isize>> = OnceLock::new();
+    static NEXT_ICON: OnceLock<Option<isize>> = OnceLock::new();
 
-    let handle = unsafe {
-        LoadImageW(
-            None,
-            PCWSTR(wide_path.as_ptr()),
-            IMAGE_ICON,
-            0,
-            0,
-            LR_LOADFROMFILE | LR_DEFAULTSIZE,
-        )
-        .ok()?
+    let slot = match kind {
+        TaskbarIconKind::Previous => &PREV_ICON,
+        TaskbarIconKind::Play => &PLAY_ICON,
+        TaskbarIconKind::Pause => &PAUSE_ICON,
+        TaskbarIconKind::Next => &NEXT_ICON,
     };
+    let raw = *slot.get_or_init(|| {
+        let icon_path = find_toolbar_icon(kind)?;
+        let mut wide_path: Vec<u16> = icon_path.as_os_str().encode_wide().collect();
+        wide_path.push(0);
 
-    Some(HICON(handle.0))
+        let handle = unsafe {
+            LoadImageW(
+                None,
+                PCWSTR(wide_path.as_ptr()),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_LOADFROMFILE | LR_DEFAULTSIZE,
+            )
+            .ok()?
+        };
+        Some(handle.0 as isize)
+    });
+    raw.map(|ptr| HICON(ptr as *mut std::ffi::c_void))
 }
 
 fn find_toolbar_icon(kind: TaskbarIconKind) -> Option<std::path::PathBuf> {
@@ -379,10 +392,12 @@ fn create_smtc(hwnd: HWND) -> windows::core::Result<SystemMediaTransportControls
                   -> windows::core::Result<()> {
                 if let Some(args) = args.as_ref() {
                     let btn: SystemMediaTransportControlsButton = args.Button()?;
-                    let evt = if btn == SystemMediaTransportControlsButton::Play
-                        || btn == SystemMediaTransportControlsButton::Pause
+                    let evt = if btn == SystemMediaTransportControlsButton::Play {
+                        Some(SystemEvent::Play)
+                    } else if btn == SystemMediaTransportControlsButton::Pause
+                        || btn == SystemMediaTransportControlsButton::Stop
                     {
-                        Some(SystemEvent::Toggle)
+                        Some(SystemEvent::Pause)
                     } else if btn == SystemMediaTransportControlsButton::Next {
                         Some(SystemEvent::Next)
                     } else if btn == SystemMediaTransportControlsButton::Previous {
