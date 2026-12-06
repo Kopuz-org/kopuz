@@ -45,7 +45,10 @@ const STATE_DOMAIN: &str = "remote-state";
 const CMD_DOMAIN: &str = "remote-cmd";
 const REMOTE_POLL: Duration = Duration::from_secs(2);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
+const PLAYING_PUSH_INTERVAL: Duration = Duration::from_secs(15);
 const POSITION_PUSH_MIN_INTERVAL: Duration = Duration::from_secs(1);
+const COMMAND_REFRESH_DELAY: Duration = Duration::from_millis(350);
+const MAX_EXTRAPOLATION_WITHOUT_DURATION_MS: i64 = 300_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct HubTrackSummary {
@@ -152,56 +155,61 @@ fn device_display_name(device: &OnlineDevice) -> String {
     }
 }
 
-fn snapshot_from_player_state(
+async fn snapshot_from_player_state(
     state: &PlayerState,
     sources: &server::sources::Sources,
+    library: &LibraryService,
 ) -> HubPlaybackSnapshot {
-    let track = state.track.as_ref().map(|t| {
-        let id = TrackId::from_legacy_path(&t.uid);
-        let service = id.service().map(|svc| svc.id().to_string());
-        let duration_ms = t.duration_ms.unwrap_or(0);
-        let synth = Track {
-            id,
-            cover: None,
-            album_id: t.album_id.clone(),
-            title: t.title.clone(),
-            artist: t.artist.clone(),
-            album: t.album.clone(),
-            duration: duration_ms / 1000,
-            khz: t.khz,
-            bitrate: t.bitrate,
-            bit_depth: t.bit_depth,
-            bpm: None,
-            track_number: t.track_number,
-            disc_number: t.disc_number,
-            musicbrainz_release_id: t.musicbrainz_release_id.clone(),
-            musicbrainz_recording_id: t.musicbrainz_recording_id.clone(),
-            musicbrainz_track_id: t.musicbrainz_track_id.clone(),
-            playlist_item_id: None,
-            artists: if t.artist.is_empty() {
-                Vec::new()
-            } else {
-                vec![t.artist.clone()]
-            },
-            credits: Vec::new(),
-            replay_gain: config::ReplayGainInfo::default(),
-            explicit: t.explicit,
-            plays: t.plays.clone(),
-            counterpart: None,
-        };
-        let cover_url = server::cover::track(sources.server.as_ref(), &synth, 512)
-            .map(|cover| cover.as_ref().to_string())
-            .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
-        HubTrackSummary {
-            key: t.key.clone(),
-            service,
-            title: t.title.clone(),
-            artist: t.artist.clone(),
-            album: t.album.clone(),
-            duration_ms,
-            cover_url,
+    let track = match state.track.as_ref() {
+        Some(t) => {
+            let id = TrackId::from_legacy_path(&t.uid);
+            let service = id.service().map(|svc| svc.id().to_string());
+            let duration_ms = t.duration_ms.unwrap_or(0);
+            let stored = library.track_by_key(&t.key).await;
+            let synth = stored.unwrap_or_else(|| Track {
+                id,
+                cover: None,
+                album_id: t.album_id.clone(),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                duration: duration_ms / 1000,
+                khz: t.khz,
+                bitrate: t.bitrate,
+                bit_depth: t.bit_depth,
+                bpm: None,
+                track_number: t.track_number,
+                disc_number: t.disc_number,
+                musicbrainz_release_id: t.musicbrainz_release_id.clone(),
+                musicbrainz_recording_id: t.musicbrainz_recording_id.clone(),
+                musicbrainz_track_id: t.musicbrainz_track_id.clone(),
+                playlist_item_id: None,
+                artists: if t.artist.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![t.artist.clone()]
+                },
+                credits: Vec::new(),
+                replay_gain: config::ReplayGainInfo::default(),
+                explicit: t.explicit,
+                plays: t.plays.clone(),
+                counterpart: None,
+            });
+            let cover_url = server::cover::track(sources.server.as_ref(), &synth, 512)
+                .map(|cover| cover.as_ref().to_string())
+                .filter(|url| url.starts_with("http://") || url.starts_with("https://"));
+            Some(HubTrackSummary {
+                key: t.key.clone(),
+                service,
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                duration_ms,
+                cover_url,
+            })
         }
-    });
+        None => None,
+    };
     let position_ms = state
         .position
         .map(|pos| {
@@ -270,13 +278,32 @@ fn extrapolated_position_ms(snap: &HubPlaybackSnapshot) -> u64 {
     if !snap.playing {
         return snap.position_ms;
     }
-    let elapsed = (unix_now_ms() - snap.updated_at_unix_ms).clamp(0, 60_000) as u64;
-    let raw = snap.position_ms.saturating_add(elapsed);
+    let delta = unix_now_ms().saturating_sub(snap.updated_at_unix_ms).max(0);
     if snap.duration_ms > 0 {
-        raw.min(snap.duration_ms)
+        snap.position_ms
+            .saturating_add(delta as u64)
+            .min(snap.duration_ms)
     } else {
-        raw
+        snap.position_ms
+            .saturating_add(delta.min(MAX_EXTRAPOLATION_WITHOUT_DURATION_MS) as u64)
     }
+}
+
+fn idle_report(device_name: String) -> ExternalReport {
+    ExternalReport {
+        track: None,
+        position_ms: 0,
+        playing: false,
+        completed: false,
+        device: Some(device_name),
+        cover_url: None,
+    }
+}
+
+enum PeerSnapshot {
+    Missing,
+    Undecryptable,
+    Ready(HubPlaybackSnapshot),
 }
 
 fn snapshot_to_report(
@@ -365,13 +392,34 @@ impl HubRemoteSink {
         Ok((own_id, response.devices))
     }
 
-    fn decrypt_peer_snapshot(&self, device: &OnlineDevice) -> Option<HubPlaybackSnapshot> {
+    fn decrypt_peer_snapshot(&self, device: &OnlineDevice) -> PeerSnapshot {
         if device.state_ciphertext.is_empty() || device.state_nonce.is_empty() {
-            return None;
+            return PeerSnapshot::Missing;
         }
-        let (user_id, key) = self.hub.e2ee_key(STATE_DOMAIN).ok()?;
+        let Ok((user_id, key)) = self.hub.e2ee_key(STATE_DOMAIN) else {
+            return PeerSnapshot::Undecryptable;
+        };
         let aad = state_aad(&user_id, &device.device_id);
-        crypto::decrypt_json(&key, &aad, &device.state_ciphertext, &device.state_nonce).ok()
+        match crypto::decrypt_json(&key, &aad, &device.state_ciphertext, &device.state_nonce) {
+            Ok(snap) => PeerSnapshot::Ready(snap),
+            Err(error) => {
+                tracing::debug!(
+                    %error,
+                    device_id = %device.device_id,
+                    "failed to decrypt Kopuzer peer playback state"
+                );
+                PeerSnapshot::Undecryptable
+            }
+        }
+    }
+
+    fn schedule_refresh(&self) {
+        if let Some(sink) = self.arc() {
+            tokio::spawn(async move {
+                tokio::time::sleep(COMMAND_REFRESH_DELAY).await;
+                sink.refresh_selected_once().await;
+            });
+        }
     }
 
     async fn send_command(&self, command: HubRemoteCommand) -> Result<(), ApiError> {
@@ -438,7 +486,7 @@ impl HubRemoteSink {
         };
         let name = device_display_name(&peer);
         self.with_state(|state| state.selected_name = Some(name.clone()));
-        if let Some(snap) = self.decrypt_peer_snapshot(&peer) {
+        if let PeerSnapshot::Ready(snap) = self.decrypt_peer_snapshot(&peer) {
             let report = snapshot_to_report(name, &snap, false);
             self.with_state(|state| {
                 state.playing_key = report.track.as_ref().map(|t| t.id.key().into_owned());
@@ -451,6 +499,7 @@ impl HubRemoteSink {
         let mut was_playing = false;
         let mut last_position_ms = 0u64;
         let mut last_duration_ms = 0u64;
+        let mut warned_undecryptable = false;
         loop {
             tokio::time::sleep(REMOTE_POLL).await;
             let Some(target_id) = self.with_state(|state| state.selected.clone()) else {
@@ -473,8 +522,22 @@ impl HubRemoteSink {
             };
             let name = device_display_name(&peer);
             self.with_state(|state| state.selected_name = Some(name.clone()));
-            let Some(snap) = self.decrypt_peer_snapshot(&peer) else {
-                continue;
+            let snap = match self.decrypt_peer_snapshot(&peer) {
+                PeerSnapshot::Ready(snap) => {
+                    warned_undecryptable = false;
+                    snap
+                }
+                PeerSnapshot::Missing => continue,
+                PeerSnapshot::Undecryptable => {
+                    if !warned_undecryptable {
+                        warned_undecryptable = true;
+                        tracing::warn!(
+                            device = %name,
+                            "cannot decrypt Kopuzer peer state; check that both devices share the same encryption key"
+                        );
+                    }
+                    continue;
+                }
             };
 
             let ended_before =
@@ -563,6 +626,25 @@ impl ExternalDeviceController for HubRemoteSink {
             .find(|d| d.device_id == target_id)
             .ok_or_else(|| ApiError::not_found("selected Kopuz device is no longer online"))?;
         let name = device_display_name(&peer);
+        let initial_snap = match self.decrypt_peer_snapshot(&peer) {
+            PeerSnapshot::Ready(snap) => Some(snap),
+            PeerSnapshot::Missing => None,
+            PeerSnapshot::Undecryptable => {
+                tracing::warn!(
+                    device = %name,
+                    "cannot decrypt playback state from selected Kopuzer peer"
+                );
+                return Err(ApiError::new(
+                    ErrorCode::SourceRefused,
+                    "cannot decrypt playback state from this device — make sure both devices use the same Kopuzer encryption key",
+                ));
+            }
+        };
+
+        let local_state = self.session.state();
+        let handoff = (local_state.external.is_none())
+            .then_some(local_state.track)
+            .flatten();
 
         self.with_state(|state| {
             state.selected = Some(target_id.clone());
@@ -571,12 +653,41 @@ impl ExternalDeviceController for HubRemoteSink {
         });
         self.session.attach_external(sink.clone());
 
-        if let Some(snap) = self.decrypt_peer_snapshot(&peer) {
-            let report = snapshot_to_report(name, &snap, false);
-            self.with_state(|state| {
-                state.playing_key = report.track.as_ref().map(|t| t.id.key().into_owned());
-            });
-            self.session.report_external(report);
+        let peer_has_track = match initial_snap {
+            Some(snap) => {
+                let has_track = snap.track.is_some();
+                let report = snapshot_to_report(name, &snap, false);
+                self.with_state(|state| {
+                    state.playing_key = report.track.as_ref().map(|t| t.id.key().into_owned());
+                });
+                self.session.report_external(report);
+                has_track
+            }
+            None => {
+                self.session.report_external(idle_report(name));
+                false
+            }
+        };
+
+        if !peer_has_track && let Some(track) = handoff {
+            let service = TrackId::from_legacy_path(&track.uid)
+                .service()
+                .map(|svc| svc.id().to_string());
+            if let Err(error) = self
+                .send_command(HubRemoteCommand::LoadTrack {
+                    key: track.key,
+                    service,
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    duration_ms: track.duration_ms.unwrap_or(0),
+                })
+                .await
+            {
+                tracing::warn!(%error, "handoff to remote Kopuz device failed");
+            } else {
+                self.schedule_refresh();
+            }
         }
 
         sink.restart_poll(true);
@@ -613,7 +724,7 @@ impl ExternalPlayer for HubRemoteSink {
         }
         let service = track.id.service().map(|svc| svc.id().to_string());
         self.send_command(HubRemoteCommand::LoadTrack {
-            key: key.clone(),
+            key,
             service,
             title: track.title.clone(),
             artist: track.artist.clone(),
@@ -621,21 +732,27 @@ impl ExternalPlayer for HubRemoteSink {
             duration_ms: track.duration.saturating_mul(1000),
         })
         .await?;
-        self.with_state(|state| state.playing_key = Some(key));
+        self.schedule_refresh();
         Ok(())
     }
 
     async fn resume(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Play).await
+        self.send_command(HubRemoteCommand::Play).await?;
+        self.schedule_refresh();
+        Ok(())
     }
 
     async fn pause(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Pause).await
+        self.send_command(HubRemoteCommand::Pause).await?;
+        self.schedule_refresh();
+        Ok(())
     }
 
     async fn seek(&self, position_ms: u64) -> Result<(), ApiError> {
         self.send_command(HubRemoteCommand::Seek { position_ms })
-            .await
+            .await?;
+        self.schedule_refresh();
+        Ok(())
     }
 
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError> {
@@ -647,23 +764,13 @@ impl ExternalPlayer for HubRemoteSink {
 
     async fn next(&self) -> Result<(), ApiError> {
         self.send_command(HubRemoteCommand::Next).await?;
-        if let Some(sink) = self.arc() {
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                sink.refresh_selected_once().await;
-            });
-        }
+        self.schedule_refresh();
         Ok(())
     }
 
     async fn previous(&self) -> Result<(), ApiError> {
         self.send_command(HubRemoteCommand::Previous).await?;
-        if let Some(sink) = self.arc() {
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                sink.refresh_selected_once().await;
-            });
-        }
+        self.schedule_refresh();
         Ok(())
     }
 
@@ -848,6 +955,7 @@ async fn run_device_tunnel(
             &tx,
             &initial,
             &session.sources(),
+            library,
             &state_key,
             &state_aad,
             &mut last_pushed_at,
@@ -859,6 +967,8 @@ async fn run_device_tunnel(
 
     let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
     heartbeat.tick().await;
+    let mut playing_sync = tokio::time::interval(PLAYING_PUSH_INTERVAL);
+    playing_sync.tick().await;
 
     loop {
         tokio::select! {
@@ -873,11 +983,25 @@ async fn run_device_tunnel(
                                 &relayed.nonce,
                             ) {
                                 Ok(cmd) => apply_remote_command(session, library, catalog, cmd).await,
-                                Err(error) => Err(error),
+                                Err(error) => {
+                                    tracing::warn!(
+                                        %error,
+                                        from_device_id = %relayed.from_device_id,
+                                        "could not decrypt incoming Kopuzer remote command"
+                                    );
+                                    Err(error)
+                                }
                             };
                             let (ok, error) = match result {
                                 Ok(()) => (true, String::new()),
-                                Err(err) => (false, err.message),
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err.message,
+                                        command_id = %relayed.command_id,
+                                        "applying incoming Kopuzer remote command failed"
+                                    );
+                                    (false, err.message)
+                                }
                             };
                             let ack = DeviceTunnelFrame {
                                 payload: Some(device_tunnel_frame::Payload::CommandAck(CommandAck {
@@ -889,10 +1013,37 @@ async fn run_device_tunnel(
                             if tx.send(ack).await.is_err() {
                                 return TunnelExit::CleanClose;
                             }
+                            if ok {
+                                let after = session.state();
+                                if after.external.is_none()
+                                    && push_state_update(
+                                        &tx,
+                                        &after,
+                                        &session.sources(),
+                                        library,
+                                        &state_key,
+                                        &state_aad,
+                                        &mut last_pushed_at,
+                                        &mut last_key_state,
+                                        true,
+                                    )
+                                    .await
+                                    .is_err()
+                                {
+                                    return TunnelExit::CleanClose;
+                                }
+                            }
                         }
-                        Some(server_tunnel_frame::Payload::Ack(_))
-                        | Some(server_tunnel_frame::Payload::PongUnixMs(_))
-                        | None => {}
+                        Some(server_tunnel_frame::Payload::Ack(ack)) => {
+                            if !ack.ok {
+                                tracing::warn!(
+                                    command_id = %ack.command_id,
+                                    error = %ack.error,
+                                    "remote Kopuz device rejected command"
+                                );
+                            }
+                        }
+                        Some(server_tunnel_frame::Payload::PongUnixMs(_)) | None => {}
                     },
                     Some(Err(status)) => return TunnelExit::Failed(map_hub_status(status)),
                     None => return TunnelExit::CleanClose,
@@ -907,6 +1058,7 @@ async fn run_device_tunnel(
                         &tx,
                         &state,
                         &session.sources(),
+                        library,
                         &state_key,
                         &state_aad,
                         &mut last_pushed_at,
@@ -937,6 +1089,27 @@ async fn run_device_tunnel(
                     return TunnelExit::ConfigChanged;
                 }
             }
+            _ = playing_sync.tick() => {
+                let current = session.state();
+                if current.external.is_none()
+                    && current.phase == Phase::Playing
+                    && push_state_update(
+                        &tx,
+                        &current,
+                        &session.sources(),
+                        library,
+                        &state_key,
+                        &state_aad,
+                        &mut last_pushed_at,
+                        &mut last_key_state,
+                        true,
+                    )
+                    .await
+                    .is_err()
+                {
+                    return TunnelExit::CleanClose;
+                }
+            }
             _ = heartbeat.tick() => {
                 let ping = DeviceTunnelFrame {
                     payload: Some(device_tunnel_frame::Payload::PingUnixMs(unix_now_ms())),
@@ -954,6 +1127,7 @@ async fn push_state_update(
     tx: &mpsc::Sender<DeviceTunnelFrame>,
     state: &PlayerState,
     sources: &server::sources::Sources,
+    library: &LibraryService,
     state_key: &[u8; 32],
     aad: &[u8],
     last_pushed_at: &mut Instant,
@@ -971,7 +1145,7 @@ async fn push_state_update(
         return Ok(());
     }
 
-    let snapshot = snapshot_from_player_state(state, sources);
+    let snapshot = snapshot_from_player_state(state, sources, library).await;
     let Ok((state_ciphertext, state_nonce)) = crypto::encrypt_json(state_key, aad, &snapshot)
     else {
         return Ok(());
@@ -1041,6 +1215,9 @@ async fn apply_remote_command(
             album: _,
             duration_ms: _,
         } => {
+            if session.state().external.is_some() {
+                session.detach_external();
+            }
             let resolved_key = resolve_remote_track_key(
                 session,
                 library,
@@ -1066,9 +1243,41 @@ async fn apply_remote_command(
     Ok(())
 }
 
+fn best_remote_match<'a>(
+    tracks: &'a [api::TrackInfo],
+    title: &str,
+    artist: &str,
+) -> Option<&'a str> {
+    let want_title = title.trim().to_ascii_lowercase();
+    let want_artist = artist.trim().to_ascii_lowercase();
+    tracks
+        .iter()
+        .max_by_key(|track| {
+            let mut score = 0i32;
+            let got_title = track.title.trim().to_ascii_lowercase();
+            let got_artist = track.artist.trim().to_ascii_lowercase();
+            if !want_title.is_empty() {
+                if got_title == want_title {
+                    score += 4;
+                } else if got_title.contains(&want_title) || want_title.contains(&got_title) {
+                    score += 2;
+                }
+            }
+            if !want_artist.is_empty() {
+                if got_artist == want_artist {
+                    score += 3;
+                } else if got_artist.contains(&want_artist) || want_artist.contains(&got_artist) {
+                    score += 1;
+                }
+            }
+            score
+        })
+        .map(|track| track.key.as_str())
+}
+
 /// Resolve a track sent from another Kopuz device against this device's active
-/// source: exact key first when services match, then fuzzy search by artist and
-/// title as a cross-source fallback.
+/// source: exact key first (library DB, then catalog) when services match, then
+/// scored search by artist and title as a cross-source fallback.
 async fn resolve_remote_track_key(
     session: &SessionHandle,
     library: &LibraryService,
@@ -1083,19 +1292,21 @@ async fn resolve_remote_track_key(
         .server
         .as_ref()
         .map(|srv| srv.service.id());
-    if !key.is_empty()
-        && active_service == service
-        && let Ok(Some(track)) = catalog.track(key).await
-    {
-        return Ok(track.id.key().into_owned());
+    if !key.is_empty() && active_service == service {
+        if let Some(track) = library.track_by_key(key).await {
+            return Ok(track.id.key().into_owned());
+        }
+        if let Ok(Some(track)) = catalog.track(key).await {
+            return Ok(track.id.key().into_owned());
+        }
     }
 
     let query = format!("{artist} {title}").trim().to_string();
     if !query.is_empty() {
         if let Ok(results) = library.search(&query).await
-            && let Some(found) = results.tracks.first()
+            && let Some(found) = best_remote_match(&results.tracks, title, artist)
         {
-            return Ok(found.key.clone());
+            return Ok(found.to_string());
         }
         if let Ok(results) = catalog
             .search(api::SearchRequest {
@@ -1104,9 +1315,9 @@ async fn resolve_remote_track_key(
                 continuation: None,
             })
             .await
-            && let Some(found) = results.tracks.first()
+            && let Some(found) = best_remote_match(&results.tracks, title, artist)
         {
-            return Ok(found.key.clone());
+            return Ok(found.to_string());
         }
     }
 
@@ -1427,5 +1638,204 @@ mod tests {
 
         sink.select_device(None).await.expect("deselect");
         assert!(!sink.is_selected());
+    }
+
+    #[tokio::test]
+    async fn mismatched_account_key_is_refused_and_idle_peer_receives_handoff() {
+        let (url, mock_state) = spawn_mock_remote().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("test.db")).await.expect("db");
+        let creds = crate::credentials::CredentialStore::load(&database)
+            .await
+            .expect("creds");
+        creds
+            .update(|c| {
+                c.hub.access_token = "test-token".into();
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
+                c.hub.user_id = "user-42".into();
+                c.hub.account_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
+                c.hub.account_key_user_id = "user-42".into();
+                c.hub.device_id = "device-local".into();
+                c.hub.device_public_key = "cHVibGlj".into();
+                c.hub.device_secret_key = "c2VjcmV0".into();
+                c.hub.url = url.clone();
+            })
+            .await
+            .expect("save creds");
+
+        let mut settings = config::Settings::default();
+        settings.hub.hub_url = url.clone();
+        settings.hub.hub_remote_control_enabled = true;
+        let config_service = Arc::new(crate::ConfigService::new(
+            database.clone(),
+            dir.path().join("settings.toml"),
+            settings.clone(),
+        ));
+        let library = Arc::new(crate::LibraryService::new(
+            database.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let local_track = Track {
+            id: TrackId::Server {
+                service: MusicService::YtMusic,
+                item_id: "vid-123".into(),
+            },
+            cover: Some("https://example.com/thumb.jpg".into()),
+            album_id: String::new(),
+            title: "Hacking to the Gate".into(),
+            artist: "Kanako Ito".into(),
+            album: "Steins;Gate".into(),
+            duration: 257,
+            khz: 48,
+            bitrate: 128,
+            bit_depth: 0,
+            bpm: None,
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            artists: vec!["Kanako Ito".into()],
+            credits: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        library.register_transient(std::slice::from_ref(&local_track));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                settings,
+                ..Default::default()
+            },
+        );
+        let hub = HubService::new(config_service, creds, session.clone());
+        let sink = HubRemoteSink::new(hub.clone(), session.clone());
+
+        // Peer encrypted with a different account key must be refused instead of blanking playback.
+        let other_key = crypto::derive_domain_key(&[9u8; 32], STATE_DOMAIN);
+        let (bad_ct, bad_nonce) = crypto::encrypt_json(
+            &other_key,
+            &state_aad("user-42", "device-bad"),
+            &HubPlaybackSnapshot {
+                playing: true,
+                position_ms: 5_000,
+                duration_ms: 180_000,
+                volume: 0.8,
+                muted: false,
+                updated_at_unix_ms: unix_now_ms(),
+                track: None,
+            },
+        )
+        .expect("encrypt with other key");
+        let (peer_tx, mut peer_rx) = mpsc::channel::<Result<ServerTunnelFrame, Status>>(8);
+        {
+            let mut guard = mock_state.lock().await;
+            guard.relayed_tx = Some(peer_tx);
+            guard.online = vec![
+                OnlineDevice {
+                    device_id: "device-bad".into(),
+                    name: "Other Key Mac".into(),
+                    platform: "macos".into(),
+                    public_key: vec![1],
+                    state_ciphertext: bad_ct,
+                    state_nonce: bad_nonce,
+                    last_heartbeat_unix_ms: unix_now_ms(),
+                },
+                OnlineDevice {
+                    device_id: "device-idle".into(),
+                    name: "Idle Mac".into(),
+                    platform: "macos".into(),
+                    public_key: vec![2],
+                    state_ciphertext: Vec::new(),
+                    state_nonce: Vec::new(),
+                    last_heartbeat_unix_ms: unix_now_ms(),
+                },
+            ];
+        }
+
+        let err = sink
+            .select_device(Some("hub:device-bad".into()))
+            .await
+            .expect_err("wrong key must error");
+        assert_eq!(err.code, ErrorCode::SourceRefused);
+        assert!(!sink.is_selected());
+
+        // Load a local track, then select the idle peer: device name is reported and track hands off.
+        session
+            .restore_queue(db::QueueSnapshot {
+                version: 1,
+                queue: vec![local_track.clone()],
+                current_queue_index: 0,
+                ..Default::default()
+            })
+            .await
+            .expect("seed queue");
+        // Snapshot cover URL should be preserved from the library/transient track.
+        let snap = snapshot_from_player_state(&session.state(), &session.sources(), &library).await;
+        assert_eq!(
+            snap.track.as_ref().and_then(|t| t.cover_url.as_deref()),
+            Some("https://example.com/thumb.jpg")
+        );
+
+        sink.select_device(Some("hub:device-idle".into()))
+            .await
+            .expect("select idle peer");
+        let (_, cmd_key) = hub.e2ee_key(CMD_DOMAIN).expect("cmd key");
+        let mut saw_load = false;
+        for _ in 0..3 {
+            let frame = tokio::time::timeout(Duration::from_secs(2), peer_rx.recv())
+                .await
+                .expect("timeout")
+                .expect("frame")
+                .expect("ok frame");
+            if let Some(server_tunnel_frame::Payload::Command(relayed)) = frame.payload {
+                let decoded: HubRemoteCommand = crypto::decrypt_json(
+                    &cmd_key,
+                    &cmd_aad("user-42", "device-idle"),
+                    &relayed.ciphertext,
+                    &relayed.nonce,
+                )
+                .expect("decrypt cmd");
+                if let HubRemoteCommand::LoadTrack { key, title, .. } = decoded {
+                    assert_eq!(key, "vid-123");
+                    assert_eq!(title, "Hacking to the Gate");
+                    saw_load = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_load, "expected LoadTrack handoff to idle peer");
+
+        sink.select_device(None).await.expect("deselect");
+    }
+
+    #[test]
+    fn extrapolated_position_advances_past_sixty_seconds_up_to_duration() {
+        let snap = HubPlaybackSnapshot {
+            playing: true,
+            position_ms: 10_000,
+            duration_ms: 240_000,
+            volume: 1.0,
+            muted: false,
+            updated_at_unix_ms: unix_now_ms() - 120_000,
+            track: None,
+        };
+        let pos = extrapolated_position_ms(&snap);
+        assert!((129_000..=135_000).contains(&pos), "got {pos}");
+
+        let past_end = HubPlaybackSnapshot {
+            updated_at_unix_ms: unix_now_ms() - 500_000,
+            ..snap
+        };
+        assert_eq!(extrapolated_position_ms(&past_end), 240_000);
     }
 }
