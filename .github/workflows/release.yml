@@ -735,10 +735,10 @@ jobs:
           if-no-files-found: error
 
   android:
-    # Kopuz Nightly is the GPUI app alone; Legacy and Android ship only with releases.
     # The Android app is the GPUI one (apps/kopuz/mobile/kopuz-android), under the package id
-    # and signing key the legacy app shipped with, so it updates existing installs.
-    if: ${{ !inputs.windows_legacy_tag && !(github.ref_type == 'tag' && contains(github.ref_name, '-nightly.')) }}
+    # and signing key the legacy app shipped with, so it updates existing installs. A nightly
+    # builds Kopuz Nightly (moe.kopuz.kopuz.nightly), which installs beside it.
+    if: ${{ !inputs.windows_legacy_tag }}
     runs-on: ubuntu-24.04
 
     # The signing secrets are scoped to the three steps that need them (guard,
@@ -869,7 +869,7 @@ jobs:
       - name: Upload Android package
         uses: actions/upload-artifact@v4
         with:
-          name: kopuz-release-android-${{ steps.version.outputs.version }}
+          name: ${{ steps.version.outputs.nightly == 'true' && 'kopuz-nightly-android' || format('kopuz-release-android-{0}', steps.version.outputs.version) }}
           path: |
             target/android/*.apk
             target/android/*.apk.sha256
@@ -919,12 +919,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    # A release needs every job; a nightly only the GPUI Linux, macOS and Windows builds, whatever the others did.
+    # A release needs every job; a nightly only the GPUI Linux, macOS, Windows and Android builds, whatever the others did.
     if: >-
       ${{ github.ref_type == 'tag' && !cancelled()
       && needs.source.result == 'success'
       && needs.linux.result == 'success' && needs.windows.result == 'success'
-      && ((contains(github.ref_name, '-nightly.') && needs.macos.result == 'success')
+      && ((contains(github.ref_name, '-nightly.') && needs.macos.result == 'success'
+          && needs.android.result == 'success')
         || (needs.linux-legacy.result == 'success' && needs.macos.result == 'success'
           && needs.macos-legacy.result == 'success' && needs.windows-legacy.result == 'success'
           && needs.android.result == 'success')) }}
@@ -959,6 +960,8 @@ jobs:
             dist/*.exe.sha256
             dist/*.dmg
             dist/*.dmg.sha256
+            dist/*.apk
+            dist/*.apk.sha256
             dist/*-src.tar.gz
             dist/*-src.tar.gz.sha256
 

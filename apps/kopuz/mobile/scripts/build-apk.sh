@@ -12,7 +12,8 @@
 #                   default: the spike (kopuz-mobile-spike) as build/kopuz-gpui-spike.apk
 #
 # The kopuz app takes the workspace version, with the versionCode the legacy app packed from it,
-# so it updates a legacy install, and the legacy app's logo as its launcher icon. It is
+# so it updates a legacy install, and the legacy app's logo as its launcher icon. A nightly
+# version builds Kopuz Nightly (moe.kopuz.kopuz.nightly), which installs beside it. It is
 # signed with KOPUZ_ANDROID_KEYSTORE (KOPUZ_ANDROID_KEYSTORE_PASSWORD, KOPUZ_ANDROID_KEY_ALIAS,
 # KOPUZ_ANDROID_KEY_PASSWORD, which defaults to the store password) when that is set, and with
 # build/debug.keystore otherwise.
@@ -113,17 +114,42 @@ version_code() {
     }'
 }
 
-set -- link -o "$UNSIGNED" -I "$PLATFORM_JAR" \
-    --manifest "$ANDROID_DIR/AndroidManifest.xml" \
-    --min-sdk-version "$ANDROID_API" --target-sdk-version "${PLATFORM#android-}"
-[ "$profile" = debug ] && set -- "$@" --debug-mode
-RES_DIR="$ANDROID_DIR/res"
+# A nightly's date and its run that day (1.2.0-nightly.20261206.2 is 202612062), so each installs over the last.
+nightly_code() {
+    echo "$1" | sed -n 's/^.*-nightly\.\([0-9]\{8\}\)\(\.\([1-9]\)\)\{0,1\}$/\1 \3/p' |
+        awk 'NF { print $1 * 10 + ($2 == "" ? 0 : $2) }'
+}
+
+MANIFEST="$ANDROID_DIR/AndroidManifest.xml"
 if [ "$app" = kopuz ]; then
     # Kopuz has one version, kopuz's own.
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$KOPUZ_DIR/Cargo.toml" | head -n 1)
     [ -n "$version" ] || { echo "build-apk.sh: no version in $KOPUZ_DIR/Cargo.toml" >&2; exit 1; }
-    code=$(version_code "$version") || { echo "build-apk.sh: $version has no android versionCode" >&2; exit 1; }
+    case $version in
+        *-nightly.*)
+            code=$(nightly_code "$version")
+            [ -n "$code" ] || { echo "build-apk.sh: $version has no android versionCode" >&2; exit 1; }
+            # Kopuz Nightly installs beside Kopuz, as on the desktop, so it never replaces a release install.
+            MANIFEST="$BUILD/$NAME-AndroidManifest.xml"
+            sed -e 's/package="moe\.kopuz\.kopuz"/package="moe.kopuz.kopuz.nightly"/' \
+                -e 's/android:label="Kopuz"/android:label="Kopuz Nightly"/' \
+                "$ANDROID_DIR/AndroidManifest.xml" >"$MANIFEST"
+            grep -q 'package="moe.kopuz.kopuz.nightly"' "$MANIFEST" && grep -q 'android:label="Kopuz Nightly"' "$MANIFEST" ||
+                { echo "build-apk.sh: could not rename the manifest for Kopuz Nightly" >&2; exit 1; }
+            ;;
+        *)
+            code=$(version_code "$version") || { echo "build-apk.sh: $version has no android versionCode" >&2; exit 1; }
+            ;;
+    esac
     echo "== version $version ($code)"
+fi
+
+set -- link -o "$UNSIGNED" -I "$PLATFORM_JAR" \
+    --manifest "$MANIFEST" \
+    --min-sdk-version "$ANDROID_API" --target-sdk-version "${PLATFORM#android-}"
+[ "$profile" = debug ] && set -- "$@" --debug-mode
+RES_DIR="$ANDROID_DIR/res"
+if [ "$app" = kopuz ]; then
     set -- "$@" --version-name "$version" --version-code "$code"
     # The launcher icon is the legacy app's logo; the launcher scales it to each density.
     RES_DIR="$BUILD/$NAME-res"
