@@ -21,7 +21,7 @@ pub use accent::{
 pub use contrast::{AA, AA_LARGE, contrast, luminance, over, readable, readable_at, readable_on};
 pub use live::{LIVE, live_colors};
 pub use palettes::{BUILT_IN, palette};
-pub use system::{SYSTEM, system_colors};
+pub use system::{SYSTEM, palette_from_seed, system_colors};
 
 /// The theme id for the default palette under a gradient cast by the playing cover.
 pub const ALBUM_ART: &str = "album-art";
@@ -112,6 +112,61 @@ impl Colors {
             progress: get("progress")?,
             danger: get("danger")?,
         })
+    }
+
+    /// The thirteen editor keys matching `from_vars`.
+    pub fn to_vars(&self) -> HashMap<String, String> {
+        HashMap::from([
+            ("bg".into(), self.bg.clone()),
+            ("raised".into(), self.raised.clone()),
+            ("surface".into(), self.surface.clone()),
+            ("text".into(), self.text.clone()),
+            ("text-muted".into(), self.text_muted.clone()),
+            ("accent".into(), self.accent.clone()),
+            ("accent-soft".into(), self.accent_soft.clone()),
+            ("accent-alt".into(), self.accent_alt.clone()),
+            ("accent-deep".into(), self.accent_deep.clone()),
+            ("highlight".into(), self.highlight.clone()),
+            ("highlight-dark".into(), self.highlight_dark.clone()),
+            ("progress".into(), self.progress.clone()),
+            ("danger".into(), self.danger.clone()),
+        ])
+    }
+}
+
+/// Set while the theme editor is previewing unsaved colours over the window.
+#[derive(Default)]
+struct PreviewOverride(bool);
+
+impl gpui_kit::Global for PreviewOverride {}
+
+pub fn is_previewing(cx: &App) -> bool {
+    cx.try_global::<PreviewOverride>()
+        .is_some_and(|flag| flag.0)
+}
+
+/// Preview editor variables live across the window without saving them to config.
+pub fn begin_preview(vars: &HashMap<String, String>, window: Option<&mut Window>, cx: &mut App) {
+    live::stop(cx);
+    cx.default_global::<PreviewOverride>().0 = true;
+    let colors = live_colors(vars);
+    let has_window = window.is_some();
+    apply("preview", &colors, window, cx);
+    if !has_window {
+        cx.refresh_windows();
+    }
+}
+
+/// Drop any active editor preview and restore the configured theme.
+pub fn end_preview(config: &Ui, window: Option<&mut Window>, cx: &mut App) {
+    if !is_previewing(cx) {
+        return;
+    }
+    cx.default_global::<PreviewOverride>().0 = false;
+    let has_window = window.is_some();
+    apply_config(config, window, cx);
+    if !has_window {
+        cx.refresh_windows();
     }
 }
 
@@ -281,6 +336,9 @@ pub fn apply_named(name: &str, window: Option<&mut Window>, cx: &mut App) {
 
 /// Apply whatever `Ui::theme` names: a built-in, one of `custom_themes`, or a palette drawn from elsewhere.
 pub fn apply_config(config: &Ui, window: Option<&mut Window>, cx: &mut App) {
+    if is_previewing(cx) {
+        return;
+    }
     let name = config.theme.as_str();
     if name == LIVE {
         // Already following means its colours are up; otherwise the default shows until the file is read.
@@ -322,6 +380,9 @@ impl gpui_kit::Global for SystemSeed {}
 
 /// System colors' new scheme when the playing cover's colours or the window's appearance changed, else `None`; call it from a render.
 pub fn system_target(window: &mut Window, cx: &mut App) -> Option<Colors> {
+    if is_previewing(cx) {
+        return None;
+    }
     let artwork = store::PlayerModel::global(cx)
         .read(cx)
         .track()
@@ -571,6 +632,18 @@ mod tests {
             let text = parse(&colors.text).expect("a palette text parses");
             let ink = faded_over(text, 0.45, &grounds_of(&colors));
             assert!(ratio(ink, &colors.bg) >= AA - 0.01, "{}", palette.name);
+        }
+    }
+
+    #[test]
+    fn to_vars_roundtrips_every_builtin_palette() {
+        for palette in BUILT_IN {
+            let colors = Colors::from(palette);
+            let roundtripped = Colors::from_vars(&colors.to_vars()).expect("all 13 vars present");
+            assert_eq!(roundtripped.bg, colors.bg);
+            assert_eq!(roundtripped.accent, colors.accent);
+            assert_eq!(roundtripped.danger, colors.danger);
+            assert_eq!(roundtripped.highlight_dark, colors.highlight_dark);
         }
     }
 }

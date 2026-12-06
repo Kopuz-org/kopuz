@@ -9,6 +9,7 @@ use components::{
 use config::{CustomTheme, CustomThemeOp, SettingsEdit, UiEdit};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -16,7 +17,7 @@ use gpui_kit::{
     SharedString, Styled, Subscription, Window, px, rems,
 };
 use link::Link;
-use store::{ConfigModel, Notices};
+use store::{ConfigModel, Notices, PlayerModel};
 
 /// Narrower than this the saved themes sit over the form: the 13rem list, `gap_6` and a 600px form.
 const SPLIT_MIN: Pixels = px(832.);
@@ -84,6 +85,9 @@ pub struct ThemeEditor {
     name: Entity<InputState>,
     author: Entity<InputState>,
     description: Entity<InputState>,
+    seed: Entity<ColorField>,
+    seed_dark: bool,
+    live_preview: bool,
     rows: Vec<(&'static str, Entity<ColorField>)>,
     vars: HashMap<String, String>,
     // What was last loaded or saved; anything else on screen is an edit nobody has kept yet.
@@ -104,8 +108,17 @@ impl ThemeEditor {
         let description = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("theme_share_description_placeholder"))
         });
+        let seed_hex = vars.get("accent").cloned().unwrap_or_default();
+        let seed = cx.new(|cx| ColorField::new(t("theme_seed_color"), &seed_hex, window, cx));
         let mut subscriptions = vec![
             cx.observe(&ConfigModel::global(cx), |_, _, cx| cx.notify()),
+            cx.observe(&PlayerModel::global(cx), |_, _, cx| cx.notify()),
+            cx.on_release(|this, cx| {
+                if this.live_preview {
+                    let ui = ConfigModel::global(cx).read(cx).config().ui.clone();
+                    ::theme::end_preview(&ui, None, cx);
+                }
+            }),
             cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && this.name_problem.take().is_some() {
                     cx.notify();
@@ -121,11 +134,13 @@ impl ThemeEditor {
         for key in VAR_KEYS {
             let value = vars.get(*key).cloned().unwrap_or_default();
             let field = cx.new(|cx| ColorField::new(t(key), &value, window, cx));
-            subscriptions.push(
-                cx.subscribe(&field, move |this, _, event: &ColorChanged, cx| {
-                    this.set_var(key, event.0.clone(), cx)
-                }),
-            );
+            subscriptions.push(cx.subscribe_in(
+                &field,
+                window,
+                move |this, _, event: &ColorChanged, window, cx| {
+                    this.set_var(key, event.0.clone(), window, cx)
+                },
+            ));
             rows.push((*key, field));
         }
         Self {
@@ -133,6 +148,9 @@ impl ThemeEditor {
             name,
             author,
             description,
+            seed,
+            seed_dark: true,
+            live_preview: false,
             rows,
             baseline: (String::new(), vars.clone()),
             name_problem: None,
@@ -171,12 +189,118 @@ impl ThemeEditor {
         );
     }
 
-    fn set_var(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
+    fn set_var(&mut self, key: &str, value: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.vars.get(key).is_some_and(|held| held == &value) {
             return;
         }
         self.vars.insert(key.to_string(), value);
+        self.refresh_live_preview(window, cx);
         cx.notify();
+    }
+
+    fn apply_vars(
+        &mut self,
+        vars: HashMap<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (key, field) in &self.rows {
+            let value = vars
+                .get(*key)
+                .cloned()
+                .or_else(|| default_vars().get(*key).cloned())
+                .unwrap_or_default();
+            self.vars.insert(key.to_string(), value.clone());
+            field.update(cx, |field, cx| field.set(&value, window, cx));
+        }
+        self.refresh_live_preview(window, cx);
+        cx.notify();
+    }
+
+    fn refresh_live_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.live_preview {
+            ::theme::begin_preview(&self.vars, Some(window), cx);
+        }
+    }
+
+    fn toggle_live_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.live_preview = !self.live_preview;
+        if self.live_preview {
+            ::theme::begin_preview(&self.vars, Some(window), cx);
+        } else {
+            let ui = ConfigModel::global(cx).read(cx).config().ui.clone();
+            ::theme::end_preview(&ui, Some(window), cx);
+        }
+        cx.notify();
+    }
+
+    fn apply_preset(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = ::theme::palette(id) else {
+            return;
+        };
+        let colors = ::theme::Colors::from(palette);
+        self.seed_dark = colors.dark;
+        self.seed
+            .update(cx, |field, cx| field.set(&colors.accent, window, cx));
+        self.apply_vars(colors.to_vars(), window, cx);
+    }
+
+    fn generate_from_seed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.seed.read(cx).value().to_string();
+        let Some(seed) = components::color_field::parse_color(&raw) else {
+            return;
+        };
+        let colors = ::theme::palette_from_seed(seed, self.seed_dark);
+        self.apply_vars(colors.to_vars(), window, cx);
+    }
+
+    fn generate_from_swatches(
+        &mut self,
+        swatches: store::Swatches,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let colors = ::theme::system_colors(Some(swatches), self.seed_dark);
+        self.seed
+            .update(cx, |field, cx| field.set(&colors.accent, window, cx));
+        self.apply_vars(colors.to_vars(), window, cx);
+    }
+
+    fn generate_from_image(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let extracted = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path).ok()?;
+                    store::palette::extract(&bytes)
+                })
+                .await;
+            this.update_in(cx, |this, window, cx| match extracted {
+                Some(swatches) => this.generate_from_swatches(swatches, window, cx),
+                None => Notices::error(t("theme_image_failed"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, vars) = self.baseline.clone();
+        self.name
+            .update(cx, |state, cx| state.set_value(name, window, cx));
+        self.apply_vars(vars, window, cx);
     }
 
     fn load(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,6 +331,7 @@ impl ThemeEditor {
             self.name.read(cx).value().trim().to_string(),
             self.vars.clone(),
         );
+        self.refresh_live_preview(window, cx);
         cx.notify();
     }
 
@@ -292,6 +417,7 @@ impl ThemeEditor {
             field.update(cx, |field, cx| field.set(&value, window, cx));
         }
         self.baseline = (String::new(), default_vars());
+        self.refresh_live_preview(window, cx);
         cx.notify();
     }
 
@@ -426,13 +552,16 @@ impl ThemeEditor {
         .detach();
     }
 
-    /// The worse ratio of text and muted text on the background, when it is under AA.
+    /// The worst ratio across text on background, text on raised, and muted text on background when under AA.
     fn low_contrast(&self) -> Option<f32> {
         let colors = ::theme::Colors::from_vars(&self.vars)?;
         let bg = components::color_field::parse_color(&colors.bg)?;
+        let raised = components::color_field::parse_color(&colors.raised)?;
         let text = components::color_field::parse_color(&colors.text)?;
         let muted = components::color_field::parse_color(&colors.text_muted)?;
-        let ratio = ::theme::contrast(text, bg).min(::theme::contrast(muted, bg));
+        let ratio = ::theme::contrast(text, bg)
+            .min(::theme::contrast(text, raised))
+            .min(::theme::contrast(muted, bg));
         (ratio < ::theme::AA).then_some(ratio)
     }
 
@@ -463,6 +592,14 @@ impl Render for ThemeEditor {
         let paired = !phone && !room.below_or(PAIRED_MIN, viewport < px(1100.), cx);
         let contrast_low = self.low_contrast();
         let name_problem = self.name_problem.clone();
+        let cover_swatches = PlayerModel::global(cx)
+            .read(cx)
+            .track()
+            .and_then(|track| track.artwork.clone())
+            .and_then(|artwork| store::palette::of(&artwork, window, cx));
+        let editor = cx.entity().downgrade();
+        let seed_dark = self.seed_dark;
+        let live_preview = self.live_preview;
         // The original laid the thirteen colors out in a two-column grid; GPUI has no grid.
         let columns = |parity: usize| {
             self.rows
@@ -526,6 +663,131 @@ impl Render for ThemeEditor {
                                 .children(name_problem.map(FieldProblem::new)),
                         ),
                     )
+                    .child(
+                        Panel::new(t("theme_quick_start")).child(
+                            v_flex()
+                                .w_full()
+                                .gap_3()
+                                .child(
+                                    h_flex()
+                                        .flex_wrap()
+                                        .gap_3()
+                                        .items_center()
+                                        .child(
+                                            gpui_kit::div()
+                                                .flex_1()
+                                                .min_w(rems(14.))
+                                                .child(self.seed.clone()),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new("theme-seed-dark")
+                                                        .custom(style::pick_button(seed_dark, cx))
+                                                        .label(t("theme_group_dark"))
+                                                        .selected(seed_dark)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.seed_dark = true;
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("theme-seed-light")
+                                                        .custom(style::pick_button(!seed_dark, cx))
+                                                        .label(t("theme_group_light"))
+                                                        .selected(!seed_dark)
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.seed_dark = false;
+                                                            cx.notify();
+                                                        })),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new("theme-generate-seed")
+                                                .custom(style::soft_button(
+                                                    cx.theme().foreground,
+                                                    cx,
+                                                ))
+                                                .label(t("theme_generate"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.generate_from_seed(window, cx)
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("theme-from-preset")
+                                                .custom(style::soft_button(
+                                                    cx.theme().foreground,
+                                                    cx,
+                                                ))
+                                                .icon(icons::icon(icons::CHEVRON_DOWN))
+                                                .label(t("theme_from_preset"))
+                                                .dropdown_menu(move |mut menu, _, _| {
+                                                    for palette in ::theme::BUILT_IN {
+                                                        let id = palette.name;
+                                                        let editor = editor.clone();
+                                                        menu = menu.item(
+                                                            PopupMenuItem::new(super::theme_label(
+                                                                id,
+                                                            ))
+                                                            .on_click(move |_, window, cx| {
+                                                                if let Some(editor) =
+                                                                    editor.upgrade()
+                                                                {
+                                                                    editor.update(
+                                                                        cx,
+                                                                        |this, cx| {
+                                                                            this.apply_preset(
+                                                                                id, window, cx,
+                                                                            )
+                                                                        },
+                                                                    );
+                                                                }
+                                                            }),
+                                                        );
+                                                    }
+                                                    menu
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("theme-from-image")
+                                                .custom(style::soft_button(
+                                                    cx.theme().foreground,
+                                                    cx,
+                                                ))
+                                                .icon(icons::icon(icons::IMPORT))
+                                                .label(t("theme_from_image"))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.generate_from_image(window, cx)
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("theme-from-cover")
+                                                .custom(style::soft_button(
+                                                    cx.theme().foreground,
+                                                    cx,
+                                                ))
+                                                .icon(icons::icon(icons::DISC))
+                                                .label(t("theme_from_cover"))
+                                                .disabled(cover_swatches.is_none())
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        if let Some(swatches) = cover_swatches {
+                                                            this.generate_from_swatches(
+                                                                swatches, window, cx,
+                                                            );
+                                                        }
+                                                    },
+                                                )),
+                                        ),
+                                ),
+                        ),
+                    )
                     .child(Panel::new(t("colors")).dirty(dirty).child(if paired {
                         h_flex()
                             .w_full()
@@ -545,6 +807,17 @@ impl Render for ThemeEditor {
                                 .w_full()
                                 .gap_2()
                                 .child(ThemePreview::new(self.vars.clone()))
+                                .child(
+                                    h_flex().justify_end().child(
+                                        Button::new("theme-live-preview")
+                                            .custom(style::pick_button(live_preview, cx))
+                                            .label(t("theme_live_preview"))
+                                            .selected(live_preview)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.toggle_live_preview(window, cx)
+                                            })),
+                                    ),
+                                )
                                 .children(contrast_low.map(|ratio| {
                                     Callout::new(t_with(
                                         "theme_contrast_low",
@@ -566,6 +839,17 @@ impl Render for ThemeEditor {
                                         cx.listener(|this, _, window, cx| this.save(window, cx)),
                                     ),
                             )
+                            .when(dirty, |actions| {
+                                actions.child(
+                                    Button::new("reset-theme")
+                                        .custom(style::soft_button(cx.theme().foreground, cx))
+                                        .icon(icons::icon(icons::REFRESH))
+                                        .label(t("theme_reset"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.reset(window, cx)
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("duplicate-theme")
                                     .custom(style::soft_button(cx.theme().foreground, cx))

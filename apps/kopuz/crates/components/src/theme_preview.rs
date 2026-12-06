@@ -59,58 +59,92 @@ impl RenderOnce for ThemePreview {
         let muted = self.swatch("text-muted", muted_foreground, window, cx);
         let progress = self.swatch("progress", primary, window, cx);
         let accent = self.swatch("accent", primary, window, cx);
+        let accent_soft = self.swatch("accent-soft", primary, window, cx);
+        let accent_deep = self.swatch("accent-deep", raised, window, cx);
         let highlight = self.swatch("highlight", primary, window, cx);
+        let highlight_dark = self.swatch("highlight-dark", raised, window, cx);
         let danger = self.swatch("danger", danger, window, cx);
-        let chip = |key: &'static str, label: SharedString, color: Hsla| {
+        let accent_ink = if theme::contrast(bg, accent) >= theme::contrast(text, accent) {
+            bg
+        } else {
+            text
+        };
+        let chip = |key: &'static str, label: SharedString, fill: Hsla, ink: Hsla| {
             div()
                 .px_2()
                 .py_0p5()
                 .id(key)
                 .rounded_full()
-                .bg(raised)
+                .bg(fill)
                 .text_xs()
-                .text_color(color)
+                .text_color(ink)
                 .child(label)
         };
         v_flex()
             .w_full()
-            .gap_2()
+            .gap_3()
             .p_4()
             .rounded(style::radius_lg())
             .bg(bg)
+            .border_1()
+            .border_color(surface.opacity(0.45))
             .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .p_3()
+                    .rounded(style::radius_md())
+                    .bg(raised)
                     .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(text)
-                            .child(t("track_title")),
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                v_flex()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text)
+                                            .child(t("track_title")),
+                                    )
+                                    .child(div().text_xs().text_color(muted).child(t("artist"))),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(SharedString::from("3:42")),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(SharedString::from("3:42")),
+                            .w_full()
+                            .h_1()
+                            .rounded_full()
+                            .bg(surface)
+                            .child(div().w(relative(0.66)).h_1().rounded_full().bg(progress)),
                     ),
             )
             .child(
-                div()
-                    .w_full()
-                    .h_1()
-                    .rounded_full()
-                    .bg(surface)
-                    .child(div().w(relative(0.66)).h_1().rounded_full().bg(progress)),
-            )
-            .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
-                    .mt_1()
-                    .child(chip("preview-accent", t("accent"), accent))
-                    .child(chip("preview-highlight", t("highlight"), highlight))
-                    .child(chip("preview-danger", t("danger"), danger)),
+                    .child(chip("preview-accent", t("accent"), accent, accent_ink))
+                    .child(chip(
+                        "preview-accent-soft",
+                        t("accent-soft"),
+                        accent_deep,
+                        accent_soft,
+                    ))
+                    .child(chip(
+                        "preview-highlight",
+                        t("highlight"),
+                        highlight_dark,
+                        highlight,
+                    ))
+                    .child(chip("preview-danger", t("danger"), raised, danger)),
             )
     }
 }
