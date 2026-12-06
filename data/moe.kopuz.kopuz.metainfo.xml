@@ -48,6 +48,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.0" date="2026-12-06">
+      <description>
+        <p>Kopuz 1.2 lets integration plugins sign in through your browser, and fixes a wide range of bugs. Playlists that hold a song twice now play the right track, YouTube Music playlists load past their first page, and Kopuzer hub sync no longer drops changes made while it runs. Lyrics, volume and scrolling in onboarding behave again, Jellyfin keeps its connection quiet, and loading many remote covers at once no longer runs out of sockets.</p>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-04">
       <description>
         <p>Kopuz 1.1.1 fixes bugs reported after 1.1. YouTube Music no longer stops playing when its session goes stale, and signing in to a Kopuzer hub over https works again. Replacing the queue by accident can now be undone, and Subsonic songs get their cover on Discord when cover uploads are on.</p>
