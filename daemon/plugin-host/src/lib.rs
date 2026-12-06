@@ -29,7 +29,7 @@ pub use session::Session;
 
 mod bindings {
     wasmtime::component::bindgen!({
-        path: "wit",
+        path: "../plugins/sdk/wit",
         world: "source-plugin",
         imports: { default: async },
         exports: { default: async },
@@ -39,7 +39,7 @@ mod bindings {
 // Its imports are the source world's, so one host implementation serves both.
 mod integration_bindings {
     wasmtime::component::bindgen!({
-        path: "wit",
+        path: "../plugins/sdk/wit",
         world: "integration-plugin",
         imports: { default: async },
         exports: { default: async },

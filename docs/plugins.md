@@ -3,7 +3,7 @@
 A plugin adds a source to Kopuz, or an [integration](#integrations): something
 that is not a library, such as a device or a service that follows what plays.
 It is a WebAssembly component built against
-the WIT package in [`daemon/plugin-host/wit/`](../daemon/plugin-host/wit), plus a `kopuz-plugin.toml` manifest that
+the WIT package in [`daemon/plugins/sdk/wit/`](../daemon/plugins/sdk/wit), plus a `kopuz-plugin.toml` manifest that
 says what it is, which services it serves, what each of them supports and
 which hosts it may reach. The daemon runs it in a sandbox: no files (except
 the read-only folders a plugin [may ask for](#reading-folders)), no
