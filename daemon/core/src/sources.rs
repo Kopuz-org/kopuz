@@ -1140,6 +1140,64 @@ impl SourceService {
         self.store_credentials(provision, None).await
     }
 
+    /// Update a source's stored secret in place during background cookie
+    /// rotation or session recovery. Never treats rotated session cookies
+    /// (such as YouTube's `SAPISID`) as an account switch that clears playback.
+    async fn refresh_credentials(
+        &self,
+        server_id: &str,
+        secret: String,
+        fallback_user_id: Option<String>,
+    ) -> Result<SourceInfo, ApiError> {
+        if secret.is_empty() {
+            return Err(ApiError::invalid_input("the credential is empty"));
+        }
+        let mut server = self
+            .db
+            .load_server(server_id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| ApiError::not_found("no such server"))?;
+        server.access_token = Some(secret);
+        if server.user_id.is_none() {
+            server.user_id = fallback_user_id;
+        }
+        let active = self
+            .snapshot()
+            .await
+            .active
+            .server_id()
+            .is_some_and(|id| id == server_id);
+        let token = server.access_token.clone();
+        let user = server.user_id.clone();
+        let mut saved = config::SavedServer::from_music_server(&server);
+        let mut live = server.clone();
+        self.mutate(move |sources| {
+            match sources
+                .servers
+                .iter_mut()
+                .find(|entry| entry.id == saved.id)
+            {
+                Some(existing) => {
+                    saved.account = existing.account.clone();
+                    live.account = existing.account.clone();
+                    *existing = saved;
+                }
+                None => sources.servers.push(saved),
+            }
+            if active {
+                sources.server = Some(live);
+            }
+        })
+        .await?;
+        self.db
+            .set_server_credentials(server_id, token.as_deref(), user.as_deref())
+            .await
+            .map_err(db_error)?;
+        self.session.invalidate(Table::Servers);
+        self.source_info(server_id).await
+    }
+
     /// A browser sign-in names no profile, which forgets an earlier import's.
     async fn store_credentials(
         &self,
@@ -2041,19 +2099,14 @@ impl SourceService {
         // The stored session still stands, so the retry is all there is to do.
         // Storing it again would invalidate the servers table, and a read that
         // table re-runs would then recover on every answer.
-        let user = server::ytmusic::derive_user_id(&cookies).or(server.user_id.clone());
+        let user = server
+            .user_id
+            .clone()
+            .or_else(|| server::ytmusic::derive_user_id(&cookies));
         if server.access_token.as_deref() == Some(cookies.as_str()) && user == server.user_id {
             return true;
         }
-        match self
-            .provision_credentials(CredentialProvision {
-                server_id: id.to_string(),
-                secret: cookies,
-                user_id: user,
-                browser: None,
-            })
-            .await
-        {
+        match self.refresh_credentials(id, cookies, user).await {
             Ok(_) => {
                 tracing::info!(source = %id, "recovered the YouTube Music session");
                 true
@@ -2153,15 +2206,7 @@ impl SourceService {
         match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
             Ok(Some(rotated)) => {
                 let user = server::ytmusic::derive_user_id(&rotated);
-                if let Err(error) = self
-                    .provision_credentials(CredentialProvision {
-                        server_id: id,
-                        secret: rotated,
-                        user_id: user,
-                        browser: None,
-                    })
-                    .await
-                {
+                if let Err(error) = self.refresh_credentials(&id, rotated, user).await {
                     tracing::warn!(%error, "storing rotated YouTube Music cookies failed");
                 }
             }
@@ -2187,15 +2232,7 @@ impl SourceService {
         };
         match server::spotify::auth::refresh_packed(&packed, server.url.clone()).await {
             Ok(refreshed) if refreshed != packed => {
-                if let Err(error) = self
-                    .provision_credentials(CredentialProvision {
-                        server_id: id,
-                        secret: refreshed,
-                        user_id: server.user_id.clone(),
-                        browser: None,
-                    })
-                    .await
-                {
+                if let Err(error) = self.refresh_credentials(&id, refreshed, None).await {
                     tracing::warn!(%error, "storing the refreshed Spotify token failed");
                 }
             }
@@ -2725,6 +2762,86 @@ mod tests {
             stored_profile().await,
             None,
             "a browser sign-in is not an import"
+        );
+    }
+
+    #[tokio::test]
+    async fn recovering_rotated_ytmusic_cookies_preserves_playback_and_queue() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=rotated-cookie")));
+        let fixture = signed_in(upstream).await;
+        fixture
+            .sources
+            .session
+            .set_sources(fixture.sources.snapshot().await);
+        fixture
+            .db
+            .set_server_credentials("yt", Some("SAPISID=initial-cookie"), Some("yt-initial"))
+            .await
+            .expect("seed credentials");
+        let track = reader::Track {
+            id: reader::TrackId::Server {
+                service: config::MusicService::YtMusic,
+                item_id: "dQw4w9WgXcQ".into(),
+            },
+            cover: None,
+            album_id: String::new(),
+            title: "Never Gonna Give You Up".into(),
+            artist: "Rick Astley".into(),
+            album: "Whenever You Need Somebody".into(),
+            duration: 213,
+            khz: 44,
+            bitrate: 256,
+            bit_depth: 0,
+            bpm: None,
+            track_number: None,
+            disc_number: None,
+            musicbrainz_release_id: None,
+            musicbrainz_recording_id: None,
+            musicbrainz_track_id: None,
+            playlist_item_id: None,
+            credits: Vec::new(),
+            artists: Vec::new(),
+            replay_gain: config::ReplayGainInfo::default(),
+            explicit: false,
+            plays: None,
+            counterpart: None,
+        };
+        fixture
+            .sources
+            .session
+            .restore_queue(db::QueueSnapshot {
+                version: 1,
+                queue: vec![track],
+                current_queue_index: 0,
+                progress_secs: 42,
+                ..Default::default()
+            })
+            .await
+            .expect("seed queue");
+        assert_eq!(fixture.sources.session.state().queue.length, 1);
+
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+        request(&fixture, &attempts).await.expect("recovered");
+
+        let stored = fixture
+            .db
+            .load_server("yt")
+            .await
+            .expect("load")
+            .expect("server");
+        assert_eq!(
+            stored.access_token.as_deref(),
+            Some("SAPISID=rotated-cookie")
+        );
+        assert_eq!(stored.user_id.as_deref(), Some("yt-initial"));
+        let state = fixture.sources.session.state();
+        assert_eq!(
+            state.queue.length, 1,
+            "rotating YouTube Music cookies must not clear the active queue"
+        );
+        assert!(
+            state.track.is_some(),
+            "rotating YouTube Music cookies must not stop the playing track"
         );
     }
 
