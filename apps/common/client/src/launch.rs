@@ -216,6 +216,17 @@ pub async fn stop(socket: PathBuf) -> bool {
     false
 }
 
+/// Whether an executable's file name is a kopuzd's. A replaced binary still reads as
+/// `kopuzd (deleted)`, Nightly's as `kopuzd-nightly`, and a Nix `wrapProgram` runs it
+/// as `.kopuzd-wrapped`.
+#[cfg_attr(not(any(target_os = "linux", windows, test)), allow(dead_code))]
+fn names_kopuzd(file_name: &str) -> bool {
+    file_name
+        .strip_prefix('.')
+        .unwrap_or(file_name)
+        .starts_with("kopuzd")
+}
+
 #[cfg(target_os = "linux")]
 mod os {
     use std::os::fd::AsRawFd as _;
@@ -242,7 +253,6 @@ mod os {
         (read == 0 && cred.pid > 0).then_some(cred.pid as u32)
     }
 
-    /// A replaced binary still reads as `kopuzd (deleted)`, and Nightly's as `kopuzd-nightly`.
     pub(super) fn is_kopuzd(pid: u32) -> bool {
         std::fs::read_link(format!("/proc/{pid}/exe"))
             .ok()
@@ -250,7 +260,7 @@ mod os {
                 exe.file_name()
                     .map(|name| name.to_string_lossy().into_owned())
             })
-            .is_some_and(|name| name.starts_with("kopuzd"))
+            .is_some_and(|name| super::names_kopuzd(&name))
     }
 
     pub(super) fn stop(pid: u32, force: bool) {
@@ -303,7 +313,7 @@ mod os {
             named.is_ok()
                 && Path::new(&String::from_utf16_lossy(&buffer[..len as usize]))
                     .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("kopuzd"))
+                    .is_some_and(|name| super::names_kopuzd(&name.to_string_lossy()))
         }
     }
 
@@ -384,6 +394,23 @@ mod tests {
         assert!(!older_than("0.68.0", "0.68.0"));
         assert!(!older_than("0.69.0", "0.68.0"));
         assert!(!older_than("garbage", "0.68.0"));
+    }
+
+    #[test]
+    fn a_kopuzd_is_known_by_its_file_name_however_it_was_installed() {
+        for name in [
+            "kopuzd",
+            "kopuzd.exe",
+            "kopuzd (deleted)",
+            "kopuzd-nightly",
+            ".kopuzd-wrapped",
+            ".kopuzd-nightly-wrapped",
+        ] {
+            assert!(names_kopuzd(name), "{name}");
+        }
+        for name in ["kopuz", ".kopuz-wrapped", "bash", "..kopuzd", "my-kopuzd"] {
+            assert!(!names_kopuzd(name), "{name}");
+        }
     }
 
     #[cfg(target_os = "linux")]
