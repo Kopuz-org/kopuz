@@ -1285,15 +1285,19 @@ impl SourceService {
     /// The secret never leaves this process: the caller learns only that the
     /// source is now authenticated.
     pub async fn authenticate_source(&self, id: &str) -> Result<SourceInfo, ApiError> {
+        let server = self
+            .db
+            .load_server(id)
+            .await
+            .map_err(db_error)?
+            .ok_or_else(|| ApiError::not_found("no such server"))?;
+
+        if server.service == config::MusicService::Plugin {
+            return self.authenticate_plugin_source(server).await;
+        }
         #[cfg(target_os = "android")]
         {
-            let source = self
-                .db
-                .load_server(id)
-                .await
-                .map_err(db_error)?
-                .ok_or_else(|| ApiError::not_found("no such server"))?;
-            let (secret, user_id) = crate::android_signin::sign_in(source.service, source.url)
+            let (secret, user_id) = crate::android_signin::sign_in(server.service, server.url)
                 .await
                 .map_err(ApiError::internal)?;
             self.provision_credentials(CredentialProvision {
@@ -1306,16 +1310,6 @@ impl SourceService {
         }
         #[cfg(not(target_os = "android"))]
         {
-            let server = self
-                .db
-                .load_server(id)
-                .await
-                .map_err(db_error)?
-                .ok_or_else(|| ApiError::not_found("no such server"))?;
-
-            if server.service == config::MusicService::Plugin {
-                return self.authenticate_plugin_source(server).await;
-            }
             let browser = server::cookies::resolve_browser(server.yt_browser).await;
             // Kept when an existing session resumed, so the next expiry can
             // still re-read the imported profile.
@@ -1391,7 +1385,6 @@ impl SourceService {
 
     /// A plugin's own browser sign-in: its `login` opens the service's page
     /// and answers with what to store.
-    #[cfg(not(target_os = "android"))]
     async fn authenticate_plugin_source(
         &self,
         server: config::MusicServer,
@@ -1400,8 +1393,19 @@ impl SourceService {
             .id
             .ok_or_else(|| ApiError::not_found("no such server"))?;
         let device_id = self.snapshot().await.device_id.clone();
-        let auth = server::provider::ProviderClient::new(server.service, server.url, device_id)
-            .with_plugin_service(server.plugin_service)
+        let client = server::provider::ProviderClient::new(server.service, server.url, device_id)
+            .with_plugin_service(server.plugin_service);
+        #[cfg(target_os = "android")]
+        let auth = crate::android_signin::run_browser(|open| async move {
+            client
+                .with_browser(open)
+                .login("", "")
+                .await
+                .map_err(source_error)
+        })
+        .await?;
+        #[cfg(not(target_os = "android"))]
+        let auth = client
             .with_browser(plugin_browser())
             .login("", "")
             .await

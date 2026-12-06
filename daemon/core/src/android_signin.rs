@@ -21,20 +21,26 @@ fn credential(service: MusicService, header: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "android")]
+static SIGNIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(target_os = "android")]
+struct CloseOnDrop;
+
+#[cfg(target_os = "android")]
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        player::systemint::login_close();
+    }
+}
+
+#[cfg(target_os = "android")]
 pub async fn sign_in(
     service: MusicService,
     client_id: String,
 ) -> Result<(String, Option<String>), String> {
-    static SIGNIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _lock = SIGNIN
         .try_lock()
         .map_err(|_| "Finish the open sign-in window first")?;
-    struct CloseOnDrop;
-    impl Drop for CloseOnDrop {
-        fn drop(&mut self) {
-            player::systemint::login_close();
-        }
-    }
     let _close = CloseOnDrop;
 
     if service == MusicService::Spotify {
@@ -99,6 +105,50 @@ pub async fn sign_in(
     Ok((secret, user))
 }
 
+/// Run a plugin's loopback browser sign-in through the in-app WebView, closing it on exit.
+#[cfg(target_os = "android")]
+pub async fn run_browser<F, Fut, T>(flow: F) -> Result<T, api::ApiError>
+where
+    F: FnOnce(plugin_host::Opener) -> Fut,
+    Fut: std::future::Future<Output = Result<T, api::ApiError>>,
+{
+    let _lock = SIGNIN
+        .try_lock()
+        .map_err(|_| api::ApiError::internal("Finish the open sign-in window first"))?;
+    let _close = CloseOnDrop;
+    run_browser_with(player::systemint::login_open, wait_for_close, flow).await
+}
+
+#[cfg(any(target_os = "android", test))]
+async fn run_browser_with<F, Fut, T, Open, Wait, WaitFut>(
+    open: Open,
+    wait: Wait,
+    flow: F,
+) -> Result<T, api::ApiError>
+where
+    Open: Fn(&str) -> Result<(), String> + Send + Sync + 'static,
+    Wait: FnOnce() -> WaitFut,
+    WaitFut: std::future::Future<Output = String>,
+    F: FnOnce(plugin_host::Opener) -> Fut,
+    Fut: std::future::Future<Output = Result<T, api::ApiError>>,
+{
+    let opened = std::sync::Arc::new(tokio::sync::Notify::new());
+    let mark = opened.clone();
+    let opener: plugin_host::Opener = std::sync::Arc::new(move |url: &str| {
+        open(url)?;
+        mark.notify_one();
+        Ok(())
+    });
+    let closed = async {
+        opened.notified().await;
+        wait().await
+    };
+    tokio::select! {
+        result = flow(opener) => result,
+        error = closed => Err(api::ApiError::internal(error)),
+    }
+}
+
 #[cfg(target_os = "android")]
 async fn wait_for_close() -> String {
     let started = tokio::time::Instant::now();
@@ -150,5 +200,41 @@ mod tests {
         assert!(credential(MusicService::AppleMusic, "media-user-token=").is_none());
         assert!(credential(MusicService::SoundCloud, "not_oauth_token=other").is_none());
         assert!(credential(MusicService::Spotify, header).is_none());
+    }
+
+    #[tokio::test]
+    async fn browser_flow_completes_and_only_cancels_after_opening_webview() {
+        let ok = run_browser_with(
+            |_| Ok(()),
+            || async { std::future::pending::<String>().await },
+            |open| async move {
+                open("https://accounts.spotify.com/authorize").expect("open");
+                Ok::<_, api::ApiError>("stored-cred")
+            },
+        )
+        .await
+        .expect("sign-in succeeds");
+        assert_eq!(ok, "stored-cred");
+
+        let pre_open = run_browser_with(
+            |_| Ok(()),
+            || async { "The sign-in window was closed".to_string() },
+            |_open| async { Ok::<_, api::ApiError>("no-webview-needed") },
+        )
+        .await
+        .expect("wait_for_close does not fire before open");
+        assert_eq!(pre_open, "no-webview-needed");
+
+        let closed = run_browser_with(
+            |_| Ok(()),
+            || async { "The sign-in window was closed".to_string() },
+            |open| async move {
+                open("https://accounts.spotify.com/authorize").expect("open");
+                std::future::pending::<Result<(), api::ApiError>>().await
+            },
+        )
+        .await
+        .expect_err("closing the WebView cancels sign-in");
+        assert!(closed.message.contains("closed"), "got: {}", closed.message);
     }
 }
