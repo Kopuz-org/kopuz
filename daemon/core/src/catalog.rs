@@ -519,11 +519,12 @@ impl CatalogService {
         }
     }
 
-    /// A page with nothing new past its seam ends the walk even when it hands
-    /// out another token.
+    /// A page with nothing new past its seam, or a token handed out before,
+    /// ends the walk.
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {
         let source = self.source()?;
         let mut tracks = Vec::new();
+        let mut tokens = std::collections::HashSet::new();
         let mut cursor = None;
         loop {
             let page = self.playlist_page(&*source, id, cursor).await?;
@@ -531,7 +532,7 @@ impl CatalogService {
             let fresh = page.tracks.len() - repeated;
             tracks.extend(page.tracks.into_iter().skip(repeated));
             match page.next {
-                Some(next) if fresh > 0 => cursor = Some(next),
+                Some(next) if fresh > 0 && tokens.insert(next.clone()) => cursor = Some(next),
                 _ => break,
             }
         }

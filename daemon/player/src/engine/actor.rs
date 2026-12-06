@@ -1157,6 +1157,8 @@ impl Actor {
         }
         let active = self.fading.as_ref().or(self.current.as_ref());
         if active.is_some_and(|s| !s.seekable) {
+            self.speed.store(permille, Ordering::Relaxed);
+            self.publish();
             return;
         }
         let status = self.status.load();

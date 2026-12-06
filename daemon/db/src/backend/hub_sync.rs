@@ -147,6 +147,28 @@ pub async fn ack_outbox(pool: &SqlitePool, max_client_seq: u64) -> Result<(), Db
     Ok(())
 }
 
+/// Whether an op stamped `(hlc_ms, device_id)` would win
+/// [`try_apply_lww`] now, recording nothing. Lets a caller apply the op's
+/// change first and only then record the stamp, so a change that fails to
+/// apply is not mistaken for one already applied.
+pub async fn lww_wins(
+    pool: &SqlitePool,
+    namespace: &str,
+    entity_key: &str,
+    hlc_ms: i64,
+    device_id: &str,
+) -> Result<bool, DbError> {
+    let existing: Option<(i64, String)> = sqlx::query_as(
+        "SELECT hlc_ms, device_id FROM hub_sync_lww WHERE namespace = ?1 AND entity_key = ?2",
+    )
+    .bind(namespace)
+    .bind(entity_key)
+    .fetch_optional(pool)
+    .await?;
+    Ok(existing
+        .is_none_or(|(cur_hlc, cur_device)| (hlc_ms, device_id) > (cur_hlc, cur_device.as_str())))
+}
+
 /// Deterministic LWW-Element-Set check: compares `(hlc_ms, device_id)` against
 /// the stored stamp for `(namespace, entity_key)`. Returns `true` and records
 /// the new stamp only if this op wins; returns `false` for stale/duplicate ops.
@@ -170,6 +192,7 @@ pub async fn try_apply_lww(
     if let Some((cur_hlc, cur_device)) = existing
         && (hlc_ms, device_id) <= (cur_hlc, cur_device.as_str())
     {
+        tx.commit().await?;
         return Ok(false);
     }
 

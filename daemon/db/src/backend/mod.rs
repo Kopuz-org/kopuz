@@ -863,6 +863,16 @@ impl Storage for Native {
         hub_sync::ack_outbox(&self.pool(), max_client_seq).await
     }
 
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError> {
+        hub_sync::lww_wins(&self.pool(), namespace, entity_key, hlc_ms, device_id).await
+    }
+
     async fn hub_sync_try_apply_lww(
         &self,
         namespace: &str,

@@ -325,7 +325,10 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
                 true
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => false,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                outcome = Err("the daemon thread stopped without finishing".to_string());
+                true
+            }
         });
         outcome.map_err(Into::into)
     }

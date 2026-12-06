@@ -209,11 +209,12 @@ fn fill_tip(buf: &mut [u16; 260], text: &str) {
     }
 }
 
+/// Loaded once per kind; a failed load is tried again on the next update.
 fn make_icon(kind: TaskbarIconKind) -> Option<HICON> {
-    static PREV_ICON: OnceLock<Option<isize>> = OnceLock::new();
-    static PLAY_ICON: OnceLock<Option<isize>> = OnceLock::new();
-    static PAUSE_ICON: OnceLock<Option<isize>> = OnceLock::new();
-    static NEXT_ICON: OnceLock<Option<isize>> = OnceLock::new();
+    static PREV_ICON: OnceLock<isize> = OnceLock::new();
+    static PLAY_ICON: OnceLock<isize> = OnceLock::new();
+    static PAUSE_ICON: OnceLock<isize> = OnceLock::new();
+    static NEXT_ICON: OnceLock<isize> = OnceLock::new();
 
     let slot = match kind {
         TaskbarIconKind::Previous => &PREV_ICON,
@@ -221,25 +222,27 @@ fn make_icon(kind: TaskbarIconKind) -> Option<HICON> {
         TaskbarIconKind::Pause => &PAUSE_ICON,
         TaskbarIconKind::Next => &NEXT_ICON,
     };
-    let raw = *slot.get_or_init(|| {
-        let icon_path = find_toolbar_icon(kind)?;
-        let mut wide_path: Vec<u16> = icon_path.as_os_str().encode_wide().collect();
-        wide_path.push(0);
-
-        let handle = unsafe {
-            LoadImageW(
-                None,
-                PCWSTR(wide_path.as_ptr()),
-                IMAGE_ICON,
-                0,
-                0,
-                LR_LOADFROMFILE | LR_DEFAULTSIZE,
-            )
-            .ok()?
-        };
-        Some(handle.0 as isize)
-    });
-    raw.map(|ptr| HICON(ptr as *mut std::ffi::c_void))
+    let raw = match slot.get() {
+        Some(raw) => *raw,
+        None => {
+            let icon_path = find_toolbar_icon(kind)?;
+            let mut wide_path: Vec<u16> = icon_path.as_os_str().encode_wide().collect();
+            wide_path.push(0);
+            let handle = unsafe {
+                LoadImageW(
+                    None,
+                    PCWSTR(wide_path.as_ptr()),
+                    IMAGE_ICON,
+                    0,
+                    0,
+                    LR_LOADFROMFILE | LR_DEFAULTSIZE,
+                )
+                .ok()?
+            };
+            *slot.get_or_init(|| handle.0 as isize)
+        }
+    };
+    Some(HICON(raw as *mut std::ffi::c_void))
 }
 
 fn find_toolbar_icon(kind: TaskbarIconKind) -> Option<std::path::PathBuf> {

@@ -131,12 +131,18 @@ impl Session {
                 if gapless && let Some(track) = self.model.current_track().cloned() {
                     self.track_committed(track, token);
                 }
-                self.phase = ApiPhase::Playing;
+                // An output change can pause the engine while it switches.
+                let playing = !self.player.is_paused();
+                self.phase = if playing {
+                    ApiPhase::Playing
+                } else {
+                    ApiPhase::Paused
+                };
                 self.maybe_record_recent();
                 let _ = self.arm_gapless_now();
                 self.prefetch_next();
                 self.publish(state_tx, false);
-                self.publish_position_anchor(state_tx, Some(token), None, true);
+                self.publish_position_anchor(state_tx, Some(token), None, playing);
             }
             EngineEvent::Loaded { token }
                 if token != self.intent.token()

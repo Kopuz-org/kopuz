@@ -470,11 +470,12 @@ pub async fn browse_continuation_maybe_auth(
     let mut body = json!({
         "context": { "client": context, "user": { "lockedSafetyMode": false } },
     });
+    let continuation = super::browse::decode_percent(continuation);
     let mut req = http_client()
         .post(format!("{ORIGIN_YOUTUBE_MUSIC}/youtubei/v1/browse"))
         .query(&[
-            ("ctoken", continuation),
-            ("continuation", continuation),
+            ("ctoken", continuation.as_str()),
+            ("continuation", continuation.as_str()),
             ("prettyPrint", "false"),
         ])
         .header("User-Agent", client.user_agent)

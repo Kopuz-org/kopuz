@@ -471,22 +471,15 @@ impl Source for SoundCloud {
             return Ok(Vec::new());
         }
         let user_id = self.signed_in_user()?;
-        let first = self.with_client_id(|cid| {
+        let mut json = self.with_client_id(|cid| {
             let url = format!(
                 "{API_V2}/users/{user_id}/playlists?client_id={cid}&limit=50&linked_partitioning=1"
             );
             self.json(self.get(&url), "SoundCloud playlists")
         })?;
         let mut out = Vec::new();
-        let mut next = Some(Ok(first));
-        let mut pages = 0;
-        while let Some(page) = next.take() {
-            if pages >= 10 {
-                kopuz_plugin_sdk::warn!("SoundCloud playlists pagination cap hit; list is partial");
-                break;
-            }
-            pages += 1;
-            let json = page?;
+        let mut pages = 1;
+        loop {
             for playlist in json
                 .get("collection")
                 .and_then(Value::as_array)
@@ -510,7 +503,15 @@ impl Source for SoundCloud {
                         .map(upscale_artwork),
                 });
             }
-            next = next_href(&json).map(|url| self.json(self.get(&url), "SoundCloud playlists"));
+            let Some(url) = next_href(&json) else {
+                break;
+            };
+            if pages >= 10 {
+                kopuz_plugin_sdk::warn!("SoundCloud playlists pagination cap hit; list is partial");
+                break;
+            }
+            pages += 1;
+            json = self.json(self.get(&url), "SoundCloud playlists")?;
         }
         Ok(out)
     }

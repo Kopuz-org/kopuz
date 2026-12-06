@@ -133,7 +133,9 @@ impl HubSyncService {
     }
 
     /// Capture local favorite & play-count diffs for the active source into
-    /// `hub_sync_outbox`.
+    /// `hub_sync_outbox`. The baseline takes each change only once it is
+    /// queued, key by key, so what an inbound op wrote meanwhile stays and a
+    /// change that failed to queue is found again next time.
     pub async fn capture_local_changes(&self) -> Result<usize, ApiError> {
         let Some(user_id) = self.hub.current_user_id() else {
             return Ok(0);
@@ -171,13 +173,15 @@ impl HubSyncService {
                 .known_plays
                 .entry(source_key.clone())
                 .or_insert_with(|| current_plays.clone());
-            let bumped: Vec<(String, u64)> = current_plays
-                .iter()
-                .filter_map(|(k, &count)| {
-                    let before = prev_plays.get(k).copied().unwrap_or(0);
-                    (count > before).then(|| (k.clone(), count))
-                })
-                .collect();
+            let mut bumped: Vec<(String, u64)> = Vec::new();
+            for (k, &count) in &current_plays {
+                let before = prev_plays.get(k).copied().unwrap_or(0);
+                if count > before {
+                    bumped.push((k.clone(), count));
+                } else if count < before {
+                    prev_plays.insert(k.clone(), count);
+                }
+            }
 
             (added, removed, bumped)
         });
@@ -187,6 +191,7 @@ impl HubSyncService {
         let mut enqueued = 0usize;
 
         for track_key in fav_added {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -202,10 +207,18 @@ impl HubSyncService {
                 .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing favorite op: {e}")))?;
+            self.with_state(|state| {
+                state
+                    .known_favorites
+                    .entry(source_key.clone())
+                    .or_default()
+                    .insert(queued);
+            });
             enqueued += 1;
         }
 
         for track_key in fav_removed {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -221,10 +234,16 @@ impl HubSyncService {
                 .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing unfavorite op: {e}")))?;
+            self.with_state(|state| {
+                if let Some(known) = state.known_favorites.get_mut(&source_key) {
+                    known.remove(&queued);
+                }
+            });
             enqueued += 1;
         }
 
         for (track_key, count) in play_bumped {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -248,15 +267,14 @@ impl HubSyncService {
                 )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing play op: {e}")))?;
+            self.with_state(|state| {
+                let known = state.known_plays.entry(source_key.clone()).or_default();
+                let held = known.entry(queued).or_default();
+                *held = (*held).max(count);
+            });
             enqueued += 1;
         }
 
-        self.with_state(|state| {
-            state
-                .known_favorites
-                .insert(source_key.clone(), current_favs);
-            state.known_plays.insert(source_key, current_plays);
-        });
         Ok(enqueued)
     }
 
@@ -394,6 +412,35 @@ impl HubSyncService {
         }
     }
 
+    /// Whether `op` beats what is recorded for `entity`. Its stamp is
+    /// recorded only once its change is applied, so an op whose change fails
+    /// is applied again by the next pull instead of being taken for a duplicate.
+    async fn lww_wins(
+        &self,
+        namespace: &str,
+        entity: &str,
+        op: &EncryptedOp,
+    ) -> Result<bool, ApiError> {
+        self.db
+            .hub_sync_lww_wins(namespace, entity, op.hlc_ms, &op.device_id)
+            .await
+            .map_err(|e| ApiError::internal(format!("lww check: {e}")))
+    }
+
+    async fn record_lww(
+        &self,
+        namespace: &str,
+        entity: &str,
+        op: &EncryptedOp,
+        tombstone: bool,
+    ) -> Result<(), ApiError> {
+        self.db
+            .hub_sync_try_apply_lww(namespace, entity, op.hlc_ms, &op.device_id, tombstone)
+            .await
+            .map(|_| ())
+            .map_err(|e| ApiError::internal(format!("recording lww stamp: {e}")))
+    }
+
     async fn apply_encrypted_op(
         &self,
         user_id: &str,
@@ -416,18 +463,7 @@ impl HubSyncService {
                 favorited,
             } => {
                 let entity = format!("{source}:{track_key}");
-                let wins = self
-                    .db
-                    .hub_sync_try_apply_lww(
-                        NS_FAVORITES,
-                        &entity,
-                        op.hlc_ms,
-                        &op.device_id,
-                        !favorited,
-                    )
-                    .await
-                    .map_err(|e| ApiError::internal(format!("lww check: {e}")))?;
-                if !wins {
+                if !self.lww_wins(NS_FAVORITES, &entity, op).await? {
                     return Ok(());
                 }
                 // Update our local diff baseline first so the applied favorite is not re-enqueued.
@@ -443,6 +479,8 @@ impl HubSyncService {
                     .set_favorite(&source, &track_key, favorited)
                     .await
                     .map_err(|e| ApiError::internal(format!("applying synced favorite: {e}")))?;
+                self.record_lww(NS_FAVORITES, &entity, op, !favorited)
+                    .await?;
                 self.session.invalidate(Table::Favorites);
             }
             SyncOpPayload::PlayCountSync {
@@ -452,18 +490,7 @@ impl HubSyncService {
                 last_played_at,
             } => {
                 let entity = format!("{source}:{track_key}");
-                let wins = self
-                    .db
-                    .hub_sync_try_apply_lww(
-                        NS_PLAY_COUNTS,
-                        &entity,
-                        op.hlc_ms,
-                        &op.device_id,
-                        false,
-                    )
-                    .await
-                    .map_err(|e| ApiError::internal(format!("lww check: {e}")))?;
-                if !wins {
+                if !self.lww_wins(NS_PLAY_COUNTS, &entity, op).await? {
                     return Ok(());
                 }
                 self.with_state(|state| {
@@ -483,6 +510,7 @@ impl HubSyncService {
                     )
                     .await
                     .map_err(|e| ApiError::internal(format!("applying synced plays: {e}")))?;
+                self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 self.session.invalidate(Table::Recents);
             }
         }

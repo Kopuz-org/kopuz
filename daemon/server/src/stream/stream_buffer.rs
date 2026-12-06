@@ -523,11 +523,6 @@ impl Read for StreamBuffer {
         let (lock, _notify) = &*self.state;
         loop {
             let state = lock.blocking_lock();
-
-            if let Some((kind, err)) = &state.error {
-                return Err(IoError::new(*kind, err.clone()));
-            }
-
             let current_len = state.buffer.len() as u64;
 
             if self.pos < current_len {
@@ -540,10 +535,11 @@ impl Read for StreamBuffer {
                 return Ok(to_read);
             }
 
+            // What arrived before a failed download still plays.
+            if let Some((kind, err)) = &state.error {
+                return Err(IoError::new(*kind, err.clone()));
+            }
             if state.done {
-                if let Some((kind, err)) = &state.error {
-                    return Err(IoError::new(*kind, err.clone()));
-                }
                 return Ok(0);
             }
 

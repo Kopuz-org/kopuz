@@ -136,11 +136,13 @@ impl Equalizer {
 
     fn rebuild(&mut self) {
         let resolved_bands = self.settings.resolved_bands();
-        let max_boost = resolved_bands
+        let max_boost = self
+            .bands
             .iter()
-            .copied()
-            .fold(0.0_f32, f32::max)
-            .max(0.0);
+            .zip(&resolved_bands)
+            .filter(|(band, _)| filters_at(self.sample_rate, band.frequency))
+            .map(|(_, gain)| *gain)
+            .fold(0.0_f32, f32::max);
 
         self.output_gain = db_to_linear(self.settings.preamp_db - max_boost);
 
@@ -150,8 +152,14 @@ impl Equalizer {
     }
 }
 
+/// Whether a band at `frequency` is filtered at all; one too close to Nyquist
+/// passes through untouched.
+fn filters_at(sample_rate: u32, frequency: f32) -> bool {
+    sample_rate > 0 && frequency < sample_rate as f32 * 0.45
+}
+
 fn peaking_coefficients(sample_rate: u32, frequency: f32, q: f32, gain_db: f32) -> Coefficients {
-    if gain_db.abs() < 0.01 || sample_rate == 0 || frequency >= sample_rate as f32 * 0.45 {
+    if gain_db.abs() < 0.01 || !filters_at(sample_rate, frequency) {
         return Coefficients::identity();
     }
 

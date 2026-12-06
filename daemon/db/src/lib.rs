@@ -888,6 +888,14 @@ pub trait Storage: ReadStore {
 
     async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError>;
 
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError>;
+
     async fn hub_sync_try_apply_lww(
         &self,
         namespace: &str,
