@@ -371,6 +371,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
         session.clone(),
         library.clone(),
         catalog.clone(),
+        hub_remote.clone(),
     );
     let integrations =
         crate::IntegrationService::new(config_service_for_api, credentials, presence_pause);

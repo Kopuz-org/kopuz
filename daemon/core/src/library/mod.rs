@@ -260,6 +260,22 @@ impl LibraryService {
         self.transient.lock().ok()?.by_key.get(key).cloned()
     }
 
+    /// Resolve a single key from the active library or transient cache without hitting the network.
+    pub(crate) async fn track_by_key(&self, key: &str) -> Option<Track> {
+        if key.is_empty() {
+            return None;
+        }
+        if let Ok(mut rows) = self
+            .db
+            .tracks_by_keys(&self.query_source(), &[key.to_string()])
+            .await
+            && let Some(track) = rows.pop()
+        {
+            return Some(track);
+        }
+        self.transient_track(key)
+    }
+
     fn catalog_service(&self) -> Result<&dyn crate::catalog::CatalogQueue, ApiError> {
         self.catalog
             .get()
@@ -704,6 +720,14 @@ impl LibraryService {
             plays: None,
             counterpart: None,
         }
+    }
+
+    /// Probe a single readable local audio file path outside the indexed DB.
+    pub(crate) async fn probe_local_file(&self, key: &str) -> Option<Track> {
+        Self::probe_local_files(vec![key.to_string()], self.cover_cache.clone())
+            .await
+            .into_iter()
+            .next()
     }
 
     /// Keys the database does not know but that exist as local audio files are
