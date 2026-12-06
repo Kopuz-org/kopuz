@@ -377,9 +377,7 @@ impl HubSyncService {
                 if op.device_id == own_device_id {
                     continue;
                 }
-                if let Err(error) = self.apply_encrypted_op(&user_id, &key, op).await {
-                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
-                }
+                self.apply_encrypted_op(&user_id, &key, op).await?;
             }
             if !resp.has_more {
                 max_seq = max_seq.max(resp.latest_server_seq);
@@ -403,7 +401,14 @@ impl HubSyncService {
         op: &EncryptedOp,
     ) -> Result<(), ApiError> {
         let aad = op_aad(user_id, &op.namespace, &op.device_id, op.client_seq);
-        let payload: SyncOpPayload = crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce)?;
+        let payload: SyncOpPayload =
+            match crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
+                    return Ok(());
+                }
+            };
         match payload {
             SyncOpPayload::FavoriteSet {
                 source,
@@ -606,8 +611,10 @@ impl HubSyncService {
             tokio::select! {
                 incoming = stream.next() => match incoming {
                     Some(Ok(op)) => {
-                        if op.device_id != own_device_id {
-                            let _ = self.apply_encrypted_op(&user_id, &key, &op).await;
+                        if op.device_id != own_device_id
+                            && let Err(error) = self.apply_encrypted_op(&user_id, &key, &op).await
+                        {
+                            return WatchExit::Failed(error);
                         }
                         let _ = self
                             .db
