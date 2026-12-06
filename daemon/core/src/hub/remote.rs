@@ -12,7 +12,9 @@
 //!   commands via `SendCommand` while polling the target device's encrypted
 //!   playback state back into `PlayerState.external`.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +32,7 @@ use hub_proto::v1::{
 };
 use reader::{Track, TrackId};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::catalog::CatalogService;
@@ -48,6 +50,8 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
 const PLAYING_PUSH_INTERVAL: Duration = Duration::from_secs(15);
 const POSITION_PUSH_MIN_INTERVAL: Duration = Duration::from_secs(1);
 const COMMAND_REFRESH_DELAY: Duration = Duration::from_millis(350);
+const HANDOFF_ACK_TIMEOUT: Duration = Duration::from_secs(4);
+const RECENT_ACKS_CAP: usize = 64;
 const MAX_EXTRAPOLATION_WITHOUT_DURATION_MS: i64 = 300_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -216,9 +220,12 @@ async fn snapshot_from_player_state(
         .position
         .map(|pos| {
             if pos.playing {
-                let anchor_delta = state.now_ms.saturating_sub(pos.at_ms);
-                let extra = ((extra_elapsed_ms as f64) * f64::from(state.rate())).round() as u64;
-                let total = pos.ms.saturating_add(anchor_delta).saturating_add(extra);
+                let elapsed_ms = state
+                    .now_ms
+                    .saturating_sub(pos.at_ms)
+                    .saturating_add(extra_elapsed_ms);
+                let played_ms = ((elapsed_ms as f64) * f64::from(state.rate())).round() as u64;
+                let total = pos.ms.saturating_add(played_ms);
                 if duration_ms > 0 {
                     total.min(duration_ms)
                 } else {
@@ -335,7 +342,16 @@ struct HubRemoteState {
     selected: Option<String>,
     selected_name: Option<String>,
     playing_key: Option<String>,
+    generation: u64,
+    attached_seen: bool,
     poll: Option<tokio::task::JoinHandle<()>>,
+    refresh: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct AckTracker {
+    waiters: HashMap<String, oneshot::Sender<Result<(), String>>>,
+    recent: VecDeque<(String, Result<(), String>)>,
 }
 
 /// Controls another online Kopuz instance signed into the same Kopuzer account
@@ -345,6 +361,8 @@ pub struct HubRemoteSink {
     hub: Arc<HubService>,
     session: SessionHandle,
     state: Mutex<HubRemoteState>,
+    acks: Mutex<AckTracker>,
+    tunnel_connected: AtomicBool,
 }
 
 impl HubRemoteSink {
@@ -354,9 +372,72 @@ impl HubRemoteSink {
             hub,
             session,
             state: Mutex::new(HubRemoteState::default()),
+            acks: Mutex::new(AckTracker::default()),
+            tunnel_connected: AtomicBool::new(false),
         });
         let _ = sink.me.set(Arc::downgrade(&sink));
         sink
+    }
+
+    fn set_tunnel_connected(&self, connected: bool) {
+        self.tunnel_connected.store(connected, Ordering::Release);
+    }
+
+    fn record_command_ack(&self, ack: CommandAck) {
+        let outcome = if ack.ok {
+            Ok(())
+        } else {
+            Err(if ack.error.is_empty() {
+                "remote Kopuz device rejected command".to_string()
+            } else {
+                ack.error
+            })
+        };
+        let mut tracker = match self.acks.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(tx) = tracker.waiters.remove(&ack.command_id) {
+            let _ = tx.send(outcome);
+        } else {
+            if tracker.recent.len() >= RECENT_ACKS_CAP {
+                tracker.recent.pop_front();
+            }
+            tracker.recent.push_back((ack.command_id, outcome));
+        }
+    }
+
+    async fn await_command_ack(&self, command_id: &str) -> Result<(), ApiError> {
+        if !self.tunnel_connected.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let rx = {
+            let mut tracker = match self.acks.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if let Some(pos) = tracker.recent.iter().position(|(id, _)| id == command_id)
+                && let Some((_, outcome)) = tracker.recent.remove(pos)
+            {
+                return outcome.map_err(|msg| ApiError::new(ErrorCode::SourceRefused, msg));
+            }
+            let (tx, rx) = oneshot::channel();
+            tracker.waiters.insert(command_id.to_string(), tx);
+            rx
+        };
+        match tokio::time::timeout(HANDOFF_ACK_TIMEOUT, rx).await {
+            Ok(Ok(Ok(()))) => Ok(()),
+            Ok(Ok(Err(msg))) => Err(ApiError::new(ErrorCode::SourceRefused, msg)),
+            // Older kopuzer servers or closed tunnels may not relay CommandAck; keep going.
+            Ok(Err(_)) | Err(_) => {
+                let mut tracker = match self.acks.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                tracker.waiters.remove(command_id);
+                Ok(())
+            }
+        }
     }
 
     pub fn is_available(&self) -> bool {
@@ -420,16 +501,26 @@ impl HubRemoteSink {
         }
     }
 
-    fn schedule_refresh(&self) {
-        if let Some(sink) = self.arc() {
-            tokio::spawn(async move {
-                tokio::time::sleep(COMMAND_REFRESH_DELAY).await;
-                sink.refresh_selected_once().await;
-            });
+    fn cancel_refresh(&self) {
+        if let Some(task) = self.with_state(|state| state.refresh.take()) {
+            task.abort();
         }
     }
 
-    async fn send_command(&self, command: HubRemoteCommand) -> Result<(), ApiError> {
+    fn schedule_refresh(&self) {
+        if let Some(sink) = self.arc() {
+            let generation = self.with_state(|state| state.generation);
+            let handle = tokio::spawn(async move {
+                tokio::time::sleep(COMMAND_REFRESH_DELAY).await;
+                sink.refresh_selected_once(generation).await;
+            });
+            if let Some(prev) = self.with_state(|state| state.refresh.replace(handle)) {
+                prev.abort();
+            }
+        }
+    }
+
+    async fn send_command(&self, command: HubRemoteCommand) -> Result<String, ApiError> {
         let target_device_id = self.require_selected()?;
         let (from_device_id, _, _, _) = self.hub.ensure_device_identity().await?;
         let (user_id, key) = self.hub.e2ee_key(CMD_DOMAIN)?;
@@ -465,7 +556,7 @@ impl HubRemoteSink {
                 "remote Kopuz device is offline",
             ));
         }
-        Ok(())
+        Ok(resp.command_id)
     }
 
     fn restart_poll(self: &Arc<Self>, run: bool) {
@@ -476,16 +567,24 @@ impl HubRemoteSink {
         if !run {
             return;
         }
+        let generation = self.with_state(|state| state.generation);
         let sink = self.clone();
-        let handle = tokio::spawn(async move { sink.poll_peer().await });
+        let handle = tokio::spawn(async move { sink.poll_peer(generation).await });
         self.with_state(|state| state.poll = Some(handle));
     }
 
-    fn clear_selection(&self) {
+    fn clear_selection_if_gen(&self, generation: u64) {
         self.with_state(|state| {
-            state.selected = None;
-            state.selected_name = None;
-            state.playing_key = None;
+            if state.generation == generation {
+                state.selected = None;
+                state.selected_name = None;
+                state.playing_key = None;
+                state.attached_seen = false;
+                state.generation = state.generation.wrapping_add(1);
+                if let Some(task) = state.refresh.take() {
+                    task.abort();
+                }
+            }
         });
     }
 
@@ -497,53 +596,93 @@ impl HubRemoteSink {
             .is_some_and(|ext| ext.kind == "hub")
     }
 
-    async fn refresh_selected_once(&self) {
-        let Some(target_id) = self.with_state(|state| state.selected.clone()) else {
+    /// Distinguishes a queued attachment (not yet applied by the session actor)
+    /// from an established attachment that another owner later replaced.
+    fn check_ownership(&self, generation: u64) -> Ownership {
+        if self.is_attached_owner() {
+            self.with_state(|state| {
+                if state.generation == generation {
+                    state.attached_seen = true;
+                }
+            });
+            return Ownership::Owned;
+        }
+        let was_attached =
+            self.with_state(|state| state.generation == generation && state.attached_seen);
+        if was_attached {
+            self.clear_selection_if_gen(generation);
+            Ownership::Lost
+        } else {
+            Ownership::Pending
+        }
+    }
+
+    async fn refresh_selected_once(&self, generation: u64) {
+        let Some(target_id) = self.with_state(|state| {
+            (state.generation == generation)
+                .then(|| state.selected.clone())
+                .flatten()
+        }) else {
             return;
         };
-        if !self.is_attached_owner() {
-            self.clear_selection();
+        if self.check_ownership(generation) != Ownership::Owned {
             return;
         }
         let Ok((_, peers)) = self.list_online_peers().await else {
             return;
         };
-        let still_selected =
-            self.with_state(|state| state.selected.as_deref() == Some(target_id.as_str()));
+        let still_selected = self.with_state(|state| {
+            state.generation == generation && state.selected.as_deref() == Some(target_id.as_str())
+        });
         if !still_selected {
             return;
         }
-        if !self.is_attached_owner() {
-            self.clear_selection();
+        if self.check_ownership(generation) != Ownership::Owned {
             return;
         }
         let Some(peer) = peers.into_iter().find(|d| d.device_id == target_id) else {
             return;
         };
         let name = device_display_name(&peer);
-        self.with_state(|state| state.selected_name = Some(name.clone()));
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.selected_name = Some(name.clone());
+            }
+        });
         if let PeerSnapshot::Ready(snap) = self.decrypt_peer_snapshot(&peer) {
             let report = snapshot_to_report(name, &snap, false);
-            self.with_state(|state| {
-                state.playing_key = report.track.as_ref().map(|t| t.id.key().into_owned());
+            let still_current = self.with_state(|state| {
+                if state.generation == generation {
+                    state.playing_key = report.track.as_ref().map(|t| t.id.key().into_owned());
+                    true
+                } else {
+                    false
+                }
             });
-            self.session.report_external(report);
+            if still_current {
+                self.session.report_external(report);
+            }
         }
     }
 
-    async fn poll_peer(self: Arc<Self>) {
+    async fn poll_peer(self: Arc<Self>, generation: u64) {
         let mut was_playing = false;
         let mut last_position_ms = 0u64;
         let mut last_duration_ms = 0u64;
         let mut warned_undecryptable = false;
         loop {
             tokio::time::sleep(REMOTE_POLL).await;
-            let Some(target_id) = self.with_state(|state| state.selected.clone()) else {
+            let Some(target_id) = self.with_state(|state| {
+                (state.generation == generation)
+                    .then(|| state.selected.clone())
+                    .flatten()
+            }) else {
                 return;
             };
-            if !self.is_attached_owner() {
-                self.clear_selection();
-                return;
+            match self.check_ownership(generation) {
+                Ownership::Owned => {}
+                Ownership::Pending => continue,
+                Ownership::Lost => return,
             }
             if !self.hub.is_remote_control_enabled() {
                 self.clear_selection_and_detach();
@@ -556,14 +695,17 @@ impl HubRemoteSink {
                     continue;
                 }
             };
-            let still_selected =
-                self.with_state(|state| state.selected.as_deref() == Some(target_id.as_str()));
+            let still_selected = self.with_state(|state| {
+                state.generation == generation
+                    && state.selected.as_deref() == Some(target_id.as_str())
+            });
             if !still_selected {
                 return;
             }
-            if !self.is_attached_owner() {
-                self.clear_selection();
-                return;
+            match self.check_ownership(generation) {
+                Ownership::Owned => {}
+                Ownership::Pending => continue,
+                Ownership::Lost => return,
             }
             let Some(peer) = peers.into_iter().find(|d| d.device_id == target_id) else {
                 self.clear_selection_and_detach();
@@ -614,13 +756,23 @@ impl HubRemoteSink {
     }
 
     fn clear_selection_and_detach(&self) {
+        self.cancel_refresh();
         self.with_state(|state| {
             state.selected = None;
             state.selected_name = None;
             state.playing_key = None;
+            state.attached_seen = false;
+            state.generation = state.generation.wrapping_add(1);
         });
         self.session.detach_external();
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ownership {
+    Owned,
+    Pending,
+    Lost,
 }
 
 #[async_trait::async_trait]
@@ -649,10 +801,13 @@ impl ExternalDeviceController for HubRemoteSink {
             .arc()
             .ok_or_else(|| ApiError::internal("Kopuzer remote sink is no longer available"))?;
         let Some(raw_id) = device_id else {
+            self.cancel_refresh();
             self.with_state(|state| {
                 state.selected = None;
                 state.selected_name = None;
                 state.playing_key = None;
+                state.attached_seen = false;
+                state.generation = state.generation.wrapping_add(1);
             });
             sink.restart_poll(false);
             self.session.detach_external();
@@ -695,16 +850,21 @@ impl ExternalDeviceController for HubRemoteSink {
             .then_some(local_state.track)
             .flatten();
 
-        let previous = self.with_state(|state| {
+        self.cancel_refresh();
+        let (generation, previous) = self.with_state(|state| {
             let prev = (
                 state.selected.clone(),
                 state.selected_name.clone(),
                 state.playing_key.clone(),
+                state.attached_seen,
             );
+            state.generation = state.generation.wrapping_add(1);
+            let generation = state.generation;
             state.selected = Some(target_id.clone());
             state.selected_name = Some(name.clone());
             state.playing_key = None;
-            prev
+            state.attached_seen = false;
+            (generation, prev)
         });
 
         let peer_has_track = initial_snap
@@ -717,25 +877,37 @@ impl ExternalDeviceController for HubRemoteSink {
                 .service()
                 .map(|svc| svc.id().to_string());
             let key = track.key.clone();
-            if let Err(error) = self
-                .send_command(HubRemoteCommand::LoadTrack {
-                    key: track.key,
-                    service,
-                    title: track.title,
-                    artist: track.artist,
-                    album: track.album,
-                    duration_ms: track.duration_ms.unwrap_or(0),
-                })
-                .await
-            {
+            let handoff_result = async {
+                let command_id = self
+                    .send_command(HubRemoteCommand::LoadTrack {
+                        key: track.key,
+                        service,
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        duration_ms: track.duration_ms.unwrap_or(0),
+                    })
+                    .await?;
+                self.await_command_ack(&command_id).await
+            }
+            .await;
+            if let Err(error) = handoff_result {
                 self.with_state(|state| {
-                    state.selected = previous.0;
-                    state.selected_name = previous.1;
-                    state.playing_key = previous.2;
+                    if state.generation == generation {
+                        state.selected = previous.0;
+                        state.selected_name = previous.1;
+                        state.playing_key = previous.2;
+                        state.attached_seen = previous.3;
+                        state.generation = state.generation.wrapping_add(1);
+                    }
                 });
                 return Err(error);
             }
             handed_off_key = Some(key);
+        }
+
+        if self.with_state(|state| state.generation != generation) {
+            return Ok(());
         }
 
         self.session.attach_external(sink.clone());
@@ -744,15 +916,19 @@ impl ExternalDeviceController for HubRemoteSink {
             Some(snap) => {
                 let report = snapshot_to_report(name, &snap, false);
                 self.with_state(|state| {
-                    state.playing_key = handed_off_key
-                        .clone()
-                        .or_else(|| report.track.as_ref().map(|t| t.id.key().into_owned()));
+                    if state.generation == generation {
+                        state.playing_key = handed_off_key
+                            .clone()
+                            .or_else(|| report.track.as_ref().map(|t| t.id.key().into_owned()));
+                    }
                 });
                 self.session.report_external(report);
             }
             None => {
                 self.with_state(|state| {
-                    state.playing_key = handed_off_key.clone();
+                    if state.generation == generation {
+                        state.playing_key = handed_off_key.clone();
+                    }
                 });
                 self.session.report_external(idle_report(name));
             }
@@ -795,54 +971,58 @@ impl ExternalPlayer for HubRemoteSink {
             return Ok(());
         }
         let service = track.id.service().map(|svc| svc.id().to_string());
-        self.send_command(HubRemoteCommand::LoadTrack {
-            key: key.clone(),
-            service,
-            title: track.title.clone(),
-            artist: track.artist.clone(),
-            album: track.album.clone(),
-            duration_ms: track.duration.saturating_mul(1000),
-        })
-        .await?;
+        let _ = self
+            .send_command(HubRemoteCommand::LoadTrack {
+                key: key.clone(),
+                service,
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+                duration_ms: track.duration.saturating_mul(1000),
+            })
+            .await?;
         self.with_state(|state| state.playing_key = Some(key));
         self.schedule_refresh();
         Ok(())
     }
 
     async fn resume(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Play).await?;
+        let _ = self.send_command(HubRemoteCommand::Play).await?;
         self.schedule_refresh();
         Ok(())
     }
 
     async fn pause(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Pause).await?;
+        let _ = self.send_command(HubRemoteCommand::Pause).await?;
         self.schedule_refresh();
         Ok(())
     }
 
     async fn seek(&self, position_ms: u64) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Seek { position_ms })
+        let _ = self
+            .send_command(HubRemoteCommand::Seek { position_ms })
             .await?;
         self.schedule_refresh();
         Ok(())
     }
 
     async fn set_volume(&self, volume: f32) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::SetVolume {
-            volume: volume.clamp(0.0, 1.0),
-        })
-        .await
+        let _ = self
+            .send_command(HubRemoteCommand::SetVolume {
+                volume: volume.clamp(0.0, 1.0),
+            })
+            .await?;
+        Ok(())
     }
 
     async fn next(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Next).await?;
+        let _ = self.send_command(HubRemoteCommand::Next).await?;
         self.schedule_refresh();
         Ok(())
     }
 
     async fn previous(&self) -> Result<(), ApiError> {
-        self.send_command(HubRemoteCommand::Previous).await?;
+        let _ = self.send_command(HubRemoteCommand::Previous).await?;
         self.schedule_refresh();
         Ok(())
     }
@@ -852,7 +1032,8 @@ impl ExternalPlayer for HubRemoteSink {
         if !self.is_selected() {
             return Ok(());
         }
-        self.send_command(HubRemoteCommand::Stop).await
+        let _ = self.send_command(HubRemoteCommand::Stop).await?;
+        Ok(())
     }
 }
 
@@ -863,6 +1044,7 @@ pub fn spawn_hub_remote(
     session: SessionHandle,
     library: Arc<LibraryService>,
     catalog: Arc<CatalogService>,
+    sink: Arc<HubRemoteSink>,
 ) -> tokio::task::JoinHandle<()> {
     let mut settings = session.settings_watch();
     let mut events = session.subscribe();
@@ -872,6 +1054,7 @@ pub fn spawn_hub_remote(
         loop {
             let active = hub.is_remote_control_enabled() && !offline.offline_mode();
             if !active {
+                sink.set_tunnel_connected(false);
                 backoff = Duration::from_secs(2);
                 if wait_for_hub_wake(&mut settings, &mut events).await.is_err() {
                     return;
@@ -884,10 +1067,12 @@ pub fn spawn_hub_remote(
                 &session,
                 &library,
                 &catalog,
+                &sink,
                 &mut settings,
                 &mut events,
             )
             .await;
+            sink.set_tunnel_connected(false);
 
             match outcome {
                 TunnelExit::Shutdown => return,
@@ -978,6 +1163,7 @@ async fn run_device_tunnel(
     session: &SessionHandle,
     library: &LibraryService,
     catalog: &CatalogService,
+    sink: &HubRemoteSink,
     settings: &mut tokio::sync::watch::Receiver<config::Settings>,
     events: &mut broadcast::Receiver<ApiEvent>,
 ) -> TunnelExit {
@@ -1014,6 +1200,7 @@ async fn run_device_tunnel(
         Ok(stream) => stream,
         Err(error) => return TunnelExit::Failed(error),
     };
+    sink.set_tunnel_connected(true);
 
     let connected_url = hub.hub_url().await;
     let state_aad = state_aad(&user_id, &device_id);
@@ -1021,9 +1208,10 @@ async fn run_device_tunnel(
 
     // Publish initial local state once connected (skip if controlling another device).
     let mut last_pushed_at = Instant::now() - POSITION_PUSH_MIN_INTERVAL;
-    let mut last_state_at = Instant::now();
-    let mut last_key_state: Option<(Option<String>, Phase, u32, bool)> = None;
     let initial = session.state();
+    let mut last_watch_now_ms = initial.now_ms;
+    let mut last_watch_at = Instant::now();
+    let mut last_key_state: Option<(Option<String>, Phase, u32, bool)> = None;
     if initial.external.is_none() {
         let _ = push_state_update(
             &tx,
@@ -1090,7 +1278,8 @@ async fn run_device_tunnel(
                             }
                             if ok {
                                 let after = session.state();
-                                last_state_at = Instant::now();
+                                last_watch_now_ms = after.now_ms;
+                                last_watch_at = Instant::now();
                                 if after.external.is_none()
                                     && push_state_update(
                                         &tx,
@@ -1119,6 +1308,7 @@ async fn run_device_tunnel(
                                     "remote Kopuz device rejected command"
                                 );
                             }
+                            sink.record_command_ack(ack);
                         }
                         Some(server_tunnel_frame::Payload::PongUnixMs(_)) | None => {}
                     },
@@ -1128,7 +1318,8 @@ async fn run_device_tunnel(
             }
             event = events.recv() => match event {
                 Ok(ApiEvent::PlayerState(state)) => {
-                    last_state_at = Instant::now();
+                    last_watch_now_ms = state.now_ms;
+                    last_watch_at = Instant::now();
                     if state.external.is_some() {
                         continue;
                     }
@@ -1150,8 +1341,9 @@ async fn run_device_tunnel(
                         return TunnelExit::CleanClose;
                     }
                 }
-                Ok(ApiEvent::PlayerPosition { .. }) => {
-                    last_state_at = Instant::now();
+                Ok(ApiEvent::PlayerPosition { at_ms, .. }) => {
+                    last_watch_now_ms = at_ms;
+                    last_watch_at = Instant::now();
                 }
                 Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
                     if !hub.is_remote_control_enabled()
@@ -1173,7 +1365,15 @@ async fn run_device_tunnel(
             }
             _ = playing_sync.tick() => {
                 let current = session.state();
-                let extra_elapsed_ms = last_state_at.elapsed().as_millis() as u64;
+                let extra_elapsed_ms = if current.now_ms != last_watch_now_ms {
+                    // A buffer-progress update refreshed `current.now_ms` without emitting
+                    // `PlayerState` / `PlayerPosition`; don't count that interval twice.
+                    last_watch_now_ms = current.now_ms;
+                    last_watch_at = Instant::now();
+                    0
+                } else {
+                    last_watch_at.elapsed().as_millis() as u64
+                };
                 if current.external.is_none()
                     && current.phase == Phase::Playing
                     && push_state_update(
@@ -1404,6 +1604,13 @@ async fn resolve_remote_track_key(
         {
             return Ok(found.to_string());
         }
+    }
+
+    if !key.is_empty()
+        && service.is_none()
+        && let Some(track) = library.probe_local_file(key).await
+    {
+        return Ok(track.id.key().into_owned());
     }
 
     Err(ApiError::not_found(

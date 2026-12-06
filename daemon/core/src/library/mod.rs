@@ -722,6 +722,14 @@ impl LibraryService {
         }
     }
 
+    /// Probe a single readable local audio file path outside the indexed DB.
+    pub(crate) async fn probe_local_file(&self, key: &str) -> Option<Track> {
+        Self::probe_local_files(vec![key.to_string()], self.cover_cache.clone())
+            .await
+            .into_iter()
+            .next()
+    }
+
     /// Keys the database does not know but that exist as local audio files are
     /// probed directly, so ad-hoc file playback keeps working alongside the
     /// library.
