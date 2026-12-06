@@ -650,12 +650,11 @@ pub trait Storage: ReadStore {
     /// Delete tracks by key for a source. Returns rows removed.
     async fn delete_tracks(&self, source: &Source, keys: &[String]) -> Result<u64, DbError>;
 
-    /// Delete an album AND its tracks (matches the legacy `Library::remove_album`).
+    /// Delete an album and its tracks.
     async fn delete_album(&self, source: &Source, album_id: &str) -> Result<(), DbError>;
 
     /// After a full sync: drop this source's tracks/albums that were NOT in the
-    /// sync (`keep_*` = the synced identities). The sync-side replacement for
-    /// the old clear-and-repopulate.
+    /// sync (`keep_*` = the synced identities).
     async fn prune_source(
         &self,
         source: &Source,

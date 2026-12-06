@@ -735,11 +735,9 @@ pub async fn run_json_import(
     let now = now_secs();
     let mut tx = pool.begin().await?;
 
-    // --- servers + active-server creds, resolving the active server id -----
     let active_server_id = import_servers(&mut tx, &cfg_val, now).await?;
     let server_src = active_server_id.clone();
 
-    // --- app_config blob (minus servers/creds/listen_counts) + listen_counts -
     let (imported_settings, imported_source) =
         import_config(&mut tx, &cfg_val, &active_server_id).await?;
     import_listen_counts(&mut tx, &cfg_val, active_server_id.as_deref()).await?;
@@ -779,7 +777,6 @@ pub async fn run_json_import(
         );
     }
 
-    // --- albums (local + server) ------------------------------------------
     for a in &lib.albums {
         insert_album(&mut tx, "local", a).await?;
     }
@@ -789,7 +786,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- tracks (local + server) ------------------------------------------
     for lt in &lib.tracks {
         if let Some(t) = legacy_to_track(lt) {
             insert_track(&mut tx, "local", &t).await?;
@@ -803,7 +799,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- artist images -----------------------------------------------------
     let server_sources: Vec<&str> = server_src.as_deref().into_iter().collect();
     let both_sources: Vec<&str> = ["local"]
         .into_iter()
@@ -819,7 +814,6 @@ pub async fn run_json_import(
     import_artist_images(&mut tx, &["local"], "local", &lib.local_artist_images).await?;
     import_artist_images(&mut tx, &both_sources, "custom", &lib.custom_artist_images).await?;
 
-    // --- playlists + membership -------------------------------------------
     for (i, p) in plists.playlists.iter().enumerate() {
         let pk = insert_playlist(
             &mut tx,
@@ -870,7 +864,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- favorites ---------------------------------------------------------
     for r in &favs.local_favorites {
         insert_favorite(&mut tx, "local", r, now).await?;
     }
@@ -894,7 +887,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- queue snapshot ----------------------------------------------------
     let snapshot = crate::QueueSnapshot {
         version: queue.version.min(u8::MAX as u32) as u8,
         queue: queue.queue.iter().filter_map(legacy_to_track).collect(),
@@ -967,10 +959,6 @@ pub async fn finalize_migration(pool: &SqlitePool, config_dir: &Path) -> Result<
     let _ = std::fs::remove_file(config_dir.join(".db_migrated"));
     Ok(renamed)
 }
-
-// ---------------------------------------------------------------------------
-// Section importers
-// ---------------------------------------------------------------------------
 
 /// Insert the saved-servers list, then upsert the active server WITH its creds.
 /// Returns the resolved active server id (for `active_server_id` + server-track
@@ -1375,10 +1363,6 @@ async fn insert_favorite(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Convert a mirrored track to the typed shape. Tolerates BOTH on-disk forms:
 /// the legacy `"path"` string AND the new `"id"`+`"cover"` (a file rewritten by
 /// an intermediate build carries the new shape). Returns `None` for an entry
@@ -1544,10 +1528,8 @@ fn backup_aside(src: &Path) -> bool {
     true
 }
 
-// ---------------------------------------------------------------------------
 // Legacy on-disk shapes (pre-#347). Only `Track` changed, but the containers
-// embed it, so we mirror the lot to deserialize the old files faithfully.
-// ---------------------------------------------------------------------------
+// embed it, so the lot is mirrored to deserialize the old files faithfully.
 
 #[derive(Deserialize)]
 struct LegacyTrack {

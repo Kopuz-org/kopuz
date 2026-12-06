@@ -50,8 +50,7 @@ pub enum CoverRef {
     None,
 }
 
-/// Typed track identity — replaces the old `Track.path` synthetic-string hack.
-/// Local tracks are a filesystem path; server tracks are a service + item id.
+/// Typed track identity. Local tracks are a filesystem path; server tracks are a service + item id.
 /// The cover reference is a separate `Track.cover` field, NOT part of identity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum TrackId {

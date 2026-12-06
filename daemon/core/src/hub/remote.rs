@@ -1425,7 +1425,6 @@ mod tests {
             }
         );
 
-        // Deselecting cleans up cleanly.
         sink.select_device(None).await.expect("deselect");
         assert!(!sink.is_selected());
     }

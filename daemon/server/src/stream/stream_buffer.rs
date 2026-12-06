@@ -184,7 +184,7 @@ impl StreamBuffer {
 
         runtime.spawn(
             async move {
-                // Radio directories often hand out a playlist (.pls/.m3u par example)
+                // Radio directories often hand out a playlist (.pls/.m3u)
                 // instead of the stream; follow it to its first entry.
                 let mut url = url;
                 let mut hops = 0u8;

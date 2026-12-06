@@ -70,8 +70,6 @@ pub trait MediaSource: Send + Sync {
         false
     }
 
-    // --- remote-reaching ops (required) -------------------------------------
-
     /// Append refs to an existing playlist. Local writes the DB; a server calls
     /// the remote and mirrors what landed into the DB cache. Returns the refs
     /// that landed.
@@ -1021,8 +1019,6 @@ pub(super) async fn mirror_created(
         .await
         .map_err(SourceError::from)
 }
-
-// ============================ Resolvers ================================
 
 /// Build the per-remote source for `conn` — the ONE place service dispatch
 /// happens: the plugin registered for the service, native or sandboxed.

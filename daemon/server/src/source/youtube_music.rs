@@ -882,7 +882,6 @@ impl MediaSource for YtSource {
         if playlist_id == LIKED_MUSIC_ID {
             return self.liked_music_entries().await;
         }
-        // The YT client already returns typed tracks.
         Ok(self.client.get_playlist_entries(playlist_id).await?)
     }
 

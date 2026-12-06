@@ -457,10 +457,6 @@ impl YouTubeMusicClient {
         .await
     }
 
-    // Public surfaces work anonymously. `cookies.as_deref().unwrap_or("")`
-    // hands an empty header to the parser, which the lower-level
-    // discover/mix `post` and innertube::browse interpret as unauthenticated.
-
     /// Whether this client has cookies — i.e. the user is signed in rather than
     /// browsing YT anonymously.
     pub fn is_authenticated(&self) -> bool {

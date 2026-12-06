@@ -576,7 +576,7 @@ impl SessionHandle {
     }
 
     /// Restore a persisted queue: paused, with a resume point at the saved
-    /// progress, exactly like the app's startup restore.
+    /// progress.
     pub async fn restore_queue(&self, snapshot: db::QueueSnapshot) -> Result<CommandAck, ApiError> {
         self.request(|tx| SessionCmd::RestoreQueue(Box::new(snapshot), tx))
             .await
@@ -2330,8 +2330,8 @@ impl Session {
         });
     }
 
-    /// Port of the app's `restore_queue_state`: stop, restore the model,
-    /// seed a paused resume point at the saved progress.
+    /// Stop, restore the model, and seed a paused resume point at the saved
+    /// progress.
     fn handle_restore(
         &mut self,
         mut snapshot: db::QueueSnapshot,

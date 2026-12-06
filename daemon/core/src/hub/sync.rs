@@ -513,7 +513,6 @@ impl HubSyncService {
                     continue;
                 }
 
-                // Run an initial push/pull cycle before opening WatchOps.
                 let _ = service.sync_now().await;
 
                 match service.watch_loop(&mut settings, &mut events).await {

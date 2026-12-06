@@ -56,12 +56,11 @@ impl LibraryService {
         })
     }
 
-    /// Local filesystem scan, ported from the app's rescan effect: DB-seeded
-    /// working set, per-root scan, retain-by-root, chunked upserts, prune,
-    /// local artist images with self-heal, then cover indexing and (when
-    /// enabled) network cover fetching. The job runner's single-flight
-    /// replaces the app's epoch supersession; cancellation is checked between
-    /// phases and chunks.
+    /// Local filesystem scan: DB-seeded working set, per-root scan,
+    /// retain-by-root, chunked upserts, prune, local artist images with
+    /// self-heal, then cover indexing and (when enabled) network cover
+    /// fetching. The job runner keeps it single-flight; cancellation is
+    /// checked between phases and chunks.
     pub async fn run_scan(&self, ctx: &JobCtx, config: &config::Settings) -> Result<(), ApiError> {
         let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
         for (source, configured_dirs) in Self::scan_roots(config) {

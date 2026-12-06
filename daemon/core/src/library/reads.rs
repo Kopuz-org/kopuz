@@ -1,9 +1,9 @@
 //! Library reads beyond the track list: albums, artists, genres, recents and
 //! search.
 //!
-//! Every one of these was a `ReadDb` call in the app's query hooks. They page
-//! in the daemon so a frontend never holds the whole library, and they answer
-//! with wire rows, so cover paths and local filesystem paths stay here.
+//! They page in the daemon so a frontend never holds the whole library, and
+//! they answer with wire rows, so cover paths and local filesystem paths stay
+//! here.
 
 use api::{
     AlbumInfo, AlbumPage, AlbumQuery, ApiError, ArtistInfo, ArtistPage, ArtistQuery, LetterOffset,

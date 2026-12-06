@@ -67,7 +67,7 @@ pub struct EngineHandle {
 impl EngineHandle {
     /// Spawn the actor thread. `make_sink` runs on that thread (the sink and
     /// its streams live there); spawn blocks until the sink exists so init
-    /// errors surface synchronously like the old constructor.
+    /// errors surface synchronously.
     pub(crate) fn spawn<F>(make_sink: F) -> Result<Self, PlayerInitError>
     where
         F: FnOnce(&Sender<ActorMsg>) -> Result<Box<dyn AudioSink>, PlayerInitError>
@@ -362,7 +362,7 @@ impl Actor {
 
     fn run(mut self) {
         // Open the output up front so the pipeline is warm (silence until the
-        // first Load), matching the old constructor's behavior.
+        // first Load).
         if let Err(e) = self.open_output(None) {
             tracing::error!(error = %e, "failed to open initial output stream");
         }
@@ -398,8 +398,6 @@ impl Actor {
             && self.rt_rings_outstanding == 0
             && self.pending_device_rebuild.is_none()
     }
-
-    // ── message handling ────────────────────────────────────────────────
 
     fn handle(&mut self, msg: ActorMsg) {
         match msg {
@@ -651,7 +649,6 @@ impl Actor {
                         token,
                         message: error,
                     });
-                    // The pending load is gone; clear it from status.
                     self.publish();
                 } else if let Some(current) = self.current.take_if(|c| c.token == token) {
                     // A LIVE session's worker can fail too: a post-EOF seek
@@ -1228,7 +1225,7 @@ impl Actor {
         current.cancelled_plan = None;
 
         // Keep a guard gap before the end so a seek can't land past the last
-        // packet (matches the old engine's END_GUARD). A recovery resumes where
+        // packet. A recovery resumes where
         // playback is, so clamping would replay what was already heard.
         let target = match guard {
             EndGuard::Off => target,
@@ -1394,8 +1391,6 @@ impl Actor {
             });
         }
     }
-
-    // ── periodic work ───────────────────────────────────────────────────
 
     fn tick(&mut self) {
         // Each step publishes if (and only if) it changed observable state, so
@@ -1626,13 +1621,10 @@ impl Actor {
                 self.emit(Event::Position { token, position });
             }
         }
-        // MPRIS reads position on demand from this stored value; the old
-        // engine ran a dedicated 250ms thread for it.
+        // MPRIS reads position on demand from this stored value.
         #[cfg(target_os = "linux")]
         systemint::update_position(position.as_secs_f64());
     }
-
-    // ── plumbing ────────────────────────────────────────────────────────
 
     fn phase(&self) -> Phase {
         match &self.current {
@@ -1707,7 +1699,6 @@ impl Actor {
         }
         let is_position = matches!(event, Event::Position { .. });
         let mut delivered = false;
-        // Fan out to every subscriber, pruning any whose receiver has dropped.
         self.events.retain(|tx| match tx.send(event.clone()) {
             Ok(()) => {
                 delivered = true;
