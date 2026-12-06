@@ -100,18 +100,6 @@ pub async fn configured_listen(core: &Core) -> Option<std::net::SocketAddr> {
     address
 }
 
-/// Bind `address`, then hand back the future that serves the core over TCP on it until the server stops.
-pub async fn listen_tcp(
-    core: &Core,
-    address: std::net::SocketAddr,
-) -> std::io::Result<impl std::future::Future<Output = std::io::Result<()>> + use<>> {
-    let listener = bind_tcp(address).await?;
-    Ok(serve_tcp(
-        listener,
-        state(core, None, &service::Clients::default()),
-    ))
-}
-
 async fn bind_tcp(address: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(bound = %listener.local_addr()?, "kopuzd listening on tcp");

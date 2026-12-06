@@ -49,7 +49,6 @@ pub mod queue_model;
 pub mod radio;
 mod recovery;
 pub mod remote_control;
-pub mod script_engine;
 pub mod scrobbler;
 pub mod services;
 pub mod session;

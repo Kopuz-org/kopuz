@@ -571,7 +571,7 @@ pub fn read_with_symphonia(
         ),
         title,
         artist: artist.clone(),
-        artists: vec![artist.clone()],
+        artists: vec![artist],
         credits: Vec::new(),
         album: album_title.unwrap_or_else(|| folder_album_title(track_path)),
         khz: sample_rate,

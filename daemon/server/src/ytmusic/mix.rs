@@ -517,7 +517,7 @@ fn parse_queue_row(row: &Value) -> Option<Track> {
     let cover = thumbnail.filter(|u| !u.is_empty());
 
     Some(Track {
-        id: super::yt_id(video_id.to_string()),
+        id: super::yt_id(video_id),
         cover,
         album_id,
         title,

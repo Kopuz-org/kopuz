@@ -92,15 +92,14 @@ pub fn get_background_style(colors: Option<&[Color]>) -> String {
                 "background-color: rgb({}, {}, {}); background-image: none;",
                 bg_color.r, bg_color.g, bg_color.b
             );
-        } else {
-            return format!(
-                "background-color: rgb({}, {}, {}); background-image: {};",
-                bg_color.r,
-                bg_color.g,
-                bg_color.b,
-                bg_image_parts.join(", ")
-            );
         }
+        return format!(
+            "background-color: rgb({}, {}, {}); background-image: {};",
+            bg_color.r,
+            bg_color.g,
+            bg_color.b,
+            bg_image_parts.join(", ")
+        );
     }
     "background-color: var(--color-black); background-image: none;".to_string()
 }

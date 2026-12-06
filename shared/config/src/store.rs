@@ -1026,7 +1026,7 @@ mod tests {
                 lock(SettingKey::Library(LibraryKey::LocalSources)),
                 SettingLock {
                     key: SettingKey::Ui(crate::UiKey::Theme),
-                    by: LockSource::DropIn(dropin.clone()),
+                    by: LockSource::DropIn(dropin),
                 },
             ]
         );
@@ -1054,7 +1054,7 @@ mod tests {
             layers.locks(),
             vec![SettingLock {
                 key: SettingKey::Ui(crate::UiKey::Language),
-                by: LockSource::DropIn(dropin.clone()),
+                by: LockSource::DropIn(dropin),
             }]
         );
 
@@ -1070,7 +1070,7 @@ mod tests {
         );
         assert!(layers.locks().contains(&SettingLock {
             key: SettingKey::Playback(crate::PlaybackKey::CrossfadeSeconds),
-            by: LockSource::Managed(path.clone()),
+            by: LockSource::Managed(path),
         }));
     }
 

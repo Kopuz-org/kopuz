@@ -8,7 +8,6 @@ pub mod audio_cd;
 pub mod catalog;
 pub mod cookies;
 pub mod cover;
-pub mod download_queue;
 pub mod jellyfin;
 pub mod lyrics;
 pub mod musicbrainz;
@@ -27,5 +26,3 @@ pub mod subsonic;
 pub mod sync;
 pub mod youtube_download;
 pub mod ytmusic;
-
-pub use download_queue::{DownloadItem, DownloadProgress, DownloadQueue, DownloadStatus};

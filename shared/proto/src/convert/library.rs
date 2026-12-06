@@ -826,7 +826,7 @@ mod tests {
 
         let detail = api::ArtistDetail {
             info: api::ArtistInfo {
-                key: key.clone(),
+                key,
                 name: "Ada".into(),
                 track_count: 2,
                 album_count: 1,

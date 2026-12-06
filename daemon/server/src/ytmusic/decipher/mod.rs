@@ -15,7 +15,7 @@
 //!
 //! JS execution is behind [`JsEngine`]: desktop defaults to [`DenoCoreEngine`]
 //! (in-process `deno_core`, no WebView/external runtime); Android falls back to
-//! a system runtime ([`SubprocessEngine`]). Injectable via [`set_engine`].
+//! a system runtime ([`SubprocessEngine`]).
 //!
 //! ## Solver scripts
 //!
@@ -32,7 +32,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
 
 #[cfg(not(target_os = "android"))]
 mod deno_engine;
@@ -62,13 +61,6 @@ pub trait JsEngine: Send + Sync {
 }
 
 static ENGINE: OnceLock<Box<dyn JsEngine>> = OnceLock::new();
-
-/// Register the JS engine to use for deciphering. Intended for the UI layer
-/// to install a WebView-backed engine at startup. No-op (returns `Err`) if an
-/// engine was already resolved — register before the first track resolves.
-pub fn set_engine(engine: Box<dyn JsEngine>) -> Result<(), Box<dyn JsEngine>> {
-    ENGINE.set(engine)
-}
 
 fn engine() -> &'static dyn JsEngine {
     ENGINE
@@ -474,7 +466,7 @@ fn detect_runtime() -> Option<Runtime> {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x0800_0000);
             }
-            cmd.status().map(|s| s.success()).unwrap_or(false)
+            cmd.status().is_ok_and(|s| s.success())
         })
     })
 }
@@ -545,52 +537,6 @@ impl JsEngine for SubprocessEngine {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         })
     }
-}
-
-/// A unit of work for the UI-layer solver loop: a JS `program` to run in the
-/// resident WebView, plus a one-shot `reply` for whatever it prints.
-pub struct SolveRequest {
-    pub program: String,
-    pub reply: oneshot::Sender<Result<String, String>>,
-}
-
-/// [`JsEngine`] that forwards each program to a solver loop running in the UI
-/// layer, which executes it via `dioxus::document::eval` inside the resident
-/// WebView. Desktop runs the in-process `DenoCoreEngine` instead; Android has
-/// no V8, so this is its only working engine (the subprocess fallback needs a
-/// system JS runtime no phone ships). Built by [`webview_channel`]; the UI
-/// registers it via [`set_engine`] and drains the returned receiver.
-pub struct ChannelEngine {
-    tx: mpsc::UnboundedSender<SolveRequest>,
-}
-
-impl JsEngine for ChannelEngine {
-    fn run<'a>(&'a self, program: String) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move {
-            let (reply, rx) = oneshot::channel();
-            self.tx
-                .send(SolveRequest { program, reply })
-                .map_err(|_| "webview solver loop is gone".to_string())?;
-            rx.await
-                .map_err(|_| "webview solver dropped the reply".to_string())?
-        })
-    }
-
-    /// The WebView page's `globalThis` survives between evals, so the solver
-    /// can install the player functions once and reuse them per track; a page
-    /// reload is caught by the `CACHE_MISS` handshake and reinstalls.
-    fn is_persistent(&self) -> bool {
-        true
-    }
-}
-
-/// Create a WebView-backed engine plus the receiver its solver loop drains.
-/// The UI calls this once at startup, `set_engine`s the returned engine, and
-/// spawns a Dioxus task that runs each `SolveRequest.program` via
-/// `document::eval` and answers on `reply`.
-pub fn webview_channel() -> (Box<dyn JsEngine>, mpsc::UnboundedReceiver<SolveRequest>) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    (Box::new(ChannelEngine { tx }), rx)
 }
 
 #[cfg(test)]
@@ -720,15 +666,13 @@ mod tests {
         assert_eq!(resp.status().as_u16(), 206, "deciphered URL must stream");
     }
 
-    /// End-to-end proof through the headless [`DenoCoreEngine`]. Run alone:
+    /// End-to-end proof through the headless [`DenoCoreEngine`]:
     /// `cargo test -p kopuz-server deno_decipher -- --ignored --nocapture`.
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
-    #[ignore = "hits live YouTube; run manually and alone (registers the global engine)"]
+    #[ignore = "hits live YouTube; run manually"]
     async fn live_deno_decipher_streams() {
         use super::super::{clients::WEB_REMIX, innertube};
-        super::set_engine(Box::new(super::DenoCoreEngine::new()))
-            .unwrap_or_else(|_| panic!("engine already set — run this test alone"));
         let vid = "dQw4w9WgXcQ";
         let player = player_js(vid).await.expect("base.js");
         let extras = innertube::PlayerExtras {

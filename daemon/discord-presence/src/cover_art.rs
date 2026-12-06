@@ -109,12 +109,11 @@ async fn search_release_mbid(
         if score >= 80 {
             tracing::info!("MusicBrainz match: release={} (score={})", first.id, score);
             return Ok(Some(first.id.clone()));
-        } else {
-            tracing::info!(
-                "MusicBrainz top result score {} too low (need >= 80)",
-                score
-            );
         }
+        tracing::info!(
+            "MusicBrainz top result score {} too low (need >= 80)",
+            score
+        );
     }
 
     Ok(None)
@@ -192,22 +191,15 @@ fn cover_cache_key(mbid: Option<&str>, artist: &str, album: &str) -> String {
     )
 }
 
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 enum CoverLookup {
     Found(String),
     NotFound,
     TransientError,
 }
 
-/// Read-through over [`resolve_cover_art_url`]: the MusicBrainz/iTunes result
-/// (including "no cover", with a TTL) persists in the metadata cache so songs
-/// aren't re-resolved across restarts.
+/// The MusicBrainz/iTunes cover for an album. The answer, including "no
+/// cover" for a while, persists in the metadata cache so songs aren't
+/// re-resolved across restarts.
 pub async fn resolve_cover_art_url_cached(
     mbid: Option<&str>,
     artist: &str,
@@ -221,7 +213,8 @@ pub async fn resolve_cover_art_url_cached(
             return Some(url.to_string());
         }
         if let Some(ts) = payload.strip_prefix("none:")
-            && now_unix().saturating_sub(ts.parse().unwrap_or(0)) < COVER_NEGATIVE_TTL_SECS
+            && (utils::unix_now() as u64).saturating_sub(ts.parse().unwrap_or(0))
+                < COVER_NEGATIVE_TTL_SECS
         {
             return None;
         }
@@ -231,7 +224,7 @@ pub async fn resolve_cover_art_url_cached(
     if let Some(handle) = db::cache::get() {
         let payload = match &lookup {
             CoverLookup::Found(url) => Some(format!("url:{url}")),
-            CoverLookup::NotFound => Some(format!("none:{}", now_unix())),
+            CoverLookup::NotFound => Some(format!("none:{}", (utils::unix_now() as u64))),
             CoverLookup::TransientError => None,
         };
         if let Some(payload) = payload {
@@ -239,17 +232,6 @@ pub async fn resolve_cover_art_url_cached(
         }
     }
     match lookup {
-        CoverLookup::Found(url) => Some(url),
-        CoverLookup::NotFound | CoverLookup::TransientError => None,
-    }
-}
-
-pub async fn resolve_cover_art_url(
-    mbid: Option<&str>,
-    artist: &str,
-    album: &str,
-) -> Option<String> {
-    match resolve_cover_art_lookup(mbid, artist, album).await {
         CoverLookup::Found(url) => Some(url),
         CoverLookup::NotFound | CoverLookup::TransientError => None,
     }

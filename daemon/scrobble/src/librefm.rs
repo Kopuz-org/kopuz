@@ -1,7 +1,6 @@
 use crate::audioscrobbler::{
     AuthTokenResponse, NowPlaying, Scrobble, SessionResponse, TrackMetadata, make_api_sig,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const API_URL: &str = "https://libre.fm/2.0/";
 
@@ -159,21 +158,8 @@ pub async fn submit_now_playing(
     resp.text().await
 }
 
-pub fn make_scrobble<'a>(
-    artist: &'a str,
-    track: &'a str,
-    release: Option<&'a str>,
-) -> Scrobble<'a> {
-    let now_unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    make_scrobble_at(artist, track, release, now_unix)
-}
-
-/// Like [`make_scrobble`], but with an explicit listen timestamp. Used when
-/// resubmitting queued offline scrobbles so they keep their original time.
+/// A scrobble listened to at `timestamp`, so a queued offline one keeps its
+/// original time.
 pub fn make_scrobble_at<'a>(
     artist: &'a str,
     track: &'a str,

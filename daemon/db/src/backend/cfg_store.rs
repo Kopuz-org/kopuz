@@ -374,7 +374,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
         &server.name,
         &server.url,
         service_str(server.service),
-        now_secs(),
+        utils::unix_now(),
     )
     .await?;
     let browser = server.yt_browser.map(browser_str);
@@ -392,7 +392,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
 }
 
 pub async fn save_active_server(pool: &SqlitePool, server: &MusicServer) -> Result<(), DbError> {
-    let now = now_secs();
+    let now = utils::unix_now();
     let id = server
         .id
         .clone()
@@ -950,13 +950,6 @@ fn browser_str(b: Browser) -> String {
     b.id().to_string()
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Store one server's credentials without touching the rest of its row.
 pub async fn set_server_credentials(
     pool: &SqlitePool,
@@ -965,7 +958,7 @@ pub async fn set_server_credentials(
     user_id: Option<&str>,
 ) -> Result<(), DbError> {
     let mut conn = pool.acquire().await?;
-    write_server_credentials(&mut conn, id, access_token, user_id, now_secs()).await
+    write_server_credentials(&mut conn, id, access_token, user_id, utils::unix_now()).await
 }
 
 /// Removable media are session-only; recover their cached rows after a crash too.

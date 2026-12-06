@@ -17,13 +17,6 @@ use server::source::{ActiveSource, FavoritesSync};
 
 use crate::jobs::JobCtx;
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default()
-}
-
 impl super::FavoritesService {
     /// Whether a pull would tell us anything we do not already know. Skipping
     /// is per-shape: a paginated import runs once, an instant one re-runs
@@ -57,7 +50,7 @@ impl super::FavoritesService {
                     .flatten()
                     .and_then(|raw| raw.parse().ok())
                     .unwrap_or(0);
-                let now = unix_now();
+                let now = utils::unix_now() as u64;
                 !(last <= now && now - last < 15 * 60)
             }
         }
@@ -93,7 +86,11 @@ impl super::FavoritesService {
                     .await
                     .map_err(super::source_error)?;
                 source
-                    .set_meta("fav_pull", &server_id, &unix_now().to_string())
+                    .set_meta(
+                        "fav_pull",
+                        &server_id,
+                        &(utils::unix_now() as u64).to_string(),
+                    )
                     .await
                     .map_err(super::source_error)?;
                 self.bump(Table::Favorites);

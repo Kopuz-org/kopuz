@@ -682,11 +682,10 @@ fn has_playlist_shelf(json: &Value) -> bool {
             )
         })
         .and_then(|v| v.as_array())
-        .map(|arr| {
+        .is_some_and(|arr| {
             arr.iter()
                 .any(|shelf| shelf.get("musicPlaylistShelfRenderer").is_some())
         })
-        .unwrap_or(false)
 }
 
 impl Default for YouTubeMusicClient {

@@ -577,14 +577,14 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
         .and_then(|t| t.get("url").and_then(|u| u.as_str()))
         .map(|s| normalize_yt_thumbnail(s.to_string()));
 
-    let cover = thumbnail.map(|u| u.to_string()).filter(|u| !u.is_empty());
+    let cover = thumbnail.filter(|u| !u.is_empty());
     let artists: Vec<String> = match credits.is_empty() {
         false => credits.iter().map(|c| c.name.clone()).collect(),
         true if artist.is_empty() => Vec::new(),
         true => vec![artist.clone()],
     };
     Some(Track {
-        id: super::yt_id(video_id.clone()),
+        id: super::yt_id(video_id),
         cover,
         album_id,
         title,
@@ -964,7 +964,7 @@ fn parse_album_row(
         .map(|u| u.to_string())
         .filter(|u| !u.is_empty());
     Some(Track {
-        id: super::yt_id(video_id.clone()),
+        id: super::yt_id(video_id),
         cover,
         album_id: album_id.to_string(),
         title,

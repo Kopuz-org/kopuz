@@ -216,12 +216,6 @@ impl FavoritesService {
         Ok(())
     }
 
-    /// Ask the reconciler to run soon without the after-mutation marker
-    /// (the app window regained focus).
-    pub fn nudge_activate(&self) {
-        self.nudge.notify_one();
-    }
-
     /// Push what is pending, then import what the remote holds. Both halves
     /// are one job because a caller only ever wants "make these agree", and
     /// pushing after importing would fight the epoch sweep.

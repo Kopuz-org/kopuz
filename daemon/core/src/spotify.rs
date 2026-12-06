@@ -481,7 +481,7 @@ impl SpotifySink {
                     && server.service == config::MusicService::Spotify
                     && server.url == client_id
                 {
-                    server.access_token = Some(refreshed.clone());
+                    server.access_token = Some(refreshed);
                 }
             })
             .await?;

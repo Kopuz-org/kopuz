@@ -358,8 +358,7 @@ impl StreamBuffer {
                                 if !state.prebuffer_ready {
                                     let is_small_file = state
                                         .total_size
-                                        .map(|s| s <= prebuffer_size as u64)
-                                        .unwrap_or(false);
+                                        .is_some_and(|s| s <= prebuffer_size as u64);
 
                                     if total_buffered >= prebuffer_size || is_small_file {
                                         state.prebuffer_ready = true;

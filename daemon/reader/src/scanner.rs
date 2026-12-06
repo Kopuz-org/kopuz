@@ -475,10 +475,7 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
-            let is_dir = tokio::fs::metadata(&path)
-                .await
-                .map(|t| t.is_dir())
-                .unwrap_or(false);
+            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
             if is_dir {
                 let canon = match tokio::fs::canonicalize(&path).await {
                     Ok(c) => c,

@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const MAX_ATTEMPTS: u32 = 6;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -203,14 +203,6 @@ fn parse_retry_after(resp: &reqwest::Response) -> Option<Duration> {
 fn backoff_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
     let base = Duration::from_secs(1u64 << (attempt - 1).min(6));
     retry_after.unwrap_or(base).min(MAX_BACKOFF)
-}
-
-/// Unix timestamp for "now"; capture when playback starts and pass to `make_listen`.
-pub fn now_unix() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 pub fn make_listen<'a>(

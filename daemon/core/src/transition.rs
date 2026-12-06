@@ -4,8 +4,6 @@
 
 use std::time::Duration;
 
-use tokio::time::Instant;
-
 /// How long before a transition starts its plan is asked for.
 pub const ASK_BEFORE: Duration = Duration::from_secs(10);
 
@@ -88,52 +86,4 @@ impl From<plugin_host::wit::TransitionPlan> for TransitionPlan {
 pub struct TransitionAnswer {
     pub plan: Option<TransitionPlan>,
     pub again: Option<Duration>,
-}
-
-/// `plan`, unless it came in later than [`LATEST_BEFORE`] ahead of `due`, the
-/// moment the transition starts. Asking is never cut short, since that would
-/// leave the plugin's instance mid-call; a late answer is only dropped.
-pub fn in_time(plan: Option<TransitionPlan>, due: Instant) -> Option<TransitionPlan> {
-    let usable = due
-        .checked_sub(LATEST_BEFORE)
-        .is_some_and(|last| Instant::now() <= last);
-    plan.filter(|_| usable)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn plan() -> TransitionPlan {
-        let flat = DeckCurves {
-            volume: vec![1.; 3],
-            speed: vec![1.; 3],
-            high_db: vec![0.; 3],
-            mid_db: vec![0.; 3],
-            bass_db: vec![0.; 3],
-            highpass_hz: None,
-        };
-        TransitionPlan {
-            start: 180.,
-            length: 2.,
-            entry: 0.,
-            step: 1.,
-            bands: Bands {
-                high_hz: 4_000.,
-                mid_hz: 1_000.,
-                mid_q: 0.7,
-                bass_hz: 120.,
-            },
-            outgoing: flat.clone(),
-            incoming: flat,
-        }
-    }
-
-    #[test]
-    fn a_plan_is_used_only_while_there_is_time_to() {
-        let now = Instant::now();
-        assert!(in_time(Some(plan()), now + ASK_BEFORE).is_some());
-        assert!(in_time(Some(plan()), now + Duration::from_secs(2)).is_none());
-        assert!(in_time(None, now + ASK_BEFORE).is_none());
-    }
 }

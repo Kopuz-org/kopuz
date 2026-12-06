@@ -389,7 +389,7 @@ pub async fn assemble(args: &CoreArgs) -> Result<Core, Box<dyn std::error::Error
             .with_catalog(catalog)
             .with_radio(radio_service)
             .with_mutations(mutations)
-            .with_sources(sources.clone())
+            .with_sources(sources)
             .with_downloader(downloader)
             .with_spotify(spotify)
             .with_external_controller(config::MusicService::Jellyfin, jellyfin_remote)

@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use api::JobKind;
 use server::sources::Sources;
@@ -23,13 +23,6 @@ const KINDS: [JobKind; 3] = [
 /// How soon a sync held back by offline mode looks again.
 const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-}
-
 pub fn stamp_key(kind: JobKind) -> Option<&'static str> {
     match kind {
         JobKind::LibrarySync => Some("synced:library"),
@@ -43,7 +36,11 @@ pub fn stamp_key(kind: JobKind) -> Option<&'static str> {
 pub async fn mark_synced(db: &db::Db, kind: JobKind, source: &config::Source) {
     let Some(key) = stamp_key(kind) else { return };
     if let Err(error) = db
-        .meta_put(key, source.as_str(), &unix_now().to_string())
+        .meta_put(
+            key,
+            source.as_str(),
+            &(utils::unix_now() as u64).to_string(),
+        )
         .await
     {
         tracing::warn!(%error, ?kind, "could not record the sync time");
@@ -78,7 +75,9 @@ async fn until_due(
     interval: Duration,
 ) -> Duration {
     match last_synced(db, kind, source).await {
-        Some(at) => interval.saturating_sub(Duration::from_secs(unix_now().saturating_sub(at))),
+        Some(at) => interval.saturating_sub(Duration::from_secs(
+            (utils::unix_now() as u64).saturating_sub(at),
+        )),
         None => Duration::ZERO,
     }
 }
@@ -307,7 +306,7 @@ mod tests {
     }
 
     async fn stamp_ago(db: &db::Db, kind: JobKind, ago: Duration) {
-        let at = super::unix_now() - ago.as_secs();
+        let at = utils::unix_now() as u64 - ago.as_secs();
         db.meta_put(stamp_key(kind).unwrap(), server().as_str(), &at.to_string())
             .await
             .unwrap();

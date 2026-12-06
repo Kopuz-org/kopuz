@@ -327,7 +327,7 @@ impl LibraryService {
         ctx.progress("fetching library", None, None, None);
         let progress_ctx = ctx.clone();
         // A rating set while the library is read and stored is newer than this snapshot.
-        let fetched_at = crate::listen_link::unix_now() as i64;
+        let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
         let mut snapshot = source

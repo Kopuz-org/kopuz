@@ -1113,12 +1113,6 @@ pub fn default_db_path() -> std::path::PathBuf {
     config_dir().join(name)
 }
 
-/// The RELEASE database path (`kopuz.db`), independent of build profile — the
-/// debug panel's "load release DB" source.
-pub fn release_db_path() -> std::path::PathBuf {
-    config_dir().join("kopuz.db")
-}
-
 /// `<config_dir>` for kopuz (matches the legacy JSON store location).
 pub fn config_dir() -> std::path::PathBuf {
     #[cfg(target_os = "android")]

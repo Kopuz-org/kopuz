@@ -60,6 +60,13 @@ where
     }
 }
 
+/// Seconds since the Unix epoch, or 0 on a clock set before it.
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
 pub fn format_artwork_url<P: AsRef<Path> + ?Sized>(path: Option<&P>) -> Option<CoverUrl> {
     let p = path?;
     let p = p.as_ref();

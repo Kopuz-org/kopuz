@@ -498,12 +498,13 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
     Ok(layout)
 }
 
-/// Relabel `enca`/`encv` as `mp4a` so the decoder reads the track as plain AAC.
-/// Only the 4-byte box type changes, so every offset is preserved.
-pub fn patch_init(buf: &mut [u8], layout: &Fmp4Layout) {
-    for pos in &layout.enca_positions {
+/// Set the 4-byte type of the sample entries at `positions` to `kind`: `mp4a`
+/// so the decoder reads the track as plain AAC, `enca` to index it again.
+/// Every offset is preserved.
+pub fn relabel(buf: &mut [u8], positions: &[usize], kind: &[u8; 4]) {
+    for &pos in positions {
         if pos + 8 <= buf.len() {
-            buf[pos + 4..pos + 8].copy_from_slice(b"mp4a");
+            buf[pos + 4..pos + 8].copy_from_slice(kind);
         }
     }
 }

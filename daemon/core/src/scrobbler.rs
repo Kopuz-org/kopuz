@@ -198,7 +198,7 @@ impl Scrobbler {
     ) {
         let duration_secs = track.duration;
         let threshold = listen_threshold(duration_secs);
-        let started_at = scrobble::musicbrainz::now_unix();
+        let started_at = utils::unix_now();
 
         if duration_secs < 30 {
             return;

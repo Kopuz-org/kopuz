@@ -18,6 +18,7 @@ pub enum NextOutcome {
 
 /// `start` stays on its track when kept, else moves to the next kept one (the
 /// last, when nothing after it is).
+#[cfg(test)]
 pub fn without_explicit(tracks: Vec<Track>, start: Option<usize>) -> (Vec<Track>, Option<usize>) {
     keep_where(tracks, start, |track| !track.explicit)
 }
@@ -166,6 +167,7 @@ impl QueueModel {
     /// looping shuffle the next round is dealt here, moving it to position 0
     /// and clearing history, so the crossfade target and the eventual advance
     /// agree; [`Self::rounds`] tells the caller the play order changed.
+    #[cfg(test)]
     pub fn peek_next(&mut self) -> NextOutcome {
         self.peek_next_where(|_| true)
     }
@@ -205,6 +207,7 @@ impl QueueModel {
 
     /// The Next decision, taken: on `Play`, history is pushed and `current`
     /// moves to the position [`Self::peek_next`] reported.
+    #[cfg(test)]
     pub fn advance_next(&mut self) -> NextOutcome {
         self.advance_next_where(|_| true)
     }
@@ -907,7 +910,7 @@ mod tests {
         assert_eq!(&repaired[..2], &[3, 0]);
         assert_eq!(repaired.len(), 5);
 
-        let mut covered = repaired.clone();
+        let mut covered = repaired;
         covered.sort_unstable();
         assert_eq!(covered, vec![0, 1, 2, 3, 4]);
 

@@ -11,7 +11,7 @@ pub(crate) mod remote;
 pub(crate) mod sync;
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use api::{
     ApiError, ErrorCode, ErrorReason, HubAccountKeyStatus, HubAuthResult, HubDeviceInfo,
@@ -431,7 +431,7 @@ impl HubService {
                 "hub URL changed; sign in again",
             ));
         }
-        let now = unix_now();
+        let now = utils::unix_now();
         if !snap.access_token.is_empty()
             && (snap.access_expires_at_unix == 0
                 || now + REFRESH_MARGIN_SECS < snap.access_expires_at_unix)
@@ -452,7 +452,7 @@ impl HubService {
         if !snap.access_token.is_empty()
             && snap.access_token != failed_access_token
             && (snap.access_expires_at_unix == 0
-                || unix_now() + REFRESH_MARGIN_SECS < snap.access_expires_at_unix)
+                || utils::unix_now() + REFRESH_MARGIN_SECS < snap.access_expires_at_unix)
         {
             return Ok(snap.access_token);
         }
@@ -989,13 +989,6 @@ fn detect_device_name() -> String {
     format!("Kopuz ({})", std::env::consts::OS)
 }
 
-fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 async fn accept_oauth_callback(listener: TcpListener) -> Result<(String, String), ApiError> {
     let accepted = tokio::time::timeout(OAUTH_TIMEOUT, listener.accept())
         .await
@@ -1122,7 +1115,7 @@ mod tests {
             Ok(Response::new(self.sample_auth(
                 "access-1",
                 "refresh-1",
-                unix_now() + 900,
+                utils::unix_now() + 900,
             )))
         }
 
@@ -1133,7 +1126,7 @@ mod tests {
             Ok(Response::new(self.sample_auth(
                 "access-1",
                 "refresh-1",
-                unix_now() + 900,
+                utils::unix_now() + 900,
             )))
         }
 
@@ -1151,7 +1144,8 @@ mod tests {
             &self,
             _: Request<CompleteOauthRequest>,
         ) -> Result<Response<AuthResponse>, Status> {
-            let mut auth = self.sample_auth("access-oauth", "refresh-oauth", unix_now() + 900);
+            let mut auth =
+                self.sample_auth("access-oauth", "refresh-oauth", utils::unix_now() + 900);
             auth.linked_existing_account = true;
             Ok(Response::new(auth))
         }
@@ -1195,7 +1189,7 @@ mod tests {
             Ok(Response::new(self.sample_auth(
                 "access-pk",
                 "refresh-pk",
-                unix_now() + 900,
+                utils::unix_now() + 900,
             )))
         }
 
@@ -1230,7 +1224,7 @@ mod tests {
             Ok(Response::new(self.sample_auth(
                 "access-2",
                 "refresh-2",
-                unix_now() + 900,
+                utils::unix_now() + 900,
             )))
         }
 
@@ -1254,7 +1248,7 @@ mod tests {
                 return Err(Status::unauthenticated("invalid token"));
             }
             Ok(Response::new(
-                self.sample_auth("access-2", "refresh-2", unix_now() + 900)
+                self.sample_auth("access-2", "refresh-2", utils::unix_now() + 900)
                     .user
                     .unwrap(),
             ))
@@ -1265,7 +1259,9 @@ mod tests {
             _: Request<RegisterDeviceRequest>,
         ) -> Result<Response<DeviceInfo>, Status> {
             Ok(Response::new(
-                self.sample_auth("a", "r", unix_now() + 900).device.unwrap(),
+                self.sample_auth("a", "r", utils::unix_now() + 900)
+                    .device
+                    .unwrap(),
             ))
         }
 
@@ -1398,7 +1394,7 @@ mod tests {
         credentials
             .update(|c| {
                 c.hub.access_token = "access".into();
-                c.hub.access_expires_at_unix = unix_now() + 3600;
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
                 c.hub.user_id = "user-1".into();
             })
             .await

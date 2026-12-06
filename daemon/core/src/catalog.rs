@@ -904,7 +904,7 @@ impl CatalogService {
         let source = self.source()?;
         let build = held_build(&self.discover, source.source(), fresh);
         let built = build
-            .get_or_init(|| pick_discover(source.as_ref(), &self.db, unix_now()))
+            .get_or_init(|| pick_discover(source.as_ref(), &self.db, utils::unix_now()))
             .await
             .clone();
         match built {
@@ -981,12 +981,6 @@ fn forget_failed<T>(builds: &Builds<T>, source: &config::Source, build: &Build<T
     {
         builds.remove(source);
     }
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
 }
 
 fn db_error(error: db::DbError) -> ApiError {
@@ -1664,7 +1658,7 @@ mod tests {
                 server::source::active(library.db.clone(), &server::sources::Sources::default());
             assert!(source.capabilities().complete_play_history);
 
-            let today = pick_discover(source.as_ref(), &library.db, super::super::unix_now())
+            let today = pick_discover(source.as_ref(), &library.db, utils::unix_now())
                 .await
                 .expect("rows");
             assert!(today.mixes.is_empty(), "a folder makes no mixes");
@@ -1674,7 +1668,7 @@ mod tests {
                 "everything was touched just now"
             );
 
-            let later = super::super::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
+            let later = utils::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
             let then = pick_discover(source.as_ref(), &library.db, later)
                 .await
                 .expect("rows");
@@ -1701,7 +1695,7 @@ mod tests {
             let source = server::source::active(library.db.clone(), &sources);
             assert!(!source.capabilities().complete_play_history);
 
-            let later = super::super::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
+            let later = utils::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
             let rows = pick_discover(source.as_ref(), &library.db, later)
                 .await
                 .expect("rows");
@@ -1725,7 +1719,7 @@ mod tests {
             let source =
                 server::source::active(library.db.clone(), &server::sources::Sources::default());
 
-            let rows = pick_discover(source.as_ref(), &library.db, super::super::unix_now())
+            let rows = pick_discover(source.as_ref(), &library.db, utils::unix_now())
                 .await
                 .expect("rows");
 

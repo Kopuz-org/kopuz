@@ -732,7 +732,7 @@ pub async fn run_json_import(
         None => LegacyQueue::default(),
     };
 
-    let now = now_secs();
+    let now = utils::unix_now();
     let mut tx = pool.begin().await?;
 
     let active_server_id = import_servers(&mut tx, &cfg_val, now).await?;
@@ -1478,13 +1478,6 @@ async fn count(pool: &SqlitePool, sql: &str) -> usize {
         .max(0) as usize
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Read + parse one legacy file, tolerating damage: an unreadable or
 /// unparseable file logs a warning and yields `None` (the caller imports its
 /// default and leaves the file un-renamed for repair) instead of aborting the
@@ -1515,7 +1508,7 @@ fn backup_aside(src: &Path) -> bool {
     let dst = std::path::PathBuf::from(dst);
     if dst.exists() {
         let mut aged = dst.as_os_str().to_os_string();
-        aged.push(format!(".{}", now_secs()));
+        aged.push(format!(".{}", utils::unix_now()));
         if let Err(e) = std::fs::rename(&dst, std::path::PathBuf::from(aged)) {
             tracing::warn!(error = %e, "db: could not age old .bak aside");
             return false;
