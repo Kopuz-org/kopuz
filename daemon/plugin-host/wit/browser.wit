@@ -1,8 +1,10 @@
-/// A sign-in the person finishes in their own browser. Answers only while
-/// `login` runs, so nothing else a plugin does can open a page.
+/// A sign-in the person finishes in their own browser. Answers only while a
+/// source's `login`, or an integration's `validate` or `run-action`, runs, so
+/// only something the person started can open a page.
 interface browser {
     variant sign-in-error {
-        /// No browser could be opened, or the call was made outside `login`.
+        /// No browser could be opened, or the call was made outside the calls
+        /// that may sign in.
         unavailable(string),
         denied(string),
         timeout,

@@ -1,6 +1,7 @@
 //! A sign-in the person finishes in their browser, over the host's `browser`
 //! import. It answers only while [`Source::login`](crate::Source::login) runs
-//! for a service whose manifest says `sign-in = "browser"`.
+//! for a service whose manifest says `sign-in = "browser"`, or while an
+//! integration's `validate` or `run_action` runs.
 
 use crate::bindings::kopuz::plugin::browser as wit;
 

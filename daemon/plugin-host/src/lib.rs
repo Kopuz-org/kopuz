@@ -49,6 +49,7 @@ mod integration_bindings {
             "kopuz:plugin/http": crate::bindings::kopuz::plugin::http,
             "kopuz:plugin/log": crate::bindings::kopuz::plugin::log,
             "kopuz:plugin/tcp": crate::bindings::kopuz::plugin::tcp,
+            "kopuz:plugin/browser": crate::bindings::kopuz::plugin::browser,
         },
     });
 }

@@ -171,8 +171,10 @@ Three imports serve a service that does more than answer HTTP requests.
   username and password, opens its authorize URL (on one of its `network`
   hosts, over HTTPS) and waits for the browser to come back to
   `http://127.0.0.1:<port><path>`. The call answers with the path and query of
-  that redirect. Outside `login` it is refused, so nothing else a plugin does
-  can open a page.
+  that redirect. An integration may call it from `validate`, when the person
+  saves its fields, or from `run_action`, when they choose one of its actions,
+  and keep the session in its [store](#keeping-a-store). Anywhere else it is
+  refused, so only something the person started can open a page.
 - **`decryption`** (`kopuz_plugin_sdk::report_stream_key`) tells the host
   that the stream `resolve_stream` returns is AES-128-CTR encrypted, with its
   key, its counter block and how many leading bytes are not audio. The host

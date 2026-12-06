@@ -37,7 +37,7 @@ type HttpAnswer = Result<http::Response, http::HttpError>;
 const MAX_READ_BYTES: usize = 64 * 1024;
 
 /// How long the person has to finish a sign-in in their browser.
-const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Opens a URL in the person's browser.
 pub type Opener = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
@@ -71,7 +71,7 @@ pub(crate) struct State {
     connections: HashMap<u32, tokio::net::TcpStream>,
     next_connection: u32,
     background: Background,
-    /// Set only for `login`.
+    /// Set only while a call that may sign in runs.
     opener: Option<Opener>,
     /// Set only for an integration the host runs.
     bridge: Option<std::sync::Arc<dyn crate::Bridge>>,
@@ -119,8 +119,8 @@ impl State {
         }
     }
 
-    pub(crate) fn allow_sign_in(&mut self, opener: Opener) {
-        self.opener = Some(opener);
+    pub(crate) fn allow_sign_in(&mut self, opener: Option<Opener>) {
+        self.opener = opener;
     }
 
     pub(crate) fn bridge_to(&mut self, bridge: std::sync::Arc<dyn crate::Bridge>) {
@@ -917,7 +917,7 @@ mod tests {
         ));
 
         // Stands in for the browser: asks for a favicon, then follows the redirect.
-        state.allow_sign_in(Arc::new(|opened| {
+        state.allow_sign_in(Some(Arc::new(|opened| {
             assert_eq!(opened, "https://accounts.example/authorize?state=1");
             tokio::spawn(async {
                 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -932,7 +932,7 @@ mod tests {
                 }
             });
             Ok(())
-        }));
+        })));
         assert!(matches!(
             state
                 .sign_in(

@@ -420,6 +420,8 @@ impl PluginIntegrations {
 
     fn open(&self, plugin: Arc<Plugin>, settings: Vec<(String, String)>) -> Integration {
         let integration = Integration::new(plugin, settings);
+        #[cfg(not(target_os = "android"))]
+        let integration = integration.with_browser(crate::sources::plugin_browser());
         match self
             .bridge
             .read()

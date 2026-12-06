@@ -1400,10 +1400,9 @@ impl SourceService {
             .id
             .ok_or_else(|| ApiError::not_found("no such server"))?;
         let device_id = self.snapshot().await.device_id.clone();
-        let open = |url: &str| webbrowser::open(url).map_err(|error| error.to_string());
         let auth = server::provider::ProviderClient::new(server.service, server.url, device_id)
             .with_plugin_service(server.plugin_service)
-            .with_browser(std::sync::Arc::new(open))
+            .with_browser(plugin_browser())
             .login("", "")
             .await
             .map_err(source_error)?;
@@ -2288,6 +2287,12 @@ async fn resume_from_profiles(
         .await
         .ok()?;
     try_resume_ytmusic(Some(cookies)).await
+}
+
+/// Opens the page a plugin's sign-in sends the person to.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn plugin_browser() -> plugin_host::Opener {
+    std::sync::Arc::new(|url: &str| webbrowser::open(url).map_err(|error| error.to_string()))
 }
 
 #[cfg(test)]
