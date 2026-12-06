@@ -329,13 +329,17 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
             let result = runtime.block_on(run(args)).map_err(|e| e.to_string());
             runtime.shutdown_background();
             let _ = done_tx.send(result);
-            player::systemint::stop_main_loop();
         });
-        player::systemint::park_main_loop();
-        match done_rx.try_recv() {
-            Ok(Ok(())) | Err(_) => Ok(()),
-            Ok(Err(error)) => Err(error.into()),
-        }
+        let mut outcome = Ok(());
+        player::systemint::park_main_loop_until(|| match done_rx.try_recv() {
+            Ok(result) => {
+                outcome = result;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+        });
+        outcome.map_err(Into::into)
     }
 
     #[cfg(not(target_os = "macos"))]

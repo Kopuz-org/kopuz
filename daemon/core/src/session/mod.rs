@@ -450,6 +450,7 @@ impl SessionHandle {
             factory_override,
             counterparts: std::collections::HashMap::new(),
             mixes: mix_plan::MixPlans::default(),
+            rounds_seen: 0,
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
@@ -905,6 +906,9 @@ struct Session {
     /// The source's answer per track, `None` included, so a requeued track is not asked twice.
     counterparts: std::collections::HashMap<String, Option<reader::Counterpart>>,
     mixes: mix_plan::MixPlans,
+    /// The model's shuffle round last published; a peek that deals a new round
+    /// reorders the queue without any command to publish it.
+    rounds_seen: u64,
 }
 
 impl Session {
@@ -945,6 +949,10 @@ impl Session {
                     self.persist_async();
                     self.push_remote_queue(false);
                 }
+            }
+            if self.model.rounds() != self.rounds_seen {
+                self.rounds_seen = self.model.rounds();
+                self.publish(&state_tx, true);
             }
         }
     }
@@ -1323,7 +1331,6 @@ impl Session {
                 if self.model.items().get(index).is_none() {
                     return Err(ApiError::invalid_input("no track at that queue position"));
                 }
-                self.admit_offline(self.model.items().get(index))?;
                 let mut candidate = self.model.clone();
                 let position = candidate.jump_to(index);
                 self.start_immediate_load(candidate, position)?;

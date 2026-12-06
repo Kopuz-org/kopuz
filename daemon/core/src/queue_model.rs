@@ -48,6 +48,7 @@ pub struct QueueModel {
     shuffle_order: Vec<usize>,
     current: usize,
     loop_mode: LoopMode,
+    rounds: u64,
 }
 
 impl QueueModel {
@@ -77,6 +78,11 @@ impl QueueModel {
 
     pub fn history(&self) -> &[usize] {
         &self.history
+    }
+
+    /// How many shuffle rounds have been dealt.
+    pub fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     pub fn loop_mode(&self) -> LoopMode {
@@ -156,9 +162,10 @@ impl QueueModel {
 
     /// The Next decision without taking it: repairs the shuffle permutation so
     /// end-of-queue is measured against a permutation that still covers the
-    /// queue, but leaves `current` and history alone. A crossfade candidate is
-    /// chosen this way, because the queue must keep reading as the outgoing
-    /// track until the engine actually switches.
+    /// queue. The current track stays current, but on the last position of a
+    /// looping shuffle the next round is dealt here, moving it to position 0
+    /// and clearing history, so the crossfade target and the eventual advance
+    /// agree; [`Self::rounds`] tells the caller the play order changed.
     pub fn peek_next(&mut self) -> NextOutcome {
         self.peek_next_where(|_| true)
     }
@@ -179,6 +186,9 @@ impl QueueModel {
 
         if self.loop_mode == LoopMode::Track {
             return NextOutcome::Play(self.current);
+        }
+        if self.shuffle && self.loop_mode == LoopMode::Queue && self.current + 1 >= queue_len {
+            self.start_new_round();
         }
         let mut idx = self.current;
         for _ in 0..queue_len {
@@ -201,12 +211,6 @@ impl QueueModel {
 
     /// The tracks stepped over stay out of history.
     pub fn advance_next_where(&mut self, playable: impl Fn(&Track) -> bool) -> NextOutcome {
-        if self.shuffle && self.loop_mode == LoopMode::Queue {
-            self.repair_shuffle_order();
-            if !self.shuffle_order.is_empty() && self.current + 1 >= self.shuffle_order.len() {
-                self.start_new_round();
-            }
-        }
         let outcome = self.peek_next_where(playable);
         if let NextOutcome::Play(idx) = outcome {
             self.push_history_dedup();
@@ -561,6 +565,7 @@ impl QueueModel {
         self.shuffle_order = std::iter::once(now).chain(rest).collect();
         self.current = 0;
         self.history.clear();
+        self.rounds += 1;
     }
 
     /// Position of a physical index inside the running permutation, or `None`
@@ -853,6 +858,29 @@ mod tests {
         let mut round: Vec<usize> = m.shuffle_order().to_vec();
         round.sort_unstable();
         assert_eq!(round, (0..12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_crossfade_into_a_new_round_lands_where_the_advance_would() {
+        let mut m = model(8);
+        m.set_shuffle(true);
+        m.set_loop_mode(LoopMode::Queue);
+        for _ in 0..7 {
+            m.advance_next();
+        }
+        let last = m.current_track().expect("playing").id.uid();
+        let NextOutcome::Play(target) = m.peek_next() else {
+            panic!("a looping queue keeps going");
+        };
+        assert_eq!(m.rounds(), 1);
+        assert_eq!(m.current_track().expect("still playing").id.uid(), last);
+        let target_uid = m.track_at(target).expect("in range").id.uid();
+
+        let mut advanced = m.clone();
+        assert_eq!(advanced.advance_next(), NextOutcome::Play(target));
+        assert_eq!(advanced.rounds(), 1);
+        assert_eq!(m.jump_to_position(target), Some(target));
+        assert_eq!(m.current_track().expect("moved").id.uid(), target_uid);
     }
 
     #[test]

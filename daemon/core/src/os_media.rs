@@ -7,7 +7,7 @@
 //! (`Player::push_now_playing`), so this module only handles the command
 //! direction plus mode mirroring. On macOS the callbacks require the process
 //! main thread to run a CFRunLoop; the kopuzd binary parks its main thread
-//! there via `player::systemint::park_main_loop`.
+//! there via `player::systemint::park_main_loop_until`.
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use api::LoopMode;

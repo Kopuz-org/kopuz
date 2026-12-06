@@ -147,14 +147,14 @@ impl HubSyncService {
             .db
             .favorites(&source_key)
             .await
-            .unwrap_or_default()
+            .map_err(|e| ApiError::internal(format!("reading favorites: {e}")))?
             .into_iter()
             .collect();
         let current_plays: HashMap<String, u64> = self
             .db
             .local_play_counts(&active_source)
             .await
-            .unwrap_or_default()
+            .map_err(|e| ApiError::internal(format!("reading play counts: {e}")))?
             .into_iter()
             .map(|(k, count)| (k, count.max(0) as u64))
             .collect();
@@ -166,7 +166,6 @@ impl HubSyncService {
                 .or_insert_with(|| current_favs.clone());
             let added: Vec<String> = current_favs.difference(prev_favs).cloned().collect();
             let removed: Vec<String> = prev_favs.difference(&current_favs).cloned().collect();
-            *prev_favs = current_favs;
 
             let prev_plays = state
                 .known_plays
@@ -179,7 +178,6 @@ impl HubSyncService {
                     (count > before).then(|| (k.clone(), count))
                 })
                 .collect();
-            *prev_plays = current_plays;
 
             (added, removed, bumped)
         });
@@ -253,6 +251,12 @@ impl HubSyncService {
             enqueued += 1;
         }
 
+        self.with_state(|state| {
+            state
+                .known_favorites
+                .insert(source_key.clone(), current_favs);
+            state.known_plays.insert(source_key, current_plays);
+        });
         Ok(enqueued)
     }
 
@@ -385,10 +389,10 @@ impl HubSyncService {
                 .hub_sync_advance_cursor(&user_id, &hub_url, max_seq, unix_now_secs())
                 .await
                 .map_err(|e| ApiError::internal(format!("updating sync cursor: {e}")))?;
-            since = max_seq;
-            if !resp.has_more {
+            if !resp.has_more || max_seq == since {
                 return Ok(());
             }
+            since = max_seq;
         }
     }
 
@@ -463,8 +467,7 @@ impl HubSyncService {
                     *cur = (*cur).max(count);
                 });
                 let parsed = Source::from_column(&source);
-                let _ = self
-                    .db
+                self.db
                     .merge_remote_play_history(
                         &parsed,
                         &[db::PlayRecord {
@@ -473,7 +476,8 @@ impl HubSyncService {
                             last_played_at,
                         }],
                     )
-                    .await;
+                    .await
+                    .map_err(|e| ApiError::internal(format!("applying synced plays: {e}")))?;
                 self.session.invalidate(Table::Recents);
             }
         }
