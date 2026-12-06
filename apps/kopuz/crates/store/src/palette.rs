@@ -65,8 +65,8 @@ const WEIGHT_POPULATION: f32 = 0.24;
 /// A vibrant swatch has to be at least this colourful, else the cover is grey and the dominant stands in.
 const VIVID: f32 = 0.3;
 
-/// The dominant and vibrant colours of an encoded cover; the whole of the work happens off the UI thread.
-fn extract(bytes: &[u8]) -> Option<Swatches> {
+/// The dominant and vibrant colours of an encoded image; runs off the UI thread.
+pub fn extract(bytes: &[u8]) -> Option<Swatches> {
     let decoded = image::load_from_memory(bytes).ok()?;
     let sampled = decoded.thumbnail(SAMPLE, SAMPLE).to_rgba8();
     let mut counts = vec![0u32; BUCKETS];

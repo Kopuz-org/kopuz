@@ -38,6 +38,17 @@ pub fn system_colors(swatches: Option<Swatches>, dark: bool) -> Colors {
     colors(&Scheme::from(scheme), dark)
 }
 
+/// A full thirteen-token palette derived from one seed colour in dark or light mode.
+pub fn palette_from_seed(seed: gpui_kit::Hsla, dark: bool) -> Colors {
+    let seed = argb(seed);
+    let scheme = if chroma(seed) >= MIN_SEED_CHROMA {
+        tonal_spot(seed, dark)
+    } else {
+        SchemeMonochrome::new(Hct::new(seed), dark, Some(0.0)).scheme
+    };
+    colors(&Scheme::from(scheme), dark)
+}
+
 fn tonal_spot(seed: Argb, dark: bool) -> DynamicScheme {
     SchemeTonalSpot::new(Hct::new(seed), dark, Some(0.0)).scheme
 }
@@ -166,5 +177,18 @@ mod tests {
         let colors = system_colors(Some(swatches(0xc81e28, 0x080808)), true);
         let hue = parse(&colors.accent).h * 360.;
         assert!(!(30.0..=330.0).contains(&hue), "{hue}");
+    }
+
+    #[test]
+    fn seed_palette_stays_readable_in_dark_and_light_modes() {
+        for hex in [0xff9e2c, 0x5f8aff, 0x2ec4b6, 0x808080] {
+            let seed = gpui_kit::Hsla::from(gpui_kit::rgb(hex));
+            for dark in [false, true] {
+                let colors = palette_from_seed(seed, dark);
+                assert_eq!(colors.dark, dark);
+                let ratio = crate::contrast(parse(&colors.text), parse(&colors.bg));
+                assert!(ratio >= crate::AA, "{hex:#x} dark={dark}: {ratio:.2}");
+            }
+        }
     }
 }

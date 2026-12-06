@@ -26,7 +26,7 @@ use store::ConfigModel;
 use theme_editor::ThemeEditor;
 
 /// The i18n key each built-in theme is listed under; `kettek16` is a name, not a phrase.
-fn theme_label(id: &str) -> SharedString {
+pub(crate) fn theme_label(id: &str) -> SharedString {
     let key = match id {
         "default" => "default_theme",
         "amoled" => "amoled_black",
