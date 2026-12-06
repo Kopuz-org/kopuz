@@ -519,23 +519,19 @@ impl CatalogService {
         }
     }
 
-    /// Pages repeat rows at their seams, so a page with nothing new ends the
-    /// walk even when it hands out another token.
+    /// A page with nothing new past its seam ends the walk even when it hands
+    /// out another token.
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {
         let source = self.source()?;
-        let mut seen = std::collections::HashSet::new();
         let mut tracks = Vec::new();
         let mut cursor = None;
         loop {
             let page = self.playlist_page(&*source, id, cursor).await?;
-            let before = tracks.len();
-            tracks.extend(
-                page.tracks
-                    .into_iter()
-                    .filter(|track| seen.insert(track.id.key().into_owned())),
-            );
+            let repeated = seam_overlap(&tracks, &page.tracks);
+            let fresh = page.tracks.len() - repeated;
+            tracks.extend(page.tracks.into_iter().skip(repeated));
             match page.next {
-                Some(next) if tracks.len() > before => cursor = Some(next),
+                Some(next) if fresh > 0 => cursor = Some(next),
                 _ => break,
             }
         }
@@ -1205,9 +1201,26 @@ fn take_seed(tracks: &mut Vec<reader::Track>, key: &str) -> Option<reader::Track
     Some(tracks.remove(index))
 }
 
+/// How many of `page`'s leading rows repeat the end of `walked`, as pages do
+/// at their seams. A song the playlist holds twice anywhere else is kept.
+fn seam_overlap(walked: &[reader::Track], page: &[reader::Track]) -> usize {
+    let same = |a: &reader::Track, b: &reader::Track| {
+        a.id == b.id && a.playlist_item_id == b.playlist_item_id
+    };
+    (1..=walked.len().min(page.len()))
+        .rev()
+        .find(|&n| {
+            walked[walked.len() - n..]
+                .iter()
+                .zip(&page[..n])
+                .all(|(a, b)| same(a, b))
+        })
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::take_seed;
+    use super::{seam_overlap, take_seed};
 
     fn track(key: &str) -> reader::Track {
         reader::Track {
@@ -1235,6 +1248,18 @@ mod tests {
             plays: None,
             counterpart: None,
         }
+    }
+
+    #[test]
+    fn only_the_rows_a_page_repeats_at_its_seam_are_dropped() {
+        let walked = vec![track("a"), track("b"), track("a"), track("c")];
+        assert_eq!(
+            seam_overlap(&walked, &[track("a"), track("c"), track("d")]),
+            2
+        );
+        assert_eq!(seam_overlap(&walked, &[track("d"), track("a")]), 0);
+        assert_eq!(seam_overlap(&walked, &walked), walked.len());
+        assert_eq!(seam_overlap(&[], &[track("a")]), 0);
     }
 
     #[test]
