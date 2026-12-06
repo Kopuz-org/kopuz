@@ -240,7 +240,7 @@ impl Session {
         if deferred {
             self.pending_transition = Some(PendingTransition {
                 to_position: idx,
-                to_key: track_key.clone(),
+                to_key: track_key,
                 to_token: token,
                 from_token,
                 stage: TransitionStage::Loading,

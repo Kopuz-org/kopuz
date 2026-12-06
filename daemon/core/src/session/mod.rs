@@ -52,6 +52,7 @@ const RADIO_RECENT: usize = 50;
 /// The queue as `api::QueueSnapshot` reports it: tracks in play order, `position` a play-order index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct QueueMirrorSnapshot {
+    pub rev: u64,
     pub tracks: Vec<Track>,
     /// Unshuffled index of each play-order position; empty while shuffle is off.
     pub shuffle_order: Vec<usize>,
@@ -449,6 +450,7 @@ impl SessionHandle {
             factory_override,
             counterparts: std::collections::HashMap::new(),
             mixes: mix_plan::MixPlans::default(),
+            rounds_seen: 0,
         };
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
@@ -574,7 +576,7 @@ impl SessionHandle {
     }
 
     /// Restore a persisted queue: paused, with a resume point at the saved
-    /// progress, exactly like the app's startup restore.
+    /// progress.
     pub async fn restore_queue(&self, snapshot: db::QueueSnapshot) -> Result<CommandAck, ApiError> {
         self.request(|tx| SessionCmd::RestoreQueue(Box::new(snapshot), tx))
             .await
@@ -904,6 +906,9 @@ struct Session {
     /// The source's answer per track, `None` included, so a requeued track is not asked twice.
     counterparts: std::collections::HashMap<String, Option<reader::Counterpart>>,
     mixes: mix_plan::MixPlans,
+    /// The model's shuffle round last published; a peek that deals a new round
+    /// reorders the queue without any command to publish it.
+    rounds_seen: u64,
 }
 
 impl Session {
@@ -944,6 +949,10 @@ impl Session {
                     self.persist_async();
                     self.push_remote_queue(false);
                 }
+            }
+            if self.model.rounds() != self.rounds_seen {
+                self.rounds_seen = self.model.rounds();
+                self.publish(&state_tx, true);
             }
         }
     }
@@ -1058,6 +1067,7 @@ impl Session {
             SessionCmd::QueueMirror(reply) => {
                 let (tracks, shuffle_order) = self.model.play_order();
                 let _ = reply.send(QueueMirrorSnapshot {
+                    rev: self.queue_rev,
                     tracks,
                     shuffle_order,
                     position: self.model.current_position(),
@@ -1321,9 +1331,9 @@ impl Session {
                 if self.model.items().get(index).is_none() {
                     return Err(ApiError::invalid_input("no track at that queue position"));
                 }
-                self.admit_offline(self.model.items().get(index))?;
-                let position = self.model.jump_to(index);
-                self.start_load(position, false);
+                let mut candidate = self.model.clone();
+                let position = candidate.jump_to(index);
+                self.start_immediate_load(candidate, position)?;
                 Ok(self.publish(state_tx, true))
             }
             QueueEdit::Insert { index, keys } => {
@@ -1332,7 +1342,13 @@ impl Session {
                     return Err(ApiError::invalid_input("queue position out of range"));
                 }
                 let tracks = self.materialize_keys(keys).await?;
+                let count = tracks.len();
                 self.model.insert_at(index, tracks);
+                if let Some(pending) = self.pending_transition.as_mut()
+                    && index <= pending.to_position
+                {
+                    pending.to_position += count;
+                }
                 self.rearm_gapless();
                 Ok(self.publish(state_tx, true))
             }
@@ -2314,8 +2330,8 @@ impl Session {
         });
     }
 
-    /// Port of the app's `restore_queue_state`: stop, restore the model,
-    /// seed a paused resume point at the saved progress.
+    /// Stop, restore the model, and seed a paused resume point at the saved
+    /// progress.
     fn handle_restore(
         &mut self,
         mut snapshot: db::QueueSnapshot,

@@ -56,12 +56,11 @@ impl LibraryService {
         })
     }
 
-    /// Local filesystem scan, ported from the app's rescan effect: DB-seeded
-    /// working set, per-root scan, retain-by-root, chunked upserts, prune,
-    /// local artist images with self-heal, then cover indexing and (when
-    /// enabled) network cover fetching. The job runner's single-flight
-    /// replaces the app's epoch supersession; cancellation is checked between
-    /// phases and chunks.
+    /// Local filesystem scan: DB-seeded working set, per-root scan,
+    /// retain-by-root, chunked upserts, prune, local artist images with
+    /// self-heal, then cover indexing and (when enabled) network cover
+    /// fetching. The job runner keeps it single-flight; cancellation is
+    /// checked between phases and chunks.
     pub async fn run_scan(&self, ctx: &JobCtx, config: &config::Settings) -> Result<(), ApiError> {
         let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
         for (source, configured_dirs) in Self::scan_roots(config) {
@@ -328,7 +327,7 @@ impl LibraryService {
         ctx.progress("fetching library", None, None, None);
         let progress_ctx = ctx.clone();
         // A rating set while the library is read and stored is newer than this snapshot.
-        let fetched_at = crate::listen_link::unix_now() as i64;
+        let fetched_at = utils::unix_now();
         // The server's play counts hold the plays up to this read, and no later one.
         let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
         let mut snapshot = source

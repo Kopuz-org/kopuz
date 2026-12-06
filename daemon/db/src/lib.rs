@@ -171,8 +171,7 @@ pub struct ArtistQuery {
     pub sort: Vec<config::SortCriterion<config::ArtistSortField>>,
 }
 
-/// Errors surfaced by the storage layer. String-wrapped so the type is identical
-/// on native and wasm (sqlx isn't compiled for wasm).
+/// Errors surfaced by the storage layer.
 #[derive(Debug, Clone)]
 pub enum DbError {
     Backend(String),
@@ -534,14 +533,6 @@ pub trait ReadStore: Send + Sync {
     /// Whether Discord presence stays up while playback is paused; `None` until it was toggled.
     async fn discord_presence_paused(&self) -> Result<Option<bool>, DbError>;
 
-    /// Store one server's credentials on their own, whether or not it is active.
-    async fn set_server_credentials(
-        &self,
-        id: &str,
-        access_token: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<(), DbError>;
-
     /// What the lyrics cache holds for `cache_key`.
     async fn cached_lyrics(&self, cache_key: &str) -> Result<Option<CachedLyrics>, DbError>;
 
@@ -602,7 +593,7 @@ pub trait ReadStore: Send + Sync {
 }
 
 /// The persistence API: every mutation plus admin/dev ops, layered on top of the
-/// read-only [`ReadStore`]. One impl per target (sqlx native / in-mem stub).
+/// read-only [`ReadStore`].
 #[async_trait::async_trait]
 pub trait Storage: ReadStore {
     /// Create the app_state row if nothing has yet, so an install whose settings were saved never reads as unconfigured.
@@ -634,10 +625,18 @@ pub trait Storage: ReadStore {
 
     async fn set_discord_presence_paused(&self, paused: bool) -> Result<(), DbError>;
 
+    /// Store one server's credentials on their own, whether or not it is active.
+    async fn set_server_credentials(
+        &self,
+        id: &str,
+        access_token: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<(), DbError>;
+
     /// One-shot import of the legacy `*.json` store at `config_dir` into the DB,
     /// then rename each imported file to `*.json.bak` and drop a sentinel. No-op
     /// if the DB already holds data or the sentinel exists. Idempotent; safe to
-    /// call on every launch. (Native only; the wasm stub no-ops.)
+    /// call on every launch.
     async fn import_legacy_json(
         &self,
         config_dir: &std::path::Path,
@@ -651,12 +650,11 @@ pub trait Storage: ReadStore {
     /// Delete tracks by key for a source. Returns rows removed.
     async fn delete_tracks(&self, source: &Source, keys: &[String]) -> Result<u64, DbError>;
 
-    /// Delete an album AND its tracks (matches the legacy `Library::remove_album`).
+    /// Delete an album and its tracks.
     async fn delete_album(&self, source: &Source, album_id: &str) -> Result<(), DbError>;
 
     /// After a full sync: drop this source's tracks/albums that were NOT in the
-    /// sync (`keep_*` = the synced identities). The sync-side replacement for
-    /// the old clear-and-repopulate.
+    /// sync (`keep_*` = the synced identities).
     async fn prune_source(
         &self,
         source: &Source,
@@ -890,6 +888,14 @@ pub trait Storage: ReadStore {
 
     async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError>;
 
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError>;
+
     async fn hub_sync_try_apply_lww(
         &self,
         namespace: &str,
@@ -1113,12 +1119,6 @@ pub fn default_db_path() -> std::path::PathBuf {
         "kopuz.db"
     };
     config_dir().join(name)
-}
-
-/// The RELEASE database path (`kopuz.db`), independent of build profile — the
-/// debug panel's "load release DB" source.
-pub fn release_db_path() -> std::path::PathBuf {
-    config_dir().join("kopuz.db")
 }
 
 /// `<config_dir>` for kopuz (matches the legacy JSON store location).

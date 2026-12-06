@@ -218,20 +218,17 @@ impl Player {
         self.push_now_playing(self.get_position(), true);
     }
 
-    pub fn seek(&self, time: Duration) {
-        // Mirror the engine's end-guard clamp so the system position display
-        // matches what will actually play.
+    fn clamp_seek(&self, time: Duration) -> Duration {
         const END_GUARD: Duration = Duration::from_millis(2000);
-        let time = if let Some(meta) = &self.now_playing {
-            if meta.duration > END_GUARD {
-                time.min(meta.duration - END_GUARD)
-            } else {
-                Duration::ZERO
-            }
-        } else {
-            time
-        };
+        match &self.now_playing {
+            Some(meta) if meta.duration > END_GUARD => time.min(meta.duration - END_GUARD),
+            Some(_) => Duration::ZERO,
+            None => time,
+        }
+    }
 
+    pub fn seek(&self, time: Duration) {
+        let time = self.clamp_seek(time);
         self.engine.send(Command::Seek {
             position: time,
             token: None,
@@ -375,11 +372,15 @@ impl Player {
     /// Seek a specific session; the engine ignores it if a completed crossfade
     /// has since promoted a different one.
     pub fn seek_for_session(&self, time: Duration, token: u64) {
+        let matches = self.metadata_token == Some(token);
+        let time = if matches { self.clamp_seek(time) } else { time };
         self.engine.send(Command::Seek {
             position: time,
             token: Some(token),
         });
-        self.push_now_playing(time, !self.is_paused());
+        if matches {
+            self.push_now_playing(time, !self.is_paused());
+        }
     }
 
     fn status(&self) -> Arc<EngineStatus> {

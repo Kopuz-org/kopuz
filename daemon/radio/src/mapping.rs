@@ -105,8 +105,7 @@ pub fn select_entry<'a>(
     arr.iter().find(|entry| {
         extract_value(entry, &selector.match_field)
             .and_then(|v| v.as_str())
-            .map(|s| s == match_value)
-            .unwrap_or(false)
+            .is_some_and(|s| s == match_value)
     })
 }
 

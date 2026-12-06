@@ -231,22 +231,6 @@ pub fn track_sort_field_from_proto(value: i32) -> config::TrackSortField {
     }
 }
 
-pub fn source_ref_to_proto(value: &config::Source) -> SourceRef {
-    let kind = match value {
-        config::Source::LocalLibrary(id) => source_ref::Kind::Folders(id.clone()),
-        config::Source::Server(id) => source_ref::Kind::Server(id.clone()),
-    };
-    SourceRef { kind: Some(kind) }
-}
-
-pub fn source_ref_from_proto(value: Option<&SourceRef>) -> config::Source {
-    match value.and_then(|value| value.kind.as_ref()) {
-        Some(source_ref::Kind::Folders(id)) => config::Source::LocalLibrary(id.clone()),
-        Some(source_ref::Kind::Server(id)) => config::Source::Server(id.clone()),
-        None => config::Source::default(),
-    }
-}
-
 pub fn saved_folder_source_to_proto(value: &config::SavedLocalSource) -> SavedFolderSource {
     SavedFolderSource {
         id: value.id.clone(),

@@ -173,13 +173,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or_default()
-}
-
 fn file_name(item_id: &str, extension: &str) -> String {
     let mut name = String::with_capacity(72);
     for byte in Sha256::digest(item_id.as_bytes()) {
@@ -327,7 +320,7 @@ impl OfflineCache {
 
     /// A cached song is playing, which keeps it from eviction longest.
     pub fn played(&self, item_id: &str) {
-        self.played_at(item_id, unix_now());
+        self.played_at(item_id, utils::unix_now());
     }
 
     fn played_at(&self, item_id: &str, at: i64) {
@@ -386,7 +379,7 @@ impl OfflineCache {
         source_id: &str,
         captured: Captured,
     ) -> Result<(), ApiError> {
-        self.store_at(item_id, source_id, captured, unix_now())
+        self.store_at(item_id, source_id, captured, utils::unix_now())
             .await
     }
 

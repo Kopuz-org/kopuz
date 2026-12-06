@@ -1301,7 +1301,7 @@ mod tests {
         creds
             .update(|c| {
                 c.hub.access_token = "test-token".into();
-                c.hub.access_expires_at_unix = crate::hub::unix_now() + 3600;
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
                 c.hub.user_id = "user-42".into();
                 c.hub.account_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
                 c.hub.account_key_user_id = "user-42".into();
@@ -1425,7 +1425,6 @@ mod tests {
             }
         );
 
-        // Deselecting cleans up cleanly.
         sink.select_device(None).await.expect("deselect");
         assert!(!sink.is_selected());
     }

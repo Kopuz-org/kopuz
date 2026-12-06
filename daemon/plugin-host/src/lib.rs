@@ -21,8 +21,9 @@ pub use host::{Decryption, Opener};
 pub use integration::{Integration, Setpoint};
 pub use plugin::{Code, Origin, Plugin};
 pub use registry::{
-    AUDIO_GRANT, Bundled, COMPONENT_FILE, LIBRARY_GRANT, MANIFEST_FILE, PLAYBACK_GRANT, Pending,
-    Registry, STORAGE_GRANT, grants, host_set, listing_grants, plugin_dirs,
+    AUDIO_GRANT, Bundled, COMPONENT_FILE, FOLDERS_GRANT, LIBRARY_GRANT, MANIFEST_FILE,
+    PLAYBACK_GRANT, Pending, Registry, STORAGE_GRANT, grants, host_set, listing_grants,
+    plugin_dirs,
 };
 pub use session::Session;
 
@@ -48,6 +49,7 @@ mod integration_bindings {
             "kopuz:plugin/http": crate::bindings::kopuz::plugin::http,
             "kopuz:plugin/log": crate::bindings::kopuz::plugin::log,
             "kopuz:plugin/tcp": crate::bindings::kopuz::plugin::tcp,
+            "kopuz:plugin/browser": crate::bindings::kopuz::plugin::browser,
         },
     });
 }

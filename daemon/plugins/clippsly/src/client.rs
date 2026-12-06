@@ -72,14 +72,16 @@ fn item_id(value: &str) -> Result<u64, SourceError> {
 }
 
 pub fn validate_upload(filename: &str, length: usize) -> Result<(), SourceError> {
-    let extension = filename
-        .rsplit('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
     if filename.is_empty() || filename.contains(['/', '\\', '\r', '\n', '\0', '"']) {
         return Err(SourceError::InvalidInput("invalid upload filename".into()));
     }
+    let Some((stem, ext)) = filename.rsplit_once('.') else {
+        return Err(SourceError::InvalidInput("unsupported audio format".into()));
+    };
+    if stem.is_empty() {
+        return Err(SourceError::InvalidInput("invalid upload filename".into()));
+    }
+    let extension = ext.to_ascii_lowercase();
     if !matches!(
         extension.as_str(),
         "mp3" | "m4a" | "flac" | "wav" | "ogg" | "opus" | "wma" | "aiff"
@@ -159,7 +161,7 @@ impl ClippslyClient {
     }
 
     fn response(request: RequestBuilder) -> Result<Value, SourceError> {
-        let response = request.send().map_err(|_| SourceError::Connectivity)?;
+        let response = request.send()?;
         match response.status() {
             200..=299 => {}
             401 | 403 => return Err(SourceError::Auth),

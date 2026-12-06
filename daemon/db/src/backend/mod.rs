@@ -419,15 +419,6 @@ impl ReadStore for Native {
         cfg_store::discord_presence_paused(&self.pool()).await
     }
 
-    async fn set_server_credentials(
-        &self,
-        id: &str,
-        access_token: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<(), DbError> {
-        cfg_store::set_server_credentials(&self.pool(), id, access_token, user_id).await
-    }
-
     async fn cached_lyrics(&self, cache_key: &str) -> Result<Option<crate::CachedLyrics>, DbError> {
         dump::cached_lyrics(&self.pool(), cache_key).await
     }
@@ -539,6 +530,15 @@ impl Storage for Native {
 
     async fn set_discord_presence_paused(&self, paused: bool) -> Result<(), DbError> {
         cfg_store::set_discord_presence_paused(&self.pool(), paused).await
+    }
+
+    async fn set_server_credentials(
+        &self,
+        id: &str,
+        access_token: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<(), DbError> {
+        cfg_store::set_server_credentials(&self.pool(), id, access_token, user_id).await
     }
 
     async fn import_legacy_json(&self, config_dir: &Path) -> Result<crate::ImportReport, DbError> {
@@ -861,6 +861,16 @@ impl Storage for Native {
 
     async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError> {
         hub_sync::ack_outbox(&self.pool(), max_client_seq).await
+    }
+
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError> {
+        hub_sync::lww_wins(&self.pool(), namespace, entity_key, hlc_ms, device_id).await
     }
 
     async fn hub_sync_try_apply_lww(

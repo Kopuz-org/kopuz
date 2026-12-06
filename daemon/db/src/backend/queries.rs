@@ -94,12 +94,12 @@ fn order_terms(sort: &TrackSort) -> Vec<Term> {
         TrackSort::Liked => vec![
             (
                 "COALESCE((SELECT f.rank FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key), 9223372036854775807)",
+                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2), 9223372036854775807)",
                 false,
             ),
             (
                 "(SELECT f.rowid FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key)",
+                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2)",
                 false,
             ),
             TITLE,
@@ -246,7 +246,7 @@ fn filter_clauses(filter: &TrackFilter) -> Clauses {
         let exists = if favorite { "EXISTS" } else { "NOT EXISTS" };
         c.sql.push_str(&format!(
             " AND {exists} (SELECT 1 FROM favorites f \
-              WHERE f.server_id = t.source AND f.ref = t.track_key)"
+              WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2)"
         ));
     }
     if let Some(downloaded) = filter.downloaded {

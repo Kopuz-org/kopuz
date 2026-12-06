@@ -133,7 +133,9 @@ impl HubSyncService {
     }
 
     /// Capture local favorite & play-count diffs for the active source into
-    /// `hub_sync_outbox`.
+    /// `hub_sync_outbox`. The baseline takes each change only once it is
+    /// queued, key by key, so what an inbound op wrote meanwhile stays and a
+    /// change that failed to queue is found again next time.
     pub async fn capture_local_changes(&self) -> Result<usize, ApiError> {
         let Some(user_id) = self.hub.current_user_id() else {
             return Ok(0);
@@ -147,14 +149,14 @@ impl HubSyncService {
             .db
             .favorites(&source_key)
             .await
-            .unwrap_or_default()
+            .map_err(|e| ApiError::internal(format!("reading favorites: {e}")))?
             .into_iter()
             .collect();
         let current_plays: HashMap<String, u64> = self
             .db
             .local_play_counts(&active_source)
             .await
-            .unwrap_or_default()
+            .map_err(|e| ApiError::internal(format!("reading play counts: {e}")))?
             .into_iter()
             .map(|(k, count)| (k, count.max(0) as u64))
             .collect();
@@ -166,20 +168,20 @@ impl HubSyncService {
                 .or_insert_with(|| current_favs.clone());
             let added: Vec<String> = current_favs.difference(prev_favs).cloned().collect();
             let removed: Vec<String> = prev_favs.difference(&current_favs).cloned().collect();
-            *prev_favs = current_favs;
 
             let prev_plays = state
                 .known_plays
                 .entry(source_key.clone())
                 .or_insert_with(|| current_plays.clone());
-            let bumped: Vec<(String, u64)> = current_plays
-                .iter()
-                .filter_map(|(k, &count)| {
-                    let before = prev_plays.get(k).copied().unwrap_or(0);
-                    (count > before).then(|| (k.clone(), count))
-                })
-                .collect();
-            *prev_plays = current_plays;
+            let mut bumped: Vec<(String, u64)> = Vec::new();
+            for (k, &count) in &current_plays {
+                let before = prev_plays.get(k).copied().unwrap_or(0);
+                if count > before {
+                    bumped.push((k.clone(), count));
+                } else if count < before {
+                    prev_plays.insert(k.clone(), count);
+                }
+            }
 
             (added, removed, bumped)
         });
@@ -189,6 +191,7 @@ impl HubSyncService {
         let mut enqueued = 0usize;
 
         for track_key in fav_added {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -204,10 +207,18 @@ impl HubSyncService {
                 .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing favorite op: {e}")))?;
+            self.with_state(|state| {
+                state
+                    .known_favorites
+                    .entry(source_key.clone())
+                    .or_default()
+                    .insert(queued);
+            });
             enqueued += 1;
         }
 
         for track_key in fav_removed {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -223,10 +234,16 @@ impl HubSyncService {
                 .hub_sync_enqueue_op(&user_id, &hub_url, NS_FAVORITES, now_ms, &payload, now_secs)
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing unfavorite op: {e}")))?;
+            self.with_state(|state| {
+                if let Some(known) = state.known_favorites.get_mut(&source_key) {
+                    known.remove(&queued);
+                }
+            });
             enqueued += 1;
         }
 
         for (track_key, count) in play_bumped {
+            let queued = track_key.clone();
             let entity = format!("{source_key}:{track_key}");
             let _ = self
                 .db
@@ -250,6 +267,11 @@ impl HubSyncService {
                 )
                 .await
                 .map_err(|e| ApiError::internal(format!("queuing play op: {e}")))?;
+            self.with_state(|state| {
+                let known = state.known_plays.entry(source_key.clone()).or_default();
+                let held = known.entry(queued).or_default();
+                *held = (*held).max(count);
+            });
             enqueued += 1;
         }
 
@@ -292,7 +314,6 @@ impl HubSyncService {
 
     async fn push_pending(&self) -> Result<(), ApiError> {
         let (user_id, key) = self.hub.e2ee_key(SYNC_DOMAIN)?;
-        let hub_url = self.hub.hub_url().await;
         let (device_id, _, _, _) = self.hub.ensure_device_identity().await?;
 
         loop {
@@ -321,8 +342,7 @@ impl HubSyncService {
                 });
             }
 
-            let resp = self
-                .hub
+            self.hub
                 .authed_channel_rpc(|channel, token| {
                     let device_id = device_id.clone();
                     let ops = incoming.clone();
@@ -338,15 +358,6 @@ impl HubSyncService {
                 .hub_sync_ack_outbox(max_client_seq)
                 .await
                 .map_err(|e| ApiError::internal(format!("acking sync outbox: {e}")))?;
-            self.db
-                .hub_sync_advance_cursor(
-                    &user_id,
-                    &hub_url,
-                    resp.highest_server_seq,
-                    unix_now_secs(),
-                )
-                .await
-                .map_err(|e| ApiError::internal(format!("advancing sync cursor: {e}")))?;
         }
     }
 
@@ -378,26 +389,56 @@ impl HubSyncService {
                 })
                 .await?;
 
-            let mut max_seq = since.max(resp.latest_server_seq);
+            let mut max_seq = since;
             for op in &resp.ops {
                 max_seq = max_seq.max(op.server_seq);
                 if op.device_id == own_device_id {
                     continue;
                 }
-                if let Err(error) = self.apply_encrypted_op(&user_id, &key, op).await {
-                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
-                }
+                self.apply_encrypted_op(&user_id, &key, op).await?;
+            }
+            if !resp.has_more {
+                max_seq = max_seq.max(resp.latest_server_seq);
             }
 
             self.db
                 .hub_sync_advance_cursor(&user_id, &hub_url, max_seq, unix_now_secs())
                 .await
                 .map_err(|e| ApiError::internal(format!("updating sync cursor: {e}")))?;
-            since = max_seq;
-            if !resp.has_more {
+            if !resp.has_more || max_seq == since {
                 return Ok(());
             }
+            since = max_seq;
         }
+    }
+
+    /// Whether `op` beats what is recorded for `entity`. Its stamp is
+    /// recorded only once its change is applied, so an op whose change fails
+    /// is applied again by the next pull instead of being taken for a duplicate.
+    async fn lww_wins(
+        &self,
+        namespace: &str,
+        entity: &str,
+        op: &EncryptedOp,
+    ) -> Result<bool, ApiError> {
+        self.db
+            .hub_sync_lww_wins(namespace, entity, op.hlc_ms, &op.device_id)
+            .await
+            .map_err(|e| ApiError::internal(format!("lww check: {e}")))
+    }
+
+    async fn record_lww(
+        &self,
+        namespace: &str,
+        entity: &str,
+        op: &EncryptedOp,
+        tombstone: bool,
+    ) -> Result<(), ApiError> {
+        self.db
+            .hub_sync_try_apply_lww(namespace, entity, op.hlc_ms, &op.device_id, tombstone)
+            .await
+            .map(|_| ())
+            .map_err(|e| ApiError::internal(format!("recording lww stamp: {e}")))
     }
 
     async fn apply_encrypted_op(
@@ -407,7 +448,14 @@ impl HubSyncService {
         op: &EncryptedOp,
     ) -> Result<(), ApiError> {
         let aad = op_aad(user_id, &op.namespace, &op.device_id, op.client_seq);
-        let payload: SyncOpPayload = crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce)?;
+        let payload: SyncOpPayload =
+            match crypto::decrypt_json(key, &aad, &op.ciphertext, &op.nonce) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    tracing::debug!(%error, seq = op.server_seq, "skipping undecryptable sync op");
+                    return Ok(());
+                }
+            };
         match payload {
             SyncOpPayload::FavoriteSet {
                 source,
@@ -415,18 +463,7 @@ impl HubSyncService {
                 favorited,
             } => {
                 let entity = format!("{source}:{track_key}");
-                let wins = self
-                    .db
-                    .hub_sync_try_apply_lww(
-                        NS_FAVORITES,
-                        &entity,
-                        op.hlc_ms,
-                        &op.device_id,
-                        !favorited,
-                    )
-                    .await
-                    .map_err(|e| ApiError::internal(format!("lww check: {e}")))?;
-                if !wins {
+                if !self.lww_wins(NS_FAVORITES, &entity, op).await? {
                     return Ok(());
                 }
                 // Update our local diff baseline first so the applied favorite is not re-enqueued.
@@ -442,6 +479,8 @@ impl HubSyncService {
                     .set_favorite(&source, &track_key, favorited)
                     .await
                     .map_err(|e| ApiError::internal(format!("applying synced favorite: {e}")))?;
+                self.record_lww(NS_FAVORITES, &entity, op, !favorited)
+                    .await?;
                 self.session.invalidate(Table::Favorites);
             }
             SyncOpPayload::PlayCountSync {
@@ -451,18 +490,7 @@ impl HubSyncService {
                 last_played_at,
             } => {
                 let entity = format!("{source}:{track_key}");
-                let wins = self
-                    .db
-                    .hub_sync_try_apply_lww(
-                        NS_PLAY_COUNTS,
-                        &entity,
-                        op.hlc_ms,
-                        &op.device_id,
-                        false,
-                    )
-                    .await
-                    .map_err(|e| ApiError::internal(format!("lww check: {e}")))?;
-                if !wins {
+                if !self.lww_wins(NS_PLAY_COUNTS, &entity, op).await? {
                     return Ok(());
                 }
                 self.with_state(|state| {
@@ -471,8 +499,7 @@ impl HubSyncService {
                     *cur = (*cur).max(count);
                 });
                 let parsed = Source::from_column(&source);
-                let _ = self
-                    .db
+                self.db
                     .merge_remote_play_history(
                         &parsed,
                         &[db::PlayRecord {
@@ -481,7 +508,9 @@ impl HubSyncService {
                             last_played_at,
                         }],
                     )
-                    .await;
+                    .await
+                    .map_err(|e| ApiError::internal(format!("applying synced plays: {e}")))?;
+                self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 self.session.invalidate(Table::Recents);
             }
         }
@@ -512,7 +541,6 @@ impl HubSyncService {
                     continue;
                 }
 
-                // Run an initial push/pull cycle before opening WatchOps.
                 let _ = service.sync_now().await;
 
                 match service.watch_loop(&mut settings, &mut events).await {
@@ -610,8 +638,10 @@ impl HubSyncService {
             tokio::select! {
                 incoming = stream.next() => match incoming {
                     Some(Ok(op)) => {
-                        if op.device_id != own_device_id {
-                            let _ = self.apply_encrypted_op(&user_id, &key, &op).await;
+                        if op.device_id != own_device_id
+                            && let Err(error) = self.apply_encrypted_op(&user_id, &key, &op).await
+                        {
+                            return WatchExit::Failed(error);
                         }
                         let _ = self
                             .db
@@ -804,7 +834,7 @@ mod tests {
         creds
             .update(|c| {
                 c.hub.access_token = "test-token".into();
-                c.hub.access_expires_at_unix = crate::hub::unix_now() + 3600;
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
                 c.hub.user_id = "user-99".into();
                 c.hub.account_key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE".into();
                 c.hub.account_key_user_id = "user-99".into();

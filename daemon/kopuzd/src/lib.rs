@@ -100,18 +100,6 @@ pub async fn configured_listen(core: &Core) -> Option<std::net::SocketAddr> {
     address
 }
 
-/// Bind `address`, then hand back the future that serves the core over TCP on it until the server stops.
-pub async fn listen_tcp(
-    core: &Core,
-    address: std::net::SocketAddr,
-) -> std::io::Result<impl std::future::Future<Output = std::io::Result<()>> + use<>> {
-    let listener = bind_tcp(address).await?;
-    Ok(serve_tcp(
-        listener,
-        state(core, None, &service::Clients::default()),
-    ))
-}
-
 async fn bind_tcp(address: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(bound = %listener.local_addr()?, "kopuzd listening on tcp");
@@ -160,9 +148,9 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
                 }
             },
             _ = tick.tick() => {
-                match clients.count() == 0 {
-                    true if playing
-                        && alone_since.get_or_insert_with(Instant::now).elapsed() >= APP_GONE_AFTER =>
+                match clients.count() == 0 && playing {
+                    true if alone_since.get_or_insert_with(Instant::now).elapsed()
+                        >= APP_GONE_AFTER =>
                     {
                         tracing::info!("every app is gone with music still playing; pausing it");
                         if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
@@ -324,18 +312,25 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         player::systemint::init();
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::spawn(move || {
-            let code = match runtime.block_on(run(args)) {
-                Ok(()) => 0,
-                Err(error) => {
-                    tracing::error!(%error, "kopuzd exited with an error");
-                    1
-                }
-            };
-            std::process::exit(code);
+            let result = runtime.block_on(run(args)).map_err(|e| e.to_string());
+            runtime.shutdown_background();
+            let _ = done_tx.send(result);
         });
-        player::systemint::park_main_loop();
-        Ok(())
+        let mut outcome = Ok(());
+        player::systemint::park_main_loop_until(|| match done_rx.try_recv() {
+            Ok(result) => {
+                outcome = result;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                outcome = Err("the daemon thread stopped without finishing".to_string());
+                true
+            }
+        });
+        outcome.map_err(Into::into)
     }
 
     #[cfg(not(target_os = "macos"))]

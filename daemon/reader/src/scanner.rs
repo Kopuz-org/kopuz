@@ -1,6 +1,6 @@
 use super::metadata::{
     ScannedTrack, album_credit, album_id_is_current, folder_key, is_folder_album, make_album_id,
-    read_metadata, title_key, track_is_current,
+    read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
 use super::utils::is_artist_image_file;
@@ -33,18 +33,11 @@ pub async fn scan_directory(
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let existing_paths: HashSet<PathBuf> = library
-        .tracks
-        .iter()
-        .filter(|track| track_is_current(track))
-        .filter_map(|t| t.id.local_path().map(Path::to_path_buf))
-        .collect();
-
     let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
-        existing = existing_paths.len(),
+        existing = library.tracks.len(),
         "scanning library directory"
     );
 
@@ -465,12 +458,23 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
     releases
 }
 
+/// Each directory is read once, by its real path where one is reachable: real
+/// directories are all walked before any symlinked one, which only adds what
+/// the walk has not reached, and a link back up the tree is not followed.
 async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
+    let mut visited = HashSet::new();
     let mut dirs = vec![root.to_path_buf()];
+    let mut linked = Vec::new();
 
-    while let Some(dir) = dirs.pop() {
+    while let Some(dir) = dirs.pop().or_else(|| linked.pop()) {
+        let Ok(canon) = tokio::fs::canonicalize(&dir).await else {
+            continue;
+        };
+        if !visited.insert(canon) {
+            continue;
+        }
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
             Err(_) => continue,
@@ -478,12 +482,13 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
-            let is_dir = tokio::fs::metadata(&path)
-                .await
-                .map(|t| t.is_dir())
-                .unwrap_or(false);
+            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
             if is_dir {
-                dirs.push(path);
+                if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
+                    linked.push(path);
+                } else {
+                    dirs.push(path);
+                }
             } else if is_artist_image_file(&path) {
                 artist_image_dirs.push((dir.clone(), path));
             } else if is_audio_file(&path) {
@@ -505,6 +510,25 @@ pub fn is_audio_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlinked_alias_yields_the_real_path_and_a_cycle_ends() {
+        let root = std::env::temp_dir().join(format!("kopuz-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let album = root.join("Artist").join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("song.flac"), b"").unwrap();
+        std::fs::write(root.join("Artist").join("artist.jpg"), b"").unwrap();
+        std::os::unix::fs::symlink(&album, root.join("Alias")).unwrap();
+        std::os::unix::fs::symlink(&root, album.join("loop")).unwrap();
+
+        let (audio, images) = collect_audio_files(&root).await;
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(audio, vec![album.join("song.flac")]);
+        assert_eq!(images.len(), 1);
+    }
     use crate::models::{Album, Track, TrackId};
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::Accessor;

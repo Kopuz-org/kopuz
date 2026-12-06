@@ -19,7 +19,7 @@ pub use cache::prime;
 use cache::{LyricsInflightGuard, lyrics_cache, remember_lyrics, try_begin_lyrics_fetch};
 use local::fetch_local_lrc;
 use lrc::{extract_line_timestamps, parse_enhanced_words, parse_lrc};
-pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth, YouTubeMusicLyricsAuth};
+pub use request::{AppleMusicLyricsAuth, LyricsRequest, LyricsServerAuth};
 use server::{fetch_jellyfin_lyrics, fetch_subsonic_lyrics};
 pub use utils::lyrics::{LyricChunk, LyricLine, Lyrics};
 
@@ -678,40 +678,7 @@ pub fn has_word_timestamps(lyrics: &Lyrics) -> bool {
 /// that was never one, and with local lyrics preferred, never reach a remote
 /// provider at all.
 fn is_remote_track(track_path: &str) -> bool {
-    [
-        "jellyfin:",
-        "subsonic:",
-        "custom:",
-        "applemusic:",
-        "ytmusic:",
-        "soundcloud:",
-        "spotify:",
-        "nextcloud:",
-    ]
-    .iter()
-    .any(|prefix| track_path.starts_with(prefix))
-}
-
-#[cfg(test)]
-fn extract_youtube_video_id(track_path: &str) -> Option<String> {
-    track_path
-        .strip_prefix("ytmusic:")
-        .and_then(|rest| rest.split(':').next())
-        .filter(|video_id| !video_id.trim().is_empty())
-        .map(|video_id| video_id.to_string())
-}
-
-#[cfg(test)]
-fn youtube_music_client(
-    auth: Option<&YouTubeMusicLyricsAuth>,
-) -> crate::ytmusic::YouTubeMusicClient {
-    match auth {
-        Some(auth) => crate::ytmusic::YouTubeMusicClient::signed_in_as(
-            auth.cookies.clone(),
-            auth.account.clone(),
-        ),
-        None => crate::ytmusic::YouTubeMusicClient::new(),
-    }
+    crate::playback_ref::PlaybackItemRef::parse(track_path).is_server()
 }
 
 fn lyrics_quality(lyrics: &Lyrics) -> u8 {
@@ -965,25 +932,6 @@ mod tests {
     use super::paxsenix::{best_itunes_song, paxsenix_apple_to_lyrics};
     use super::*;
 
-    #[tokio::test]
-    async fn youtube_music_lyrics_act_as_the_chosen_brand_account() {
-        let auth = |account: Option<&str>| YouTubeMusicLyricsAuth {
-            cookies: "SAPISID=abc".into(),
-            account: account.map(Into::into),
-        };
-        let brand = auth(Some("4242"));
-        assert_eq!(
-            youtube_music_client(Some(&brand))
-                .acting_as()
-                .await
-                .as_deref(),
-            Some("4242")
-        );
-        let own = auth(None);
-        assert_eq!(youtube_music_client(Some(&own)).acting_as().await, None);
-        assert_eq!(youtube_music_client(None).acting_as().await, None);
-    }
-
     #[test]
     fn a_run_is_conclusive_until_a_provider_cannot_be_reached() {
         let reach = ProviderReach::default();
@@ -1096,19 +1044,6 @@ mod tests {
 
         let lyrics = extract_from_lrclib_response(&response).expect("plain lyrics should convert");
         assert_eq!(lyrics, Lyrics::Plain("First\nSecond".to_string()));
-    }
-
-    #[test]
-    fn extracts_youtube_video_id_from_track_path() {
-        assert_eq!(
-            extract_youtube_video_id("ytmusic:r9jGBwgzEzA:https%3A%2F%2Fimg"),
-            Some("r9jGBwgzEzA".to_string())
-        );
-        assert_eq!(
-            extract_youtube_video_id("ytmusic:r9jGBwgzEzA"),
-            Some("r9jGBwgzEzA".to_string())
-        );
-        assert_eq!(extract_youtube_video_id("/music/song.flac"), None);
     }
 
     /// A streamed track has no `.lrc` beside it, so taking one for a file would

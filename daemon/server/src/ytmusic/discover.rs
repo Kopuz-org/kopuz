@@ -1,8 +1,5 @@
-//! YouTube Music Home feed parser. The wire format was reverse-engineered
-//! against a live response — see `yttools/discover-home-probe` and
-//! `discover-continuation-probe` for the recordings. Three shelves come
-//! back per page; the section-list-level continuation token feeds the
-//! next three.
+//! YouTube Music Home feed parser. Three shelves come back per page; the
+//! section-list-level continuation token feeds the next three.
 
 use reader::models::{ArtistCredit, Track};
 use serde_json::{Value, json};
@@ -231,8 +228,6 @@ pub async fn fetch_home(cookies: &str) -> Result<DiscoverHome, String> {
     Ok(parse_initial(&resp))
 }
 
-/// Verified against /tmp/yt-album-MPREb_*.json via yttools/album-probe.
-///
 /// YT InnerTube returns polymorphic arrays where each entry is keyed by
 /// which renderer it is (e.g. `{musicResponsiveHeaderRenderer: {...}}`
 /// vs `{musicShelfRenderer: {...}}`). Positional indexing into those
@@ -276,8 +271,6 @@ pub async fn fetch_album_tracks(browse_id: &str, cookies: &str) -> Result<Vec<Tr
     fetch_album(browse_id, cookies).await.map(|a| a.tracks)
 }
 
-/// Verified against /tmp/yt-artist-UC*.json via yttools/artist_probe.
-///
 /// `/browse?browseId=UC…` returns a `musicImmersiveHeaderRenderer` at
 /// /header (with banner + subscribers + a shuffle play button) and a
 /// section list whose entries are either `musicShelfRenderer` (the
@@ -518,11 +511,9 @@ fn parse_artist_song_list(section: &Value) -> Option<DiscoverShelf> {
 }
 
 fn parse_artist_song_row(row: &Value) -> Option<Track> {
-    // Classify every flex column by what it actually carries — the
-    // artist Top Songs shelf has 4 columns in order title/artist/
-    // play-count/album, NOT the title/artist/album layout my old
-    // positional parser assumed. We pick out each role by tag, so
-    // future re-orderings or extra columns just work.
+    // Classify every flex column by what it carries: the artist Top Songs
+    // shelf orders its 4 columns title/artist/play-count/album, so a
+    // positional read would take the play count for the album.
     let cols = classify_flex_columns(row);
     let mut video_id: Option<String> = None;
     let mut title = String::new();
@@ -586,14 +577,14 @@ fn parse_artist_song_row(row: &Value) -> Option<Track> {
         .and_then(|t| t.get("url").and_then(|u| u.as_str()))
         .map(|s| normalize_yt_thumbnail(s.to_string()));
 
-    let cover = thumbnail.map(|u| u.to_string()).filter(|u| !u.is_empty());
+    let cover = thumbnail.filter(|u| !u.is_empty());
     let artists: Vec<String> = match credits.is_empty() {
         false => credits.iter().map(|c| c.name.clone()).collect(),
         true if artist.is_empty() => Vec::new(),
         true => vec![artist.clone()],
     };
     Some(Track {
-        id: super::yt_id(video_id.clone()),
+        id: super::yt_id(video_id),
         cover,
         album_id,
         title,
@@ -751,7 +742,7 @@ fn album_section_contents(resp: &Value) -> Vec<&Value> {
 }
 
 fn find_album_header<'a>(resp: &'a Value, sections: &[&'a Value]) -> Option<&'a Value> {
-    // Two-pass: prefer the vaxry Responsive header across all
+    // Two-pass: prefer the Responsive header across all
     // sections before falling back to the legacy Detail header. A
     // single-pass interleaved scan would let a stray Detail in
     // section[0] win over a Responsive in section[1] during a YT
@@ -973,7 +964,7 @@ fn parse_album_row(
         .map(|u| u.to_string())
         .filter(|u| !u.is_empty());
     Some(Track {
-        id: super::yt_id(video_id.clone()),
+        id: super::yt_id(video_id),
         cover,
         album_id: album_id.to_string(),
         title,
@@ -1283,13 +1274,8 @@ fn best_thumbnail(r: &Value) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-// ============================================================
-//  Iterate-by-name helpers. Every positional /N/ pointer in this
-//  module goes through one of these so the parser doesn't break the
-//  moment YT reorders a column, a tab, or a run. Verified end-to-end
-//  via yttools/parser_v2_probe against live home/album/artist
-//  responses before porting.
-// ============================================================
+// Every positional /N/ pointer in this module goes through one of these
+// helpers, so the parser survives YT reordering a column, a tab or a run.
 
 /// Join every `text` fragment in a runs array. Replaces
 /// `.pointer("…/runs/0/text")` reads that silently drop multi-run text.
@@ -1408,13 +1394,10 @@ fn classify_flex_columns(row: &Value) -> Vec<RowColumn> {
             out.push(RowColumn::Empty);
             continue;
         }
-        // Title check FIRST against runs[0] specifically — that's where
-        // the watchEndpoint lives in every observed shape. Looking at
-        // any run's navigationEndpoint (the prior `find_map` approach)
-        // lost rows whose title was multi-run with an inline artist
-        // mention: run[0] had the title text but no nav endpoint, and
-        // run[1]'s UC… browseEndpoint won, tagging the column as Artist
-        // and silently dropping the entire row.
+        // The title is checked against runs[0] first, where the
+        // watchEndpoint lives. A multi-run title with an inline artist
+        // mention has no endpoint on run[0], and taking any run's endpoint
+        // would tag the column as Artist from run[1] and drop the row.
         let first_nav = runs.first().and_then(|r| r.get("navigationEndpoint"));
         if let Some(nav) = first_nav
             && let Some(vid) = nav

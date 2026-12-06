@@ -1328,16 +1328,6 @@ impl SubsonicClient {
         Ok(data.jukebox_status)
     }
 
-    pub async fn jukebox_clear(&self) -> Result<SubsonicJukeboxStatus, SourceError> {
-        let data = self
-            .call::<JukeboxStatusData>(
-                "jukeboxControl.view",
-                vec![("action".to_string(), "clear".to_string())],
-            )
-            .await?;
-        Ok(data.jukebox_status)
-    }
-
     pub async fn jukebox_skip(&self, index: usize) -> Result<SubsonicJukeboxStatus, SourceError> {
         let data = self
             .call::<JukeboxStatusData>(

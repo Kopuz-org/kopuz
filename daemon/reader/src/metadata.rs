@@ -113,16 +113,6 @@ pub fn album_id_is_current(album_id: &str) -> bool {
     album_id.starts_with("alb3_")
 }
 
-/// Whether a scan can keep a track as stored: its album id is current, and an untagged file already carries its folder's title rather than an older "Unknown Album".
-pub(crate) fn track_is_current(track: &Track) -> bool {
-    album_id_is_current(&track.album_id)
-        && !(is_untitled_album(&track.album_id)
-            && track
-                .id
-                .local_path()
-                .is_some_and(|path| track.album != folder_album_title(path)))
-}
-
 fn select_best_picture(pictures: &[Picture]) -> Option<&Picture> {
     pictures
         .iter()
@@ -581,7 +571,7 @@ pub fn read_with_symphonia(
         ),
         title,
         artist: artist.clone(),
-        artists: vec![artist.clone()],
+        artists: vec![artist],
         credits: Vec::new(),
         album: album_title.unwrap_or_else(|| folder_album_title(track_path)),
         khz: sample_rate,

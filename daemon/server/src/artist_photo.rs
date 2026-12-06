@@ -75,12 +75,15 @@ fn name_match(found: &serde_json::Value, wanted: &str) -> Option<String> {
                 .as_deref()
                 == Some(wanted)
         })
-        .max_by_key(|hit| {
-            hit.get("nb_fan")
+        .filter_map(|hit| {
+            let fans = hit
+                .get("nb_fan")
                 .and_then(|fans| fans.as_u64())
-                .unwrap_or(0)
+                .unwrap_or(0);
+            Some((fans, photo(hit)?))
         })
-        .and_then(photo)
+        .max_by_key(|(fans, _)| *fans)
+        .map(|(_, url)| url)
 }
 
 /// The artist's largest picture, unless it is Deezer's placeholder, which has no image id in its path.

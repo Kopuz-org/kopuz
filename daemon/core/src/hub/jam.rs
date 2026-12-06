@@ -545,12 +545,12 @@ impl HubJamService {
         }
 
         let stream_service = this.clone();
-        let stream_room_id = room_id.clone();
+        let stream_room_id = room_id;
         let stream_task = tokio::spawn(async move {
             stream_service.run_jam_stream(stream_room_id).await;
         });
 
-        let drift_service = this.clone();
+        let drift_service = this;
         let drift_task = tokio::spawn(async move {
             drift_service.run_drift_loop().await;
         });
@@ -1161,7 +1161,7 @@ mod tests {
         creds
             .update(|c| {
                 c.hub.access_token = "test-token".into();
-                c.hub.access_expires_at_unix = crate::hub::unix_now() + 3600;
+                c.hub.access_expires_at_unix = utils::unix_now() + 3600;
                 c.hub.user_id = "user-42".into();
                 c.hub.device_id = "device-local".into();
                 c.hub.device_public_key = "cHVibGlj".into();

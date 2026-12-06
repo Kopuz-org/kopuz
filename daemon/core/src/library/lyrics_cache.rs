@@ -16,13 +16,6 @@ use super::LibraryService;
 
 const NEGATIVE_TTL_SECS: i64 = 24 * 60 * 60;
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// What a stored entry answers: the words, a known absence, or (`None`) nothing still worth trusting.
 fn answer(cached: CachedLyrics, now: i64) -> Option<Option<Lyrics>> {
     match cached {
@@ -81,7 +74,7 @@ impl LibraryService {
 
     pub(super) async fn persisted_lyrics(&self, cache_key: &str) -> Option<Option<Lyrics>> {
         let cached = self.db.cached_lyrics(cache_key).await.ok()??;
-        answer(cached, now_unix())
+        answer(cached, utils::unix_now())
     }
 
     pub(super) async fn persist_lyrics(&self, cache_key: &str, value: &Option<Lyrics>) {
@@ -97,13 +90,13 @@ mod tests {
 
     #[test]
     fn a_fresh_miss_reads_back_as_a_known_absence() {
-        let now = now_unix();
+        let now = utils::unix_now();
         assert_eq!(answer(CachedLyrics::Missing { at: now }, now), Some(None));
     }
 
     #[test]
     fn an_expired_miss_reads_as_nothing_stored_so_the_providers_run_again() {
-        let now = now_unix();
+        let now = utils::unix_now();
         let stale = now - NEGATIVE_TTL_SECS - 1;
         assert_eq!(answer(CachedLyrics::Missing { at: stale }, now), None);
     }
@@ -112,7 +105,7 @@ mod tests {
     fn found_words_are_the_answer() {
         let words = Lyrics::Plain("a line".into());
         assert_eq!(
-            answer(CachedLyrics::Found(words.clone()), now_unix()),
+            answer(CachedLyrics::Found(words.clone()), utils::unix_now()),
             Some(Some(words))
         );
     }

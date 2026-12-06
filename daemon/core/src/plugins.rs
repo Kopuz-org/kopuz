@@ -431,6 +431,9 @@ fn added_grants(installed: &PluginInfo, listing: &plugin_host::market::Listing) 
     if listing.storage == plugin_host::manifest::StorageAccess::Own && !installed.keeps_storage {
         added.push(plugin_host::STORAGE_GRANT.to_string());
     }
+    if listing.folders == plugin_host::manifest::FolderAccess::Read && !installed.reads_folders {
+        added.push(plugin_host::FOLDERS_GRANT.to_string());
+    }
     added
 }
 
@@ -571,6 +574,7 @@ mod tests {
         assert_eq!(api::LIBRARY_GRANT, plugin_host::LIBRARY_GRANT);
         assert_eq!(api::AUDIO_GRANT, plugin_host::AUDIO_GRANT);
         assert_eq!(api::STORAGE_GRANT, plugin_host::STORAGE_GRANT);
+        assert_eq!(api::FOLDERS_GRANT, plugin_host::FOLDERS_GRANT);
     }
 
     #[test]

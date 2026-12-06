@@ -21,7 +21,7 @@ use objc2_media_player::{
 unsafe extern "C" {
     fn CFRunLoopGetMain() -> *mut std::ffi::c_void;
     fn CFRunLoopWakeUp(rl: *mut std::ffi::c_void);
-    fn CFRunLoopRun();
+    fn CFRunLoopRunInMode(mode: *const std::ffi::c_void, seconds: f64, after_source: u8) -> i32;
     fn CFRunLoopAddTimer(
         rl: *mut std::ffi::c_void,
         timer: *mut std::ffi::c_void,
@@ -38,7 +38,10 @@ unsafe extern "C" {
     ) -> *mut std::ffi::c_void;
     fn CFAbsoluteTimeGetCurrent() -> f64;
     static kCFRunLoopCommonModes: *const std::ffi::c_void;
+    static kCFRunLoopDefaultMode: *const std::ffi::c_void;
 }
+
+const RUN_LOOP_FINISHED: i32 = 1;
 
 type IOPMAssertionID = u32;
 #[link(name = "IOKit", kind = "framework")]
@@ -51,12 +54,18 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-/// Park the calling thread in the main CFRunLoop forever. A headless daemon
-/// must call this from its main thread (with async work on other threads) or
-/// the Now Playing heartbeat timer and MPRemoteCommandCenter callbacks
-/// installed by [`init`] never fire.
-pub fn park_main_loop() {
-    unsafe { CFRunLoopRun() }
+/// Run the main CFRunLoop until `done` answers true. A headless daemon must
+/// call this from its main thread (with async work on other threads) or the
+/// Now Playing heartbeat timer and MPRemoteCommandCenter callbacks installed
+/// by [`init`] never fire. `done` is polled between bounded runs, so a worker
+/// that finishes before the loop starts is still noticed.
+pub fn park_main_loop_until(mut done: impl FnMut() -> bool) {
+    while !done() {
+        let result = unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, 0) };
+        if result == RUN_LOOP_FINISHED {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
 }
 
 pub fn wake_run_loop() {

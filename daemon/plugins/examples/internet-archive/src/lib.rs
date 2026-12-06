@@ -131,7 +131,8 @@ fn seconds(length: &str) -> u64 {
             part.trim()
                 .parse::<f64>()
                 .ok()
-                .map(|n| total * 60 + n as u64)
+                .filter(|n| n.is_finite() && *n >= 0.0)
+                .map(|n| total.saturating_mul(60).saturating_add(n as u64))
         })
         .unwrap_or(0)
 }

@@ -54,7 +54,11 @@ async fn upload_and_remember(key: &str, jpeg: Vec<u8>) -> Option<String> {
     let url = upload(jpeg).await?;
     if let Some(handle) = db::cache::get() {
         let _ = handle
-            .meta_put(key, UPLOAD_META_KIND, &format!("{} {url}", now_unix()))
+            .meta_put(
+                key,
+                UPLOAD_META_KIND,
+                &format!("{} {url}", (utils::unix_now() as u64)),
+            )
             .await;
     }
     Some(url)
@@ -77,7 +81,7 @@ async fn recent_upload(key: &str) -> Option<String> {
         .meta_get(key, UPLOAD_META_KIND)
         .await
         .ok()??;
-    fresh_upload(&payload, now_unix())
+    fresh_upload(&payload, utils::unix_now() as u64)
 }
 
 fn fresh_upload(payload: &str, now: u64) -> Option<String> {
@@ -186,13 +190,6 @@ fn public_url(answer: &str) -> Result<String, String> {
             answer.chars().take(80).collect::<String>()
         ))
     }
-}
-
-fn now_unix() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

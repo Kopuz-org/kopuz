@@ -33,7 +33,7 @@ pub enum PlanError {
 /// How many samples a curve covering `length` seconds at `step` holds: the
 /// most a plan needs, since past its last sample a curve holds that value.
 pub fn samples(length: f64, step: f64) -> usize {
-    (length / step).round() as usize + 1
+    ((length / step).round() as usize).saturating_add(1)
 }
 
 /// Whether `plan` is whole, as the engine takes it: every number finite, the

@@ -16,6 +16,7 @@ world integration-plugin {
     import http;
     import log;
     import tcp;
+    import browser;
     import playback;
     import library;
     import audio;

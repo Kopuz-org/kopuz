@@ -18,6 +18,7 @@ pub enum NextOutcome {
 
 /// `start` stays on its track when kept, else moves to the next kept one (the
 /// last, when nothing after it is).
+#[cfg(test)]
 pub fn without_explicit(tracks: Vec<Track>, start: Option<usize>) -> (Vec<Track>, Option<usize>) {
     keep_where(tracks, start, |track| !track.explicit)
 }
@@ -48,6 +49,7 @@ pub struct QueueModel {
     shuffle_order: Vec<usize>,
     current: usize,
     loop_mode: LoopMode,
+    rounds: u64,
 }
 
 impl QueueModel {
@@ -77,6 +79,11 @@ impl QueueModel {
 
     pub fn history(&self) -> &[usize] {
         &self.history
+    }
+
+    /// How many shuffle rounds have been dealt.
+    pub fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     pub fn loop_mode(&self) -> LoopMode {
@@ -156,9 +163,11 @@ impl QueueModel {
 
     /// The Next decision without taking it: repairs the shuffle permutation so
     /// end-of-queue is measured against a permutation that still covers the
-    /// queue, but leaves `current` and history alone. A crossfade candidate is
-    /// chosen this way, because the queue must keep reading as the outgoing
-    /// track until the engine actually switches.
+    /// queue. The current track stays current, but on the last position of a
+    /// looping shuffle the next round is dealt here, moving it to position 0
+    /// and clearing history, so the crossfade target and the eventual advance
+    /// agree; [`Self::rounds`] tells the caller the play order changed.
+    #[cfg(test)]
     pub fn peek_next(&mut self) -> NextOutcome {
         self.peek_next_where(|_| true)
     }
@@ -198,6 +207,7 @@ impl QueueModel {
 
     /// The Next decision, taken: on `Play`, history is pushed and `current`
     /// moves to the position [`Self::peek_next`] reported.
+    #[cfg(test)]
     pub fn advance_next(&mut self) -> NextOutcome {
         self.advance_next_where(|_| true)
     }
@@ -247,10 +257,32 @@ impl QueueModel {
     /// Jump to a physical index, recording history. With shuffle, the target
     /// becomes position 0 of a fresh permutation. Returns the logical position.
     pub fn jump_to(&mut self, physical_idx: usize) -> usize {
-        self.push_history_dedup();
-        self.current = physical_idx;
+        if self.items.is_empty() {
+            self.current = 0;
+            return 0;
+        }
+        let physical_idx = physical_idx.min(self.items.len() - 1);
         if self.shuffle {
+            self.repair_shuffle_order();
+            let mut physical_history: Vec<usize> = self
+                .history
+                .iter()
+                .filter_map(|&pos| self.shuffle_order.get(pos).copied())
+                .collect();
+            if let Some(&prev_phys) = self.shuffle_order.get(self.current)
+                && physical_history.last() != Some(&prev_phys)
+            {
+                physical_history.push(prev_phys);
+            }
+            self.current = physical_idx;
             self.rebuild_shuffle_order();
+            self.history = physical_history
+                .into_iter()
+                .filter_map(|phys| self.shuffle_order.iter().position(|&p| p == phys))
+                .collect();
+        } else {
+            self.push_history_dedup();
+            self.current = physical_idx;
         }
         self.current
     }
@@ -463,13 +495,23 @@ impl QueueModel {
     pub fn toggle_shuffle(&mut self) {
         self.shuffle = !self.shuffle;
         if self.shuffle {
+            let physical_history = std::mem::take(&mut self.history);
             self.rebuild_shuffle_order();
+            self.history = physical_history
+                .into_iter()
+                .filter_map(|phys| self.shuffle_order.iter().position(|&p| p == phys))
+                .collect();
         } else {
             self.current = self
                 .shuffle_order
                 .get(self.current)
                 .copied()
                 .unwrap_or(self.current);
+            self.history = self
+                .history
+                .iter()
+                .filter_map(|&pos| self.shuffle_order.get(pos).copied())
+                .collect();
         }
     }
 
@@ -480,13 +522,13 @@ impl QueueModel {
     pub fn rebuild_shuffle_order(&mut self) {
         use rand::seq::SliceRandom;
         let queue_len = self.items.len();
-        let current_idx = self.current;
 
         if queue_len == 0 {
             self.shuffle_order = Vec::new();
             self.current = 0;
             return;
         }
+        let current_idx = self.current.min(queue_len - 1);
 
         let mut order: Vec<usize> = Vec::with_capacity(queue_len);
         order.push(current_idx);
@@ -526,6 +568,7 @@ impl QueueModel {
         self.shuffle_order = std::iter::once(now).chain(rest).collect();
         self.current = 0;
         self.history.clear();
+        self.rounds += 1;
     }
 
     /// Position of a physical index inside the running permutation, or `None`
@@ -821,6 +864,29 @@ mod tests {
     }
 
     #[test]
+    fn a_crossfade_into_a_new_round_lands_where_the_advance_would() {
+        let mut m = model(8);
+        m.set_shuffle(true);
+        m.set_loop_mode(LoopMode::Queue);
+        for _ in 0..7 {
+            m.advance_next();
+        }
+        let last = m.current_track().expect("playing").id.uid();
+        let NextOutcome::Play(target) = m.peek_next() else {
+            panic!("a looping queue keeps going");
+        };
+        assert_eq!(m.rounds(), 1);
+        assert_eq!(m.current_track().expect("still playing").id.uid(), last);
+        let target_uid = m.track_at(target).expect("in range").id.uid();
+
+        let mut advanced = m.clone();
+        assert_eq!(advanced.advance_next(), NextOutcome::Play(target));
+        assert_eq!(advanced.rounds(), 1);
+        assert_eq!(m.jump_to_position(target), Some(target));
+        assert_eq!(m.current_track().expect("moved").id.uid(), target_uid);
+    }
+
+    #[test]
     fn has_following_track_matches_end_of_queue() {
         use LoopMode::{None, Queue, Track};
 
@@ -844,7 +910,7 @@ mod tests {
         assert_eq!(&repaired[..2], &[3, 0]);
         assert_eq!(repaired.len(), 5);
 
-        let mut covered = repaired.clone();
+        let mut covered = repaired;
         covered.sort_unstable();
         assert_eq!(covered, vec![0, 1, 2, 3, 4]);
 

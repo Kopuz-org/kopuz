@@ -12,7 +12,7 @@ use wasmtime::component::ResourceAny;
 
 use crate::integration_bindings::IntegrationPlugin;
 use crate::plugin::{Instance, Plugin};
-use crate::{PluginError, wit};
+use crate::{Opener, PluginError, wit};
 
 /// An integration answers what kopuz is doing as it happens, so a call still
 /// going after this is stuck, not busy. Past the host's own request timeout,
@@ -55,6 +55,7 @@ pub struct Integration {
     live: Mutex<Option<Live>>,
     closed: AtomicBool,
     bridge: Option<Arc<dyn crate::Bridge>>,
+    browser: Option<Opener>,
 }
 
 impl std::fmt::Debug for Integration {
@@ -75,12 +76,20 @@ impl Integration {
             live: Mutex::new(None),
             closed: AtomicBool::new(false),
             bridge: None,
+            browser: None,
         }
     }
 
     /// Let the plugin reach kopuz through `bridge`, as far as its manifest allows.
     pub fn with_bridge(mut self, bridge: Arc<dyn crate::Bridge>) -> Self {
         self.bridge = Some(bridge);
+        self
+    }
+
+    /// Let `validate` and `run_action` send the person through a sign-in in
+    /// their browser.
+    pub fn with_browser(mut self, open: Opener) -> Self {
+        self.browser = Some(open);
         self
     }
 
@@ -217,7 +226,7 @@ macro_rules! calls {
     ($(
         $(#[$meta:meta])*
         fn $name:ident => $call:ident ( $( $arg:ident : $ty:ty => $pass:expr ),* ) -> $ret:ty
-            $( , within $limit:expr )?;
+            $( , within $limit:expr )? $( , signs in $signs:literal )?;
     )*) => {
         impl Integration {
             $(
@@ -236,10 +245,17 @@ macro_rules! calls {
                     if self.is_closed() {
                         return Err(PluginError::Runtime("the integration was closed".into()));
                     }
+                    let browser = if false $( || $signs )? { self.browser.clone() } else { None };
+                    let limit = match browser {
+                        Some(_) => CALL_LIMIT.saturating_add(crate::host::SIGN_IN_LIMIT),
+                        None => CALL_LIMIT $( .min($limit) )?,
+                    };
+                    live.instance.store.data_mut().allow_sign_in(browser);
                     let guest = live.instance.bindings.kopuz_plugin_integration().instance();
                     let call = guest.$call(&mut live.instance.store, live.handle, $( $pass ),*);
-                    let limit = CALL_LIMIT $( .min($limit) )?;
-                    match tokio::time::timeout(limit, call).await {
+                    let answer = tokio::time::timeout(limit, call).await;
+                    live.instance.store.data_mut().allow_sign_in(None);
+                    match answer {
                         Ok(Ok(value)) => {
                             *held = Some(live);
                             Ok(value)
@@ -260,7 +276,7 @@ type Fallible<T> = Result<T, wit::SourceError>;
 
 calls! {
     /// Whether the settings work.
-    fn validate => call_validate() -> Fallible<()>;
+    fn validate => call_validate() -> Fallible<()>, signs in true;
 
     fn on_playback => call_on_playback(event: &wit::PlaybackEvent => event) -> ();
 
@@ -273,7 +289,8 @@ calls! {
         id: &str => id,
         target: &wit::ActionTarget => target,
         input: Option<&str> => input
-    ) -> Result<Option<String>, String>;
+    ) -> Result<Option<String>, String>,
+        signs in true;
 
     /// Draw one of the manifest's panels for `target`.
     fn render_panel => call_render_panel(

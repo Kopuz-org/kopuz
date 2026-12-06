@@ -519,23 +519,20 @@ impl CatalogService {
         }
     }
 
-    /// Pages repeat rows at their seams, so a page with nothing new ends the
-    /// walk even when it hands out another token.
+    /// A page with nothing new past its seam, or a token handed out before,
+    /// ends the walk.
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<reader::Track>, ApiError> {
         let source = self.source()?;
-        let mut seen = std::collections::HashSet::new();
         let mut tracks = Vec::new();
+        let mut tokens = std::collections::HashSet::new();
         let mut cursor = None;
         loop {
             let page = self.playlist_page(&*source, id, cursor).await?;
-            let before = tracks.len();
-            tracks.extend(
-                page.tracks
-                    .into_iter()
-                    .filter(|track| seen.insert(track.id.key().into_owned())),
-            );
+            let repeated = seam_overlap(&tracks, &page.tracks);
+            let fresh = page.tracks.len() - repeated;
+            tracks.extend(page.tracks.into_iter().skip(repeated));
             match page.next {
-                Some(next) if tracks.len() > before => cursor = Some(next),
+                Some(next) if fresh > 0 && tokens.insert(next.clone()) => cursor = Some(next),
                 _ => break,
             }
         }
@@ -904,7 +901,7 @@ impl CatalogService {
         let source = self.source()?;
         let build = held_build(&self.discover, source.source(), fresh);
         let built = build
-            .get_or_init(|| pick_discover(source.as_ref(), &self.db, unix_now()))
+            .get_or_init(|| pick_discover(source.as_ref(), &self.db, utils::unix_now()))
             .await
             .clone();
         match built {
@@ -981,12 +978,6 @@ fn forget_failed<T>(builds: &Builds<T>, source: &config::Source, build: &Build<T
     {
         builds.remove(source);
     }
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
 }
 
 fn db_error(error: db::DbError) -> ApiError {
@@ -1211,9 +1202,26 @@ fn take_seed(tracks: &mut Vec<reader::Track>, key: &str) -> Option<reader::Track
     Some(tracks.remove(index))
 }
 
+/// How many of `page`'s leading rows repeat the end of `walked`, as pages do
+/// at their seams. A song the playlist holds twice anywhere else is kept.
+fn seam_overlap(walked: &[reader::Track], page: &[reader::Track]) -> usize {
+    let same = |a: &reader::Track, b: &reader::Track| {
+        a.id == b.id && a.playlist_item_id == b.playlist_item_id
+    };
+    (1..=walked.len().min(page.len()))
+        .rev()
+        .find(|&n| {
+            walked[walked.len() - n..]
+                .iter()
+                .zip(&page[..n])
+                .all(|(a, b)| same(a, b))
+        })
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::take_seed;
+    use super::{seam_overlap, take_seed};
 
     fn track(key: &str) -> reader::Track {
         reader::Track {
@@ -1241,6 +1249,18 @@ mod tests {
             plays: None,
             counterpart: None,
         }
+    }
+
+    #[test]
+    fn only_the_rows_a_page_repeats_at_its_seam_are_dropped() {
+        let walked = vec![track("a"), track("b"), track("a"), track("c")];
+        assert_eq!(
+            seam_overlap(&walked, &[track("a"), track("c"), track("d")]),
+            2
+        );
+        assert_eq!(seam_overlap(&walked, &[track("d"), track("a")]), 0);
+        assert_eq!(seam_overlap(&walked, &walked), walked.len());
+        assert_eq!(seam_overlap(&[], &[track("a")]), 0);
     }
 
     #[test]
@@ -1664,7 +1684,7 @@ mod tests {
                 server::source::active(library.db.clone(), &server::sources::Sources::default());
             assert!(source.capabilities().complete_play_history);
 
-            let today = pick_discover(source.as_ref(), &library.db, super::super::unix_now())
+            let today = pick_discover(source.as_ref(), &library.db, utils::unix_now())
                 .await
                 .expect("rows");
             assert!(today.mixes.is_empty(), "a folder makes no mixes");
@@ -1674,7 +1694,7 @@ mod tests {
                 "everything was touched just now"
             );
 
-            let later = super::super::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
+            let later = utils::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
             let then = pick_discover(source.as_ref(), &library.db, later)
                 .await
                 .expect("rows");
@@ -1701,7 +1721,7 @@ mod tests {
             let source = server::source::active(library.db.clone(), &sources);
             assert!(!source.capabilities().complete_play_history);
 
-            let later = super::super::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
+            let later = utils::unix_now() + FORGOTTEN_AFTER.as_secs() as i64 + DAY;
             let rows = pick_discover(source.as_ref(), &library.db, later)
                 .await
                 .expect("rows");
@@ -1725,7 +1745,7 @@ mod tests {
             let source =
                 server::source::active(library.db.clone(), &server::sources::Sources::default());
 
-            let rows = pick_discover(source.as_ref(), &library.db, super::super::unix_now())
+            let rows = pick_discover(source.as_ref(), &library.db, utils::unix_now())
                 .await
                 .expect("rows");
 

@@ -374,7 +374,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
         &server.name,
         &server.url,
         service_str(server.service),
-        now_secs(),
+        utils::unix_now(),
     )
     .await?;
     let browser = server.yt_browser.map(browser_str);
@@ -392,7 +392,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
 }
 
 pub async fn save_active_server(pool: &SqlitePool, server: &MusicServer) -> Result<(), DbError> {
-    let now = now_secs();
+    let now = utils::unix_now();
     let id = server
         .id
         .clone()
@@ -702,7 +702,7 @@ pub async fn merge_remote_play_history(
     source: &Source,
     records: &[crate::PlayRecord],
 ) -> Result<usize, DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     let mut merged = 0usize;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -881,7 +881,7 @@ pub async fn recently_played(
 /// handful of statements — no whole-blob rewrite.
 pub async fn push_recent(pool: &SqlitePool, source: &Source, key: &str) -> Result<(), DbError> {
     let src = source.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
 
     sqlx::query(
         "INSERT INTO recently_played (source, track_key, played_at) \
@@ -950,13 +950,6 @@ fn browser_str(b: Browser) -> String {
     b.id().to_string()
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Store one server's credentials without touching the rest of its row.
 pub async fn set_server_credentials(
     pool: &SqlitePool,
@@ -965,18 +958,19 @@ pub async fn set_server_credentials(
     user_id: Option<&str>,
 ) -> Result<(), DbError> {
     let mut conn = pool.acquire().await?;
-    write_server_credentials(&mut conn, id, access_token, user_id, now_secs()).await
+    write_server_credentials(&mut conn, id, access_token, user_id, utils::unix_now()).await
 }
 
 /// Removable media are session-only; recover their cached rows after a crash too.
 pub(super) async fn purge_removable(pool: &SqlitePool) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     let sources = sqlx::query_scalar::<_, String>(
         "SELECT source FROM tracks WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM albums WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM queue_state WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM recently_played WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM listen_counts WHERE source GLOB 'removable:*' \
+         UNION SELECT source FROM listen_events WHERE source GLOB 'removable:*' \
          UNION SELECT server_id FROM favorites WHERE server_id GLOB 'removable:*'",
     )
     .fetch_all(&mut *tx)
@@ -1001,6 +995,7 @@ pub(super) async fn purge_source(
         "DELETE FROM favorites WHERE server_id = ?1",
         "DELETE FROM recently_played WHERE source = ?1",
         "DELETE FROM listen_counts WHERE source = ?1",
+        "DELETE FROM listen_events WHERE source = ?1",
         "DELETE FROM server_track_stats WHERE source = ?1",
         "DELETE FROM kv WHERE kind = ?1",
         "DELETE FROM artist_images WHERE source = ?1",

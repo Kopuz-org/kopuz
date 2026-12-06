@@ -45,22 +45,10 @@ pub fn split_page_id(id: &str) -> (&str, Option<&str>) {
 
 /// Params arrive URL-encoded inside JSON (`...%3D`) and are sent back decoded.
 pub fn decode_percent(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(hex) = s.get(i + 1..i + 3)
-            && let Ok(byte) = u8::from_str_radix(hex, 16)
-        {
-            out.push(byte);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+    percent_encoding::percent_decode_str(s)
+        .decode_utf8()
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_else(|_| s.to_string())
 }
 
 #[tracing::instrument(name = "yt.browse_page", skip(cookies))]

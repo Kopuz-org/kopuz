@@ -112,13 +112,12 @@ fn is_safe_fallback_cover(stem: &str) -> bool {
 pub fn is_artist_image_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .map(|name| {
+        .is_some_and(|name| {
             matches!(
                 name.to_ascii_lowercase().as_str(),
                 "artist.jpg" | "artist.jpeg" | "artist.png" | "artist.webp"
             )
         })
-        .unwrap_or(false)
 }
 
 /// Disc number from a "Disc 2", "CD2 - Live", "Disc 1 of 2" or "[CD1]" directory name; past 99 it is a year, not a disc.

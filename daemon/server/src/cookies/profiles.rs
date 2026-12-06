@@ -387,14 +387,6 @@ pub(crate) fn gecko_expiry_secs(expiry: i64) -> i64 {
 }
 
 #[cfg(not(target_os = "android"))]
-pub(crate) fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default()
-}
-
-#[cfg(not(target_os = "android"))]
 /// Expiry is Chromium's microseconds since 1601 or Gecko's Unix time; 0 is a
 /// session cookie, which lives as long as the browser does.
 fn holds_all(
@@ -467,7 +459,7 @@ pub async fn holds_cookies(
         &rows,
         domain,
         names,
-        now_unix(),
+        utils::unix_now(),
     ))
 }
 

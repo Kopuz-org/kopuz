@@ -17,6 +17,42 @@ pub(super) struct AppleMusicSource {
 }
 
 impl AppleMusicSource {
+    /// Mirror a playlist Apple just changed as it now lists it, entry ids
+    /// included, so a song added here can be removed again. Without that list
+    /// the bare `refs` are mirrored instead. The change already happened on
+    /// Apple's side, so a cache that fails to follow is only logged.
+    async fn mirror_playlist(&self, playlist_id: &str, created: Option<&str>, refs: &[String]) {
+        let listed: Result<(), SourceError> = async {
+            if let Some(name) = created {
+                self.db
+                    .upsert_playlist_meta(&self.source, playlist_id, name, None, None)
+                    .await?;
+            }
+            let tracks = self.fetch_playlist_entries(playlist_id).await?;
+            self.upsert_tracks(&tracks).await?;
+            let entries: Vec<reader::PlaylistEntry> = tracks
+                .iter()
+                .map(reader::PlaylistEntry::from_track)
+                .filter(|entry| !entry.key.is_empty())
+                .collect();
+            self.set_playlist_tracks(playlist_id, &entries).await
+        }
+        .await;
+        let Err(error) = listed else {
+            return;
+        };
+        tracing::warn!(%error, "apple music: re-reading a changed playlist failed; mirroring the request");
+        let mirrored = match created {
+            Some(name) => {
+                super::mirror_created(&self.db, &self.source, playlist_id, name, refs).await
+            }
+            None => super::mirror_added(&self.db, &self.source, playlist_id, refs).await,
+        };
+        if let Err(error) = mirrored {
+            tracing::warn!(%error, "apple music: the playlist cache did not follow a change");
+        }
+    }
+
     pub(super) fn new(db: Db, source: Source, client: crate::applemusic::AppleMusicApi) -> Self {
         Self { db, source, client }
     }
@@ -365,6 +401,7 @@ impl MediaSource for AppleMusicSource {
             .add_to_playlist(playlist_id, item_refs)
             .await
             .map_err(SourceError::Backend)?;
+        self.mirror_playlist(playlist_id, None, item_refs).await;
         Ok(item_refs.to_vec())
     }
 
@@ -373,10 +410,13 @@ impl MediaSource for AppleMusicSource {
         name: &str,
         item_refs: &[String],
     ) -> Result<String, SourceError> {
-        self.client
+        let id = self
+            .client
             .create_playlist(name, item_refs)
             .await
-            .map_err(SourceError::Backend)
+            .map_err(SourceError::Backend)?;
+        self.mirror_playlist(&id, Some(name), item_refs).await;
+        Ok(id)
     }
 
     async fn remove_from_playlist(

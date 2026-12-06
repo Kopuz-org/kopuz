@@ -152,7 +152,7 @@ pub async fn refresh_live_version() -> Result<&'static str, String> {
     {
         return Ok(current);
     }
-    let leaked: &'static str = Box::leak(found.to_owned().into_boxed_str());
+    let leaked: &'static str = Box::leak(found.into_boxed_str());
     if leaked != WEB_REMIX.baked_version {
         tracing::info!(
             baked = WEB_REMIX.baked_version,
@@ -162,20 +162,6 @@ pub async fn refresh_live_version() -> Result<&'static str, String> {
     }
     *live = Some(leaked);
     Ok(leaked)
-}
-
-/// Read the live version unless it already has been. For the paths that run
-/// before any upkeep tick could have, such as a first sign-in.
-pub async fn ensure_live_version() {
-    if LIVE_WEB_REMIX_VERSION
-        .lock()
-        .is_ok_and(|live| live.is_some())
-    {
-        return;
-    }
-    if let Err(error) = refresh_live_version().await {
-        tracing::warn!(%error, "reading the live WEB_REMIX version failed; sending the baked one");
-    }
 }
 
 /// `"INNERTUBE_CLIENT_VERSION":"1.20261013.15.00"` from the page's ytcfg,

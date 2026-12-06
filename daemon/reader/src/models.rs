@@ -50,8 +50,7 @@ pub enum CoverRef {
     None,
 }
 
-/// Typed track identity — replaces the old `Track.path` synthetic-string hack.
-/// Local tracks are a filesystem path; server tracks are a service + item id.
+/// Typed track identity. Local tracks are a filesystem path; server tracks are a service + item id.
 /// The cover reference is a separate `Track.cover` field, NOT part of identity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum TrackId {
@@ -342,8 +341,8 @@ impl CoverRef {
             // need, so the sync caches art to disk and the ref carries a path.
             // A plugin's covers are self-contained too: it cannot rely on the
             // host knowing how to sign a URL for a service the host never saw.
-            "ytmusic" | "soundcloud" | "applemusic" | "nextcloud" | "clippsly" | "smb"
-            | "plugin" => value.map_or(Self::None, Self::parse),
+            "ytmusic" | "soundcloud" | "applemusic" | "spotify" | "nextcloud" | "clippsly"
+            | "smb" | "cdda" | "plugin" => value.map_or(Self::None, Self::parse),
             _ => Self::None,
         }
     }

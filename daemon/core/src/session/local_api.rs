@@ -495,7 +495,7 @@ impl api::PlayerApi for LocalApi {
     async fn queue_snapshot(&self) -> Result<api::QueueSnapshot, ApiError> {
         let mirror = self.session.queue_mirror().await;
         Ok(api::QueueSnapshot {
-            rev: self.session.state().queue.rev,
+            rev: mirror.rev,
             items: mirror
                 .tracks
                 .iter()

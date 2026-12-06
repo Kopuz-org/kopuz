@@ -184,7 +184,7 @@ impl StreamBuffer {
 
         runtime.spawn(
             async move {
-                // Radio directories often hand out a playlist (.pls/.m3u par example)
+                // Radio directories often hand out a playlist (.pls/.m3u)
                 // instead of the stream; follow it to its first entry.
                 let mut url = url;
                 let mut hops = 0u8;
@@ -309,7 +309,15 @@ impl StreamBuffer {
                                     whole = true;
                                     break;
                                 }
-                                Err(_) => break,
+                                Err(error) => {
+                                    let (lock, _) = &*state_clone;
+                                    let mut state = lock.lock().await;
+                                    state.error = Some((
+                                        request_kind(&error),
+                                        error.without_url().to_string(),
+                                    ));
+                                    break;
+                                }
                             };
                             if Arc::strong_count(&state_clone) == 1 {
                                 break;
@@ -350,8 +358,7 @@ impl StreamBuffer {
                                 if !state.prebuffer_ready {
                                     let is_small_file = state
                                         .total_size
-                                        .map(|s| s <= prebuffer_size as u64)
-                                        .unwrap_or(false);
+                                        .is_some_and(|s| s <= prebuffer_size as u64);
 
                                     if total_buffered >= prebuffer_size || is_small_file {
                                         state.prebuffer_ready = true;
@@ -516,11 +523,6 @@ impl Read for StreamBuffer {
         let (lock, _notify) = &*self.state;
         loop {
             let state = lock.blocking_lock();
-
-            if let Some((kind, err)) = &state.error {
-                return Err(IoError::new(*kind, err.clone()));
-            }
-
             let current_len = state.buffer.len() as u64;
 
             if self.pos < current_len {
@@ -533,10 +535,11 @@ impl Read for StreamBuffer {
                 return Ok(to_read);
             }
 
+            // What arrived before a failed download still plays.
+            if let Some((kind, err)) = &state.error {
+                return Err(IoError::new(*kind, err.clone()));
+            }
             if state.done {
-                if let Some((kind, err)) = &state.error {
-                    return Err(IoError::new(*kind, err.clone()));
-                }
                 return Ok(0);
             }
 

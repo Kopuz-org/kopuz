@@ -279,7 +279,7 @@ pub enum ServerProbe {
 
 /// Write-only: a secret a client obtained out of band. No response ever
 /// contains these values.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CredentialProvision {
     pub server_id: String,
     pub secret: String,
@@ -287,12 +287,33 @@ pub struct CredentialProvision {
     pub browser: Option<String>,
 }
 
+impl std::fmt::Debug for CredentialProvision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialProvision")
+            .field("server_id", &self.server_id)
+            .field("secret", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .field("browser", &self.browser)
+            .finish()
+    }
+}
+
 /// Write-only username/password sign-in, for servers that take one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SourceLoginRequest {
     pub server_id: String,
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for SourceLoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SourceLoginRequest")
+            .field("server_id", &self.server_id)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

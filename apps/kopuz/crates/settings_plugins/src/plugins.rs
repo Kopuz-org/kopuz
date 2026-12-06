@@ -168,6 +168,7 @@ impl Plugins {
         let controls_playback = plugin.controls_playback || adds(api::PLAYBACK_GRANT);
         let reads_audio = plugin.reads_audio || adds(api::AUDIO_GRANT);
         let keeps_storage = plugin.keeps_storage || adds(api::STORAGE_GRANT);
+        let reads_folders = plugin.reads_folders || adds(api::FOLDERS_GRANT);
         let byline = (!plugin.author.is_empty())
             .then(|| t_with("plugin_by", &[("author", plugin.author.clone().into())]));
 
@@ -338,7 +339,7 @@ impl Plugins {
                                 .child(t("plugin_controls_playback")),
                         )
                     })
-                    .when(plugin.reads_folders, |text| {
+                    .when(reads_folders, |text| {
                         text.child(
                             h_flex()
                                 .gap_1()

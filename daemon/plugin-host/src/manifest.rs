@@ -717,11 +717,24 @@ impl Permissions {
     }
 
     pub fn allows(&self, host: &str, server_host: Option<&str>) -> bool {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         self.network.iter().any(|pattern| {
-            let pattern = pattern.trim().to_ascii_lowercase();
+            let pattern = pattern
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_ascii_lowercase();
             if pattern == "$server" {
-                return server_host.is_some_and(|server| server.eq_ignore_ascii_case(&host));
+                return server_host.is_some_and(|server| {
+                    server
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .eq_ignore_ascii_case(&host)
+                });
             }
             match pattern.strip_prefix("*.") {
                 Some(domain) => {

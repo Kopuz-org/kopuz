@@ -92,21 +92,16 @@ async fn fetch_content(
 ) -> Result<(String, String), RegistryError> {
     let is_http = |s: &str| s.starts_with("http://") || s.starts_with("https://");
 
-    if is_http(url_or_path) || base_url_or_dir.is_some_and(is_http) {
-        {
-            let url = if is_http(url_or_path) {
-                url_or_path.to_string()
-            } else {
-                let base = base_url_or_dir
-                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                    .ok_or_else(|| {
-                        RegistryError::InvalidUrl(
-                            "Relative manifest URL requires an HTTP(S) base URL".to_string(),
-                        )
-                    })?;
-                format!("{}/{}", base, url_or_path.trim_start_matches("./"))
-            };
+    let http_url = if is_http(url_or_path) {
+        Some(url_or_path.to_string())
+    } else {
+        base_url_or_dir
+            .filter(|s| is_http(s))
+            .map(|base| format!("{}/{}", base, url_or_path.trim_start_matches("./")))
+    };
 
+    if let Some(url) = http_url {
+        {
             let client = utils::http::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -116,6 +111,8 @@ async fn fetch_content(
                 .get(&url)
                 .send()
                 .await
+                .map_err(|e| RegistryError::Network(e.to_string()))?
+                .error_for_status()
                 .map_err(|e| RegistryError::Network(e.to_string()))?
                 .text()
                 .await
@@ -200,6 +197,7 @@ impl StationRegistry {
                                 tracing::warn!("{}", msg);
                                 station_errors.push(msg);
                             } else {
+                                self.runtime_ids.remove(&manifest.id);
                                 self.stations.insert(manifest.id.clone(), manifest);
                             }
                         }
@@ -248,13 +246,6 @@ impl StationRegistry {
         self.stations.remove(id);
     }
 
-    /// Demote a pinned station back to a runtime insert; stays playable.
-    pub fn unpin_station(&mut self, id: &str) {
-        if self.stations.contains_key(id) {
-            self.runtime_ids.insert(id.to_string());
-        }
-    }
-
     /// True when the station shows in the curated (Selected) list.
     pub fn is_registry_station(&self, id: &str) -> bool {
         self.stations.contains_key(id) && !self.runtime_ids.contains(id)
@@ -262,17 +253,6 @@ impl StationRegistry {
 
     pub fn all_stations(&self) -> Vec<&StationManifest> {
         let mut vec: Vec<_> = self.stations.values().collect();
-        vec.sort_by(|a, b| a.name.cmp(&b.name));
-        vec
-    }
-
-    /// Stations from imported JSON registries, without runtime inserts.
-    pub fn registry_stations(&self) -> Vec<&StationManifest> {
-        let mut vec: Vec<_> = self
-            .stations
-            .values()
-            .filter(|m| !self.runtime_ids.contains(&m.id))
-            .collect();
         vec.sort_by(|a, b| a.name.cmp(&b.name));
         vec
     }
@@ -348,18 +328,11 @@ mod tests {
 
         assert!(registry.get("browser-uuid").is_some());
         assert_eq!(registry.all_stations().len(), 1);
-        assert!(registry.registry_stations().is_empty());
         assert!(!registry.is_registry_station("browser-uuid"));
 
         let manifest = registry.get("browser-uuid").unwrap().clone();
         registry.pin_manifest(manifest);
         assert!(registry.is_registry_station("browser-uuid"));
-        assert_eq!(registry.registry_stations().len(), 1);
-
-        registry.unpin_station("browser-uuid");
-        assert!(!registry.is_registry_station("browser-uuid"));
-        assert!(registry.registry_stations().is_empty());
-        assert!(registry.get("browser-uuid").is_some());
     }
 
     #[test]
