@@ -1,5 +1,5 @@
 //! Runs kopuz plugins: a `kopuz-plugin.toml` manifest plus a component built
-//! against `wit/` in this crate, or a native plugin whose code the host supplies.
+//! against `wit` in kopuz-plugin-sdk crate, or a native plugin whose code the host supplies.
 //! A plugin is a source, opened per signed-in connection, or an integration,
 //! opened once from the fields the person filled in. A component's only ways
 //! out are the `http` and `tcp` imports, checked against its manifest. This
