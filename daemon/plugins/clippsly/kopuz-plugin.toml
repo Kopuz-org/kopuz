@@ -2,11 +2,11 @@ id = "clippsly"
 name = "Clippsly"
 version = "0.1.0"
 api = "0.2"
-description = "A Clippsly music locker: your uploads, streamed back."
+description = "A Clippsly music locker: your uploads and playlists, streamed back."
 
 [permissions]
 network = ["$server"]
 
 [[service]]
 id = "clippsly"
-capabilities = { sync = true, downloads = true, uploads = true, storage-quota = true }
+capabilities = { sync = true, downloads = true, uploads = true, storage-quota = true, playlists = "reorder", explicit-flags = true }

@@ -5,8 +5,10 @@ use kopuz_plugin_sdk::SourceError;
 use kopuz_plugin_sdk::http::{Client, RequestBuilder};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
+
+use crate::tags::Tags;
 
 pub const MAX_UPLOAD_BYTES: usize = 500 * 1024 * 1024;
 
@@ -26,6 +28,7 @@ pub struct Account {
 
 #[derive(Debug, Deserialize)]
 pub struct Track {
+    #[serde(alias = "track_id")]
     pub id: u64,
     pub title: String,
     pub artist: String,
@@ -35,6 +38,24 @@ pub struct Track {
     pub album_id: Option<u64>,
     pub album_title: Option<String>,
     pub track_position: Option<u32>,
+    pub is_explicit: Option<bool>,
+    /// Unix seconds.
+    pub release_date: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Playlist {
+    #[serde(alias = "id")]
+    pub playlist_id: u64,
+    #[serde(alias = "name")]
+    pub playlist_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AlbumRow {
+    pub id: u64,
+    pub title: String,
+    pub artist: Option<String>,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -96,32 +117,70 @@ pub fn validate_upload(filename: &str, length: usize) -> Result<(), SourceError>
     Ok(())
 }
 
-/// A `multipart/form-data` body with one file part, and its content type.
-/// Built around `content` itself rather than a copy of it. The
-/// boundary is short and fixed in length whatever the file holds: a name drawn
-/// from the file's hash, tried again with a counter where the file happens to
-/// contain it.
+/// A file part other than the audio, small enough to copy into the head.
+pub struct Attachment<'a> {
+    pub field: &'a str,
+    pub filename: &'a str,
+    pub content_type: &'a str,
+    pub data: &'a [u8],
+}
+
+/// A `multipart/form-data` body: the text `fields`, the `attachments`, and
+/// last the audio file, and its content type. Built around `content` itself
+/// rather than a copy of it. The boundary is short and fixed in length
+/// whatever the file holds: a name drawn from the file's hash, tried again
+/// with a counter where any part happens to contain it.
 fn multipart(
-    field: &str,
+    fields: &[(&str, &str)],
+    attachments: &[Attachment<'_>],
+    file_field: &str,
     filename: &str,
     mut content: Vec<u8>,
 ) -> Result<(Vec<u8>, String), SourceError> {
-    let boundary = boundary_for(&content).ok_or_else(|| {
+    let others: Vec<&[u8]> = fields
+        .iter()
+        .map(|(_, value)| value.as_bytes())
+        .chain(attachments.iter().map(|attachment| attachment.data))
+        .collect();
+    let boundary = boundary_for(&content, &others).ok_or_else(|| {
         SourceError::InvalidInput("the file holds every multipart boundary tried".into())
     })?;
-    let head = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    let mut head = Vec::new();
+    for (name, value) in fields {
+        head.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    for attachment in attachments {
+        head.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                attachment.field, attachment.filename, attachment.content_type
+            )
+            .as_bytes(),
+        );
+        head.extend_from_slice(attachment.data);
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
     );
     let tail = format!("\r\n--{boundary}--\r\n");
     content.reserve_exact(head.len() + tail.len());
-    content.splice(0..0, head.bytes());
+    content.splice(0..0, head);
     content.extend_from_slice(tail.as_bytes());
     Ok((content, format!("multipart/form-data; boundary={boundary}")))
 }
 
 const BOUNDARY_TRIES: u32 = 16;
 
-fn boundary_for(content: &[u8]) -> Option<String> {
+fn boundary_for(content: &[u8], others: &[&[u8]]) -> Option<String> {
     let hash = content
         .iter()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -130,9 +189,13 @@ fn boundary_for(content: &[u8]) -> Option<String> {
     (0..BOUNDARY_TRIES)
         .map(|attempt| format!("kopuz-clippsly-upload-{hash:016x}-{attempt}"))
         .find(|boundary| {
-            !content
-                .windows(boundary.len())
-                .any(|window| window == boundary.as_bytes())
+            std::iter::once(content)
+                .chain(others.iter().copied())
+                .all(|part| {
+                    !part
+                        .windows(boundary.len())
+                        .any(|window| window == boundary.as_bytes())
+                })
         })
 }
 
@@ -265,7 +328,120 @@ impl ClippslyClient {
         Ok(url.to_string())
     }
 
-    pub fn upload(&self, filename: &str, content: Vec<u8>) -> Result<(), SourceError> {
+    fn send_json(&self, method: &str, path: &str, body: &Value) -> Result<Value, SourceError> {
+        Self::response(self.request(method, path)?.json(body))
+    }
+
+    pub fn playlists(&self) -> Result<Vec<Playlist>, SourceError> {
+        decode(listing(self.get("v1/playlists")?, "playlists")?)
+    }
+
+    pub fn playlist_tracks(&self, id: &str) -> Result<Vec<Track>, SourceError> {
+        let id = item_id(id)?;
+        let mut value = self.get(&format!("v1/playlists/{id}"))?;
+        let playlist = match value.get_mut("playlist") {
+            Some(playlist) => playlist.take(),
+            None => value,
+        };
+        match playlist.get("tracks") {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(_) => field(playlist, "tracks"),
+        }
+    }
+
+    pub fn create_playlist(&self, name: &str) -> Result<u64, SourceError> {
+        let created = self.send_json("POST", "v1/playlists", &json!({ "name": name }))?;
+        let nested = created.get("playlist").unwrap_or(&Value::Null);
+        ["playlist_id", "id"]
+            .iter()
+            .find_map(|key| number(created.get(*key)).or_else(|| number(nested.get(*key))))
+            .ok_or_else(malformed)
+    }
+
+    pub fn add_playlist_tracks(&self, id: &str, tracks: &[u64]) -> Result<(), SourceError> {
+        let id = item_id(id)?;
+        self.send_json(
+            "POST",
+            &format!("v1/playlists/{id}/tracks"),
+            &json!({ "track_ids": tracks }),
+        )
+        .map(drop)
+    }
+
+    pub fn remove_playlist_tracks(&self, id: &str, tracks: &[u64]) -> Result<(), SourceError> {
+        let id = item_id(id)?;
+        self.send_json(
+            "DELETE",
+            &format!("v1/playlists/{id}/tracks"),
+            &json!({ "track_ids": tracks }),
+        )
+        .map(drop)
+    }
+
+    pub fn reorder_playlist(&self, id: &str, tracks: &[u64]) -> Result<(), SourceError> {
+        let id = item_id(id)?;
+        self.send_json(
+            "PUT",
+            &format!("v1/playlists/{id}/reorder"),
+            &json!({ "track_ids": tracks }),
+        )
+        .map(drop)
+    }
+
+    pub fn delete_playlist(&self, id: &str) -> Result<(), SourceError> {
+        let id = item_id(id)?;
+        Self::response(self.request("DELETE", &format!("v1/playlists/{id}"))?).map(drop)
+    }
+
+    /// The Singles virtual album has no numeric id and is skipped.
+    pub fn albums(&self) -> Result<Vec<AlbumRow>, SourceError> {
+        let rows = listing(self.get("v1/library/albums")?, "albums")?;
+        let Value::Array(rows) = rows else {
+            return Err(malformed());
+        };
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect())
+    }
+
+    pub fn album_track_ids(&self, id: u64) -> Result<Vec<u64>, SourceError> {
+        let mut value = self.get(&format!("v1/library/albums/{id}"))?;
+        let album = match value.get_mut("album") {
+            Some(album) => album.take(),
+            None => value,
+        };
+        let tracks: Vec<Track> = field(album, "tracks")?;
+        Ok(tracks.into_iter().map(|track| track.id).collect())
+    }
+
+    /// Only tracks already in the locker can join an album.
+    pub fn add_album_tracks(&self, id: u64, tracks: &[u64]) -> Result<(), SourceError> {
+        self.send_json(
+            "POST",
+            &format!("v1/albums/{id}/tracks"),
+            &json!({ "track_ids": tracks }),
+        )
+        .map(drop)
+    }
+
+    pub fn reorder_album(&self, id: u64, tracks: &[u64]) -> Result<(), SourceError> {
+        self.send_json(
+            "PUT",
+            &format!("v1/albums/{id}/reorder"),
+            &json!({ "track_ids": tracks }),
+        )
+        .map(drop)
+    }
+
+    /// Uploads one file with what its tags say, and answers the new track's
+    /// id when Clippsly names it.
+    pub fn upload(
+        &self,
+        filename: &str,
+        content: Vec<u8>,
+        tags: &Tags,
+    ) -> Result<Option<u64>, SourceError> {
         validate_upload(filename, content.len())?;
         let quota = self.storage()?;
         if content.len() as u64 > quota.quota_remaining_bytes {
@@ -273,14 +449,79 @@ impl ClippslyClient {
                 "the file exceeds the remaining Clippsly storage quota".into(),
             ));
         }
-        let (body, content_type) = multipart("audio", filename, content)?;
-        Self::response(
+        let fields = upload_fields(tags);
+        let fields: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let attachments: Vec<Attachment<'_>> = tags
+            .cover
+            .iter()
+            .map(|cover| Attachment {
+                field: "cover",
+                filename: cover.filename,
+                content_type: cover.content_type,
+                data: &cover.data,
+            })
+            .collect();
+        let (body, content_type) = multipart(&fields, &attachments, "audio", filename, content)?;
+        let uploaded = Self::response(
             self.request("POST", "v1/upload")?
                 .timeout(Duration::from_secs(600))
                 .header("Content-Type", content_type)
                 .body(body),
         )?;
-        Ok(())
+        Ok(uploaded_track_id(&uploaded))
+    }
+}
+
+/// Form fields hold no CR or LF: one would end the part early.
+fn upload_fields(tags: &Tags) -> Vec<(&'static str, String)> {
+    let clean = |value: &str| value.replace(['\r', '\n'], " ");
+    let mut fields = Vec::new();
+    for (name, value) in [
+        ("title", &tags.title),
+        ("artist", &tags.artist),
+        ("genre", &tags.genre),
+    ] {
+        if let Some(value) = value {
+            fields.push((name, clean(value)));
+        }
+    }
+    if tags.explicit {
+        fields.push(("is_explicit", "true".to_string()));
+    }
+    fields
+}
+
+fn number(value: Option<&Value>) -> Option<u64> {
+    match value? {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+/// The upload answer is not in the published spec; these are the shapes the
+/// rest of the API uses.
+fn uploaded_track_id(value: &Value) -> Option<u64> {
+    number(value.get("track_id"))
+        .or_else(|| number(value.get("id")))
+        .or_else(|| {
+            let track = value.get("track")?;
+            number(track.get("id")).or_else(|| number(track.get("track_id")))
+        })
+        .or_else(|| number(value.get("track_ids")?.get(0)))
+}
+
+/// A collection under `key`, or the body itself when it is the list.
+fn listing(mut value: Value, key: &str) -> Result<Value, SourceError> {
+    if value.is_array() {
+        return Ok(value);
+    }
+    match value.get_mut(key) {
+        Some(list) if list.is_array() => Ok(list.take()),
+        _ => Err(malformed()),
     }
 }
 
@@ -362,7 +603,8 @@ mod tests {
 
     #[test]
     fn the_upload_body_is_one_file_part() {
-        let (body, content_type) = multipart("audio", "song.flac", b"fLaC-test".to_vec()).unwrap();
+        let (body, content_type) =
+            multipart(&[], &[], "audio", "song.flac", b"fLaC-test".to_vec()).unwrap();
         let body = String::from_utf8(body).unwrap();
         let boundary = content_type
             .strip_prefix("multipart/form-data; boundary=")
@@ -376,16 +618,16 @@ mod tests {
     #[test]
     fn the_boundary_stays_short_and_out_of_the_file() {
         let long_run = [&b"kopuz-clippsly-upload"[..], &[b'x'; 5000]].concat();
-        let first = boundary_for(&long_run).unwrap();
+        let first = boundary_for(&long_run, &[]).unwrap();
         assert!(
             first.len() < 64,
             "a run in the file does not grow the boundary"
         );
 
         let mut crafted = b"kopuz-clippsly-upload".to_vec();
-        let taken = boundary_for(&crafted).unwrap();
+        let taken = boundary_for(&crafted, &[]).unwrap();
         crafted.extend_from_slice(taken.as_bytes());
-        let chosen = boundary_for(&crafted).unwrap();
+        let chosen = boundary_for(&crafted, &[]).unwrap();
         assert!(
             !crafted
                 .windows(chosen.len())
@@ -398,7 +640,7 @@ mod tests {
         let mut file = Vec::with_capacity(4096);
         file.extend_from_slice(b"fLaC-test");
         let buffer = file.as_ptr();
-        let (body, _) = multipart("audio", "song.flac", file).unwrap();
+        let (body, _) = multipart(&[], &[], "audio", "song.flac", file).unwrap();
         assert_eq!(body.as_ptr(), buffer, "the file was copied");
     }
 
@@ -410,5 +652,84 @@ mod tests {
         ] {
             assert!(field::<Vec<Track>>(broken, "tracks").is_err());
         }
+    }
+
+    #[test]
+    fn the_upload_carries_its_tags_and_cover_before_the_audio() {
+        let cover = Attachment {
+            field: "cover",
+            filename: "cover.jpg",
+            content_type: "image/jpeg",
+            data: b"JPEGDATA",
+        };
+        let (body, _) = multipart(
+            &[("title", "Song"), ("artist", "Artist")],
+            &[cover],
+            "audio",
+            "song.flac",
+            b"fLaC-test".to_vec(),
+        )
+        .unwrap();
+        let body = String::from_utf8(body).unwrap();
+        let title = body.find("name=\"title\"\r\n\r\nSong\r\n").unwrap();
+        let cover = body
+            .find("name=\"cover\"; filename=\"cover.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nJPEGDATA\r\n")
+            .unwrap();
+        let audio = body.find("name=\"audio\"; filename=\"song.flac\"").unwrap();
+        assert!(title < cover && cover < audio);
+        assert!(body.contains("\r\n\r\nfLaC-test\r\n--"));
+    }
+
+    #[test]
+    fn the_boundary_stays_out_of_the_cover_too() {
+        let taken = boundary_for(b"audio", &[]).unwrap();
+        let chosen = boundary_for(b"audio", &[taken.as_bytes()]).unwrap();
+        assert_ne!(taken, chosen);
+    }
+
+    #[test]
+    fn upload_fields_skip_missing_tags_and_line_breaks() {
+        let tags = Tags {
+            title: Some("A\r\nB".into()),
+            genre: Some("Jazz".into()),
+            explicit: true,
+            ..Tags::default()
+        };
+        assert_eq!(
+            upload_fields(&tags),
+            [
+                ("title", "A  B".to_string()),
+                ("genre", "Jazz".to_string()),
+                ("is_explicit", "true".to_string()),
+            ]
+        );
+        assert!(upload_fields(&Tags::default()).is_empty());
+    }
+
+    #[test]
+    fn the_new_track_id_is_found_in_any_documented_shape() {
+        for body in [
+            json!({"success": true, "track_id": 5}),
+            json!({"success": true, "track": {"id": 5}}),
+            json!({"success": true, "track_ids": [5]}),
+            json!({"id": "5"}),
+        ] {
+            assert_eq!(uploaded_track_id(&body), Some(5), "{body}");
+        }
+        assert_eq!(uploaded_track_id(&json!({"success": true})), None);
+    }
+
+    #[test]
+    fn playlists_decode_from_a_wrapper_or_a_bare_list() {
+        let row = json!({"playlist_id": 3, "playlist_name": "Mix", "user_id": 1});
+        for body in [
+            json!({"success": true, "playlists": [row.clone()]}),
+            json!([row]),
+        ] {
+            let playlists: Vec<Playlist> = decode(listing(body, "playlists").unwrap()).unwrap();
+            assert_eq!(playlists[0].playlist_id, 3);
+            assert_eq!(playlists[0].playlist_name, "Mix");
+        }
+        assert!(listing(json!({"success": true}), "playlists").is_err());
     }
 }
