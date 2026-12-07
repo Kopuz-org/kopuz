@@ -36,7 +36,8 @@ fn main() {
         "cargo:rerun-if-changed={}",
         workspace
             .join("daemon")
-            .join("plugin-host")
+            .join("plugins")
+            .join("sdk")
             .join("wit")
             .display()
     );

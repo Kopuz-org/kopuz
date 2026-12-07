@@ -13,7 +13,7 @@ pub mod tcp;
 #[doc(hidden)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: "../../plugin-host/wit",
+        path: "wit",
         world: "source-plugin",
         pub_export_macro: true,
         export_macro_name: "__export_source_plugin",
