@@ -1,6 +1,6 @@
 # The Kopuz daemon core for the Compose app: a cdylib whose one JNI entry starts the
 # core in the app's process and serves it with kopuzd over a Unix socket in the
-# app's files directory. Its own workspace, like apps/kopuz/mobile; Cargo.lock
+# app's files directory. Its own workspace, outside the root one; Cargo.lock
 # is seeded from the root lock so shared crates keep kopuz's versions.
 [package]
 name = "kopuz-compose-core"

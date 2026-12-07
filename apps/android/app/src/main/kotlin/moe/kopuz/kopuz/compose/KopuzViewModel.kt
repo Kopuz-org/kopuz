@@ -12,13 +12,37 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kopuz.v1.KopuzOuterClass.AlbumInfo
+import kopuz.v1.KopuzOuterClass.CatalogDetail
+import kopuz.v1.KopuzOuterClass.CatalogItemKind
+import kopuz.v1.KopuzOuterClass.CatalogPage
+import kopuz.v1.KopuzOuterClass.ConfigEdit
+import kopuz.v1.KopuzOuterClass.ConfigView
+import kopuz.v1.KopuzOuterClass.DiscoverRows
+import kopuz.v1.KopuzOuterClass.DraftCheck
+import kopuz.v1.KopuzOuterClass.ForYou
+import kopuz.v1.KopuzOuterClass.JobProgress
+import kopuz.v1.KopuzOuterClass.Lyrics
+import kopuz.v1.KopuzOuterClass.NetworkStatus
+import kopuz.v1.KopuzOuterClass.NoticeLevel
+import kopuz.v1.KopuzOuterClass.QueueContext
+import kopuz.v1.KopuzOuterClass.RadioStationInfo
+import kopuz.v1.KopuzOuterClass.ServiceInfo
+import kopuz.v1.KopuzOuterClass.SourceCapabilities
+import kopuz.v1.KopuzOuterClass.SourceDraft
+import kopuz.v1.KopuzOuterClass.SourceInfo
 import kopuz.v1.KopuzOuterClass.ArtistInfo
 import kopuz.v1.KopuzOuterClass.Event
 import kopuz.v1.KopuzOuterClass.LoopMode
@@ -62,6 +86,30 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     private val _queue = MutableStateFlow<List<QueueItem>>(emptyList())
     val queue: StateFlow<List<QueueItem>> = _queue.asStateFlow()
 
+    private val _config = MutableStateFlow<ConfigView?>(null)
+    val config: StateFlow<ConfigView?> = _config.asStateFlow()
+
+    private val _sources = MutableStateFlow<List<SourceInfo>>(emptyList())
+    val sources: StateFlow<List<SourceInfo>> = _sources.asStateFlow()
+
+    private val _services = MutableStateFlow<List<ServiceInfo>>(emptyList())
+    val services: StateFlow<List<ServiceInfo>> = _services.asStateFlow()
+
+    private val _network = MutableStateFlow<NetworkStatus?>(null)
+    val network: StateFlow<NetworkStatus?> = _network.asStateFlow()
+
+    private val _jobs = MutableStateFlow<Map<String, JobProgress>>(emptyMap())
+    val jobs: StateFlow<Map<String, JobProgress>> = _jobs.asStateFlow()
+
+    /** What the active source can do; every page and action is gated on it. */
+    val capabilities: StateFlow<SourceCapabilities> = _sources
+        .map { list -> list.firstOrNull { it.active }?.capabilities ?: SourceCapabilities.getDefaultInstance() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SourceCapabilities.getDefaultInstance())
+
+    private val _notices = Channel<String>(Channel.BUFFERED)
+    /** One line each for the snackbar: daemon notices, finished jobs, failed commands. */
+    val notices: Flow<String> = _notices.receiveAsFlow()
+
     /** This device's monotonic clock minus the daemon's, from the last player state. */
     private var clockOffset = 0L
 
@@ -89,6 +137,25 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         loadLibrary(daemon)
         loadQueue(daemon)
         runCatching { _favorites.value = daemon.favorites() }
+        loadConfig(daemon)
+        loadSources(daemon)
+        runCatching { _network.value = daemon.network() }
+    }
+
+    private suspend fun loadConfig(daemon: Daemon) {
+        runCatching { daemon.config() }
+            .onSuccess { view ->
+                if (view.config.language != _config.value?.config?.language) I18n.load(getApplication(), view.config.language)
+                _config.value = view
+            }
+            .onFailure { Log.w(TAG, "config", it) }
+    }
+
+    private suspend fun loadSources(daemon: Daemon) {
+        runCatching {
+            _sources.value = daemon.sources()
+            _services.value = daemon.services()
+        }.onFailure { Log.w(TAG, "sources", it) }
     }
 
     private suspend fun loadLibrary(daemon: Daemon) {
@@ -145,6 +212,22 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
             }
             Event.KindCase.QUEUE_CHANGED -> daemon?.let { loadQueue(it) }
             Event.KindCase.RESYNC -> refresh()
+            Event.KindCase.CONFIG_CHANGED -> daemon?.let { loadConfig(it) }
+            Event.KindCase.SOURCE_STATUS -> daemon?.let { loadSources(it) }
+            Event.KindCase.NETWORK_STATUS -> _network.value = event.networkStatus
+            Event.KindCase.NOTICE -> event.notice.let { notice ->
+                if (notice.level != NoticeLevel.NOTICE_LEVEL_INFO || notice.hasMessage()) {
+                    _notices.trySend(if (notice.hasMessage()) notice.message else I18n.t(notice.code))
+                }
+            }
+            Event.KindCase.JOB_PROGRESS -> event.jobProgress.let { job -> _jobs.update { it + (job.id to job) } }
+            Event.KindCase.JOB_FINISHED -> event.jobFinished.let { job ->
+                _jobs.update { it - job.id }
+                if (!job.automatic) {
+                    val name = I18n.t(jobKey(job.kind))
+                    _notices.trySend(I18n.t(if (job.ok) "job_finished" else "job_failed", "job" to name))
+                }
+            }
             else -> Unit
         }
     }
@@ -164,8 +247,120 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     private fun command(block: suspend Daemon.() -> Unit) {
         val daemon = daemon ?: return
         viewModelScope.launch {
-            runCatching { daemon.block() }.onFailure { Log.w(TAG, "command failed", it) }
+            runCatching { daemon.block() }.onFailure { failed(it) }
         }
+    }
+
+    private fun failed(error: Throwable) {
+        Log.w(TAG, "command failed", error)
+        val status = (error as? io.grpc.StatusException)?.status?.description ?: error.message
+        status?.let { _notices.trySend(it) }
+    }
+
+    /** A read that yields null, after logging, when the daemon is not up or refuses. */
+    private suspend fun <T> fetch(block: suspend Daemon.() -> T): T? {
+        val daemon = daemon ?: return null
+        return runCatching { daemon.block() }.onFailure { Log.w(TAG, "read failed", it) }.getOrNull()
+    }
+
+    /** A call whose failure is the caller's to show, as a form does with a sign-in error. */
+    suspend fun <T> attempt(block: suspend Daemon.() -> T): Result<T> {
+        val daemon = daemon ?: return Result.failure(IllegalStateException("core not started"))
+        return runCatching { daemon.block() }.recoverCatching {
+            throw IllegalStateException((it as? io.grpc.StatusException)?.status?.description ?: it.message, it)
+        }
+    }
+
+    suspend fun forYou(): ForYou? = fetch { forYou() }
+    suspend fun recentTracks(): List<TrackInfo> = fetch { recentTracks(HOME_ROW) }.orEmpty()
+    suspend fun recentlyAdded(): List<AlbumInfo> = fetch { recentlyAdded(HOME_ROW) }.orEmpty()
+    suspend fun discoverRows(): DiscoverRows? = fetch { discoverRows() }
+    suspend fun catalog(continuation: String? = null): CatalogPage? = fetch { catalog(continuation) }
+    suspend fun catalogDetail(kind: CatalogItemKind, id: String): CatalogDetail? = fetch { catalogDetail(kind, id) }
+    suspend fun radioStations(): List<RadioStationInfo> = fetch { radioStations() }.orEmpty()
+    suspend fun searchRadio(query: String): List<RadioStationInfo> = fetch { searchRadio(query) }.orEmpty()
+    suspend fun lyrics(key: String): Lyrics? = fetch { lyrics(key) }
+
+    fun playStation(station: RadioStationInfo) {
+        val stream = station.streamsList.firstOrNull() ?: return
+        playContext(QueueContext.newBuilder().setRadio(QueueContext.Radio.newBuilder().setStationId(station.id).setStreamId(stream.id)).build())
+    }
+
+    suspend fun pinStation(station: RadioStationInfo, pinned: Boolean) {
+        attempt { pinStation(station.id, pinned) }.onFailure(::failed)
+    }
+    fun playContext(context: QueueContext, shuffle: Boolean = false) = command { playContext(context, shuffle) }
+
+    fun trackRadio(track: TrackInfo) =
+        playContext(QueueContext.newBuilder().setTrackRadio(QueueContext.Key.newBuilder().setKey(track.key)).build())
+
+    fun editConfig(vararg edits: ConfigEdit) = command {
+        _config.value = editConfig(edits.toList()).view
+    }
+
+    fun setOffline(offline: Boolean) = command { _network.value = setOffline(offline) }
+    fun download(keys: List<String>) = command { download(keys) }
+
+    fun selectSource(source: SourceInfo) = command {
+        selectSource(source.id)
+        loadSources(this)
+    }
+
+    fun deleteSource(source: SourceInfo) = command {
+        deleteSource(source.id)
+        loadSources(this)
+    }
+
+    fun signOut(source: SourceInfo) = command {
+        clearCredentials(source.id)
+        loadSources(this)
+    }
+
+    suspend fun checkDraft(draft: SourceDraft): Result<DraftCheck> = attempt { checkDraft(draft) }
+
+    suspend fun saveSource(draft: SourceDraft, activate: Boolean): Result<SourceInfo> = attempt {
+        val saved = upsertSource(draft)
+        if (activate) selectSource(saved.id)
+        loadSources(this)
+        saved
+    }
+
+    suspend fun login(source: SourceInfo, username: String, password: String): Result<SourceInfo> = attempt {
+        login(source.id, username, password).also { loadSources(this) }
+    }
+
+    suspend fun authenticate(source: SourceInfo): Result<SourceInfo> = attempt {
+        authenticate(source.id).also { loadSources(this) }
+    }
+
+    fun createPlaylist(name: String, tracks: List<TrackInfo>) = command {
+        createPlaylist(name, tracks.map { it.key })
+        reloadPlaylists(this)
+    }
+
+    fun renamePlaylist(playlist: PlaylistInfo, name: String) = command {
+        renamePlaylist(playlist.id, name)
+        reloadPlaylists(this)
+    }
+
+    fun deletePlaylist(playlist: PlaylistInfo) = command {
+        deletePlaylist(playlist.id)
+        reloadPlaylists(this)
+    }
+
+    fun addToPlaylist(playlist: PlaylistInfo, tracks: List<TrackInfo>) = command {
+        addToPlaylist(playlist.id, tracks.map { it.key })
+        reloadPlaylists(this)
+    }
+
+    fun removeFromPlaylist(playlist: PlaylistInfo, index: Int) = command {
+        removeFromPlaylist(playlist.id, index)
+        reloadPlaylists(this)
+    }
+
+    private suspend fun reloadPlaylists(daemon: Daemon) {
+        val playlists = daemon.playlists()
+        _library.update { it.copy(playlists = playlists) }
     }
 
     fun play(tracks: List<TrackInfo>, index: Int) = command { play(tracks.map { it.key }, index) }
@@ -235,8 +430,20 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         daemon?.close()
     }
 
-    private companion object {
-        const val TAG = "kopuz-ui"
-        const val RETRY_MS = 1_000L
+    companion object {
+        private const val TAG = "kopuz-ui"
+        private const val RETRY_MS = 1_000L
+        private const val HOME_ROW = 20
+
+        fun jobKey(kind: kopuz.v1.KopuzOuterClass.JobKind): String = when (kind) {
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_SCAN -> "job_scan"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_LIBRARY_SYNC -> "job_library_sync"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_FAVORITES_SYNC -> "job_favorites_sync"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_PLAYLIST_SYNC -> "job_playlist_sync"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_DOWNLOAD -> "job_download"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_URL_DOWNLOAD -> "job_url_download"
+            kopuz.v1.KopuzOuterClass.JobKind.JOB_KIND_AUDIO_RIP -> "job_audio_rip"
+            else -> "job"
+        }
     }
 }

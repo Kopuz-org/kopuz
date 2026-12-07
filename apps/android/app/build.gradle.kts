@@ -8,7 +8,26 @@ plugins {
 
 val repo = rootProject.layout.projectDirectory.dir("../..")
 val rustJniLibs = layout.buildDirectory.dir("rust/jniLibs")
-val vendoredKotlin = layout.buildDirectory.dir("generated/vendored/kotlin")
+val i18nAssets = layout.buildDirectory.dir("generated/i18n/assets")
+val paletteKotlin = layout.buildDirectory.dir("generated/palettes/kotlin")
+
+/** Kopuz has one version: the root workspace's. */
+val kopuzVersion: String = providers.fileContents(repo.file("Cargo.toml")).asText.get().lines()
+    .dropWhile { it.trim() != "[workspace.package]" }
+    .firstNotNullOf { Regex("""^version = "(.+)"$""").find(it.trim())?.groupValues?.get(1) }
+val nightly = "-nightly." in kopuzVersion
+
+/**
+ * The versionCode the legacy app packed (major*10000 + minor*100 + patch, a pre-release of x.y.0 one
+ * below it), so a release updates an existing install; a nightly is its date and run (202612062).
+ */
+val kopuzVersionCode: Int = if (nightly) {
+    val (date, run) = Regex("""-nightly\.(\d{8})(?:\.(\d))?$""").find(kopuzVersion)!!.destructured
+    date.toInt() * 10 + (run.toIntOrNull() ?: 0)
+} else {
+    val (major, minor, patch) = kopuzVersion.substringBefore('-').split('.').map(String::toInt)
+    major * 10000 + minor * 100 + patch - if ('-' in kopuzVersion) 1 else 0
+}
 
 android {
     // The player's shared Kotlin refers to `R` unqualified from package moe.kopuz.kopuz.
@@ -18,29 +37,44 @@ android {
     ndkVersion = "26.3.11579264"
 
     defaultConfig {
-        applicationId = "moe.kopuz.kopuz.compose"
+        applicationId = if (nightly) "moe.kopuz.kopuz.nightly" else "moe.kopuz.kopuz"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.0.0"
+        versionCode = kopuzVersionCode
+        versionName = kopuzVersion
+        resValue("string", "app_name", if (nightly) "Kopuz Nightly" else "Kopuz")
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    signingConfigs {
+        System.getenv("KOPUZ_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }?.let { keystore ->
+            create("kopuz") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("KOPUZ_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KOPUZ_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("KOPUZ_ANDROID_KEY_PASSWORD") ?: System.getenv("KOPUZ_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("kopuz") ?: signingConfigs.getByName("debug")
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        resValues = true
+    }
 
     sourceSets {
         getByName("main") {
             kotlin.srcDir(repo.dir("daemon/player/android-src/java").asFile)
-            kotlin.srcDir(vendoredKotlin.get().asFile)
-            res.srcDir(repo.dir("apps/kopuz/mobile/android/kopuz-app/res").asFile)
+            kotlin.srcDir(paletteKotlin.get().asFile)
             jniLibs.srcDir(rustJniLibs.get().asFile)
+            assets.srcDir(i18nAssets.get().asFile)
         }
     }
 
@@ -67,10 +101,39 @@ protobuf {
     }
 }
 
-/** rustls-platform-verifier's Kotlin half, which the GPUI app vendors beside its own activity stand-in. */
-val vendorRustlsKotlin by tasks.registering(Sync::class) {
-    from(repo.dir("apps/kopuz/mobile/android/kopuz-app/kotlin")) { include("org/rustls/**") }
-    into(vendoredKotlin)
+/** Kopuz's Fluent translations, resolved at runtime by `I18n`. */
+val copyTranslations by tasks.registering(Sync::class) {
+    from(repo.dir("apps/common/i18n/locales")) { include("*.ftl") }
+    into(i18nAssets.map { it.dir("i18n") })
+}
+
+/** The desktop app's built-in themes, read from its Rust source so both apps offer the same ones. */
+val generatePalettes by tasks.registering {
+    val source = repo.file("apps/kopuz/crates/theme/src/palettes.rs")
+    val out = paletteKotlin
+    inputs.file(source)
+    outputs.dir(out)
+    doLast {
+        val text = source.asFile.readText().substringBefore("#[cfg(test)]")
+        val field = Regex("""(\w+): (?:"([^"]*)"|(true|false))""")
+        val keys = listOf(
+            "bg", "raised", "surface", "text", "text_muted", "accent", "accent_soft", "accent_alt",
+            "accent_deep", "highlight", "highlight_dark", "progress", "danger",
+        )
+        val entries = text.split("Palette {").drop(1).map { block ->
+            val values = field.findAll(block.substringBefore("}")).associate { it.groupValues[1] to (it.groupValues[2].ifEmpty { it.groupValues[3] }) }
+            val colors = keys.joinToString(", ") { "0xFF" + values.getValue(it).removePrefix("#").uppercase() }
+            "    KopuzPalette(\"${values.getValue("name")}\", ${values.getValue("dark")}, $colors),"
+        }
+        val file = out.get().file("moe/kopuz/kopuz/compose/ui/BuiltInPalettes.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            "package moe.kopuz.kopuz.compose.ui\n\n" +
+                "/** Generated from apps/kopuz/crates/theme/src/palettes.rs. */\n" +
+                "internal val BUILT_IN_PALETTES: List<KopuzPalette> = listOf(\n" +
+                entries.joinToString("\n") + "\n)\n",
+        )
+    }
 }
 
 /** The daemon core, cross-compiled by cargo outside Gradle's toolchain. */
@@ -80,7 +143,7 @@ val buildRustCore by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
-tasks.named("preBuild") { dependsOn(vendorRustlsKotlin, buildRustCore) }
+tasks.named("preBuild") { dependsOn(copyTranslations, generatePalettes, buildRustCore) }
 
 dependencies {
     val bom = platform(libs.compose.bom)

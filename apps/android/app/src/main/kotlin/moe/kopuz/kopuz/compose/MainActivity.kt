@@ -11,7 +11,14 @@ import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.luminance
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,11 +41,20 @@ class MainActivity : ComponentActivity(), AppHost {
             if (granted) viewModel.rescan()
         }
 
+    /** Set while the UI, not the daemon, is waiting on the folder picker. */
+    private var pendingFolder: ((String?) -> Unit)? = null
+
     private val folderPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             val path = uri?.let(::treeUriToPath)
             if (uri != null && path == null) Log.w(TAG, "picked folder has no filesystem path: $uri")
-            MediaReceiver.nativeOnAction(if (path != null) "folder-picked:$path" else "folder-cancelled")
+            val reply = pendingFolder
+            pendingFolder = null
+            if (reply != null) {
+                reply(path)
+            } else {
+                MediaReceiver.nativeOnAction(if (path != null) "folder-picked:$path" else "folder-cancelled")
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,11 +62,31 @@ class MainActivity : ComponentActivity(), AppHost {
         super.onCreate(savedInstanceState)
         AppHost.current = this
         KopuzCore.load()
+        I18n.load(this, null)
         MediaSessionHelper.init(this)
         askForPermissions()
         setContent {
-            KopuzTheme {
-                KopuzApp(viewModel)
+            val config by viewModel.config.collectAsStateWithLifecycle()
+            KopuzTheme(config) {
+                val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                LaunchedEffect(dark) {
+                    val bars = if (dark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                }
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                KopuzApp(
+                    viewModel = viewModel,
+                    onboarded = prefs.getBoolean(ONBOARDED, false),
+                    onOnboarded = { prefs.edit().putBoolean(ONBOARDED, true).apply() },
+                    pickFolder = { reply ->
+                        pendingFolder = reply
+                        folderPicker.launch(null)
+                    },
+                )
             }
         }
     }
@@ -124,5 +160,6 @@ class MainActivity : ComponentActivity(), AppHost {
         const val TAG = "kopuz-ui"
         const val PREFS = "kopuz"
         const val ASKED_BATTERY = "asked_battery_exemption"
+        const val ONBOARDED = "onboarded"
     }
 }

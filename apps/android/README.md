@@ -20,4 +20,10 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug build installs as `moe.kopuz.kopuz.compose`, beside the GPUI app.
+It installs as `moe.kopuz.kopuz`, the id the earlier Android apps shipped under, with Kopuz's
+version (the root `Cargo.toml`) and the versionCode packed from it, so it updates an existing install.
+A nightly version builds Kopuz Nightly (`moe.kopuz.kopuz.nightly`), which installs beside it.
+
+`assembleRelease` signs with `KOPUZ_ANDROID_KEYSTORE` (with `KOPUZ_ANDROID_KEYSTORE_PASSWORD`,
+`KOPUZ_ANDROID_KEY_ALIAS` and optionally `KOPUZ_ANDROID_KEY_PASSWORD`) when it is set, and with the
+debug key otherwise.

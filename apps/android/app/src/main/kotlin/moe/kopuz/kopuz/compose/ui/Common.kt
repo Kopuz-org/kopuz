@@ -14,11 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,13 +46,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kopuz.v1.KopuzOuterClass.TrackInfo
-import moe.kopuz.kopuz.R
 import moe.kopuz.kopuz.compose.Art
+import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.Playhead
+
+/** A Fluent message, resolved in the current language. */
+fun t(key: String, vararg args: Pair<String, Any>): String = I18n.t(key, *args)
 
 typealias CoverLoader = suspend (Art, Boolean) -> ImageBitmap?
 
@@ -61,6 +66,10 @@ data class TrackActions(
     val toggleFavorite: (String) -> Unit,
     val openAlbum: ((TrackInfo) -> Unit)?,
     val openArtist: ((TrackInfo) -> Unit)?,
+    val addToPlaylist: ((TrackInfo) -> Unit)? = null,
+    val startRadio: ((TrackInfo) -> Unit)? = null,
+    val download: ((TrackInfo) -> Unit)? = null,
+    val removeAt: ((Int) -> Unit)? = null,
 )
 
 @Composable
@@ -119,32 +128,56 @@ fun TrackRow(
         trailingContent = {
             Box {
                 IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(R.string.more))
+                    Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to track.title))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    MenuEntry(R.string.play_next, Icons.AutoMirrored.Rounded.QueueMusic) {
+                    MenuEntry(t("play_next"), Icons.AutoMirrored.Rounded.QueueMusic) {
                         menu = false
                         actions.playNext(track)
                     }
-                    MenuEntry(R.string.add_to_queue, Icons.AutoMirrored.Rounded.PlaylistAdd) {
+                    MenuEntry(t("add_to_queue"), Icons.AutoMirrored.Rounded.PlaylistAdd) {
                         menu = false
                         actions.addToQueue(track)
                     }
+                    actions.addToPlaylist?.let { add ->
+                        MenuEntry(t("add_to_playlist"), Icons.AutoMirrored.Rounded.PlaylistAdd) {
+                            menu = false
+                            add(track)
+                        }
+                    }
+                    actions.startRadio?.let { radio ->
+                        MenuEntry(t("start_radio"), Icons.Rounded.Radio) {
+                            menu = false
+                            radio(track)
+                        }
+                    }
+                    actions.download?.takeIf { !track.offline }?.let { download ->
+                        MenuEntry(t("download_offline"), Icons.Rounded.Download) {
+                            menu = false
+                            download(track)
+                        }
+                    }
+                    actions.removeAt?.let { remove ->
+                        MenuEntry(t("remove_from_playlist"), Icons.Rounded.RemoveCircleOutline) {
+                            menu = false
+                            remove(index)
+                        }
+                    }
                     MenuEntry(
-                        if (favorite) R.string.unfavorite else R.string.favorite,
+                        t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
                         if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     ) {
                         menu = false
                         actions.toggleFavorite(track.key)
                     }
                     if (actions.openAlbum != null && track.albumId.isNotBlank()) {
-                        MenuEntry(R.string.go_to_album, Icons.Rounded.Album) {
+                        MenuEntry(t("go_to_album"), Icons.Rounded.Album) {
                             menu = false
                             actions.openAlbum.invoke(track)
                         }
                     }
                     if (actions.openArtist != null && track.creditsCount > 0) {
-                        MenuEntry(R.string.go_to_artist, Icons.Rounded.Person) {
+                        MenuEntry(t("go_to_artist"), Icons.Rounded.Person) {
                             menu = false
                             actions.openArtist.invoke(track)
                         }
@@ -160,9 +193,9 @@ fun TrackRow(
 }
 
 @Composable
-private fun MenuEntry(label: Int, icon: ImageVector, onClick: () -> Unit) {
+private fun MenuEntry(label: String, icon: ImageVector, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(stringResource(label)) },
+        text = { Text(label) },
         leadingIcon = { Icon(icon, contentDescription = null) },
         onClick = onClick,
     )
