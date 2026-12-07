@@ -177,8 +177,14 @@ impl Source for Clippsly {
         let ids = track_ids(item_refs.iter().map(String::as_str))?;
         let client = self.client()?;
         let id = client.create_playlist(name)?.to_string();
-        if !ids.is_empty() {
-            client.add_playlist_tracks(&id, &ids)?;
+        if !ids.is_empty()
+            && let Err(error) = client.add_playlist_tracks(&id, &ids)
+        {
+            // An empty playlist left behind would sync back as a stray.
+            if let Err(cleanup) = client.delete_playlist(&id) {
+                kopuz_plugin_sdk::warn!("Clippsly playlist {id} left behind: {cleanup:?}");
+            }
+            return Err(error);
         }
         Ok(id)
     }
@@ -222,16 +228,7 @@ fn file_into_album(
     tags: &tags::Tags,
 ) -> Result<()> {
     let artist = tags.album_artist.as_deref().or(tags.artist.as_deref());
-    let Some(id) = client
-        .albums()?
-        .into_iter()
-        .filter(|row| row.title.trim().eq_ignore_ascii_case(album))
-        .find(|row| match (row.artist.as_deref(), artist) {
-            (Some(theirs), Some(ours)) => theirs.trim().eq_ignore_ascii_case(ours),
-            _ => true,
-        })
-        .map(|row| row.id)
-    else {
+    let Some(id) = album_for(&client.albums()?, album, artist) else {
         return Ok(());
     };
     client.add_album_tracks(id, &[track])?;
@@ -243,6 +240,27 @@ fn file_into_album(
         client.reorder_album(id, &order)?;
     }
     Ok(())
+}
+
+/// The album with this title by this artist. Without an artist on both
+/// sides, only a title no other album shares.
+fn album_for(rows: &[client::AlbumRow], title: &str, artist: Option<&str>) -> Option<u64> {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let titled: Vec<&client::AlbumRow> =
+        rows.iter().filter(|row| same(&row.title, title)).collect();
+    if let Some(artist) = artist
+        && let Some(row) = titled.iter().find(|row| {
+            row.artist
+                .as_deref()
+                .is_some_and(|theirs| same(theirs, artist))
+        })
+    {
+        return Some(row.id);
+    }
+    match titled.as_slice() {
+        [only] if artist.is_none() || only.artist.is_none() => Some(only.id),
+        _ => None,
+    }
 }
 
 /// The album order with `track` moved to its track number, or `None` when it
@@ -315,6 +333,33 @@ mod tests {
         assert_eq!(placed(&[1, 2, 9], 9, 3), None);
         assert_eq!(placed(&[1, 9], 9, 7), None, "past the end stays last");
         assert_eq!(placed(&[9, 1], 9, 0), None);
+    }
+
+    #[test]
+    fn an_upload_joins_only_an_album_it_clearly_belongs_to() {
+        let row = |id, title: &str, artist: Option<&str>| client::AlbumRow {
+            id,
+            title: title.into(),
+            artist: artist.map(Into::into),
+        };
+        let rows = [
+            row(1, "Hits", None),
+            row(2, "Hits", Some("Ada")),
+            row(3, "Solo", None),
+        ];
+        assert_eq!(
+            album_for(&rows, "hits", Some("ada")),
+            Some(2),
+            "the artist decides"
+        );
+        assert_eq!(album_for(&rows, "Hits", Some("Bo")), None);
+        assert_eq!(album_for(&rows, "Hits", None), None, "two share the title");
+        assert_eq!(album_for(&rows, "Solo", Some("Bo")), Some(3));
+        assert_eq!(
+            album_for(&[row(4, "Solo", Some("Ada"))], "Solo", None),
+            Some(4)
+        );
+        assert_eq!(album_for(&rows, "Other", None), None);
     }
 
     #[test]

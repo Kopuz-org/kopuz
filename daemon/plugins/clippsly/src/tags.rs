@@ -48,11 +48,11 @@ pub fn read(content: &[u8]) -> Tags {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     };
-    let cover = file
-        .tags()
-        .iter()
-        .find_map(|tag| best_picture(tag.pictures()))
-        .and_then(cover);
+    let pictures = || file.tags().iter().flat_map(|tag| tag.pictures());
+    let cover = pictures()
+        .filter(|picture| picture.pic_type() == PictureType::CoverFront)
+        .find_map(cover)
+        .or_else(|| pictures().find_map(cover));
     Tags {
         title: text(tag.title()),
         artist: text(tag.artist()),
@@ -65,13 +65,6 @@ pub fn read(content: &[u8]) -> Tags {
             .is_some_and(is_explicit),
         cover,
     }
-}
-
-fn best_picture(pictures: &[Picture]) -> Option<&Picture> {
-    pictures
-        .iter()
-        .find(|picture| picture.pic_type() == PictureType::CoverFront)
-        .or_else(|| pictures.first())
 }
 
 /// Clippsly takes JPEG, PNG, WebP and GIF covers. Tag MIME types are often
