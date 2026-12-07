@@ -1,0 +1,37 @@
+# The Kopuz daemon core for the Compose app: a cdylib whose one JNI entry starts the
+# core in the app's process and serves it with kopuzd over a Unix socket in the
+# app's files directory. Its own workspace, like apps/kopuz/mobile; Cargo.lock
+# is seeded from the root lock so shared crates keep kopuz's versions.
+[package]
+name = "kopuz-compose-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "kopuz_compose"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[workspace]
+
+[dependencies]
+kopuz_core = { package = "kopuz-daemon", path = "../../../daemon/core" }
+kopuzd = { package = "kopuz-kopuzd", path = "../../../daemon/kopuzd" }
+db = { package = "kopuz-db", path = "../../../daemon/db" }
+tokio = { version = "1.53", features = ["rt-multi-thread", "time", "sync", "macros"] }
+log = "0.4.33"
+tracing = { version = "0.1", features = ["log"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+jni = "0.21"
+jni22 = { package = "jni", version = "0.22" }
+ndk-context = "0.1"
+rustls-platform-verifier = "0.7"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+debug = "line-tables-only"
+strip = "debuginfo"
