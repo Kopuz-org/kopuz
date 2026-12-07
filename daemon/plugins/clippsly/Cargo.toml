@@ -20,3 +20,4 @@ kopuz-plugin-sdk = { path = "../sdk" }
 url = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+lofty = { workspace = true }

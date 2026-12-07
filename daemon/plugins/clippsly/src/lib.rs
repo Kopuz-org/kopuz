@@ -1,16 +1,18 @@
 //! Clippsly, a music locker, as a kopuz plugin.
 //!
-//! The library is the person's uploads. Clippsly keeps no favorites or
-//! playlists, so the plugin leaves both to kopuz.
+//! The library is the person's uploads, and its playlists hold only those.
+//! Clippsly keeps no favorites, so the plugin leaves them to kopuz.
 
 mod client;
+mod tags;
 
 use std::collections::BTreeMap;
 
 use client::ClippslyClient;
 use kopuz_plugin_sdk::{
-    Album, ArtistCredit, AuthOutcome, AuthSession, Connection, LibrarySnapshot, Result, Source,
-    SourceError, StorageQuota, StreamInfo, StreamQuality, Track, cover,
+    Album, ArtistCredit, AuthOutcome, AuthSession, Connection, LibrarySnapshot, PlaylistEntry,
+    PlaylistMeta, Result, Source, SourceError, StorageQuota, StreamInfo, StreamQuality, Track,
+    cover,
 };
 
 const SERVICE: &str = "clippsly";
@@ -47,6 +49,7 @@ impl Clippsly {
             track_number: row.track_position,
             artists: vec![row.artist.clone()],
             credits: vec![ArtistCredit::unlinked(row.artist)],
+            explicit: row.is_explicit.unwrap_or(false),
             ..Track::default()
         }
     }
@@ -85,6 +88,7 @@ impl Source for Clippsly {
         let mut tracks = Vec::with_capacity(rows.len());
         for row in rows {
             let genre = row.genre.clone().unwrap_or_default();
+            let year = row.release_date.map_or(0, year_of);
             let track = self.track(row);
             albums
                 .entry(track.album_id.clone())
@@ -93,7 +97,7 @@ impl Source for Clippsly {
                     title: track.album.clone(),
                     artist: track.artist.clone(),
                     genre,
-                    year: 0,
+                    year,
                     cover: track.cover.clone(),
                     artist_id: None,
                 });
@@ -126,8 +130,159 @@ impl Source for Clippsly {
     }
 
     fn upload_track(&self, filename: &str, content: Vec<u8>) -> Result<()> {
-        self.client()?.upload(filename, content)
+        let client = self.client()?;
+        let tags = tags::read(&content);
+        let track = client.upload(filename, content, &tags)?;
+        // The upload stands whatever happens here; failing the call would
+        // only invite a duplicate upload.
+        if let (Some(track), Some(album)) = (track, tags.album.as_deref())
+            && let Err(error) = file_into_album(client, track, album, &tags)
+        {
+            kopuz_plugin_sdk::warn!("Clippsly upload kept out of album {album}: {error:?}");
+        }
+        Ok(())
     }
+
+    fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>> {
+        Ok(self
+            .client()?
+            .playlists()?
+            .into_iter()
+            .map(|playlist| PlaylistMeta {
+                id: playlist.playlist_id.to_string(),
+                name: playlist.playlist_name,
+                image_tag: None,
+            })
+            .collect())
+    }
+
+    fn fetch_playlist_entries(&self, playlist_id: &str) -> Result<Vec<Track>> {
+        Ok(self
+            .client()?
+            .playlist_tracks(playlist_id)?
+            .into_iter()
+            .map(|row| self.track(row))
+            .collect())
+    }
+
+    fn add_to_playlist(&self, playlist_id: &str, item_refs: &[String]) -> Result<Vec<String>> {
+        let ids = track_ids(item_refs.iter().map(String::as_str))?;
+        if !ids.is_empty() {
+            self.client()?.add_playlist_tracks(playlist_id, &ids)?;
+        }
+        Ok(item_refs.to_vec())
+    }
+
+    fn create_playlist(&self, name: &str, item_refs: &[String]) -> Result<String> {
+        let ids = track_ids(item_refs.iter().map(String::as_str))?;
+        let client = self.client()?;
+        let id = client.create_playlist(name)?.to_string();
+        if !ids.is_empty()
+            && let Err(error) = client.add_playlist_tracks(&id, &ids)
+        {
+            // An empty playlist left behind would sync back as a stray.
+            if let Err(cleanup) = client.delete_playlist(&id) {
+                kopuz_plugin_sdk::warn!("Clippsly playlist {id} left behind: {cleanup:?}");
+            }
+            return Err(error);
+        }
+        Ok(id)
+    }
+
+    fn remove_from_playlist(&self, playlist_id: &str, entry: &PlaylistEntry, _: u32) -> Result<()> {
+        let ids = track_ids([entry.key.as_str()])?;
+        self.client()?.remove_playlist_tracks(playlist_id, &ids)
+    }
+
+    fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        ordered: &[PlaylistEntry],
+        _: &PlaylistEntry,
+        _: u32,
+    ) -> Result<()> {
+        let ids = track_ids(ordered.iter().map(|entry| entry.key.as_str()))?;
+        self.client()?.reorder_playlist(playlist_id, &ids)
+    }
+
+    fn delete_remote_playlist(&self, playlist_id: &str) -> Result<()> {
+        self.client()?.delete_playlist(playlist_id)
+    }
+}
+
+fn track_ids<'a>(refs: impl IntoIterator<Item = &'a str>) -> Result<Vec<u64>> {
+    refs.into_iter()
+        .map(|item| {
+            item.parse()
+                .map_err(|_| SourceError::InvalidInput("not a Clippsly track".into()))
+        })
+        .collect()
+}
+
+/// Clippsly has no call that makes an empty album, so an upload joins one the
+/// locker already holds under the same title, at its track number.
+fn file_into_album(
+    client: &ClippslyClient,
+    track: u64,
+    album: &str,
+    tags: &tags::Tags,
+) -> Result<()> {
+    let artist = tags.album_artist.as_deref().or(tags.artist.as_deref());
+    let Some(id) = album_for(&client.albums()?, album, artist) else {
+        return Ok(());
+    };
+    client.add_album_tracks(id, &[track])?;
+    let Some(number) = tags.track_number else {
+        return Ok(());
+    };
+    let current = client.album_track_ids(id)?;
+    if let Some(order) = placed(&current, track, number) {
+        client.reorder_album(id, &order)?;
+    }
+    Ok(())
+}
+
+/// The album with this title by this artist. Without an artist on both
+/// sides, only a title no other album shares.
+fn album_for(rows: &[client::AlbumRow], title: &str, artist: Option<&str>) -> Option<u64> {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let titled: Vec<&client::AlbumRow> =
+        rows.iter().filter(|row| same(&row.title, title)).collect();
+    if let Some(artist) = artist
+        && let Some(row) = titled.iter().find(|row| {
+            row.artist
+                .as_deref()
+                .is_some_and(|theirs| same(theirs, artist))
+        })
+    {
+        return Some(row.id);
+    }
+    match titled.as_slice() {
+        [only] if artist.is_none() || only.artist.is_none() => Some(only.id),
+        _ => None,
+    }
+}
+
+/// The album order with `track` moved to its track number, or `None` when it
+/// already sits there.
+fn placed(current: &[u64], track: u64, number: u32) -> Option<Vec<u64>> {
+    let mut order: Vec<u64> = current.iter().copied().filter(|id| *id != track).collect();
+    let index = (number as usize).saturating_sub(1).min(order.len());
+    order.insert(index, track);
+    (order != current).then_some(order)
+}
+
+/// The UTC year of a Unix timestamp (Hinnant's civil-from-days).
+fn year_of(seconds: i64) -> u16 {
+    let days = seconds.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let year = year_of_era + era * 400 + i64::from(month_index >= 10);
+    u16::try_from(year).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -154,6 +309,63 @@ mod tests {
             track.cover.as_deref(),
             Some("https://listener.example.test/covers/7.jpg")
         );
+    }
+
+    #[test]
+    fn explicit_and_release_year_carry_over() {
+        let source = Clippsly {
+            client: ClippslyClient::new("https://listener.example.test", "p"),
+        };
+        let row = serde_json::from_value(serde_json::json!({
+            "id": 9, "title": "Single", "artist": "Artist", "is_explicit": true,
+            "release_date": 1_704_067_199
+        }))
+        .unwrap();
+        assert!(source.track(row).explicit);
+        assert_eq!(year_of(1_704_067_199), 2023);
+        assert_eq!(year_of(1_704_067_200), 2024);
+        assert_eq!(year_of(0), 1970);
+    }
+
+    #[test]
+    fn an_upload_moves_to_its_track_number() {
+        assert_eq!(placed(&[1, 2, 9], 9, 2), Some(vec![1, 9, 2]));
+        assert_eq!(placed(&[1, 2, 9], 9, 3), None);
+        assert_eq!(placed(&[1, 9], 9, 7), None, "past the end stays last");
+        assert_eq!(placed(&[9, 1], 9, 0), None);
+    }
+
+    #[test]
+    fn an_upload_joins_only_an_album_it_clearly_belongs_to() {
+        let row = |id, title: &str, artist: Option<&str>| client::AlbumRow {
+            id,
+            title: title.into(),
+            artist: artist.map(Into::into),
+        };
+        let rows = [
+            row(1, "Hits", None),
+            row(2, "Hits", Some("Ada")),
+            row(3, "Solo", None),
+        ];
+        assert_eq!(
+            album_for(&rows, "hits", Some("ada")),
+            Some(2),
+            "the artist decides"
+        );
+        assert_eq!(album_for(&rows, "Hits", Some("Bo")), None);
+        assert_eq!(album_for(&rows, "Hits", None), None, "two share the title");
+        assert_eq!(album_for(&rows, "Solo", Some("Bo")), Some(3));
+        assert_eq!(
+            album_for(&[row(4, "Solo", Some("Ada"))], "Solo", None),
+            Some(4)
+        );
+        assert_eq!(album_for(&rows, "Other", None), None);
+    }
+
+    #[test]
+    fn playlist_refs_must_be_clippsly_ids() {
+        assert_eq!(track_ids(["4", "5"]).unwrap(), [4, 5]);
+        assert!(track_ids(["/music/a.flac"]).is_err());
     }
 
     #[test]

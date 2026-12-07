@@ -865,3 +865,55 @@ async fn a_subsonic_stream_is_left_to_the_load_to_resolve() {
         .expect("a stream URL");
     assert!(info.url.contains("/rest/stream.view"), "{}", info.url);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clippsly_playlists_sync_through_the_plugin() {
+    let server = FakeServer::start(HashMap::from([
+        (
+            "/v1/playlists",
+            (
+                200,
+                serde_json::json!({
+                    "success": true,
+                    "playlists": [{ "playlist_id": 4, "user_id": 1, "playlist_name": "Road" }]
+                })
+                .to_string(),
+            ),
+        ),
+        (
+            "/v1/playlists/4",
+            (
+                200,
+                serde_json::json!({
+                    "success": true,
+                    "playlist": {
+                        "playlist_id": 4,
+                        "playlist_name": "Road",
+                        "tracks": [
+                            { "id": 12, "title": "First", "artist": "Ada", "is_explicit": true },
+                            { "id": 11, "title": "Second", "artist": "Bo" }
+                        ]
+                    }
+                })
+                .to_string(),
+            ),
+        ),
+    ]))
+    .await;
+    let db = db::init(&unique_db()).await.unwrap();
+    let (sources, active) = sources_for(MusicService::Clippsly, &server.url);
+    let src = source::resolve(db, &sources, &active);
+
+    assert_eq!(src.capabilities().playlists, PlaylistOps::Reorder);
+    let playlists = src.fetch_playlists().await.expect("playlists");
+    assert_eq!(playlists.len(), 1);
+    assert_eq!(
+        (playlists[0].id.as_str(), playlists[0].name.as_str()),
+        ("4", "Road")
+    );
+    let tracks = src.fetch_playlist_entries("4").await.expect("entries");
+    let titles: Vec<&str> = tracks.iter().map(|track| track.title.as_str()).collect();
+    assert_eq!(titles, ["First", "Second"]);
+    assert!(tracks[0].explicit);
+    assert_eq!(tracks[1].id.key(), "11");
+}

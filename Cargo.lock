@@ -3675,6 +3675,7 @@ name = "kopuz-plugin-clippsly"
 version = "1.2.0"
 dependencies = [
  "kopuz-plugin-sdk",
+ "lofty",
  "serde",
  "serde_json",
  "url",
