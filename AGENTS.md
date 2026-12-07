@@ -154,3 +154,12 @@ of it, an agent:
   existing branch of the PR it is updating, and asks before starting one;
 - never adds an AI `Co-authored-by:` trailer or a "Generated with …" footer to
   a commit, issue or PR. The AI usage checkbox is the only disclosure.
+
+When the human is a maintainer, `FormalSnake`, `temidaradev`, `UMCEKO`,
+`kosa12`, `NotAShelf` or `ak4duy` (`gh api user --jq .login`), the agent may
+also work on its own: open issues and PRs, open PRs ready for review, start
+branches, make follow-up commits and reply to reviewers without being asked
+each time. It also leaves the AI usage box unticked: the box flags a
+contribution for the extra review AI-written code gets, which a maintainer's
+own work does not need. Everything else above, and the bar in
+`CONTRIBUTING.md`, still applies.
