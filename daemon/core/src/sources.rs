@@ -94,10 +94,26 @@ impl Upstream for Network {
     }
 
     async fn internet(&self, urls: &[String]) -> Verdict {
+        if let Some(verdict) = network::platform_verdict() {
+            return verdict;
+        }
         let Some(client) = network::check_client() else {
             return Verdict::Unchecked;
         };
-        network::check(urls, |url| {
+        // Include an HTTPS 204 probe alongside the default plain-HTTP portal checks so ISP/VPN
+        // port-80 interference never triggers a false offline drop.
+        let mut probe_urls = urls.to_vec();
+        let https_fallback = "https://connectivitycheck.gstatic.com/generate_204";
+        if urls.len() == config::DEFAULT_CONNECTIVITY_CHECK_URLS.len()
+            && urls
+                .iter()
+                .zip(config::DEFAULT_CONNECTIVITY_CHECK_URLS.iter())
+                .all(|(a, b)| a == b)
+            && !probe_urls.iter().any(|u| u == https_fallback)
+        {
+            probe_urls.push(https_fallback.to_string());
+        }
+        network::check(&probe_urls, |url| {
             let client = client.clone();
             async move { network::probe(&client, url).await }
         })

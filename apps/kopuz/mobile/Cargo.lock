@@ -6042,6 +6042,7 @@ dependencies = [
  "kopuz-db",
  "log",
  "ndk-context",
+ "rust-embed",
  "rustls-platform-verifier",
  "theme",
  "tokio",
@@ -8212,6 +8213,7 @@ dependencies = [
  "settings_appearance",
  "settings_sources",
  "store",
+ "theme",
  "tracing",
 ]
 

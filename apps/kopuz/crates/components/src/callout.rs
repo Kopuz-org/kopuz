@@ -73,39 +73,61 @@ impl Callout {
 }
 
 impl RenderOnce for Callout {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let warning = self.tone == CalloutTone::Warning;
-        let ink = match warning {
-            true => cx.theme().warning,
-            false => style::white(INFO_TEXT, cx),
+        let (ink, glyph_ink, wash) = if material {
+            match warning {
+                true => (
+                    m3.on_tertiary_container,
+                    m3.on_tertiary_container,
+                    m3.tertiary_container,
+                ),
+                false => (
+                    m3.on_surface_variant,
+                    m3.on_surface_variant,
+                    m3.surface_container_high,
+                ),
+            }
+        } else {
+            let ink = match warning {
+                true => cx.theme().warning,
+                false => style::white(INFO_TEXT, cx),
+            };
+            let glyph_ink = match warning {
+                true => ink,
+                false => style::white(INFO_ICON, cx),
+            };
+            let wash = match warning {
+                true => cx.theme().warning.opacity(0.1),
+                false => style::white(style::RAISED, cx),
+            };
+            (ink, glyph_ink, wash)
         };
-        let (border, wash) = match warning {
-            true => (
-                cx.theme().warning.opacity(0.3),
-                cx.theme().warning.opacity(0.1),
-            ),
-            false => (
-                style::white(style::BORDER, cx),
-                style::white(style::RAISED, cx),
-            ),
+        let border = match warning {
+            true => cx.theme().warning.opacity(0.3),
+            false => style::white(style::BORDER, cx),
         };
         let glyph = self.icon.map(|path| {
             icons::icon(path)
                 .with_size(style::text_11())
-                .text_color(match warning {
-                    true => ink,
-                    false => style::white(INFO_ICON, cx),
-                })
+                .text_color(glyph_ink)
         });
         let id = self.id.unwrap_or_else(|| self.text.clone());
+        let large = crate::m3::ShapeScale::of(window).large;
         v_flex()
             .w_full()
             .gap_2()
             .px_5()
             .py_3()
-            .rounded(style::radius_xl())
-            .border_1()
-            .border_color(border)
+            .map(|box_| match material {
+                true => box_.rounded(large),
+                false => box_
+                    .rounded(style::radius_xl())
+                    .border_1()
+                    .border_color(border),
+            })
             .bg(wash)
             .child(
                 h_flex()

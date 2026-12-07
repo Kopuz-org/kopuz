@@ -4,17 +4,18 @@
 //! whenever `Chrome::is_sheet_open`, so opening and closing go through the same state as on desktop.
 
 use components::format::t;
+use components::m3::{ShapeScale, SpringToken};
 use components::phone::{Pan, Swipe, on_pan};
 use components::{
     Cover, IconButton, IconTone, MetaLayout, NowPlayingMeta, Picture, PlayPauseButton,
-    TransportMetrics, TransportOverflow, icons, lit_accent, style,
+    TransportMetrics, TransportOverflow, icons, lit_accent, motion, skin, style,
 };
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px, size,
+    Window, div, px, relative, size,
 };
 use store::layout::SheetTab;
 use store::{Chrome, PlayerModel, actions};
@@ -26,7 +27,17 @@ use crate::swap::SwapFrame;
 
 /// The compact bar's height: a thumbnail and two touch targets with a little room around them.
 pub(crate) const BAR_HEIGHT: Pixels = px(64.);
+/// Floating Material 3 Expressive mini-player card (64dp card + 12dp breathing room above the nav bar).
+pub(crate) const M3_BAR_HEIGHT: Pixels = px(76.);
 const BAR_COVER: Pixels = px(44.);
+
+/// Compact bar slot height on a phone: 76dp for the floating M3 Expressive card, 64dp otherwise.
+pub(crate) fn compact_bar_height() -> Pixels {
+    match skin::material() {
+        true => M3_BAR_HEIGHT,
+        false => BAR_HEIGHT,
+    }
+}
 const BAR_GLYPH: Pixels = px(22.);
 const GLYPH: Pixels = px(20.);
 const CLOSE_GLYPH: Pixels = px(24.);
@@ -114,11 +125,20 @@ impl NowPlaying {
         let track = self.track(cx);
         let swap = self.swap_frame(track.as_ref(), window, cx);
         let cover = self.cover_slot(BAR_COVER, track.as_ref(), &swap, cx);
-        let (playing, loaded) = {
+        let (playing, loaded, played) = {
             let player = PlayerModel::global(cx).read(cx);
-            (player.is_playing(), player.track().is_some())
+            (
+                player.is_playing(),
+                player.track().is_some(),
+                crate::played_fraction(player),
+            )
         };
-        let muted = cx.theme().muted_foreground;
+        let material = skin::material();
+        let m3 = theme::m3(cx);
+        let muted = match material {
+            true => m3.on_surface_variant,
+            false => cx.theme().muted_foreground,
+        };
         let drag = self.bar_drag;
         let text = match track.as_ref() {
             Some(track) => two_lines(track, muted),
@@ -131,6 +151,81 @@ impl NowPlaying {
         let pan = move |pan: Pan, _: &mut Window, cx: &mut App| {
             owner.update(cx, |this, cx| this.bar_pan(pan, cx)).ok();
         };
+
+        if material {
+            let shapes = ShapeScale::of(window);
+            let card = v_flex()
+                .id("bar-compact")
+                .w_full()
+                .h(BAR_HEIGHT)
+                .flex_shrink_0()
+                .overflow_hidden()
+                .rounded(shapes.large_increased)
+                .bg(m3.surface_container_high)
+                .shadow_md()
+                .cursor_pointer()
+                .on_click(|_, _, cx| {
+                    theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                    set_player(true, cx);
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(10.))
+                        .gap(px(10.))
+                        .items_center()
+                        .child(cover)
+                        .child(text)
+                        .child(
+                            PlayPauseButton::new("bar-compact-play")
+                                .playing(playing)
+                                .size(px(44.), px(20.))
+                                .disabled(!loaded)
+                                .stop_propagation(true)
+                                .on_click(|_, _, cx| {
+                                    PlayerModel::global(cx)
+                                        .update(cx, |player, cx| player.toggle(cx))
+                                }),
+                        )
+                        .child(
+                            IconButton::new("bar-compact-next", icons::SKIP_FORWARD)
+                                .size(px(44.))
+                                .glyph(BAR_GLYPH)
+                                .disabled(!loaded)
+                                .stop_propagation(true)
+                                .tooltip(t("next_track"))
+                                .on_click(|_, _, cx| {
+                                    theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                                    PlayerModel::global(cx).update(cx, |player, cx| player.next(cx))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(3.))
+                        .flex_shrink_0()
+                        .bg(m3.secondary_container)
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(played.clamp(0.0, 1.0)))
+                                .rounded_r_full()
+                                .bg(m3.primary),
+                        ),
+                );
+            return div()
+                .w_full()
+                .h(M3_BAR_HEIGHT)
+                .flex_shrink_0()
+                .px(px(12.))
+                .py(px(6.))
+                .bg(m3.surface)
+                .child(on_pan(card, pan, cx))
+                .into_any_element();
+        }
 
         let bar = h_flex()
             .id("bar-compact")
@@ -237,9 +332,18 @@ impl NowPlaying {
         let insets = safe_insets(cx);
         let track = self.track(cx);
         let accent = lit_accent(window, cx);
-        let muted = cx.theme().muted_foreground;
+        let material = skin::material();
+        let m3 = theme::m3(cx);
+        let shapes = ShapeScale::of(window);
+        let muted = match material {
+            true => m3.on_surface_variant,
+            false => cx.theme().muted_foreground,
+        };
         let room = self.artwork_room(window, cx);
 
+        let context_label: SharedString = playing_from(cx)
+            .map(|(name, _)| name)
+            .unwrap_or_else(|| t("now_playing"));
         let header = h_flex()
             .id("sheet-header")
             .w_full()
@@ -249,26 +353,52 @@ impl NowPlaying {
             .gap_2()
             .child(
                 IconButton::new("sheet-close", icons::CHEVRON_DOWN)
-                    .size(TOUCH_TARGET)
+                    .size(if material { px(44.) } else { TOUCH_TARGET })
                     .glyph(CLOSE_GLYPH)
-                    .tone(IconTone::Scrim)
+                    .tone(if material {
+                        IconTone::Soft
+                    } else {
+                        IconTone::Scrim
+                    })
                     .tooltip(t("close"))
-                    .on_click(|_, _, cx| set_player(false, cx)),
+                    .on_click(move |_, _, cx| {
+                        if material {
+                            theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                        }
+                        set_player(false, cx);
+                    }),
             )
             .child(
-                div()
+                h_flex()
                     .flex_1()
                     .min_w_0()
-                    .text_center()
-                    .truncate()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(muted)
-                    .child(t("now_playing")),
+                    .justify_center()
+                    .child(if material {
+                        div()
+                            .max_w_full()
+                            .px_3()
+                            .py_1()
+                            .rounded_full()
+                            .bg(m3.surface_container_high)
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(m3.on_surface_variant)
+                            .child(context_label)
+                    } else {
+                        div()
+                            .w_full()
+                            .text_center()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(muted)
+                            .child(t("now_playing"))
+                    }),
             )
             .child(TransportOverflow::new(
                 "transport-overflow",
-                TOUCH_TARGET,
+                if material { px(44.) } else { TOUCH_TARGET },
                 GLYPH,
             ));
         let header = on_pan(header, self.sheet_pan_listener(false, cx), cx);
@@ -311,17 +441,29 @@ impl NowPlaying {
                 .w_full()
                 .gap_3()
                 .children(track.as_ref().map(|track| {
-                    h_flex()
+                    let row = h_flex()
                         .w_full()
                         .flex_shrink_0()
                         .items_center()
                         .gap_3()
                         .child(
                             Cover::new(track.artwork.as_ref())
-                                .size(ROW_COVER)
-                                .rounded(style::thumb_radius()),
+                                .size(if material { px(48.) } else { ROW_COVER })
+                                .rounded(if material {
+                                    shapes.medium
+                                } else {
+                                    style::thumb_radius()
+                                }),
                         )
-                        .child(two_lines(track, muted))
+                        .child(two_lines(track, muted));
+                    if material {
+                        row.px_3()
+                            .py_2()
+                            .rounded(shapes.large)
+                            .bg(m3.surface_container)
+                    } else {
+                        row
+                    }
                 }))
                 .child(
                     div()
@@ -377,13 +519,23 @@ impl NowPlaying {
             None => stage,
         };
 
+        let handle = material.then(|| {
+            div().w_full().flex().justify_center().pt_1().child(
+                div()
+                    .w(px(36.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(m3.outline_variant),
+            )
+        });
         v_flex()
             .size_full()
             .pt(insets.top)
             .pb(insets.bottom + px(8.))
             .pl(insets.left + GUTTER)
             .pr(insets.right + GUTTER)
-            .gap_3()
+            .gap_2()
+            .children(handle)
             .child(header)
             .child(stage)
             .into_any_element()
@@ -421,9 +573,32 @@ impl NowPlaying {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let side = room.width.min(room.height).max(MIN_ARTWORK);
+        let base_side = room.width.min(room.height).max(MIN_ARTWORK);
+        let material = skin::material();
+        let playing = PlayerModel::global(cx).read(cx).is_playing();
+        // Material 3 Expressive media artwork springs down softly when paused and expands when playing.
+        let side = if material {
+            let target = if playing {
+                base_side
+            } else {
+                (base_side * 0.88).max(MIN_ARTWORK)
+            };
+            motion::spring_px(
+                "m3-phone-artwork-side",
+                target,
+                SpringToken::DefaultSpatial,
+                window,
+                cx,
+            )
+        } else {
+            base_side
+        };
         let owner = cx.entity().downgrade();
-        let radius = style::to_px(style::radius_xl(), window);
+        let radius = if material {
+            ShapeScale::of(window).extra_large
+        } else {
+            style::to_px(style::radius_xl(), window)
+        };
         let artwork = track.and_then(|track| track.artwork.clone());
         let picture = track.and_then(track_picture);
         let leaving = swap
@@ -511,12 +686,64 @@ impl NowPlaying {
             });
 
         let owner = cx.entity().downgrade();
-        v_flex()
+        // Material 3 Expressive phone player uses an editorial left-aligned title row with tonal trailing actions.
+        let content = if skin::material() {
+            let m3 = theme::m3(cx);
+            let title_style = components::m3::TypeRole::HeadlineSmall.emphasized();
+            let artist_style = components::m3::TypeRole::BodyLarge.baseline();
+            let m3_marks = self
+                .marks("sheet", true, Some(track), cx)
+                .size(px(44.), GLYPH)
+                .tone(IconTone::Soft)
+                .share(true)
+                .on_share({
+                    let key = track.key.clone();
+                    move |_, cx| actions::share_track(key.clone(), cx)
+                });
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(title_style.size)
+                                .line_height(title_style.line_height)
+                                .font_weight(title_style.weight)
+                                .text_color(m3.on_surface)
+                                .child(SharedString::from(track.title.clone())),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_size(artist_style.size)
+                                .line_height(artist_style.line_height)
+                                .text_color(m3.on_surface_variant)
+                                .child(SharedString::from(track.artist.clone())),
+                        ),
+                )
+                .child(m3_marks)
+                .into_any_element()
+        } else {
+            v_flex()
+                .w_full()
+                .items_center()
+                .gap_1()
+                .child(title)
+                .child(marks)
+                .into_any_element()
+        };
+        div()
             .w_full()
-            .items_center()
-            .gap_1()
-            .child(title)
-            .child(marks)
+            .child(content)
             .on_prepaint(move |bounds, window, cx| {
                 owner
                     .update(cx, |this, cx| {
@@ -539,14 +766,19 @@ impl NowPlaying {
             true => Some(self.phone_tab.unwrap_or_default()),
             false => self.phone_tab,
         };
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         let tab = |id: &'static str, glyph: &'static str, tip: &'static str, tab: SheetTab| {
             IconButton::new(id, glyph)
                 .size(TOUCH_TARGET)
                 .glyph(GLYPH)
-                .lit(showing == Some(tab))
+                .toggled(showing == Some(tab))
                 .accent(accent)
                 .tooltip(t(tip))
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if material {
+                        theme::mobile::haptic(theme::mobile::Haptic::SegmentTick, cx);
+                    }
                     this.phone_tab = match wide {
                         true => Some(tab),
                         false => (this.phone_tab != Some(tab)).then_some(tab),
@@ -555,10 +787,76 @@ impl NowPlaying {
                 }))
         };
 
-        h_flex()
-            .w_full()
+        // Material 3 Expressive floating bottom toolbar pill with labeled active pills for Queue & Lyrics.
+        if material {
+            let m3_accent = m3.with_accent(accent);
+            let m3_tab =
+                |id: &'static str, glyph: &'static str, label: &'static str, tab: SheetTab| {
+                    let active = showing == Some(tab);
+                    let fill = if active {
+                        m3_accent.secondary_container
+                    } else {
+                        gpui_kit::transparent_black()
+                    };
+                    let ink = if active {
+                        m3_accent.on_secondary_container
+                    } else {
+                        m3.on_surface_variant
+                    };
+                    h_flex()
+                        .id(id)
+                        .h(px(40.))
+                        .px_4()
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(fill)
+                        .text_color(ink)
+                        .text_xs()
+                        .font_weight(if active {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .cursor_pointer()
+                        .child(icons::icon(glyph).size(px(18.)).text_color(ink))
+                        .child(t(label))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            theme::mobile::haptic(theme::mobile::Haptic::SegmentTick, cx);
+                            this.phone_tab = match wide {
+                                true => Some(tab),
+                                false => (this.phone_tab != Some(tab)).then_some(tab),
+                            };
+                            cx.notify();
+                        }))
+                };
+            return h_flex().w_full().justify_center().child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_full()
+                    .bg(m3.surface_container_high)
+                    .shadow_md()
+                    .children(devices)
+                    .child(m3_tab(
+                        "sheet-queue",
+                        icons::LIST,
+                        "up_next",
+                        SheetTab::Queue,
+                    ))
+                    .child(m3_tab(
+                        "sheet-lyrics",
+                        icons::LYRICS,
+                        "lyrics",
+                        SheetTab::Lyrics,
+                    )),
+            );
+        }
+        let row = h_flex()
             .items_center()
-            .justify_around()
             .children(devices)
             .child(tab("sheet-queue", icons::LIST, "up_next", SheetTab::Queue))
             .child(tab(
@@ -566,7 +864,8 @@ impl NowPlaying {
                 icons::LYRICS,
                 "lyrics",
                 SheetTab::Lyrics,
-            ))
+            ));
+        row.w_full().justify_around()
     }
 }
 

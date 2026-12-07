@@ -12,23 +12,34 @@ use gpui_kit::{
     TouchPhase, Window, canvas, div, px, relative,
 };
 
-use crate::{focus, motion, skin, style};
+use crate::m3::SpringToken;
+use crate::{focus, m3, motion, skin, style};
 
 const KNOB_CHANNEL: u64 = 90;
+const WAVE_AMP_CHANNEL: u64 = 92;
+const HANDLE_W_CHANNEL: u64 = 93;
+const HANDLE_H_CHANNEL: u64 = 94;
 const SCAN_PERIOD: std::time::Duration = std::time::Duration::from_millis(1_400);
 /// How much of the track the sweep covers; the rest is how far it has to travel.
 const SCAN_WIDTH: f32 = 0.25;
 
-// The Material 3 slider: a 16dp track, a 4x44dp bar handle with a 6dp gap either side, a 4dp stop at the end.
-const M3_TRACK: Pixels = px(16.);
-const M3_HANDLE: (Pixels, Pixels) = (px(4.), px(44.));
-const M3_GAP: Pixels = px(6.);
+// Scaled Material 3 Expressive slider ratios anchored to the caller's hit height (24dp desktop, 33.6dp phone hero).
+const M3_HANDLE_REST_W: f32 = 4.0;
+const M3_HANDLE_ACTIVE_W: f32 = 2.5;
 const M3_STOP: Pixels = px(4.);
-// The inner corner where the track meets the handle's gap.
 const M3_INNER: Pixels = px(2.);
-// The inactive track is the fill's tonal container: the same hue, far quieter.
-const M3_CONTAINER: f32 = 0.24;
-const M3_DISABLED: f32 = 0.38;
+const M3_DISABLED: f32 = theme::DISABLED_CONTENT;
+
+/// Resolve Material 3 Expressive track, handle, gap, and wave dimensions proportionally to `hit`.
+fn m3_geometry(hit: Pixels) -> (Pixels, Pixels, Pixels, Pixels, Pixels) {
+    let s = (f32::from(hit) / 24.0).clamp(0.85, 1.5);
+    let track = px((8.0 * s).clamp(6.0, 14.0));
+    let handle_h = px((26.0 * s).clamp(24.0, 40.0));
+    let gap = px((5.0 * s).clamp(4.0, 6.5));
+    let wave_amp = px((2.4 * s).clamp(1.8, 3.8));
+    let wavelength = px((24.0 * s).clamp(20.0, 36.0));
+    (track, handle_h, gap, wave_amp, wavelength)
+}
 
 /// A slider's track, fill and knob over a `SliderState` the caller owns.
 #[derive(IntoElement)]
@@ -43,6 +54,7 @@ pub struct ThinSlider {
     disabled: bool,
     buffered: Vec<(f32, f32)>,
     scanning: bool,
+    wavy: bool,
     fill: Option<Hsla>,
     focusable: bool,
     label: Option<SharedString>,
@@ -179,6 +191,7 @@ impl ThinSlider {
             disabled: false,
             buffered: Vec::new(),
             scanning: false,
+            wavy: false,
             fill: None,
             focusable: true,
             label: None,
@@ -241,6 +254,12 @@ impl ThinSlider {
         self
     }
 
+    /// Animate the Material 3 Expressive sinusoidal audio wave along the played track while active.
+    pub fn wavy(mut self, wavy: bool) -> Self {
+        self.wavy = wavy;
+        self
+    }
+
     /// The fill and knob colour; the chrome's accent unless set.
     pub fn fill(mut self, fill: Hsla) -> Self {
         self.fill = Some(fill);
@@ -249,20 +268,107 @@ impl ThinSlider {
 }
 
 impl ThinSlider {
-    /// How tall the slider stands for a hit area of `hit`: Material's bar handle is taller than any.
+    /// How tall the slider stands for a hit area of `hit`: scaled to Material's handle height so it never clips.
     pub fn height(hit: Pixels) -> Pixels {
         match skin::material() {
-            true => hit.max(M3_HANDLE.1),
+            true => {
+                let (_, handle_h, _, _, _) = m3_geometry(hit);
+                hit.max(handle_h + px(4.))
+            }
             false => hit,
         }
     }
 
-    /// The Material 3 form: fill, gap, bar handle, gap, then the tonal rest with its stop dot.
-    fn material(self, fill: Hsla) -> gpui_kit::AnyElement {
-        let rest = fill.alpha(fill.a * M3_CONTAINER);
-        let (handle_width, handle_height) = M3_HANDLE;
-        let notch = M3_GAP * 2. + handle_width;
+    /// The Material 3 Expressive form: wavy or flat active track, spring-morphing handle, tonal container rest, stop dot.
+    fn material(self, fill: Hsla, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+        let m3 = theme::m3(cx);
+        let rest = m3.secondary_container;
+        let (track_h, base_handle_h, gap, max_amp, wavelength) = m3_geometry(self.hit);
+        let active_drag = self.show_knob && !self.disabled;
+        let handle_width = motion::spring_px(
+            motion::channel(&self.id, HANDLE_W_CHANNEL),
+            px(if active_drag {
+                M3_HANDLE_ACTIVE_W
+            } else {
+                M3_HANDLE_REST_W
+            }),
+            SpringToken::FastSpatial,
+            window,
+            cx,
+        );
+        let handle_height = motion::spring_px(
+            motion::channel(&self.id, HANDLE_H_CHANNEL),
+            if active_drag {
+                base_handle_h + px(3.)
+            } else {
+                base_handle_h
+            },
+            SpringToken::FastSpatial,
+            window,
+            cx,
+        );
+        let slot_height = Self::height(self.hit);
+        let notch = gap * 2. + px(M3_HANDLE_REST_W);
         let disabled = self.disabled;
+        let live_motion = motion::live(std::time::Duration::from_secs(1), cx).is_some();
+        let amplitude = if self.wavy || !disabled {
+            let target_amp = if self.wavy && !disabled && live_motion {
+                max_amp
+            } else {
+                px(0.)
+            };
+            if self.wavy {
+                motion::spring_px(
+                    motion::channel(&self.id, WAVE_AMP_CHANNEL),
+                    target_amp,
+                    SpringToken::DefaultSpatial,
+                    window,
+                    cx,
+                )
+            } else {
+                px(0.)
+            }
+        } else {
+            px(0.)
+        };
+        let wavy_live = f32::from(amplitude) > 0.15 && self.filled > 0.002;
+        // Keep the expressive wavy track without scheduling 60-120Hz root-window animation frames
+        // while playback runs; SeekRow already redraws on playhead ticks alone.
+        let phase = 0.0;
+        let wave_thickness = (track_h * 0.55).clamp(px(3.5), px(5.5));
+        let active_track = if wavy_live {
+            div()
+                .h(slot_height)
+                .w(relative(self.filled))
+                .flex_shrink(1.)
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            if let Some(path) = m3::wavy_path(
+                                bounds.origin,
+                                bounds.size.width,
+                                bounds.size.height / 2.,
+                                wave_thickness,
+                                amplitude,
+                                wavelength,
+                                phase,
+                            ) {
+                                window.paint_path(path, fill);
+                            }
+                        },
+                    )
+                    .size_full(),
+                )
+        } else {
+            div()
+                .h(track_h)
+                .w(relative(self.filled))
+                .flex_shrink(1.)
+                .rounded_l(track_h / 2.)
+                .rounded_r(M3_INNER)
+                .bg(fill)
+        };
         BareSlider::new(&self.state)
             .axis(Axis::Horizontal)
             .disabled(disabled)
@@ -277,29 +383,22 @@ impl ThinSlider {
                         // Only the indicator records the bounds a press maps against.
                         SliderIndicator::new(&self.state)
                             .w_full()
-                            .h(handle_height)
+                            .h(slot_height)
                             .flex()
                             .items_center()
-                            .child(
-                                div()
-                                    .h(M3_TRACK)
-                                    .w(relative(self.filled))
-                                    .flex_shrink(1.)
-                                    .rounded_l(M3_TRACK / 2.)
-                                    .rounded_r(M3_INNER)
-                                    .bg(fill),
-                            )
+                            .child(active_track)
                             .child(
                                 div()
                                     .flex_none()
                                     .w(notch)
-                                    .h(handle_height)
+                                    .h(slot_height)
                                     .flex()
+                                    .items_center()
                                     .justify_center()
                                     .child(
                                         div()
                                             .w(handle_width)
-                                            .h_full()
+                                            .h(handle_height)
                                             .rounded(handle_width / 2.)
                                             .bg(fill),
                                     ),
@@ -309,15 +408,15 @@ impl ThinSlider {
                                     .relative()
                                     .flex_1()
                                     .min_w_0()
-                                    .h(M3_TRACK)
+                                    .h(track_h)
                                     .rounded_l(M3_INNER)
-                                    .rounded_r(M3_TRACK / 2.)
+                                    .rounded_r(track_h / 2.)
                                     .bg(rest)
                                     .child(
                                         div()
                                             .absolute()
-                                            .top((M3_TRACK - M3_STOP) / 2.)
-                                            .right(M3_GAP)
+                                            .top((track_h - M3_STOP) / 2.)
+                                            .right(gap)
                                             .size(M3_STOP)
                                             .rounded_full()
                                             .bg(fill),
@@ -380,7 +479,7 @@ impl ThinSlider {
             motion::accent(theme::Surface::Chrome, cx.theme().foreground, window, cx)
         });
         if skin::material() {
-            return self.material(fill);
+            return self.material(fill, window, cx);
         }
         let track = style::white(style::ACTIVE, cx);
         let spans = style::white(style::TEXT_DIM, cx);
@@ -486,6 +585,7 @@ fn touch_input(
                     return;
                 };
                 cx.stop_propagation();
+                let prev_bucket = (state.read(cx).percentage().end * 20.0).floor() as i32;
                 state.update(cx, |state, cx| {
                     if event.phase == TouchPhase::Cancelled {
                         state.set_value(original, window, cx);
@@ -503,6 +603,10 @@ fn touch_input(
                         state.handle_release(cx);
                     }
                 });
+                let next_bucket = (state.read(cx).percentage().end * 20.0).floor() as i32;
+                if next_bucket != prev_bucket && event.phase == TouchPhase::Moved {
+                    theme::mobile::haptic(theme::mobile::Haptic::SliderTick, cx);
+                }
                 if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
                     held.update(cx, |held, _| *held = None);
                 }
@@ -558,6 +662,23 @@ mod tests {
         assert_eq!(key_step("home"), Some(KeyStep::Min));
         assert_eq!(key_step("end"), Some(KeyStep::Max));
         assert_eq!(key_step("enter"), None);
+    }
+
+    #[test]
+    fn material_slider_scales_proportionally_between_desktop_and_phone() {
+        let (d_track, d_handle, _, d_amp, _) = m3_geometry(px(24.));
+        let (p_track, p_handle, _, p_amp, _) = m3_geometry(px(33.6));
+        assert!(d_track < p_track);
+        assert!(d_handle < p_handle);
+        assert!(d_amp < p_amp);
+        assert!(
+            d_handle <= px(30.),
+            "desktop handle stays compact: {d_handle:?}"
+        );
+        assert!(
+            p_handle <= px(42.),
+            "phone handle fits touch target: {p_handle:?}"
+        );
     }
 
     struct Fixture {

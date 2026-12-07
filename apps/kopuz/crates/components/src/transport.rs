@@ -262,10 +262,21 @@ impl RenderOnce for PlayPauseButton {
                 })
                 .into_any_element();
         }
-        // A skin that squares the play button fills it, as Material's filled icon button is.
+        // Material 3 Expressive morphs play/pause between a full circle/pill (paused) and a wide rounded square (playing).
         let soft = self.soft;
-        let shape = style::chrome().play_shape.filter(|_| !self.filled && !soft);
+        let base_shape = style::chrome().play_shape.filter(|_| !self.filled && !soft);
+        let shape = base_shape.map(|shape| {
+            if self.playing {
+                shape
+            } else {
+                crate::skin::PlayShape {
+                    width: 1.0,
+                    corner: 0.5,
+                }
+            }
+        });
         let fill = (self.filled || shape.is_some()) && !soft;
+        let material = crate::skin::material();
         IconButton::new(self.id, glyph)
             .when_some(swap, |button, shown| button.swap_from(was, shown))
             .size(self.size)
@@ -293,7 +304,12 @@ impl RenderOnce for PlayPauseButton {
             .stop_propagation(self.stop)
             .tooltip(word)
             .when_some(click, |button, click| {
-                button.on_click(move |event, window, cx| click(event, window, cx))
+                button.on_click(move |event, window, cx| {
+                    if material {
+                        theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                    }
+                    click(event, window, cx);
+                })
             })
             .into_any_element()
     }
@@ -359,6 +375,10 @@ impl RenderOnce for RepeatButton {
                     }),
             )
             .when(self.mode == LoopMode::Track, |wrapper| {
+                let badge_ink = match crate::skin::material() {
+                    true => theme::m3(cx).with_accent(accent).on_secondary_container,
+                    false => accent,
+                };
                 wrapper.child(
                     div()
                         .absolute()
@@ -369,7 +389,7 @@ impl RenderOnce for RepeatButton {
                         .text_size(BADGE_TEXT)
                         .line_height(relative(1.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(accent)
+                        .text_color(badge_ink)
                         .child("1"),
                 )
             })
@@ -511,13 +531,28 @@ impl RenderOnce for Transport {
         let key = |name: &str| SharedString::from(format!("{id}-{name}"));
         let shuffle = self.shuffle.filter(|_| self.sides);
         let repeat = self.repeat.filter(|_| self.sides);
+        let material = crate::skin::material();
+        let expressive_steps = material && metrics.play >= px(56.);
         let step = |name: &str, glyph: &'static str, tip: &'static str, handler: Option<Press>| {
             IconButton::new(key(name), glyph)
                 .size(metrics.step)
                 .glyph(metrics.step_glyph)
+                .tone(if expressive_steps {
+                    IconTone::Soft
+                } else {
+                    IconTone::Quiet
+                })
                 .disabled(!self.loaded)
                 .tooltip(t(tip))
-                .on_click(press(handler))
+                .on_click(move |event, window, cx| {
+                    if material {
+                        theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                    }
+                    if let Some(handler) = &handler {
+                        handler(window, cx);
+                    }
+                    let _ = event;
+                })
         };
 
         gpui_kit::component::h_flex()
@@ -528,13 +563,21 @@ impl RenderOnce for Transport {
                 |row| row.child(div().w(metrics.side).flex_shrink_0()),
             )
             .children(shuffle.map(|on| {
+                let on_shuffle = self.on_shuffle;
                 IconButton::new(key("shuffle"), icons::SHUFFLE)
                     .size(metrics.side)
                     .glyph(metrics.side_glyph)
                     .toggled(on)
                     .accent(accent)
                     .tooltip(t(if on { "shuffle_on" } else { "shuffle_off" }))
-                    .on_click(press(self.on_shuffle))
+                    .on_click(move |_, window, cx| {
+                        if material {
+                            theme::mobile::haptic(theme::mobile::Haptic::SegmentTick, cx);
+                        }
+                        if let Some(handler) = &on_shuffle {
+                            handler(window, cx);
+                        }
+                    })
             }))
             .child(step(
                 "previous",
@@ -557,6 +600,9 @@ impl RenderOnce for Transport {
                 RepeatButton::new(key("repeat"), mode)
                     .size(metrics.side, metrics.side_glyph)
                     .on_click(move |window, cx| {
+                        if material {
+                            theme::mobile::haptic(theme::mobile::Haptic::SegmentTick, cx);
+                        }
                         if let Some(on_repeat) = &on_repeat {
                             on_repeat(window, cx);
                         }

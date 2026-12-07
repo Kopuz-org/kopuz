@@ -159,13 +159,20 @@ impl RenderOnce for ThemeGallery {
             .options
             .iter()
             .position(|option| option.id == self.current);
-        rv.update(cx, |rv, _| {
-            rv.set_len(count);
-            rv.set_axis(Axis::Grid(columns));
-            if !held {
-                rv.set_cursor(picked.unwrap_or(0));
-            }
-        });
+        let desired_cursor = picked.unwrap_or(0);
+        let needs_update = {
+            let rv = rv.read(cx);
+            rv.len() != count || (!held && rv.cursor() != desired_cursor)
+        };
+        if needs_update {
+            rv.update(cx, |rv, _| {
+                rv.set_len(count);
+                rv.set_axis(Axis::Grid(columns));
+                if !held {
+                    rv.set_cursor(desired_cursor);
+                }
+            });
+        }
         let frame = match locked {
             true => div().id(self.id),
             false => rv.read(cx).group(div().id(self.id), "ThemeGallery"),

@@ -53,12 +53,17 @@ impl ParentElement for Panel {
 
 impl RenderOnce for Panel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         v_flex()
             .w_full()
             .gap_3()
             .p_5()
             .rounded(style::radius_xl())
-            .bg(style::white(style::RAISED, cx))
+            .bg(match material {
+                true => m3.surface_container,
+                false => style::white(style::RAISED, cx),
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -66,7 +71,13 @@ impl RenderOnce for Panel {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(style::slate_400(cx))
+                            .when(material, |label| {
+                                label.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            })
+                            .text_color(match material {
+                                true => m3.primary,
+                                false => style::slate_400(cx),
+                            })
                             .child(self.label),
                     )
                     .when(self.dirty, |head| head.child(DirtyDot)),

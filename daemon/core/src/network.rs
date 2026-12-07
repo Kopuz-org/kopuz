@@ -1,7 +1,7 @@
 //! Whether the internet is down or only one server is, asked only after a source that needs the internet stops answering.
 
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -14,13 +14,30 @@ pub const CHECK_SPACING: Duration = Duration::from_secs(30);
 /// While the internet is down, someone using the app asks again at most this often.
 pub const NUDGE_SPACING: Duration = Duration::from_secs(5);
 /// How long one address may take to answer.
-pub const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// While the internet is down, how long to wait before each recheck; the last one repeats.
 pub const RECHECK_BACKOFF: [Duration; 3] = [
     Duration::from_secs(15),
     Duration::from_secs(30),
     Duration::from_secs(60),
 ];
+
+static PLATFORM_CHECK: OnceLock<fn() -> Option<bool>> = OnceLock::new();
+
+/// Install a native platform connectivity check (e.g. Android `ConnectivityManager`) consulted
+/// before HTTP probes so OS-validated networks never trigger false offline drops.
+pub fn set_platform_check(check: fn() -> Option<bool>) {
+    let _ = PLATFORM_CHECK.set(check);
+}
+
+/// Ask the registered platform check, if any, whether validated internet is up.
+pub(crate) fn platform_verdict() -> Option<Verdict> {
+    let check = PLATFORM_CHECK.get()?;
+    match check()? {
+        true => Some(Verdict::Up),
+        false => Some(Verdict::Down),
+    }
+}
 
 /// What a connectivity check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

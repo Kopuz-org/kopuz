@@ -272,18 +272,26 @@ impl RenderOnce for TrackRow {
         let slot = self.slot;
         let accent = cx.theme().primary;
         let touch = phone::is_touch(cx);
-        let wash = match (self.playing, self.selected) {
-            (_, true) => style::selected(cx),
-            (true, false) => style::accent(style::PLAYING, cx),
-            (false, false) => style::white(0., cx),
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
+        let wash = match (material, self.playing, self.selected) {
+            (true, _, true) => m3.secondary_container,
+            (true, true, false) => m3.primary_container.opacity(0.45),
+            (true, false, false) => gpui_kit::transparent_black(),
+            (false, _, true) => style::selected(cx),
+            (false, true, false) => style::accent(style::PLAYING, cx),
+            (false, false, false) => style::white(0., cx),
         };
         let wash = match touch {
             true => wash,
             false => motion::color(motion::row_id("track-row-wash", slot), wash, window, cx),
         };
-        let title_ink = match self.playing {
-            true => accent,
-            false => style::white(style::TEXT_STRONG, cx),
+        let title_ink = match (material, self.selected, self.playing) {
+            (true, true, _) => m3.on_secondary_container,
+            (true, false, true) => m3.primary,
+            (true, false, false) => m3.on_surface,
+            (false, _, true) => accent,
+            (false, _, false) => style::white(style::TEXT_STRONG, cx),
         };
         let title_ink = match touch {
             true => title_ink,
@@ -333,7 +341,10 @@ impl RenderOnce for TrackRow {
         };
 
         // Upstream the wash is an inline style, which outranks `hover:bg-white/5`; a refinement does not.
-        let hover_wash = (!self.playing && !self.selected).then(|| style::white(rows.hover, cx));
+        let hover_wash = (!self.playing && !self.selected).then(|| match material {
+            true => m3.on_surface.opacity(theme::STATE_HOVER),
+            false => style::white(rows.hover, cx),
+        });
         let ring = rows
             .hover_ring
             .filter(|_| !self.cursor)

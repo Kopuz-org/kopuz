@@ -11,12 +11,15 @@ use gpui_kit::{
     px,
 };
 
+use crate::m3::SpringToken;
 use crate::{focus, hover, icons, motion, phone, skin, style};
 
 const HOVER: u64 = 1;
 const WASH: u64 = 2;
 const INK: u64 = 3;
 const EDGE: u64 = 4;
+const WIDTH: u64 = 5;
+const CORNER: u64 = 6;
 
 /// `border-white/20 hover:border-white/40`, an outlined button's ring.
 const OUTLINE: (f32, f32) = (0.20, 0.40);
@@ -50,6 +53,90 @@ impl IconTone {
         accent: Option<Hsla>,
         cx: &App,
     ) -> (Hsla, Hsla, Option<(f32, f32)>) {
+        if skin::material() {
+            let m3 = match accent {
+                Some(accent) => theme::m3(cx).with_accent(accent),
+                None => theme::m3(cx),
+            };
+            return match self {
+                IconTone::Accent => (
+                    if hot {
+                        m3.hover(m3.primary, m3.on_primary)
+                    } else {
+                        m3.primary
+                    },
+                    m3.on_primary,
+                    None,
+                ),
+                IconTone::Quiet if lit => (
+                    if hot {
+                        m3.hover(m3.secondary_container, m3.on_secondary_container)
+                    } else {
+                        m3.secondary_container
+                    },
+                    m3.on_secondary_container,
+                    None,
+                ),
+                IconTone::Quiet => (
+                    if hot {
+                        m3.on_surface.opacity(theme::STATE_HOVER)
+                    } else {
+                        gpui_kit::transparent_black()
+                    },
+                    if hot {
+                        m3.on_surface
+                    } else {
+                        m3.on_surface_variant
+                    },
+                    None,
+                ),
+                IconTone::Soft if lit => (
+                    if hot {
+                        m3.hover(m3.secondary_container, m3.on_secondary_container)
+                    } else {
+                        m3.secondary_container
+                    },
+                    m3.on_secondary_container,
+                    None,
+                ),
+                IconTone::Soft => (
+                    if hot {
+                        m3.hover(m3.surface_container_high, m3.on_surface)
+                    } else {
+                        m3.surface_container_high
+                    },
+                    m3.on_surface,
+                    None,
+                ),
+                IconTone::Outline if lit => (
+                    if hot {
+                        m3.hover(m3.secondary_container, m3.on_secondary_container)
+                    } else {
+                        m3.secondary_container
+                    },
+                    m3.on_secondary_container,
+                    None,
+                ),
+                IconTone::Outline => (
+                    if hot {
+                        m3.on_surface.opacity(theme::STATE_HOVER)
+                    } else {
+                        gpui_kit::transparent_black()
+                    },
+                    m3.on_surface_variant,
+                    Some(OUTLINE),
+                ),
+                IconTone::Scrim => (
+                    if hot {
+                        m3.hover(m3.surface_container_highest, m3.on_surface)
+                    } else {
+                        m3.surface_container_high
+                    },
+                    if lit { m3.primary } else { m3.on_surface },
+                    None,
+                ),
+            };
+        }
         let wash = style::white(if hot { style::HOVER } else { 0. }, cx);
         let ink = |rest: Hsla| match (lit, hot) {
             (true, _) => accent.unwrap_or(cx.theme().primary),
@@ -308,7 +395,14 @@ impl RenderOnce for IconButton {
         let id = self.id;
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
         let hot = hovered && !self.disabled;
-        let (fill, ink, ring) = self.tone.colours(hot, self.lit, self.accent, cx);
+        let material = skin::material();
+        let active = self.lit || self.toggled == Some(true);
+        let (fill, ink, ring) = self.tone.colours(
+            hot,
+            if material { active } else { self.lit },
+            self.accent,
+            cx,
+        );
         let fill = motion::color(motion::channel(&id, WASH), fill, window, cx);
         let ink = motion::color(motion::channel(&id, INK), ink, window, cx);
         let edge = self.ring.or(ring).map(|(rest, lifted)| {
@@ -328,9 +422,31 @@ impl RenderOnce for IconButton {
         // A host wraps the button in a div that shrinks to it, so the button carries the frame's size itself.
         let inner = self.size - if edge.is_some() { RING * 2. } else { px(0.) };
         let stop = self.stop;
-        let (width, corner) = match self.shape {
+        let (target_width, target_corner) = match self.shape {
             Some(shape) => (self.size * shape.width, self.size * shape.corner),
+            // Material 3 Expressive toggled icon buttons morph from circle into an expressive rounded square.
+            None if material && active => (self.size, self.size * 0.30),
             None => (self.size, self.size / 2.),
+        };
+        let (width, corner) = if material {
+            (
+                motion::spring_px(
+                    motion::channel(&id, WIDTH),
+                    target_width,
+                    SpringToken::FastSpatial,
+                    window,
+                    cx,
+                ),
+                motion::spring_px(
+                    motion::channel(&id, CORNER),
+                    target_corner,
+                    SpringToken::FastSpatial,
+                    window,
+                    cx,
+                ),
+            )
+        } else {
+            (target_width, target_corner)
         };
         let inner_width = inner + (width - self.size);
         let widened =
@@ -341,7 +457,8 @@ impl RenderOnce for IconButton {
             None => self.click,
         };
         let name = self.label.or_else(|| self.tooltip.clone());
-        let dotted = self.lit && self.mark && self.tone != IconTone::Accent;
+        // In Material 3 Expressive, toggled icon buttons wear a secondary-container rounded square instead of a dot.
+        let dotted = self.lit && self.mark && self.tone != IconTone::Accent && !material;
         let button = Button::new(SharedString::from(format!("{id}-button")))
             .custom(style::bare_button(arriving, cx))
             .icon(icons::icon(self.icon))

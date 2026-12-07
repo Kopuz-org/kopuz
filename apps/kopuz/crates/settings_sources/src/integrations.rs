@@ -124,7 +124,12 @@ impl Integrations {
     }
 
     fn listed(&self, cx: &App) -> Vec<IntegrationInfo> {
-        self.query.read(cx).value().cloned().unwrap_or_default()
+        let mut items = self.query.read(cx).value().cloned().unwrap_or_default();
+        // Discord Rich Presence uses desktop IPC sockets and is unavailable on Android.
+        if cfg!(target_os = "android") {
+            items.retain(|integration| integration.id != "discord");
+        }
+        items
     }
 
     /// One form per integration, rebuilt only when the daemon's fields change under it.

@@ -27,7 +27,7 @@ pub mod listen_link;
 mod m3u;
 pub mod mix_ahead;
 pub mod mutations;
-mod network;
+pub mod network;
 mod nightly_seed;
 pub mod offline;
 pub mod offline_cache;

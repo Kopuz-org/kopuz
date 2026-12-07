@@ -62,6 +62,10 @@ impl FirstRun {
             .gap_4()
             .child(
                 crate::ui::card(cx)
+                    .child(crate::ui::ui_style_row(
+                        "onboarding-appearance-ui-style",
+                        cx,
+                    ))
                     .child(
                         SettingRow::new(t("appearance"))
                             .description(t("theme_description"))

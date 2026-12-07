@@ -92,7 +92,7 @@ impl RenderOnce for SourceSwitcher {
                 (false, false) => frame.px_3().pt_3().pb_2(),
             })
             .child(
-                trigger(label, mark, status, collapsed, cx)
+                trigger(label, mark, status, collapsed, bare, cx)
                     .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, cx| {
                         build(&sources, count, menu, cx)
                     }),
@@ -235,23 +235,32 @@ fn trigger(
     mark: SourceMark,
     status: SourceStatus,
     collapsed: bool,
+    bare: bool,
     cx: &App,
 ) -> Button {
     let tooltip = label.clone();
+    let material = components::skin::material();
+    let m3 = theme::m3(cx);
+    let compact_pill = material && bare && !collapsed;
     let tile = h_flex()
-        .w_full()
-        .gap_2p5()
+        .when(!compact_pill, |row| row.w_full())
+        .items_center()
+        .gap_2()
         .child(mark)
         .when(!collapsed, |trigger| {
             trigger
                 .child(
                     div()
-                        .flex_1()
+                        .when(!compact_pill, |name| name.flex_1())
                         .min_w_0()
                         .truncate()
                         .text_sm()
                         .font_medium()
-                        .text_color(cx.theme().foreground)
+                        .text_color(if material {
+                            m3.on_surface
+                        } else {
+                            cx.theme().foreground
+                        })
                         .child(label),
                 )
                 .child(StatusDot::new(status))
@@ -259,22 +268,43 @@ fn trigger(
                     Icon::default()
                         .path(icons::CHEVRON_DOWN)
                         .size(CHEVRON)
-                        .text_color(style::white(HEAD_COUNT, cx)),
+                        .text_color(if material {
+                            m3.on_surface_variant
+                        } else {
+                            style::white(HEAD_COUNT, cx)
+                        }),
                 )
         });
-    let button = style::dress(
-        Button::new("source-trigger").tab_index(0),
-        gpui_kit::transparent_black(),
-        style::white(style::RAISED, cx),
-        cx.theme().foreground,
-        style::white(style::BORDER, cx),
-        cx,
-    )
-    .rounded(px(8.))
-    .map(|button| match collapsed {
-        true => button.size(RAIL_TILE).tooltip(tooltip),
-        false => button.w_full().h_auto().px_2p5().py_2(),
-    });
+    let button = if material {
+        style::dress(
+            Button::new("source-trigger").tab_index(0),
+            m3.surface_container_high,
+            m3.hover(m3.surface_container_high, m3.on_surface),
+            m3.on_surface,
+            gpui_kit::transparent_black(),
+            cx,
+        )
+        .rounded_full()
+        .map(|button| match (collapsed, bare) {
+            (true, _) => button.size(style::chrome().button).tooltip(tooltip),
+            (false, true) => button.h(style::chrome().button).px_3(),
+            (false, false) => button.w_full().h_auto().px_3().py_2(),
+        })
+    } else {
+        style::dress(
+            Button::new("source-trigger").tab_index(0),
+            gpui_kit::transparent_black(),
+            style::white(style::RAISED, cx),
+            cx.theme().foreground,
+            style::white(style::BORDER, cx),
+            cx,
+        )
+        .rounded(px(8.))
+        .map(|button| match collapsed {
+            true => button.size(RAIL_TILE).tooltip(tooltip),
+            false => button.w_full().h_auto().px_2p5().py_2(),
+        })
+    };
     button.child(tile)
 }
 

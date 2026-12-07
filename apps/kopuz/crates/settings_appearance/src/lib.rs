@@ -483,21 +483,19 @@ impl AppearanceSettings {
                 cx,
             );
         }
+        let mut ui_styles = vec![
+            (UiStyle::Normal, t("ui_normal")),
+            (UiStyle::Material3, t("ui_material3")),
+        ];
+        if (!phone && !cfg!(target_os = "android")) || cfg.ui.ui_style == UiStyle::Vaxry {
+            ui_styles.insert(1, (UiStyle::Vaxry, t("ui_vaxry")));
+        }
         push(
             &mut rows,
             SettingRow::new(t("ui_style")).bind("ui_style", cx).setting(
-                Choice::new(
-                    "ui_style",
-                    cfg.ui.ui_style,
-                    vec![
-                        (UiStyle::Normal, t("ui_normal")),
-                        (UiStyle::Vaxry, t("ui_vaxry")),
-                        (UiStyle::Material3, t("ui_material3")),
-                    ],
-                )
-                .on_change(ConfigModel::writer(|value| {
-                    SettingsEdit::Ui(UiEdit::UiStyle(value))
-                })),
+                Choice::new("ui_style", cfg.ui.ui_style, ui_styles).on_change(ConfigModel::writer(
+                    |value| SettingsEdit::Ui(UiEdit::UiStyle(value)),
+                )),
             ),
             cx,
         );
@@ -703,11 +701,14 @@ impl AppearanceSettings {
 impl Render for AppearanceSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = ConfigModel::global(cx).read(cx).config().clone();
-        let room = components::measure::width("appearance-settings-width", window, cx);
+        let compact = components::phone::is_compact(cx);
+        let room =
+            (!compact).then(|| components::measure::width("appearance-settings-width", window, cx));
         let across = room
-            .get(cx)
+            .as_ref()
+            .and_then(|room| room.get(cx))
             .unwrap_or(window.viewport_size().width - UNMEASURED_CHROME);
-        self.columns = gallery_columns(across);
+        self.columns = if compact { 2 } else { gallery_columns(across) };
         // The settings page owns the scroll; this panel is content inside it.
         v_flex()
             .id("appearance-settings")
@@ -715,7 +716,7 @@ impl Render for AppearanceSettings {
             .w_full()
             .gap_4()
             .pb_4()
-            .child(room.probe())
+            .children(room.map(|room| room.probe()))
             .when(self.shows("general"), |panel| {
                 panel.child(
                     v_flex()
@@ -733,6 +734,7 @@ impl Render for AppearanceSettings {
                 panel.child(
                     section(t("theme_editor"))
                         .opaque()
+                        .collapsed(compact)
                         .child(gutter(div().py_4(), cx).child(self.editor.clone())),
                 )
             })

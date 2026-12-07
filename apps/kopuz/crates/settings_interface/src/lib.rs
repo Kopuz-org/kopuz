@@ -73,6 +73,7 @@ struct Panel {
 /// The Interface panel: whatever has been registered, in order.
 pub struct InterfaceSettings {
     panels: Vec<Panel>,
+    windowed: components::scroll::Windowed,
 }
 
 impl InterfaceSettings {
@@ -95,12 +96,15 @@ impl InterfaceSettings {
                 view: build(window, cx),
             })
             .collect();
-        Self { panels }
+        Self {
+            panels,
+            windowed: components::scroll::Windowed::default(),
+        }
     }
 }
 
 impl Render for InterfaceSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.panels.is_empty() {
             return v_flex()
                 .w_full()
@@ -113,16 +117,21 @@ impl Render for InterfaceSettings {
             .panels
             .iter()
             .map(|panel| {
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(panel.view.clone())
-                    .children(
-                        panel
-                            .reset
-                            .filter(|_| !filtering)
-                            .map(|group| reset_row(panel.title, group, cx)),
-                    )
+                let title = panel.title;
+                let reset = panel.reset;
+                let view = panel.view.clone();
+                if filtering {
+                    v_flex().w_full().gap_2().child(view).into_any_element()
+                } else {
+                    self.windowed.section(title, window, || {
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(view)
+                            .children(reset.map(|group| reset_row(title, group, cx)))
+                            .into_any_element()
+                    })
+                }
             })
             .collect();
         v_flex()

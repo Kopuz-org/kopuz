@@ -45,17 +45,18 @@ impl FirstRun {
         let language = Choice::new("onboarding-language", current, options).on_change(
             ConfigModel::writer(|value| SettingsEdit::Ui(UiEdit::Language(value))),
         );
-        v_flex()
-            .w_full()
-            .gap_4()
-            .child(
-                crate::ui::card(cx).child(
+        let mut column = v_flex().w_full().gap_4().child(
+            crate::ui::card(cx)
+                .child(
                     SettingRow::new(t("language"))
                         .setting(language)
                         .bind("language", cx),
-                ),
-            )
-            .child(crate::ui::hint(t("onboarding_desktop_library_note"), cx))
-            .into_any_element()
+                )
+                .child(crate::ui::ui_style_row("onboarding-ui-style", cx)),
+        );
+        if !cfg!(target_os = "android") {
+            column = column.child(crate::ui::hint(t("onboarding_desktop_library_note"), cx));
+        }
+        column.into_any_element()
     }
 }

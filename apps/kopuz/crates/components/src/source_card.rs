@@ -87,9 +87,16 @@ impl RenderOnce for SourceCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (hovered, pointer) =
             motion::hovered(motion::id("source-row-hover", &self.id), window, cx);
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let surface = motion::color(
             motion::id("source-row-bg", &self.id),
-            style::white(if hovered { HOVER } else { style::RAISED }, cx),
+            match (material, hovered) {
+                (true, true) => m3.surface_container_high,
+                (true, false) => m3.surface_container,
+                (false, true) => style::white(HOVER, cx),
+                (false, false) => style::white(style::RAISED, cx),
+            },
             window,
             cx,
         );
@@ -97,15 +104,22 @@ impl RenderOnce for SourceCard {
         let room = measure::width(motion::id("source-row-width", &self.id), window, cx);
         let stack = phone::is_compact(cx)
             || room.below_or(threshold, window.viewport_size().width < threshold, cx);
-        let hint_color = style::ink(style::TEXT_SECONDARY, cx);
+        let hint_color = match material {
+            true => m3.on_surface_variant,
+            false => style::ink(style::TEXT_SECONDARY, cx),
+        };
         let hint = |text: SharedString| div().text_xs().text_color(hint_color).child(text);
+        let large = crate::m3::ShapeScale::of(window).large;
         v_flex()
             .id(motion::id("source-row", &self.id))
             .relative()
             .w_full()
             .gap_2()
             .p_3()
-            .rounded(style::radius(cx))
+            .map(|card| match material {
+                true => card.rounded(large).p_4(),
+                false => card.rounded(style::radius(cx)),
+            })
             .bg(surface)
             .on_hover(motion::track(pointer))
             .child(
