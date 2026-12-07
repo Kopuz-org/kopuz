@@ -33,13 +33,17 @@ pub async fn read_cookies(
 
 /// A Chromium browser that can take the DevTools pipe hands the cookies over
 /// decrypted, so kopuz never asks the keyring. `args` are the profile's launch flags.
+///
+/// Not on macOS: headless Chromium there gets no Keychain key, so it cannot
+/// decrypt the store, deletes every row it failed on and answers with none.
 pub(crate) async fn read_profile_cookies(
     browser: Browser,
     profile_root: &Path,
     domain: &str,
     args: &[String],
 ) -> Result<Vec<Cookie>, String> {
-    if browser.engine() == BrowserEngine::Chromium
+    if cfg!(not(target_os = "macos"))
+        && browser.engine() == BrowserEngine::Chromium
         && let Some(bin) = super::browser::find_browser_bin(browser, Some(profile_root)).await
         && super::cdp::pipe_reaches(&bin)
     {
@@ -108,7 +112,7 @@ async fn read_chromium_cookies(
                     paths: Vec::new(),
                     channels: None,
                     unix_crypt_name: Some("chromium".to_string()),
-                    osx_key_service: Some("Helium Safe Storage".to_string()),
+                    osx_key_service: Some("Helium Storage Key".to_string()),
                     osx_key_user: Some("Helium".to_string()),
                 };
                 &helium_config
