@@ -609,7 +609,11 @@ fn hold_connection(slot: &mut Option<Arc<discord_presence::Presence>>, enabled: 
                 true
             }
             Err(error) => {
-                tracing::info!(%error, "discord presence unavailable");
+                if cfg!(target_os = "android") {
+                    tracing::debug!(%error, "discord presence unavailable");
+                } else {
+                    tracing::info!(%error, "discord presence unavailable");
+                }
                 false
             }
         },

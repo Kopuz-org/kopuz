@@ -28,6 +28,11 @@ object I18n {
         bundle = Bundle(messages, PluralRules.forLocale(Locale.forLanguageTag(chosen)))
     }
 
+    /** Loads the system's language when nothing has loaded one yet, for surfaces drawn without the app. */
+    fun ensure(context: Context) {
+        if (bundle === Bundle.EMPTY) load(context, null)
+    }
+
     /** Every locale shipped, by file name. */
     fun languages(context: Context): List<String> =
         context.assets.list(DIR).orEmpty().map { it.removeSuffix(".ftl") }.sorted()

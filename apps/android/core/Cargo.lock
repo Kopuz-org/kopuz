@@ -3440,6 +3440,7 @@ dependencies = [
  "kopuz-daemon",
  "kopuz-db",
  "kopuz-kopuzd",
+ "kopuz-server",
  "log",
  "ndk-context",
  "rustls-platform-verifier",

@@ -3,6 +3,7 @@ package moe.kopuz.kopuz.compose.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -70,6 +73,8 @@ data class TrackActions(
     val startRadio: ((TrackInfo) -> Unit)? = null,
     val download: ((TrackInfo) -> Unit)? = null,
     val removeAt: ((Int) -> Unit)? = null,
+    val more: (@Composable (TrackInfo, () -> Unit) -> Unit)? = null,
+    val move: ((Int, Int) -> Unit)? = null,
 )
 
 @Composable
@@ -112,8 +117,15 @@ fun TrackRow(
     val track = tracks[index]
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
     ListItem(
-        modifier = Modifier.clickable { actions.play(tracks, index) },
+        modifier = Modifier.combinedClickable(
+            onClick = { actions.play(tracks, index) },
+            onLongClick = {
+                haptics.longPress()
+                menu = true
+            },
+        ),
         headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(
@@ -157,6 +169,20 @@ fun TrackRow(
                             download(track)
                         }
                     }
+                    actions.move?.let { move ->
+                        if (index > 0) {
+                            MenuEntry(t("move_up"), Icons.Rounded.ArrowUpward) {
+                                menu = false
+                                move(index, index - 1)
+                            }
+                        }
+                        if (index < tracks.lastIndex) {
+                            MenuEntry(t("move_down"), Icons.Rounded.ArrowDownward) {
+                                menu = false
+                                move(index, index + 1)
+                            }
+                        }
+                    }
                     actions.removeAt?.let { remove ->
                         MenuEntry(t("remove_from_playlist"), Icons.Rounded.RemoveCircleOutline) {
                             menu = false
@@ -168,6 +194,7 @@ fun TrackRow(
                         if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     ) {
                         menu = false
+                        haptics.toggle(!favorite)
                         actions.toggleFavorite(track.key)
                     }
                     if (actions.openAlbum != null && track.albumId.isNotBlank()) {
@@ -182,6 +209,7 @@ fun TrackRow(
                             actions.openArtist.invoke(track)
                         }
                     }
+                    actions.more?.invoke(track) { menu = false }
                 }
             }
         },

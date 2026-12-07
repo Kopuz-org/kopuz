@@ -1,6 +1,9 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -10,6 +13,27 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kopuz.v1.KopuzOuterClass.SearchSuggestion
+import moe.kopuz.kopuz.compose.I18n
+import moe.kopuz.kopuz.compose.searchIn
+import moe.kopuz.kopuz.compose.openListenLink
+import moe.kopuz.kopuz.compose.suggestions
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -23,6 +47,7 @@ import kopuz.v1.KopuzOuterClass.CatalogItem
 import kopuz.v1.KopuzOuterClass.JobProgress
 import kopuz.v1.KopuzOuterClass.OfflineMode
 import kopuz.v1.KopuzOuterClass.PlaylistCapability
+import kopuz.v1.KopuzOuterClass.QueueContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -40,6 +65,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -106,8 +132,17 @@ private sealed interface Route {
     data object Search : Route
     data object Radio : Route
     data object Settings : Route
-    data class Album(val album: AlbumInfo) : Route
-    data class Artist(val artist: ArtistInfo) : Route
+    data class Album(val id: String) : Route
+    data class Artist(val key: String) : Route
+    data object Genres : Route
+    data class Genre(val name: String) : Route
+    data object Folders : Route
+    data class Folder(val path: String, val name: String) : Route
+    data object Favorites : Route
+    data object Activity : Route
+    data object Downloads : Route
+    data object DownloaderSettings : Route
+    data class SettingsSub(val page: SettingsPage) : Route
     data class Playlist(val id: String) : Route
     data class Catalog(val item: CatalogItem) : Route
     data class Sources(val editor: SourceEditor) : Route
@@ -122,6 +157,8 @@ fun KopuzApp(
     onboarded: Boolean,
     onOnboarded: () -> Unit,
     pickFolder: ((String?) -> Unit) -> Unit,
+    shortcut: String? = null,
+    onShortcut: () -> Unit = {},
 ) {
     val library by viewModel.library.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
@@ -136,22 +173,46 @@ fun KopuzApp(
     var welcome by rememberSaveable { mutableStateOf(!onboarded) }
     val stack = remember { mutableStateListOf<Route>(Route.Home) }
     var adding by remember { mutableStateOf<List<TrackInfo>?>(null) }
+    var trackDialog by remember { mutableStateOf<TrackDialog?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val track = player?.takeIf { it.hasRow() }?.row
     val playing = player?.phase == Phase.PHASE_PLAYING
     val route = stack.last()
 
     LaunchedEffect(Unit) { viewModel.notices.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(shortcut, library.tracks.isNotEmpty()) {
+        when (shortcut) {
+            null -> return@LaunchedEffect
+            "search" -> { expanded = false; stack.clear(); stack += Route.Search }
+            "library" -> { expanded = false; stack.clear(); stack += Route.Library }
+            "shuffle" -> {
+                if (library.tracks.isEmpty()) return@LaunchedEffect
+                viewModel.shuffle(library.tracks)
+                expanded = true
+            }
+            else -> if (shortcut.startsWith("shared:")) {
+                val text = shortcut.removePrefix("shared:")
+                val link = Regex("https?://\\S+").find(text)?.value ?: text
+                val opened = viewModel.attempt { openListenLink(link) }.isSuccess
+                if (!opened) {
+                    viewModel.pendingSearch.value = text
+                    expanded = false
+                    stack.clear()
+                    stack += Route.Search
+                }
+            }
+        }
+        onShortcut()
+    }
 
     val actions = TrackActions(
         play = viewModel::play,
         playNext = viewModel::playNext,
         addToQueue = viewModel::addToQueue,
         toggleFavorite = viewModel::toggleFavorite,
-        openAlbum = { t -> library.albums.firstOrNull { it.id == t.albumId }?.let { stack += Route.Album(it) } },
+        openAlbum = { t -> if (t.albumId.isNotBlank()) stack += Route.Album(t.albumId) },
         openArtist = { t ->
-            val key = t.creditsList.firstNotNullOfOrNull { it.key.takeIf { _ -> it.hasKey() } }
-            library.artists.firstOrNull { it.key == key }?.let { stack += Route.Artist(it) }
+            t.creditsList.firstNotNullOfOrNull { it.key.takeIf { _ -> it.hasKey() } }?.let { stack += Route.Artist(it) }
         },
         addToPlaylist = if (capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE) {
             { t -> adding = listOf(t) }
@@ -160,6 +221,7 @@ fun KopuzApp(
         },
         startRadio = if (capabilities.trackRadio) viewModel::trackRadio else null,
         download = if (capabilities.downloads) { t -> viewModel.download(listOf(t.key)) } else null,
+        more = { t, close -> TrackMenuExtras(viewModel, capabilities, t, close) { trackDialog = it } },
     )
 
     fun open(next: Route) {
@@ -167,12 +229,28 @@ fun KopuzApp(
     }
 
     fun back() {
-        stack.removeAt(stack.lastIndex)
+        if (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
-    BackHandler(enabled = expanded || stack.size > 1) {
-        if (expanded) expanded = false else back()
+    val nav = Navigate(
+        album = { open(Route.Album(it)) },
+        artist = { open(Route.Artist(it)) },
+        genre = { open(Route.Genre(it)) },
+        folder = { path, name -> open(Route.Folder(path, name)) },
+        back = ::back,
+    )
+
+    val haptics = rememberHaptics()
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    PredictiveBackHandler(enabled = expanded) { events ->
+        try {
+            events.collect { backProgress = it.progress }
+            expanded = false
+        } finally {
+            backProgress = 0f
+        }
     }
+    BackHandler(enabled = !expanded && stack.size > 1) { back() }
 
     if (welcome) {
         Welcome(
@@ -200,8 +278,30 @@ fun KopuzApp(
     )
 
     CompositionLocalProvider(LocalFolderPicker provides pickFolder) {
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    fun select(tab: Tab) {
+        if (stack.first() != tab.route) haptics.tick()
+        stack.clear()
+        stack += tab.route
+    }
     Box(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxSize()) {
+        if (wide) {
+            NavigationRail(Modifier.fillMaxHeight()) {
+                Spacer(Modifier.weight(1f))
+                tabs.forEach { tab ->
+                    NavigationRailItem(
+                        selected = stack.first() == tab.route,
+                        onClick = { select(tab) },
+                        icon = { Icon(tab.icon, null) },
+                        label = { Text(tab.label, maxLines = 1) },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+            }
+        }
         Scaffold(
+            modifier = Modifier.weight(1f),
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
@@ -218,14 +318,15 @@ fun KopuzApp(
                             onToggle = viewModel::toggle,
                             onNext = viewModel::next,
                             onOpen = { expanded = true },
+                            onPrevious = viewModel::previous,
                         )
                     }
-                    NavigationBar {
+                    if (!wide) NavigationBar {
                         val root = stack.first()
                         tabs.forEach { tab ->
                             NavigationBarItem(
                                 selected = root == tab.route,
-                                onClick = { stack.clear(); stack += tab.route },
+                                onClick = { select(tab) },
                                 icon = { Icon(tab.icon, null) },
                                 label = { Text(tab.label, maxLines = 1) },
                             )
@@ -238,48 +339,44 @@ fun KopuzApp(
             when (route) {
                 Route.Home -> HomeScreen(
                     viewModel, capabilities, library.tracks.size, padding,
-                    onAlbum = { open(Route.Album(it)) },
+                    onAlbum = { open(Route.Album(it.id)) },
                     onCatalog = { open(Route.Catalog(it)) },
                 )
                 Route.Library -> LibraryScreen(
                     library, current, favorites, viewModel::cover, actions, padding,
-                    onAlbum = { open(Route.Album(it)) },
-                    onArtist = { open(Route.Artist(it)) },
+                    onAlbum = { open(Route.Album(it.id)) },
+                    onArtist = { open(Route.Artist(it.key)) },
                     onPlaylist = { open(Route.Playlist(it.id)) },
-                    onNewPlaylist = { viewModel.createPlaylist(it, emptyList()) },
+                    onBrowse = ::open,
+                    downloads = capabilities.downloads,
+                    viewModel = viewModel,
                 )
                 Route.Search -> SearchScreen(
-                    search = viewModel::search,
+                    viewModel = viewModel,
                     current = current,
                     favorites = favorites,
-                    cover = viewModel::cover,
                     actions = actions,
                     padding = padding,
-                    onAlbum = { open(Route.Album(it)) },
+                    onAlbum = { open(Route.Album(it.id)) },
+                    onCatalog = { open(Route.Catalog(it)) },
                 )
                 Route.Radio -> RadioScreen(viewModel, padding)
-                Route.Settings -> SettingsScreen(viewModel, padding) { open(Route.Sources(it)) }
-                is Route.Album -> DetailScreen(
-                    title = route.album.title,
-                    subtitle = route.album.artist,
-                    art = Art.Album(route.album.id),
-                    reloadKey = route.album.id,
-                    load = { viewModel.albumTracks(route.album.id) },
-                    current, favorites, viewModel::cover, actions, padding,
-                    onShuffle = viewModel::shuffle,
-                    onBack = ::back,
-                )
-                is Route.Artist -> DetailScreen(
-                    title = route.artist.name,
-                    subtitle = null,
-                    art = Art.Artist(route.artist.key),
-                    reloadKey = route.artist.key,
-                    load = { viewModel.artistTracks(route.artist.key) },
-                    current, favorites, viewModel::cover, actions, padding,
-                    onShuffle = viewModel::shuffle,
-                    onBack = ::back,
-                    round = true,
-                )
+                Route.Settings -> SettingsScreen(viewModel, padding) { open(Route.SettingsSub(it)) }
+                is Route.SettingsSub -> SettingsPageScreen(
+                    route.page, viewModel, padding, ::back,
+                    onPage = { open(Route.SettingsSub(it)) },
+                    onDownloads = { open(Route.Downloads) },
+                ) { open(Route.Sources(it)) }
+                is Route.Album -> AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
+                is Route.Artist -> ArtistScreen(route.key, viewModel, current, favorites, actions, padding, nav)
+                Route.Genres -> GenresScreen(viewModel, padding, nav)
+                is Route.Genre -> GenreScreen(route.name, viewModel, current, favorites, actions, padding, nav)
+                Route.Folders -> FoldersScreen(viewModel, padding, nav)
+                is Route.Folder -> FolderScreen(route.path, route.name, viewModel, current, favorites, actions, padding, nav)
+                Route.Favorites -> FavoritesScreen(viewModel, current, favorites, actions, padding, nav)
+                Route.Activity -> ActivityScreen(viewModel, padding, nav)
+                Route.Downloads -> DownloadsScreen(viewModel, current, favorites, actions, padding, nav) { open(Route.DownloaderSettings) }
+                Route.DownloaderSettings -> DownloaderSettingsScreen(viewModel, padding, ::back)
                 is Route.Playlist -> {
                     val playlist = library.playlists.firstOrNull { it.id == route.id }
                     if (playlist == null) {
@@ -298,9 +395,11 @@ fun KopuzApp(
                         back()
                         open(Route.Sources(SourceEditor.New(it)))
                     }, onBack = ::back)
+                    is SourceEditor.Tools -> SourceToolsScreen(editor.source, viewModel, padding, ::back)
                     else -> SourceForm(viewModel, editor, onDone = ::back)
                 }
             }
+        }
         }
         AnimatedVisibility(
             visible = expanded && track != null,
@@ -308,6 +407,15 @@ fun KopuzApp(
             exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
         ) {
             if (track != null) {
+                Box(
+                    Modifier.graphicsLayer {
+                        val scale = 1f - backProgress * 0.1f
+                        scaleX = scale
+                        scaleY = scale
+                        shape = RoundedCornerShape((backProgress * 48).dp)
+                        clip = backProgress > 0f
+                    },
+                ) {
                 NowPlaying(
                     track = track,
                     player = player,
@@ -317,11 +425,36 @@ fun KopuzApp(
                     cover = viewModel::cover,
                     onClose = { expanded = false },
                     viewModel = viewModel,
+                    actions = actions,
+                    playingFrom = player?.queue?.takeIf { it.hasContext() }?.context?.let { context ->
+                        when (context.kindCase) {
+                            QueueContext.KindCase.ALBUM -> track.album.ifBlank { null }
+                            QueueContext.KindCase.GENRE -> context.genre.name
+                            QueueContext.KindCase.PLAYLIST -> library.playlists.firstOrNull { it.id == context.playlist.id }?.name
+                            QueueContext.KindCase.ARTIST_KEY -> library.artists.firstOrNull { it.key == context.artistKey }?.name ?: track.artist
+                            QueueContext.KindCase.TRACK_RADIO, QueueContext.KindCase.ALBUM_RADIO, QueueContext.KindCase.ARTIST_RADIO,
+                            QueueContext.KindCase.PLAYLIST_RADIO, QueueContext.KindCase.MIX_RADIO -> t("radio")
+                            else -> null
+                        }
+                    },
+                    onPlayingFrom = player?.queue?.takeIf { it.hasContext() }?.context?.let { context ->
+                        val target = when (context.kindCase) {
+                            QueueContext.KindCase.ALBUM -> Route.Album(context.album.id)
+                            QueueContext.KindCase.GENRE -> Route.Genre(context.genre.name)
+                            QueueContext.KindCase.PLAYLIST -> Route.Playlist(context.playlist.id)
+                            QueueContext.KindCase.ARTIST_KEY -> Route.Artist(context.artistKey)
+                            else -> null
+                        }
+                        target?.let { { expanded = false; open(it) } }
+                    },
                 )
+                }
             }
         }
     }
     }
+
+    TrackDialogHost(viewModel, trackDialog) { trackDialog = null }
 
     adding?.let { tracks ->
         PlaylistPicker(
@@ -402,60 +535,6 @@ private fun Welcome(onAddSource: () -> Unit, onContinue: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlaylistScreen(
-    playlist: PlaylistInfo,
-    viewModel: KopuzViewModel,
-    current: String?,
-    favorites: Set<String>,
-    actions: TrackActions,
-    padding: PaddingValues,
-    onBack: () -> Unit,
-) {
-    var renaming by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
-    val removable = capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE
-    DetailScreen(
-        title = playlist.name,
-        subtitle = null,
-        art = Art.Playlist(playlist.id),
-        reloadKey = playlist.trackKeysList,
-        load = { viewModel.playlistTracks(playlist) },
-        current, favorites, viewModel::cover,
-        if (removable) actions.copy(removeAt = { viewModel.removeFromPlaylist(playlist, it) }) else actions,
-        padding,
-        onShuffle = viewModel::shuffle,
-        onBack = onBack,
-        menu = { close ->
-            DropdownMenuItem(text = { Text(t("rename_playlist")) }, onClick = { close(); renaming = true })
-            DropdownMenuItem(text = { Text(t("delete_playlist")) }, onClick = { close(); deleting = true })
-        },
-    )
-    if (renaming) {
-        NameDialog(t("rename_playlist"), playlist.name, t("save"), { renaming = false }) {
-            viewModel.renamePlaylist(playlist, it)
-            renaming = false
-        }
-    }
-    if (deleting) {
-        AlertDialog(
-            onDismissRequest = { deleting = false },
-            title = { Text(t("delete_playlist")) },
-            text = { Text(playlist.name) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = false
-                    viewModel.deletePlaylist(playlist)
-                    onBack()
-                }) { Text(t("delete")) }
-            },
-            dismissButton = { TextButton(onClick = { deleting = false }) { Text(t("cancel")) } },
-        )
-    }
-}
-
 private enum class LibraryTab(val label: String) { Tracks("tracks"), Albums("albums"), Artists("artists"), Playlists("playlists") }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -470,15 +549,13 @@ private fun LibraryScreen(
     onAlbum: (AlbumInfo) -> Unit,
     onArtist: (ArtistInfo) -> Unit,
     onPlaylist: (PlaylistInfo) -> Unit,
-    onNewPlaylist: (String) -> Unit,
+    onBrowse: (Route) -> Unit,
+    downloads: Boolean,
+    viewModel: KopuzViewModel,
 ) {
-    var naming by remember { mutableStateOf(false) }
-    if (naming) {
-        NameDialog(t("add_playlist"), "", t("create"), { naming = false }) {
-            onNewPlaylist(it)
-            naming = false
-        }
-    }
+    var openFolders by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var folderMenu by remember { mutableStateOf<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo?>(null) }
+    folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     Scaffold(
@@ -491,6 +568,30 @@ private fun LibraryScreen(
                         { Text(t("track_count", "count" to library.tracks.size)) }
                     } else {
                         null
+                    },
+                    actions = {
+                        IconButton(onClick = { onBrowse(Route.Favorites) }) { Icon(Icons.Rounded.Favorite, t("favorites")) }
+                        Box {
+                            var more by remember { mutableStateOf(false) }
+                            IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                listOfNotNull(
+                                    Triple(Route.Genres, "genres", Icons.Rounded.Sell),
+                                    Triple(Route.Folders, "folders", Icons.Rounded.Folder),
+                                    Triple(Route.Activity, "activity", Icons.Rounded.BarChart),
+                                    if (downloads) Triple(Route.Downloads, "downloads", Icons.Rounded.Download) else null,
+                                ).forEach { (target, label, icon) ->
+                                    DropdownMenuItem(
+                                        text = { Text(t(label)) },
+                                        leadingIcon = { Icon(icon, null) },
+                                        onClick = {
+                                            more = false
+                                            onBrowse(target)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     },
                     scrollBehavior = scroll,
                 )
@@ -556,30 +657,13 @@ private fun LibraryScreen(
                     }
                 }
                 LibraryTab.Playlists -> LazyColumn(contentPadding = padding) {
-                    item(key = "new") {
-                        ListItem(
-                            modifier = Modifier.clickable { naming = true },
-                            headlineContent = { Text(t("add_playlist")) },
-                            leadingContent = {
-                                Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, null) }
-                            },
-                        )
-                    }
-                    items(library.playlists, key = { it.id }) { playlist ->
-                        ListItem(
-                            modifier = Modifier.clickable { onPlaylist(playlist) },
-                            headlineContent = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = {
-                                Text(t("track_count", "count" to playlist.trackKeysCount))
-                            },
-                            leadingContent = {
-                                Cover(
-                                    Art.Playlist(playlist.id), false, cover, MaterialTheme.shapes.medium,
-                                    Modifier.size(56.dp), Icons.AutoMirrored.Rounded.QueueMusic,
-                                )
-                            },
-                        )
-                    }
+                    playlistRows(
+                        library, cover, openFolders,
+                        onToggleFolder = { id -> openFolders = if (id in openFolders) openFolders - id else openFolders + id },
+                        onPlaylist = onPlaylist,
+                        onFolderMenu = { folderMenu = it },
+                        header = { PlaylistTools(viewModel) },
+                    )
                 }
             }
         }
@@ -588,7 +672,7 @@ private fun LibraryScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DetailScreen(
+fun DetailScreen(
     title: String,
     subtitle: String?,
     art: Art,
@@ -603,6 +687,10 @@ private fun DetailScreen(
     onBack: () -> Unit,
     round: Boolean = false,
     menu: (@Composable (close: () -> Unit) -> Unit)? = null,
+    info: String? = null,
+    onSubtitle: (() -> Unit)? = null,
+    header: @Composable () -> Unit = {},
+    below: LazyListScope.() -> Unit = {},
 ) {
     val tracks by produceState<List<TrackInfo>?>(null, art, reloadKey) { value = load() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -611,7 +699,14 @@ private fun DetailScreen(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                subtitle = subtitle?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                subtitle = subtitle?.let {
+                    {
+                        Text(
+                            it, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = if (onSubtitle != null) Modifier.clickable(onClick = onSubtitle) else Modifier,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
                 },
@@ -647,7 +742,7 @@ private fun DetailScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        t("track_count", "count" to list.size),
+                        listOfNotNull(info, t("track_count", "count" to list.size)).joinToString(" · "),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -674,9 +769,11 @@ private fun DetailScreen(
                     }
                 }
             }
+            item(key = "extra") { header() }
             itemsIndexed(list, key = { i, t -> "$i:${t.key}" }) { index, t ->
                 TrackRow(list, index, t.key == current, t.key in favorites, cover, actions)
             }
+            below()
         }
     }
 }
@@ -684,23 +781,52 @@ private fun DetailScreen(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SearchScreen(
-    search: suspend (String) -> SearchResults?,
+    viewModel: KopuzViewModel,
     current: String?,
     favorites: Set<String>,
-    cover: CoverLoader,
     actions: TrackActions,
     padding: PaddingValues,
     onAlbum: (AlbumInfo) -> Unit,
+    onCatalog: (CatalogItem) -> Unit,
 ) {
+    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    val pending by viewModel.pendingSearch.collectAsStateWithLifecycle()
+    LaunchedEffect(pending) {
+        pending?.let {
+            query = it
+            viewModel.pendingSearch.value = null
+        }
+    }
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<SearchResults?>(null) }
-    LaunchedEffect(query) {
+    var suggestions by remember { mutableStateOf<List<SearchSuggestion>>(emptyList()) }
+    var loadingMore by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(query, filter) {
         if (query.isBlank()) {
             results = null
+            suggestions = emptyList()
             return@LaunchedEffect
         }
         delay(250)
-        results = search(query)
+        results = null
+        launch { suggestions = viewModel.fetch { suggestions(query) }.orEmpty() }
+        results = viewModel.fetch { searchIn(query, filter, null) }
+    }
+    fun more() {
+        val found = results ?: return
+        if (!found.hasContinuation() || loadingMore) return
+        loadingMore = true
+        scope.launch {
+            viewModel.fetch { searchIn(query, filter, found.continuation) }?.let { next ->
+                results = found.toBuilder()
+                    .addAllTracks(next.tracksList).addAllAlbums(next.albumsList).addAllShelves(next.shelvesList)
+                    .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }
+                    .build()
+            }
+            loadingMore = false
+        }
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
         SearchBarDefaults.InputField(
@@ -716,26 +842,76 @@ private fun SearchScreen(
                 .padding(top = padding.calculateTopPadding())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
-        val found = results
-        when {
-            query.isBlank() -> Unit
-            found == null -> Centered(PaddingValues()) { LoadingIndicator() }
-            found.tracksCount == 0 && found.albumsCount == 0 -> Centered(PaddingValues()) {
-                Message(t("no_tracks_found"), null)
-            }
-            else -> LazyColumn {
-                items(found.albumsList, key = { "album:${it.id}" }) { album ->
-                    ListItem(
-                        modifier = Modifier.clickable { onAlbum(album) },
-                        headlineContent = { Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(album.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        leadingContent = {
-                            Cover(Art.Album(album.id), false, cover, MaterialTheme.shapes.medium, Modifier.size(56.dp), Icons.Rounded.LibraryMusic)
-                        },
-                    )
+        val filters = capabilities.searchFiltersList
+        if (filters.isNotEmpty()) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (filters.none { it.id == "all" }) {
+                    item(key = "filter-all") { FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text(t("search_filter_all")) }) }
                 }
-                itemsIndexed(found.tracksList, key = { i, t -> "track:$i:${t.key}" }) { index, t ->
-                    TrackRow(found.tracksList, index, t.key == current, t.key in favorites, cover, actions)
+                items(filters, key = { "filter:" + it.id }) { option ->
+                    val chosen = filter == option.id || (filter == null && option.id == "all")
+                    FilterChip(selected = chosen, onClick = { filter = option.id.takeIf { it != "all" } }, label = { Text(I18n.text(option.label)) })
+                }
+            }
+        }
+        val found = results
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (query.isNotBlank() && suggestions.isNotEmpty()) {
+                item(key = "suggestions") {
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(suggestions.take(8), key = { "s:" + it.text }) { suggestion ->
+                            AssistChip(
+                                onClick = {
+                                    if (suggestion.hasItem()) onCatalog(suggestion.item) else query = suggestion.text
+                                },
+                                label = { Text(suggestion.text) },
+                                leadingIcon = if (suggestion.fromHistory) {
+                                    { Icon(Icons.Rounded.History, null, Modifier.size(AssistChipDefaults.IconSize)) }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            when {
+                query.isBlank() -> Unit
+                found == null -> item(key = "loading") { Centered(PaddingValues(32.dp)) { LoadingIndicator() } }
+                found.tracksCount == 0 && found.albumsCount == 0 && found.shelvesCount == 0 -> item(key = "none") {
+                    Centered(PaddingValues(32.dp)) { Message(t("no_tracks_found"), null) }
+                }
+                else -> {
+                    if (found.hasCorrection()) {
+                        item(key = "correction") {
+                            ListItem(
+                                modifier = Modifier.clickable { query = found.correction },
+                                headlineContent = { Text(t("search_showing_results_for", "query" to found.correction)) },
+                            )
+                        }
+                    }
+                    found.shelvesList.forEachIndexed { index, shelf ->
+                        catalogShelf("shelf$index", shelf.title, shelf.itemsList, viewModel, onCatalog)
+                    }
+                    items(found.albumsList, key = { "album:${it.id}" }) { album ->
+                        ListItem(
+                            modifier = Modifier.clickable { onAlbum(album) },
+                            headlineContent = { Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(album.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingContent = {
+                                Cover(Art.Album(album.id), false, viewModel::cover, MaterialTheme.shapes.medium, Modifier.size(56.dp), Icons.Rounded.LibraryMusic)
+                            },
+                        )
+                    }
+                    itemsIndexed(found.tracksList, key = { i, t -> "track:$i:${t.key}" }) { index, t ->
+                        TrackRow(found.tracksList, index, t.key == current, t.key in favorites, viewModel::cover, actions)
+                    }
+                    if (found.hasContinuation()) {
+                        item(key = "more") {
+                            LaunchedEffect(found.continuation) { more() }
+                            Centered(PaddingValues(16.dp)) { LoadingIndicator() }
+                        }
+                    }
                 }
             }
         }

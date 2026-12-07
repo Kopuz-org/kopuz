@@ -91,7 +91,7 @@ import kopuz.v1.KopuzOuterClass.TracksRequest
 class Daemon(socketPath: String) {
     private val channel: ManagedChannel =
         UdsChannelBuilder.forPath(socketPath, LocalSocketAddress.Namespace.FILESYSTEM).build()
-    private val stub = KopuzGrpcKt.KopuzCoroutineStub(channel)
+    internal val stub = KopuzGrpcKt.KopuzCoroutineStub(channel)
 
     suspend fun tracks(): List<TrackInfo> = pages { offset, limit ->
         stub.getTracks(
@@ -274,10 +274,10 @@ class Daemon(socketPath: String) {
         stub.removePlaylistTrack(RemovePlaylistTrackRequest.newBuilder().setId(id).setIndex(index).build())
     }
 
-    private fun page(offset: Int, limit: Int) = Page.newBuilder().setOffset(offset).setLimit(limit)
+    internal fun page(offset: Int, limit: Int) = Page.newBuilder().setOffset(offset).setLimit(limit)
 
     /** Every page of a paged read, until a short page or the reported total. */
-    private suspend fun <T> pages(read: suspend (Int, Int) -> Pair<List<T>, Int>): List<T> {
+    internal suspend fun <T> pages(read: suspend (Int, Int) -> Pair<List<T>, Int>): List<T> {
         val items = mutableListOf<T>()
         do {
             val (page, total) = read(items.size, PAGE)

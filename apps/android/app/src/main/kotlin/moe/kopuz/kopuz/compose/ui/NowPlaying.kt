@@ -70,6 +70,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kopuz.v1.KopuzOuterClass.ConfigView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.background
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.unit.dp
 import kopuz.v1.KopuzOuterClass.LoopMode
 import kopuz.v1.KopuzOuterClass.Phase
@@ -90,7 +95,9 @@ fun MiniPlayer(
     onToggle: () -> Unit,
     onNext: () -> Unit,
     onOpen: () -> Unit,
+    onPrevious: () -> Unit = {},
 ) {
+    val haptics = rememberHaptics()
     val position by rememberPosition(playhead)
     val duration = track.durationMs.coerceAtLeast(1)
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -99,6 +106,7 @@ fun MiniPlayer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpen)
+                    .trackSwipe(onNext = onNext, onPrevious = onPrevious, onUp = onOpen)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -115,13 +123,13 @@ fun MiniPlayer(
                     )
                 }
                 PlayPauseButton(playing, onToggle, large = false)
-                IconButton(onClick = onNext) {
+                IconButton(onClick = { haptics.tick(); onNext() }) {
                     Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
             }
             LinearWavyProgressIndicator(
                 progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
-                color = LocalKopuzColors.current.progress,
+                
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 amplitude = { if (playing) 1f else 0f },
             )
@@ -140,6 +148,9 @@ fun NowPlaying(
     cover: CoverLoader,
     onClose: () -> Unit,
     viewModel: KopuzViewModel,
+    actions: TrackActions? = null,
+    playingFrom: String? = null,
+    onPlayingFrom: (() -> Unit)? = null,
 ) {
     val playing = player?.phase == Phase.PHASE_PLAYING
     val shuffle = player?.queue?.shuffle == true
@@ -147,6 +158,7 @@ fun NowPlaying(
     var showQueue by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
     val view by viewModel.config.collectAsStateWithLifecycle()
+    val haptics = rememberHaptics()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         if (coverCast(view)) Backdrop(track, cover, view)
         Column(
@@ -160,20 +172,23 @@ fun NowPlaying(
                 FilledTonalIconButton(onClick = onClose) {
                     Icon(Icons.Rounded.KeyboardArrowDown, t("close"))
                 }
-                Spacer(Modifier.weight(1f))
-                Text(t("now_playing"), style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.weight(1f))
-                FilledTonalIconToggleButton(
-                    checked = showLyrics,
-                    onCheckedChange = { showLyrics = it },
-                    shapes = IconButtonDefaults.toggleableShapes(),
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 8.dp)
+                        .then(if (onPlayingFrom != null) Modifier.clickable(onClick = onPlayingFrom) else Modifier),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(Icons.Rounded.Lyrics, t("lyrics"))
+                    Text(
+                        t(if (playingFrom != null) "playing_from" else "now_playing"), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                    )
+                    if (playingFrom != null) {
+                        Text(
+                            playingFrom, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = { showQueue = true }) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, t("up_next"))
-                }
+                NowPlayingMenu(viewModel, track, player, actions)
             }
             if (showLyrics) {
                 LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxWidth().weight(1f))
@@ -184,7 +199,8 @@ fun NowPlaying(
                     hq = true,
                     cover = cover,
                     shape = RoundedCornerShape(32.dp),
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                        .trackSwipe(onNext = viewModel::next, onPrevious = viewModel::previous, onDown = onClose),
                 )
             }
             Spacer(Modifier.height(32.dp))
@@ -201,7 +217,7 @@ fun NowPlaying(
                 }
                 FilledTonalIconToggleButton(
                     checked = favorite,
-                    onCheckedChange = { viewModel.toggleFavorite(track.key) },
+                    onCheckedChange = { haptics.toggle(it); viewModel.toggleFavorite(track.key) },
                     shapes = IconButtonDefaults.toggleableShapes(),
                 ) {
                     Icon(
@@ -218,11 +234,11 @@ fun NowPlaying(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconToggleButton(checked = shuffle, onCheckedChange = { viewModel.toggleShuffle() }) {
+                IconToggleButton(checked = shuffle, onCheckedChange = { haptics.toggle(it); viewModel.toggleShuffle() }) {
                     Icon(Icons.Rounded.Shuffle, t("shuffle"))
                 }
                 FilledTonalIconButton(
-                    onClick = viewModel::previous,
+                    onClick = { haptics.tick(); viewModel.previous() },
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
                 ) {
@@ -230,17 +246,35 @@ fun NowPlaying(
                 }
                 PlayPauseButton(playing, viewModel::toggle, large = true)
                 FilledTonalIconButton(
-                    onClick = viewModel::next,
+                    onClick = { haptics.tick(); viewModel.next() },
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
                 ) {
                     Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
-                IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { viewModel.cycleLoop() }) {
+                IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }) {
                     Icon(
                         if (loop == LoopMode.LOOP_MODE_TRACK) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         t("repeat_queue"),
                     )
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                FilledTonalIconToggleButton(
+                    checked = showLyrics,
+                    onCheckedChange = { haptics.toggle(it); showLyrics = it },
+                    shapes = IconButtonDefaults.toggleableShapes(),
+                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide)),
+                ) {
+                    Icon(Icons.Rounded.Lyrics, t("lyrics"))
+                }
+                FilledTonalIconButton(
+                    onClick = { showQueue = true },
+                    shapes = IconButtonDefaults.shapes(),
+                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide)),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, t("up_next"))
                 }
             }
             if (showLyrics) Spacer(Modifier.height(24.dp)) else Spacer(Modifier.weight(1f))
@@ -259,16 +293,12 @@ fun NowPlaying(
     }
 }
 
-/**
- * The playing cover behind Now Playing, as the desktop draws it: blurred and darkened by the
- * cover-art background settings, or, for the album-art theme, a soft gradient into the canvas.
- */
+/** The playing cover behind Now Playing, blurred and darkened by the cover-art background settings, fading into the surface. */
 @Composable
 private fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
     val config = view?.config
-    val explicit = config?.coverArtBackground == true
-    val blur = if (explicit) config.coverArtBlur else GRADIENT_BLUR
-    val darkening = if (explicit) config.coverArtDarkening.coerceAtMost(95) else GRADIENT_DARKENING
+    val blur = config?.coverArtBlur?.takeIf { it > 0 } ?: DEFAULT_BLUR
+    val darkening = config?.coverArtDarkening?.coerceAtMost(95) ?: DEFAULT_DARKENING
     val canvas = MaterialTheme.colorScheme.surface
     Box(Modifier.fillMaxSize()) {
         Cover(
@@ -276,19 +306,13 @@ private fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
             shape = RectangleShape,
             modifier = Modifier.fillMaxSize().blur(blur.dp, BlurredEdgeTreatment.Rectangle),
         )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = darkening / 100f)))
-        if (!explicit) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(0f to Color.Transparent, 0.75f to canvas.copy(alpha = 0.85f), 1f to canvas),
-                ),
-            )
-        }
+        Box(Modifier.fillMaxSize().background(canvas.copy(alpha = darkening / 100f)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to canvas)))
     }
 }
 
-private const val GRADIENT_BLUR = 80
-private const val GRADIENT_DARKENING = 45
+private const val DEFAULT_BLUR = 80
+private const val DEFAULT_DARKENING = 60
 
 @Composable
 private fun QueueSheet(
@@ -299,6 +323,7 @@ private fun QueueSheet(
     onRemove: (Int) -> Unit,
 ) {
     val list = rememberLazyListState()
+    val haptics = rememberHaptics()
     LaunchedEffect(currentIndex) { if (currentIndex != null) list.scrollToItem(currentIndex.coerceAtLeast(0)) }
     Text(
         t("up_next"),
@@ -308,24 +333,36 @@ private fun QueueSheet(
     LazyColumn(state = list) {
         items(queue, key = { "${it.index}:${it.track.key}" }) { item ->
             val current = item.index == currentIndex
+            val dismiss = rememberSwipeToDismissBoxState()
+            LaunchedEffect(dismiss.currentValue) {
+                if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
+                    haptics.confirm()
+                    onRemove(item.index)
+                }
+            }
+            SwipeToDismissBox(
+                state = dismiss,
+                enableDismissFromStartToEnd = !current,
+                enableDismissFromEndToStart = !current,
+                backgroundContent = {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
+                        contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                    ) { Icon(Icons.Rounded.Close, t("remove"), tint = MaterialTheme.colorScheme.onErrorContainer) }
+                },
+            ) {
             ListItem(
-                modifier = Modifier.clickable { onJump(item.index) },
+                modifier = Modifier.clickable { haptics.tick(); onJump(item.index) },
                 headlineContent = { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingContent = {
                     Cover(Art.Track(item.track.key), false, cover, MaterialTheme.shapes.medium, Modifier.size(48.dp))
                 },
-                trailingContent = {
-                    if (!current) {
-                        IconButton(onClick = { onRemove(item.index) }) {
-                            Icon(Icons.Rounded.Close, t("remove"))
-                        }
-                    }
-                },
                 colors = ListItemDefaults.colors(
-                    containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
             )
+            }
         }
     }
 }
@@ -338,6 +375,7 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
     val duration = track.durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
+    val haptics = rememberHaptics()
     Column(Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -346,24 +384,35 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
                 .then(
                     if (!seekable) Modifier else Modifier
                         .pointerInput(duration) {
-                            detectTapGestures { onSeek((it.x / size.width * duration).toLong().coerceIn(0, duration)) }
+                            detectTapGestures {
+                                haptics.tick()
+                                onSeek((it.x / size.width * duration).toLong().coerceIn(0, duration))
+                            }
                         }
                         .pointerInput(duration) {
                             detectHorizontalDragGestures(
-                                onDragStart = { scrub = (it.x / size.width).coerceIn(0f, 1f) },
+                                onDragStart = {
+                                    haptics.threshold()
+                                    scrub = (it.x / size.width).coerceIn(0f, 1f)
+                                },
                                 onDragEnd = {
+                                    haptics.release()
                                     scrub?.let { onSeek((it * duration).toLong()) }
                                     scrub = null
                                 },
                                 onDragCancel = { scrub = null },
-                            ) { change, _ -> scrub = (change.position.x / size.width).coerceIn(0f, 1f) }
+                            ) { change, _ ->
+                                val next = (change.position.x / size.width).coerceIn(0f, 1f)
+                                if ((next * 20).toInt() != ((scrub ?: next) * 20).toInt()) haptics.fineTick()
+                                scrub = next
+                            }
                         },
                 ),
             contentAlignment = Alignment.Center,
         ) {
             LinearWavyProgressIndicator(
                 progress = { scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f) },
-                color = LocalKopuzColors.current.progress,
+                
                 modifier = Modifier.fillMaxWidth(),
                 amplitude = { if (playing && scrub == null) 1f else 0f },
             )
@@ -396,7 +445,8 @@ fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, large: Boolean) {
     }
     val size = if (large) IconButtonDefaults.largeContainerSize() else IconButtonDefaults.mediumContainerSize()
     val iconSize = if (large) IconButtonDefaults.largeIconSize else IconButtonDefaults.mediumIconSize
-    FilledIconButton(onClick = onToggle, shapes = shapes, modifier = Modifier.size(size)) {
+    val haptics = rememberHaptics()
+    FilledIconButton(onClick = { haptics.toggle(!playing); onToggle() }, shapes = shapes, modifier = Modifier.size(size)) {
         Icon(
             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             t(if (playing) "pause" else "play"),

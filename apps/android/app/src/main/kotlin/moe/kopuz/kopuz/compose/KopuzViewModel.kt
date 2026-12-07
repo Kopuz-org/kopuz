@@ -66,6 +66,7 @@ data class LibraryState(
     val albums: List<AlbumInfo> = emptyList(),
     val artists: List<ArtistInfo> = emptyList(),
     val playlists: List<PlaylistInfo> = emptyList(),
+    val folders: List<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo> = emptyList(),
 )
 
 class KopuzViewModel(app: Application) : AndroidViewModel(app) {
@@ -105,6 +106,9 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     val capabilities: StateFlow<SourceCapabilities> = _sources
         .map { list -> list.firstOrNull { it.active }?.capabilities ?: SourceCapabilities.getDefaultInstance() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SourceCapabilities.getDefaultInstance())
+
+    /** Text handed in from outside the app, waiting for Search to take it. */
+    val pendingSearch = MutableStateFlow<String?>(null)
 
     private val _notices = Channel<String>(Channel.BUFFERED)
     /** One line each for the snackbar: daemon notices, finished jobs, failed commands. */
@@ -166,6 +170,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                 albums = daemon.albums(),
                 artists = daemon.artists(),
                 playlists = daemon.playlists(),
+                folders = daemon.playlistCatalog().foldersList,
             )
         }
         _library.update { state ->
@@ -244,29 +249,29 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun command(block: suspend Daemon.() -> Unit) {
+    fun command(block: suspend Daemon.() -> Unit) {
         val daemon = daemon ?: return
         viewModelScope.launch {
-            runCatching { daemon.block() }.onFailure { failed(it) }
+            catching { daemon.block() }.onFailure { failed(it) }
         }
     }
 
-    private fun failed(error: Throwable) {
+    fun failed(error: Throwable) {
         Log.w(TAG, "command failed", error)
         val status = (error as? io.grpc.StatusException)?.status?.description ?: error.message
         status?.let { _notices.trySend(it) }
     }
 
     /** A read that yields null, after logging, when the daemon is not up or refuses. */
-    private suspend fun <T> fetch(block: suspend Daemon.() -> T): T? {
+    suspend fun <T> fetch(block: suspend Daemon.() -> T): T? {
         val daemon = daemon ?: return null
-        return runCatching { daemon.block() }.onFailure { Log.w(TAG, "read failed", it) }.getOrNull()
+        return catching { daemon.block() }.onFailure { Log.w(TAG, "read failed", it) }.getOrNull()
     }
 
     /** A call whose failure is the caller's to show, as a form does with a sign-in error. */
     suspend fun <T> attempt(block: suspend Daemon.() -> T): Result<T> {
         val daemon = daemon ?: return Result.failure(IllegalStateException("core not started"))
-        return runCatching { daemon.block() }.recoverCatching {
+        return catching { daemon.block() }.recoverCatching {
             throw IllegalStateException((it as? io.grpc.StatusException)?.status?.description ?: it.message, it)
         }
     }
@@ -358,9 +363,39 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         reloadPlaylists(this)
     }
 
-    private suspend fun reloadPlaylists(daemon: Daemon) {
-        val playlists = daemon.playlists()
-        _library.update { it.copy(playlists = playlists) }
+    /** Runs a playlist change, then rereads the playlists and folders. */
+    fun playlistCommand(block: suspend Daemon.() -> Unit) = command {
+        block()
+        reloadPlaylists(this)
+    }
+
+    suspend fun reloadPlaylists(daemon: Daemon) {
+        val catalog = daemon.playlistCatalog()
+        _library.update { it.copy(playlists = catalog.playlistsList, folders = catalog.foldersList) }
+    }
+
+    private var actionCache: List<kopuz.v1.KopuzOuterClass.PluginAction>? = null
+    private var panelCache: List<kopuz.v1.KopuzOuterClass.PluginPanel>? = null
+
+    /** The installed plugins' actions, read once and again after a plugin changes. */
+    suspend fun pluginActions(): List<kopuz.v1.KopuzOuterClass.PluginAction> =
+        actionCache ?: fetch { pluginActions() }.orEmpty().also { actionCache = it }
+
+    suspend fun pluginPanels(): List<kopuz.v1.KopuzOuterClass.PluginPanel> =
+        panelCache ?: fetch { pluginPanels() }.orEmpty().also { panelCache = it }
+
+    fun forgetPlugins() {
+        actionCache = null
+        panelCache = null
+    }
+
+    fun runPluginAction(request: kopuz.v1.KopuzOuterClass.RunPluginActionRequest) = command {
+        runPluginAction(request)?.let(::notify)
+    }
+
+    /** Posts one line to the snackbar. */
+    fun notify(message: String) {
+        _notices.trySend(message)
     }
 
     fun play(tracks: List<TrackInfo>, index: Int) = command { play(tracks.map { it.key }, index) }
@@ -396,11 +431,20 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun artistTracks(key: String): List<TrackInfo> = read { artistTracks(key) }
     suspend fun playlistTracks(playlist: PlaylistInfo): List<TrackInfo> = read { tracksByKeys(playlist.trackKeysList) }
     suspend fun search(query: String): SearchResults? =
-        daemon?.let { daemon -> runCatching { daemon.search(query) }.onFailure { Log.w(TAG, "search", it) }.getOrNull() }
+        daemon?.let { daemon -> catching { daemon.search(query) }.onFailure { Log.w(TAG, "search", it) }.getOrNull() }
 
     private suspend fun read(block: suspend Daemon.() -> List<TrackInfo>): List<TrackInfo> {
         val daemon = daemon ?: return emptyList()
-        return runCatching { daemon.block() }.onFailure { Log.w(TAG, "read failed", it) }.getOrDefault(emptyList())
+        return catching { daemon.block() }.onFailure { Log.w(TAG, "read failed", it) }.getOrDefault(emptyList())
+    }
+
+    /** Like [runCatching], but a cancelled caller stays cancelled instead of reading as a failed call. */
+    private inline fun <T> catching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
     }
     fun rescan() = command { scan() }
     fun toggle() = command { toggle() }

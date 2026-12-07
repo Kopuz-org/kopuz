@@ -42,6 +42,34 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.AssistChip
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.rounded.MoreVert
+import kopuz.v1.KopuzOuterClass.CatalogActions
+import kopuz.v1.KopuzOuterClass.Rating
+import moe.kopuz.kopuz.compose.catalogPage
+import moe.kopuz.kopuz.compose.follow
+import moe.kopuz.kopuz.compose.rate
+import moe.kopuz.kopuz.compose.save
+import moe.kopuz.kopuz.compose.I18n
+import moe.kopuz.kopuz.compose.refreshDiscoverRows
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
@@ -61,7 +89,6 @@ import kopuz.v1.KopuzOuterClass.CatalogItem
 import kopuz.v1.KopuzOuterClass.CatalogItemKind
 import kopuz.v1.KopuzOuterClass.CatalogShelf
 import kopuz.v1.KopuzOuterClass.DiscoverRows
-import kopuz.v1.KopuzOuterClass.ForYou
 import kopuz.v1.KopuzOuterClass.SourceCapabilities
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
@@ -69,11 +96,12 @@ import moe.kopuz.kopuz.compose.KopuzViewModel
 
 /** Everything Home shows, read together so a refresh swaps it at once. */
 private data class HomeData(
-    val forYou: ForYou?,
+    val history: List<CatalogItem>,
     val recent: List<TrackInfo>,
     val added: List<AlbumInfo>,
     val discover: DiscoverRows?,
     val shelves: List<CatalogShelf>,
+    val continuation: String?,
 )
 
 fun ArtworkRef.art(): Art = Art.Target(target)
@@ -95,14 +123,56 @@ fun HomeScreen(
     onCatalog: (CatalogItem) -> Unit,
 ) {
     var reload by rememberSaveable { mutableIntStateOf(0) }
-    val data by produceState<HomeData?>(null, reload, libraryRevision, capabilities.discover) {
-        value = HomeData(
-            forYou = viewModel.forYou(),
+    var data by remember { mutableStateOf<HomeData?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(reload, libraryRevision, capabilities.discover) {
+        val page = if (capabilities.discover) viewModel.catalog() else null
+        val historyPage = capabilities.pagesList.firstOrNull { it.label.value == "catalog_page_history" }
+        var history = historyPage?.let { viewModel.catalogDetail(CatalogItemKind.CATALOG_ITEM_PAGE, it.id) }
+        var reads = 0
+        while (historyPage != null && history != null && history.hasContinuation() && reads < 5) {
+            val cursor = history.continuation
+            val next = viewModel.fetch { catalogPage(CatalogItemKind.CATALOG_ITEM_PAGE, historyPage.id, cursor) } ?: break
+            history = history.toBuilder().addAllTracks(next.tracksList).addAllShelves(next.shelvesList)
+                .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }.build()
+            reads++
+        }
+        data = HomeData(
+            history = history?.let { page ->
+                page.tracksList.map { CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_TRACK).setId(it.key).setTitle(it.title).setTrack(it).build() } +
+                    page.shelvesList.flatMap { it.itemsList }
+            }.orEmpty(),
             recent = viewModel.recentTracks(),
             added = viewModel.recentlyAdded(),
             discover = viewModel.discoverRows(),
-            shelves = if (capabilities.discover) viewModel.catalog()?.shelvesList.orEmpty() else emptyList(),
+            shelves = page?.shelvesList.orEmpty(),
+            continuation = page?.takeIf { it.hasContinuation() }?.continuation,
         )
+        refreshing = false
+    }
+    fun more() {
+        val home = data ?: return
+        val cursor = home.continuation ?: return
+        if (loadingMore) return
+        loadingMore = true
+        scope.launch {
+            val page = viewModel.catalog(cursor)
+            data = home.copy(
+                shelves = home.shelves + page?.shelvesList.orEmpty(),
+                continuation = page?.takeIf { it.hasContinuation() }?.continuation,
+            )
+            loadingMore = false
+        }
+    }
+    fun refresh(block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Any) {
+        scope.launch {
+            viewModel.attempt(block).onFailure(viewModel::failed)
+            reload++
+        }
     }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -111,7 +181,19 @@ fun HomeScreen(
             LargeFlexibleTopAppBar(
                 title = { Text(t("home")) },
                 actions = {
-                    IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, t("refresh")) }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.Refresh, t("refresh")) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text(t("refresh")) }, onClick = {
+                                menu = false
+                                reload++
+                            })
+                            DropdownMenuItem(text = { Text(t("refresh_discover")) }, onClick = {
+                                menu = false
+                                refresh { refreshDiscoverRows() }
+                            })
+                        }
+                    }
                 },
                 scrollBehavior = scroll,
             )
@@ -122,61 +204,61 @@ fun HomeScreen(
             Centered(padding) { LoadingIndicator() }
             return@Scaffold
         }
-        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty() &&
-            !(home.forYou?.hasMix() ?: false)
+        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty()
         if (empty) {
             Centered(padding) { Message(t("add_music_to_get_started"), null) }
             return@Scaffold
         }
-        LazyColumn(
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                haptics.threshold()
+                refreshing = true
+                reload++
+            },
+            modifier = Modifier.padding(top = padding.calculateTopPadding()),
         ) {
-            home.forYou?.takeIf { it.hasMix() && it.mix.itemsCount > 0 }?.let { mix ->
-                item(key = "for_you") { ForYouCard(mix.mix.itemsList, viewModel) }
-            }
-            trackShelf("recent", t("recently_played"), home.recent, viewModel)
-            albumShelf("added", t("recently_added"), home.added, viewModel, onAlbum)
-            home.discover?.let { rows ->
-                catalogShelf("mixes", t("for_you"), rows.mixesList, viewModel, onCatalog)
-                albumShelf("never", t("discover_never_played"), rows.neverPlayedList, viewModel, onAlbum)
-                trackShelf("forgotten", t("discover_forgotten_favorites"), rows.forgottenFavoritesList, viewModel)
-            }
-            home.shelves.forEachIndexed { index, shelf ->
-                catalogShelf("shelf$index", shelf.title, shelf.itemsList, viewModel, onCatalog)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ForYouCard(tracks: List<TrackInfo>, viewModel: KopuzViewModel) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        shape = MaterialTheme.shapes.extraLarge,
-    ) {
-        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.AutoAwesome, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(t("for_you"), style = MaterialTheme.typography.titleLarge)
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val pages = capabilities.pagesList
+                if (pages.isNotEmpty()) {
+                    item(key = "pages") {
+                        LazyRow(contentPadding = shelfPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(pages, key = { it.id }) { page ->
+                                AssistChip(
+                                    onClick = {
+                                        onCatalog(
+                                            CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_PAGE)
+                                                .setId(page.id).setTitle(I18n.text(page.label)).build(),
+                                        )
+                                    },
+                                    label = { Text(I18n.text(page.label)) },
+                                )
+                            }
+                        }
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    tracks.take(3).joinToString(", ") { it.artist.ifBlank { it.title } },
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Button(onClick = { viewModel.play(tracks, 0) }, shapes = ButtonDefaults.shapes()) {
-                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text(t("play"))
+                val dial = speedDial(home)
+                if (dial.size >= 3) item(key = "speed_dial") { SpeedDial(dial, viewModel, onAlbum, onCatalog) }
+                val dialed = dial.take(9).mapNotNull { (it as? Dial.Catalog)?.item?.takeIf { item -> item.hasTrack() }?.track?.key }.toSet()
+            trackShelf("recent", t("recently_played"), home.recent.filter { it.key !in dialed }, viewModel)
+                albumShelf("added", t("recently_added"), home.added, viewModel, onAlbum)
+                home.discover?.let { rows ->
+                    catalogShelf("mixes", t("for_you"), rows.mixesList, viewModel, onCatalog)
+                    albumShelf("never", t("discover_never_played"), rows.neverPlayedList, viewModel, onAlbum)
+                    trackShelf("forgotten", t("discover_forgotten_favorites"), rows.forgottenFavoritesList, viewModel)
+                }
+                home.shelves.forEachIndexed { index, shelf ->
+                    catalogShelf("shelf$index", shelf.title, shelf.itemsList, viewModel, onCatalog)
+                }
+                if (home.continuation != null) {
+                    item(key = "more") {
+                        LaunchedEffect(home.continuation) { more() }
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                    }
+                }
             }
         }
     }
@@ -219,6 +301,88 @@ private fun Tile(
     }
 }
 
+/** One speed dial square: the source's synced listening history, then what its home leads with, then what was added last. */
+private sealed interface Dial {
+    val key: String
+
+    data class Catalog(val item: CatalogItem, val shelf: List<CatalogItem>) : Dial {
+        override val key get() = "c:" + item.kind + item.id
+    }
+    data class Album(val album: AlbumInfo) : Dial {
+        override val key get() = "a:" + album.id
+    }
+}
+
+private fun speedDial(home: HomeData): List<Dial> {
+    val history = home.history.distinctBy { it.track.key.ifBlank { it.id } }
+    val picks = buildList<Dial> {
+        history.forEach { add(Dial.Catalog(it, history)) }
+        home.shelves.firstOrNull()?.itemsList?.let { shelf -> shelf.forEach { add(Dial.Catalog(it, shelf)) } }
+        home.added.forEach { add(Dial.Album(it)) }
+    }
+    return picks.distinctBy { it.key }
+}
+
+@Composable
+private fun SpeedDial(dial: List<Dial>, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit) {
+    val pages = dial.chunked(9)
+    val pager = rememberPagerState { pages.size }
+    val haptics = rememberHaptics()
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { haptics.tick() } }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp,
+            verticalAlignment = Alignment.Top,
+        ) { index ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pages[index].chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { entry -> DialTile(entry, viewModel, onAlbum, onCatalog, Modifier.weight(1f)) }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        if (pages.size > 1) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                repeat(pages.size) { index ->
+                    val selected = pager.currentPage == index
+                    Box(
+                        Modifier.height(6.dp).width(if (selected) 18.dp else 6.dp).clip(CircleShape)
+                            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialTile(entry: Dial, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit, modifier: Modifier) {
+    val (art, title) = when (entry) {
+        is Dial.Catalog -> entry.item.art() to entry.item.title
+        is Dial.Album -> Art.Album(entry.album.id) to entry.album.title
+    }
+    Box(
+        modifier.aspectRatio(1f).clip(MaterialTheme.shapes.large).clickable {
+            when (entry) {
+                is Dial.Catalog -> openCatalog(entry.item, entry.shelf, viewModel, onCatalog)
+                is Dial.Album -> onAlbum(entry.album)
+            }
+        },
+    ) {
+        Cover(art, hq = false, cover = viewModel::cover, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
+        Text(
+            title, color = Color.White, style = MaterialTheme.typography.labelLarge,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+        )
+    }
+}
+
 private val shelfPadding = PaddingValues(horizontal = 16.dp)
 private val shelfGap = Arrangement.spacedBy(12.dp)
 
@@ -256,7 +420,7 @@ private fun LazyListScope.albumShelf(
     }
 }
 
-private fun LazyListScope.catalogShelf(
+internal fun LazyListScope.catalogShelf(
     key: String,
     title: String,
     items: List<CatalogItem>,
@@ -303,9 +467,31 @@ fun CatalogScreen(
     onCatalog: (CatalogItem) -> Unit,
     onBack: () -> Unit,
 ) {
-    val detail by produceState<CatalogDetail?>(null, item.kind, item.id) { value = viewModel.catalogDetail(item.kind, item.id) }
+    var detail by remember(item.kind, item.id) { mutableStateOf<CatalogDetail?>(null) }
+    LaunchedEffect(item.kind, item.id) { detail = viewModel.catalogDetail(item.kind, item.id) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val round = item.kind == CatalogItemKind.CATALOG_ITEM_ARTIST
+    fun more() {
+        val page = detail ?: return
+        if (!page.hasContinuation() || loadingMore) return
+        loadingMore = true
+        scope.launch {
+            viewModel.fetch { catalogPage(item.kind, item.id, page.continuation) }?.let { next ->
+                detail = page.toBuilder().addAllTracks(next.tracksList).addAllShelves(next.shelvesList)
+                    .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }.build()
+            }
+            loadingMore = false
+        }
+    }
+    fun act(next: CatalogActions, block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
+        val page = detail ?: return
+        detail = page.toBuilder().setActions(next).build()
+        viewModel.command(block)
+    }
     Scaffold(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
@@ -315,6 +501,54 @@ fun CatalogScreen(
                     ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                },
+                actions = {
+                    val page = detail
+                    if (page != null) {
+                        val a = page.actions
+                        if (a.hasFollowRef()) {
+                            FilledTonalButton(onClick = {
+                                act(a.toBuilder().setFollowed(!a.followed).build()) { follow(a.followRef, !a.followed) }
+                            }) { Text(t(if (a.followed) "catalog_following" else "catalog_follow")) }
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (a.hasRateRef()) {
+                                    val liked = a.rating == Rating.RATING_LIKE
+                                    val disliked = a.rating == Rating.RATING_DISLIKE
+                                    DropdownMenuItem(text = { Text(t(if (liked) "catalog_unlike" else "catalog_like")) }, onClick = {
+                                        menu = false
+                                        val next = if (liked) Rating.RATING_NONE else Rating.RATING_LIKE
+                                        act(a.toBuilder().setRating(next).build()) { rate(a.rateRef, next) }
+                                    })
+                                    DropdownMenuItem(text = { Text(t(if (disliked) "catalog_undislike" else "catalog_dislike")) }, onClick = {
+                                        menu = false
+                                        val next = if (disliked) Rating.RATING_NONE else Rating.RATING_DISLIKE
+                                        act(a.toBuilder().setRating(next).build()) { rate(a.rateRef, next) }
+                                    })
+                                }
+                                if (a.hasSaveRef()) {
+                                    DropdownMenuItem(text = { Text(t(if (a.saved) "catalog_unsave" else "catalog_save")) }, onClick = {
+                                        menu = false
+                                        act(a.toBuilder().setSaved(!a.saved).build()) { save(a.saveRef, !a.saved) }
+                                    })
+                                }
+                                if (a.hasFollowRef() && a.followed) {
+                                    DropdownMenuItem(text = { Text(t("catalog_unfollow")) }, onClick = {
+                                        menu = false
+                                        act(a.toBuilder().setFollowed(false).build()) { follow(a.followRef, false) }
+                                    })
+                                }
+                                if (page.hasWebUrl()) {
+                                    DropdownMenuItem(text = { Text(t("share")) }, onClick = {
+                                        menu = false
+                                        shareText(context, page.webUrl)
+                                    })
+                                }
+                            }
+                        }
+                    }
                 },
                 scrollBehavior = scroll,
             )
@@ -370,6 +604,12 @@ fun CatalogScreen(
             }
             page.shelvesList.forEachIndexed { index, shelf ->
                 catalogShelf("s$index", shelf.title, shelf.itemsList, viewModel, onCatalog)
+            }
+            if (page.hasContinuation()) {
+                item(key = "more") {
+                    LaunchedEffect(page.continuation) { more() }
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                }
             }
         }
     }

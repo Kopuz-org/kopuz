@@ -19,6 +19,7 @@ path = "src/lib.rs"
 kopuz_core = { package = "kopuz-daemon", path = "../../../daemon/core" }
 kopuzd = { package = "kopuz-kopuzd", path = "../../../daemon/kopuzd" }
 db = { package = "kopuz-db", path = "../../../daemon/db" }
+server = { package = "kopuz-server", path = "../../../daemon/server" }
 tokio = { version = "1.53", features = ["rt-multi-thread", "time", "sync", "macros"] }
 log = "0.4.33"
 tracing = { version = "0.1", features = ["log"] }
