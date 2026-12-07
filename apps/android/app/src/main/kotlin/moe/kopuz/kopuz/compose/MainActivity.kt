@@ -16,9 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.luminance
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +38,9 @@ class MainActivity : ComponentActivity(), AppHost {
             MediaReceiver.nativeOnAction(if (granted) "media-granted" else "media-denied")
             if (granted) viewModel.rescan()
         }
+
+    /** The launcher shortcut this launch came from, until the UI has acted on it. */
+    private val shortcut = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** Set while the UI, not the daemon, is waiting on the folder picker. */
     private var pendingFolder: ((String?) -> Unit)? = null
@@ -65,9 +66,10 @@ class MainActivity : ComponentActivity(), AppHost {
         I18n.load(this, null)
         MediaSessionHelper.init(this)
         askForPermissions()
+        shortcut.value = intent?.let(::shortcutOf)
+        publishShortcuts()
         setContent {
-            val config by viewModel.config.collectAsStateWithLifecycle()
-            KopuzTheme(config) {
+            KopuzTheme {
                 val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 LaunchedEffect(dark) {
                     val bars = if (dark) {
@@ -86,9 +88,39 @@ class MainActivity : ComponentActivity(), AppHost {
                         pendingFolder = reply
                         folderPicker.launch(null)
                     },
+                    shortcut = shortcut.value,
+                    onShortcut = { shortcut.value = null },
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shortcutOf(intent)?.let { shortcut.value = it }
+    }
+
+    /** A launcher shortcut, or text shared to Kopuz from another app. */
+    private fun shortcutOf(intent: Intent): String? = when (intent.action) {
+        Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { SHARED + it.trim() }
+        else -> intent.getStringExtra(SHORTCUT)
+    }
+
+    /** Long-press shortcuts on the launcher icon, labelled in the app's own language. */
+    private fun publishShortcuts() {
+        val manager = getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+        fun entry(id: String, label: String, icon: Int) = android.content.pm.ShortcutInfo.Builder(this, id)
+            .setShortLabel(label)
+            .setIcon(android.graphics.drawable.Icon.createWithResource(this, icon))
+            .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(SHORTCUT, id))
+            .build()
+        runCatching {
+            manager.dynamicShortcuts = listOf(
+                entry("search", I18n.t("search"), android.R.drawable.ic_menu_search),
+                entry("shuffle", I18n.t("shuffle"), android.R.drawable.ic_media_play),
+                entry("library", I18n.t("library"), android.R.drawable.ic_menu_agenda),
+            )
+        }.onFailure { Log.w(TAG, "shortcuts", it) }
     }
 
     override fun onResume() {
@@ -160,6 +192,8 @@ class MainActivity : ComponentActivity(), AppHost {
         const val TAG = "kopuz-ui"
         const val PREFS = "kopuz"
         const val ASKED_BATTERY = "asked_battery_exemption"
+        const val SHORTCUT = "shortcut"
+        const val SHARED = "shared:"
         const val ONBOARDED = "onboarded"
     }
 }

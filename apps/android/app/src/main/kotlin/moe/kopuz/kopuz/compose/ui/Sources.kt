@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +82,7 @@ sealed interface SourceEditor {
     data object PickService : SourceEditor
     data class New(val service: ServiceInfo) : SourceEditor
     data class Edit(val source: SourceInfo) : SourceEditor
+    data class Tools(val source: SourceInfo) : SourceEditor
 }
 
 @Composable
@@ -91,7 +93,8 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
     sources.forEach { source ->
         var menu by remember(source.id) { mutableStateOf(false) }
         ListItem(
-            modifier = Modifier.selectable(selected = source.active, onClick = { if (!source.active) viewModel.selectSource(source) }),
+            colors = settingsCellColors(),
+            modifier = Modifier.clip(CellShape).selectable(selected = source.active, onClick = { if (!source.active) viewModel.selectSource(source) }),
             headlineContent = { Text(source.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
                 val line = listOfNotNull(
@@ -126,6 +129,10 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
                                 onEdit(SourceEditor.Edit(source))
                             })
                         }
+                        DropdownMenuItem(text = { Text(t("source_tools")) }, onClick = {
+                            menu = false
+                            onEdit(SourceEditor.Tools(source))
+                        })
                         val reauth = source.reauth.takeIf { it != SignInKind.SIGN_IN_KIND_NONE && it != SignInKind.SIGN_IN_KIND_UNSPECIFIED }
                         if (reauth != null) {
                             DropdownMenuItem(text = { Text(t("login")) }, onClick = {
@@ -155,7 +162,8 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
         )
     }
     ListItem(
-        modifier = Modifier.clickable { onEdit(SourceEditor.PickService) },
+        colors = settingsCellColors(),
+        modifier = Modifier.clip(CellShape).clickable { onEdit(SourceEditor.PickService) },
         headlineContent = { Text(t("add_source")) },
         leadingContent = { Icon(Icons.Rounded.Add, null) },
     )
@@ -176,7 +184,7 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
     signingIn?.let { source -> LoginDialog(viewModel, source) { signingIn = null } }
 }
 
-private fun stateLabel(source: SourceInfo): String? = when {
+internal fun stateLabel(source: SourceInfo): String? = when {
     !source.hasState() -> null
     source.state == SourceState.SOURCE_STATE_AUTH_EXPIRED -> t("source_state_auth_expired")
     source.state == SourceState.SOURCE_STATE_OFFLINE -> t("source_state_offline")
@@ -361,12 +369,12 @@ fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Un
     signIn?.let { source -> LoginDialog(viewModel, source) { signIn = null; onDone() } }
 }
 
-private fun visible(field: FieldSpec, values: Map<String, String>): Boolean =
+internal fun visible(field: FieldSpec, values: Map<String, String>): Boolean =
     !field.hasShowWhen() || values[field.showWhen.key] == field.showWhen.value
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Field(field: FieldSpec, value: String, problem: String?, onChange: (String) -> Unit) {
+internal fun Field(field: FieldSpec, value: String, problem: String?, onChange: (String) -> Unit) {
     val label = I18n.text(field.label)
     val placeholder = field.takeIf { it.hasPlaceholder() }?.placeholder?.let { I18n.text(it) }
     when (field.kind.tag) {

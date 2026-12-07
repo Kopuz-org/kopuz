@@ -18,6 +18,8 @@ object KopuzCore {
     @Synchronized
     fun start(context: Context): String {
         socket?.let { return it }
+        JsSandbox.context = context.applicationContext
+        NowPlayingSurfaces.install(context)
         val path = nativeStart(context.applicationContext)
             ?: error("the daemon core did not start; see logcat tag kopuz-core")
         socket = path
