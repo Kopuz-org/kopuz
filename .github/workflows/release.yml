@@ -735,9 +735,9 @@ jobs:
           if-no-files-found: error
 
   android:
-    # The Android app is the GPUI one (apps/kopuz/mobile/kopuz-android), under the package id
-    # and signing key the legacy app shipped with, so it updates existing installs. A nightly
-    # builds Kopuz Nightly (moe.kopuz.kopuz.nightly), which installs beside it.
+    # The Android app is the Compose one (apps/android), under the package id and signing key
+    # the legacy app shipped with, so it updates existing installs. A nightly builds Kopuz
+    # Nightly (moe.kopuz.kopuz.nightly), which installs beside it.
     if: ${{ !inputs.windows_legacy_tag }}
     runs-on: ubuntu-24.04
 
@@ -759,35 +759,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # build-apk.sh runs cargo under apps/kopuz, whose rust-toolchain.toml pins the toolchain, so the
-      # Android target has to go on that one rather than on stable.
-      - name: Install the pinned toolchain and the Android target
-        working-directory: apps/kopuz/mobile
-        run: |
-          rustup toolchain install
-          rustup target add aarch64-linux-android
+      - name: Add the Android target
+        run: rustup target add aarch64-linux-android
 
-      # The app is its own Cargo workspace, with its own lockfile and target dir.
+      # The core is its own Cargo workspace, with its own lockfile and target dir.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: apps/kopuz/mobile
+          workspaces: apps/android/core
 
-      # build-apk.sh compiles the shared Kotlin (media session, playback service, Android Auto)
-      # with kotlinc, which the runner does not carry.
-      - name: Install the Kotlin compiler
+      - name: Install the Android platform and NDK the app builds against
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/kotlinc.zip" \
-            https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
-          unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
-
-      - name: Install the Android platform the app links against
-        shell: bash
-        run: |
-          set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "ndk;26.3.11579264" >/dev/null
 
       - name: Read and verify version
         id: version
@@ -828,8 +812,6 @@ jobs:
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kopuz.keystore"
           echo "KOPUZ_ANDROID_KEYSTORE=$RUNNER_TEMP/kopuz.keystore" >> "$GITHUB_ENV"
 
-      # ANDROID_NDK_LATEST_HOME is a runner machine variable, invisible to the
-      # `env` expression context — it only resolves as a shell expansion here.
       - name: Build the release APK
         shell: bash
         env:
@@ -839,16 +821,15 @@ jobs:
           KOPUZ_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          export ANDROID_NDK_VERSION="$(basename "${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}")"
-          export BUILD_TOOLS_VERSION="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          apps/kopuz/mobile/scripts/build-apk.sh --app kopuz --release
+          echo "sdk.dir=$ANDROID_HOME" > apps/android/local.properties
+          (cd apps/android && ./gradlew --no-daemon :app:assembleRelease)
 
-          # Without the project key (forks, pull requests) build-apk.sh signs with a throwaway
-          # debug key; the name says so, so such a build is never mistaken for a release.
+          # Without the project key (forks, pull requests) Gradle signs with its debug key;
+          # the name says so, so such a build is never mistaken for a release.
           suffix=""
           [[ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]] || suffix="-debug"
           mkdir -p target/android
-          cp apps/kopuz/mobile/build/kopuz-gpui-app.apk \
+          cp apps/android/app/build/outputs/apk/release/app-release.apk \
             "target/android/kopuz-${VERSION}-arm64-v8a${suffix}.apk"
 
       - name: Create Android checksum

@@ -9,6 +9,44 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.flow.map
 import kopuz.v1.KopuzGrpcKt
+import kopuz.v1.KopuzOuterClass.AddPlaylistTracksRequest
+import kopuz.v1.KopuzOuterClass.ArtworkTarget
+import kopuz.v1.KopuzOuterClass.CatalogDetail
+import kopuz.v1.KopuzOuterClass.CatalogDetailRequest
+import kopuz.v1.KopuzOuterClass.CatalogItemKind
+import kopuz.v1.KopuzOuterClass.CatalogPage
+import kopuz.v1.KopuzOuterClass.CatalogRequest
+import kopuz.v1.KopuzOuterClass.ConfigEdit
+import kopuz.v1.KopuzOuterClass.ConfigView
+import kopuz.v1.KopuzOuterClass.CreatePlaylistRequest
+import kopuz.v1.KopuzOuterClass.DiscoverRows
+import kopuz.v1.KopuzOuterClass.DownloadRequest
+import kopuz.v1.KopuzOuterClass.DraftCheck
+import kopuz.v1.KopuzOuterClass.EditConfigRequest
+import kopuz.v1.KopuzOuterClass.EditReport
+import kopuz.v1.KopuzOuterClass.ForYou
+import kopuz.v1.KopuzOuterClass.GetConfigRequest
+import kopuz.v1.KopuzOuterClass.GetDiscoverRowsRequest
+import kopuz.v1.KopuzOuterClass.GetForYouRequest
+import kopuz.v1.KopuzOuterClass.GetNetworkStatusRequest
+import kopuz.v1.KopuzOuterClass.GetRadioStationsRequest
+import kopuz.v1.KopuzOuterClass.GetServicesRequest
+import kopuz.v1.KopuzOuterClass.GetSourcesRequest
+import kopuz.v1.KopuzOuterClass.Lyrics
+import kopuz.v1.KopuzOuterClass.NetworkStatus
+import kopuz.v1.KopuzOuterClass.PinRadioStationRequest
+import kopuz.v1.KopuzOuterClass.PlaylistId
+import kopuz.v1.KopuzOuterClass.RadioStationInfo
+import kopuz.v1.KopuzOuterClass.RemovePlaylistTrackRequest
+import kopuz.v1.KopuzOuterClass.RenamePlaylistRequest
+import kopuz.v1.KopuzOuterClass.SearchRadioRequest
+import kopuz.v1.KopuzOuterClass.ServiceInfo
+import kopuz.v1.KopuzOuterClass.SetOfflineRequest
+import kopuz.v1.KopuzOuterClass.SourceDraft
+import kopuz.v1.KopuzOuterClass.SourceId
+import kopuz.v1.KopuzOuterClass.SourceInfo
+import kopuz.v1.KopuzOuterClass.SourceLoginRequest
+import kopuz.v1.KopuzOuterClass.TrackRef
 import kopuz.v1.KopuzOuterClass.AlbumInfo
 import kopuz.v1.KopuzOuterClass.AlbumQuery
 import kopuz.v1.KopuzOuterClass.AlbumTracksRequest
@@ -138,6 +176,104 @@ class Daemon(socketPath: String) {
         )
     }
 
+    suspend fun forYou(): ForYou = stub.getForYou(GetForYouRequest.getDefaultInstance())
+
+    suspend fun recentTracks(limit: Int): List<TrackInfo> = stub.getRecentTracks(page(0, limit).build()).itemsList
+
+    suspend fun recentlyAdded(limit: Int): List<AlbumInfo> =
+        stub.getRecentlyAddedAlbums(page(0, limit).build()).albumsList
+
+    suspend fun discoverRows(): DiscoverRows = stub.getDiscoverRows(GetDiscoverRowsRequest.getDefaultInstance())
+
+    suspend fun catalog(continuation: String?): CatalogPage =
+        stub.getCatalog(CatalogRequest.newBuilder().apply { continuation?.let(::setContinuation) }.build())
+
+    suspend fun catalogDetail(kind: CatalogItemKind, id: String): CatalogDetail =
+        stub.getCatalogDetail(CatalogDetailRequest.newBuilder().setKind(kind).setId(id).build())
+
+    suspend fun radioStations(): List<RadioStationInfo> =
+        stub.getRadioStations(GetRadioStationsRequest.getDefaultInstance()).stationsList
+
+    suspend fun searchRadio(query: String): List<RadioStationInfo> =
+        stub.searchRadio(SearchRadioRequest.newBuilder().setQuery(query).setLimit(RADIO_LIMIT).build()).stationsList
+
+    suspend fun pinStation(id: String, pinned: Boolean) {
+        stub.pinRadioStation(PinRadioStationRequest.newBuilder().setId(id).setPinned(pinned).build())
+    }
+
+    /** Replace the queue with whatever [context] names and start it. */
+    suspend fun playContext(context: QueueContext, shuffle: Boolean = false) {
+        stub.setQueue(
+            SetQueueRequest.newBuilder()
+                .setMode(QueueMode.QUEUE_MODE_REPLACE)
+                .setContext(context)
+                .setShuffle(shuffle)
+                .build(),
+        )
+        stub.play(PlayRequest.getDefaultInstance())
+    }
+
+    suspend fun lyrics(key: String): Lyrics = stub.getLyrics(TrackRef.newBuilder().setKey(key).build())
+
+    suspend fun sources(): List<SourceInfo> = stub.getSources(GetSourcesRequest.getDefaultInstance()).sourcesList
+
+    suspend fun services(): List<ServiceInfo> = stub.getServices(GetServicesRequest.getDefaultInstance()).servicesList
+
+    suspend fun selectSource(id: String): SourceInfo = stub.selectSource(sourceId(id))
+
+    suspend fun deleteSource(id: String) {
+        stub.deleteSource(sourceId(id))
+    }
+
+    suspend fun checkDraft(draft: SourceDraft): DraftCheck = stub.checkSourceDraft(draft)
+
+    suspend fun upsertSource(draft: SourceDraft): SourceInfo = stub.upsertSource(draft)
+
+    suspend fun login(id: String, username: String, password: String): SourceInfo = stub.loginSource(
+        SourceLoginRequest.newBuilder().setServerId(id).setUsername(username).setPassword(password).build(),
+    )
+
+    suspend fun authenticate(id: String): SourceInfo = stub.authenticateSource(sourceId(id))
+
+    suspend fun clearCredentials(id: String) {
+        stub.clearCredentials(sourceId(id))
+    }
+
+    private fun sourceId(id: String) = SourceId.newBuilder().setId(id).build()
+
+    suspend fun config(): ConfigView = stub.getConfig(GetConfigRequest.getDefaultInstance())
+
+    suspend fun editConfig(edits: List<ConfigEdit>): EditReport =
+        stub.editConfig(EditConfigRequest.newBuilder().addAllEdits(edits).build())
+
+    suspend fun network(): NetworkStatus = stub.getNetworkStatus(GetNetworkStatusRequest.getDefaultInstance())
+
+    suspend fun setOffline(offline: Boolean): NetworkStatus =
+        stub.setOffline(SetOfflineRequest.newBuilder().setOffline(offline).build())
+
+    suspend fun download(keys: List<String>) {
+        stub.startDownloads(DownloadRequest.newBuilder().addAllKeys(keys).build())
+    }
+
+    suspend fun createPlaylist(name: String, keys: List<String>): String =
+        stub.createPlaylist(CreatePlaylistRequest.newBuilder().setName(name).addAllKeys(keys).build()).id
+
+    suspend fun renamePlaylist(id: String, name: String) {
+        stub.renamePlaylist(RenamePlaylistRequest.newBuilder().setId(id).setName(name).build())
+    }
+
+    suspend fun deletePlaylist(id: String) {
+        stub.deletePlaylist(PlaylistId.newBuilder().setId(id).build())
+    }
+
+    suspend fun addToPlaylist(id: String, keys: List<String>) {
+        stub.addPlaylistTracks(AddPlaylistTracksRequest.newBuilder().setId(id).addAllKeys(keys).build())
+    }
+
+    suspend fun removeFromPlaylist(id: String, index: Int) {
+        stub.removePlaylistTrack(RemovePlaylistTrackRequest.newBuilder().setId(id).setIndex(index).build())
+    }
+
     private fun page(offset: Int, limit: Int) = Page.newBuilder().setOffset(offset).setLimit(limit)
 
     /** Every page of a paged read, until a short page or the reported total. */
@@ -194,7 +330,17 @@ class Daemon(socketPath: String) {
             is Art.Track -> request.setTrack(art.key)
             is Art.Album -> request.setAlbum(art.id)
             is Art.Artist -> request.setArtistKey(art.key)
-            is Art.Playlist -> request.setPlaylist(art.id)
+            is Art.Playlist -> request.setPlaylist(art.playlistId)
+            is Art.Target -> when (art.target.entityCase) {
+                ArtworkTarget.EntityCase.TRACK -> request.setTrack(art.target.track)
+                ArtworkTarget.EntityCase.ALBUM -> request.setAlbum(art.target.album)
+                ArtworkTarget.EntityCase.PLAYLIST -> request.setPlaylist(art.target.playlist)
+                ArtworkTarget.EntityCase.CATALOG -> request.setCatalog(art.target.catalog)
+                ArtworkTarget.EntityCase.STATION -> request.setStation(art.target.station)
+                ArtworkTarget.EntityCase.ARTIST_KEY -> request.setArtistKey(art.target.artistKey)
+                ArtworkTarget.EntityCase.ACCOUNT -> request.setAccount(art.target.account)
+                else -> return null
+            }
         }
         stub.getArtwork(request.build())
             .fold(ByteString.EMPTY) { bytes, chunk -> bytes.concat(chunk.data) }
@@ -210,6 +356,7 @@ class Daemon(socketPath: String) {
 
     private companion object {
         const val PAGE = 500
+        const val RADIO_LIMIT = 50
     }
 }
 
@@ -229,5 +376,10 @@ sealed interface Art {
 
     data class Playlist(val playlistId: String) : Art {
         override val id get() = "playlist:$playlistId"
+    }
+
+    /** Whatever an `ArtworkRef` points at: a catalog tile, a station, an account. */
+    data class Target(val target: ArtworkTarget) : Art {
+        override val id get() = "target:${target.entityCase}:${target.toByteString().toStringUtf8()}"
     }
 }

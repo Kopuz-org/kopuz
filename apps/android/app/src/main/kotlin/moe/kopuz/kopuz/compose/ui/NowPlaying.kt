@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -58,9 +60,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kopuz.v1.KopuzOuterClass.ConfigView
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kopuz.v1.KopuzOuterClass.LoopMode
@@ -68,7 +76,6 @@ import kopuz.v1.KopuzOuterClass.Phase
 import kopuz.v1.KopuzOuterClass.PlayerState
 import kopuz.v1.KopuzOuterClass.QueueItem
 import kopuz.v1.KopuzOuterClass.TrackInfo
-import moe.kopuz.kopuz.R
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
 import moe.kopuz.kopuz.compose.Playhead
@@ -109,11 +116,12 @@ fun MiniPlayer(
                 }
                 PlayPauseButton(playing, onToggle, large = false)
                 IconButton(onClick = onNext) {
-                    Icon(Icons.Rounded.SkipNext, stringResource(R.string.next))
+                    Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
             }
             LinearWavyProgressIndicator(
                 progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
+                color = LocalKopuzColors.current.progress,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
                 amplitude = { if (playing) 1f else 0f },
             )
@@ -137,7 +145,10 @@ fun NowPlaying(
     val shuffle = player?.queue?.shuffle == true
     val loop = player?.queue?.loop ?: LoopMode.LOOP_MODE_NONE
     var showQueue by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+    val view by viewModel.config.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        if (coverCast(view)) Backdrop(track, cover, view)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -147,23 +158,35 @@ fun NowPlaying(
         ) {
             Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.close))
+                    Icon(Icons.Rounded.KeyboardArrowDown, t("close"))
                 }
                 Spacer(Modifier.weight(1f))
-                Text(stringResource(R.string.now_playing), style = MaterialTheme.typography.labelLarge)
+                Text(t("now_playing"), style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.weight(1f))
+                FilledTonalIconToggleButton(
+                    checked = showLyrics,
+                    onCheckedChange = { showLyrics = it },
+                    shapes = IconButtonDefaults.toggleableShapes(),
+                ) {
+                    Icon(Icons.Rounded.Lyrics, t("lyrics"))
+                }
+                Spacer(Modifier.width(8.dp))
                 FilledTonalIconButton(onClick = { showQueue = true }) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.up_next))
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, t("up_next"))
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Cover(
-                Art.Track(track.key),
-                hq = true,
-                cover = cover,
-                shape = RoundedCornerShape(32.dp),
-                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-            )
+            if (showLyrics) {
+                LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxWidth().weight(1f))
+            } else {
+                Spacer(Modifier.weight(1f))
+                Cover(
+                    Art.Track(track.key),
+                    hq = true,
+                    cover = cover,
+                    shape = RoundedCornerShape(32.dp),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                )
+            }
             Spacer(Modifier.height(32.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -183,7 +206,7 @@ fun NowPlaying(
                 ) {
                     Icon(
                         if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        stringResource(if (favorite) R.string.unfavorite else R.string.favorite),
+                        t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
                     )
                 }
             }
@@ -196,14 +219,14 @@ fun NowPlaying(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 IconToggleButton(checked = shuffle, onCheckedChange = { viewModel.toggleShuffle() }) {
-                    Icon(Icons.Rounded.Shuffle, stringResource(R.string.shuffle))
+                    Icon(Icons.Rounded.Shuffle, t("shuffle"))
                 }
                 FilledTonalIconButton(
                     onClick = viewModel::previous,
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.previous))
+                    Icon(Icons.Rounded.SkipPrevious, t("previous_track"))
                 }
                 PlayPauseButton(playing, viewModel::toggle, large = true)
                 FilledTonalIconButton(
@@ -211,16 +234,16 @@ fun NowPlaying(
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
                 ) {
-                    Icon(Icons.Rounded.SkipNext, stringResource(R.string.next))
+                    Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
                 IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { viewModel.cycleLoop() }) {
                     Icon(
                         if (loop == LoopMode.LOOP_MODE_TRACK) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        stringResource(R.string.repeat),
+                        t("repeat_queue"),
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
+            if (showLyrics) Spacer(Modifier.height(24.dp)) else Spacer(Modifier.weight(1f))
         }
     }
     if (showQueue) {
@@ -236,6 +259,37 @@ fun NowPlaying(
     }
 }
 
+/**
+ * The playing cover behind Now Playing, as the desktop draws it: blurred and darkened by the
+ * cover-art background settings, or, for the album-art theme, a soft gradient into the canvas.
+ */
+@Composable
+private fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
+    val config = view?.config
+    val explicit = config?.coverArtBackground == true
+    val blur = if (explicit) config.coverArtBlur else GRADIENT_BLUR
+    val darkening = if (explicit) config.coverArtDarkening.coerceAtMost(95) else GRADIENT_DARKENING
+    val canvas = MaterialTheme.colorScheme.surface
+    Box(Modifier.fillMaxSize()) {
+        Cover(
+            Art.Track(track.key), hq = false, cover = cover,
+            shape = RectangleShape,
+            modifier = Modifier.fillMaxSize().blur(blur.dp, BlurredEdgeTreatment.Rectangle),
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = darkening / 100f)))
+        if (!explicit) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(0f to Color.Transparent, 0.75f to canvas.copy(alpha = 0.85f), 1f to canvas),
+                ),
+            )
+        }
+    }
+}
+
+private const val GRADIENT_BLUR = 80
+private const val GRADIENT_DARKENING = 45
+
 @Composable
 private fun QueueSheet(
     queue: List<QueueItem>,
@@ -247,7 +301,7 @@ private fun QueueSheet(
     val list = rememberLazyListState()
     LaunchedEffect(currentIndex) { if (currentIndex != null) list.scrollToItem(currentIndex.coerceAtLeast(0)) }
     Text(
-        stringResource(R.string.up_next),
+        t("up_next"),
         style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
     )
@@ -264,7 +318,7 @@ private fun QueueSheet(
                 trailingContent = {
                     if (!current) {
                         IconButton(onClick = { onRemove(item.index) }) {
-                            Icon(Icons.Rounded.Close, stringResource(R.string.remove))
+                            Icon(Icons.Rounded.Close, t("remove"))
                         }
                     }
                 },
@@ -309,6 +363,7 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
         ) {
             LinearWavyProgressIndicator(
                 progress = { scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f) },
+                color = LocalKopuzColors.current.progress,
                 modifier = Modifier.fillMaxWidth(),
                 amplitude = { if (playing && scrub == null) 1f else 0f },
             )
@@ -344,7 +399,7 @@ fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, large: Boolean) {
     FilledIconButton(onClick = onToggle, shapes = shapes, modifier = Modifier.size(size)) {
         Icon(
             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            stringResource(if (playing) R.string.pause else R.string.play),
+            t(if (playing) "pause" else "play"),
             Modifier.size(iconSize),
         )
     }

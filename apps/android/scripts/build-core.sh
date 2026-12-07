@@ -8,8 +8,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 
 # rustup's toolchain, not a nix rustc without the Android target.
 export PATH="$HOME/.cargo/bin:$PATH"
-# shellcheck source=../../kopuz/mobile/scripts/env.sh
-. "$here/../kopuz/mobile/scripts/env.sh"
+# shellcheck source=env.sh
+. "$here/scripts/env.sh"
 
 cargo build --release --target aarch64-linux-android --manifest-path "$here/core/Cargo.toml"
 mkdir -p "$out/arm64-v8a"
