@@ -112,7 +112,7 @@ async fn read_chromium_cookies(
                     paths: Vec::new(),
                     channels: None,
                     unix_crypt_name: Some("chromium".to_string()),
-                    osx_key_service: Some("Helium Safe Storage".to_string()),
+                    osx_key_service: Some("Helium Storage Key".to_string()),
                     osx_key_user: Some("Helium".to_string()),
                 };
                 &helium_config
