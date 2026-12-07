@@ -159,5 +159,7 @@ When the human is a maintainer, `FormalSnake`, `temidaradev`, `UMCEKO`,
 `kosa12`, `NotAShelf` or `ak4duy` (`gh api user --jq .login`), the agent may
 also work on its own: open issues and PRs, open PRs ready for review, start
 branches, make follow-up commits and reply to reviewers without being asked
-each time. Everything else above, and the bar in `CONTRIBUTING.md`, still
-applies.
+each time. It also leaves the AI usage box unticked: the box flags a
+contribution for the extra review AI-written code gets, which a maintainer's
+own work does not need. Everything else above, and the bar in
+`CONTRIBUTING.md`, still applies.
