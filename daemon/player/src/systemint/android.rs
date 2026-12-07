@@ -906,7 +906,7 @@ pub fn login_close() {
 }
 
 /// Send the app to the background (like Home) instead of finishing it, so playback
-/// survives. Delegates to MainActivity.moveToBack(), which marshals onto the UI thread.
+/// survives. Delegates to AppHost.moveToBack(), which marshals onto the UI thread.
 pub fn move_task_to_back() {
     let vm = match JVM.get() {
         Some(v) => v,
@@ -917,13 +917,13 @@ pub fn move_task_to_back() {
         Err(_) => return,
     };
     let result: Result<(), jni::errors::Error> = (|| {
-        let class = find_app_class(&mut env, "dev/dioxus/main/MainActivity")?;
+        let class = find_app_class(&mut env, "moe/kopuz/kopuz/AppHost")?;
         env.call_static_method(&class, "moveToBack", "()V", &[])?
             .v()?;
         Ok(())
     })();
     if let Err(e) = result {
-        tracing::warn!(error = %e, "MainActivity.moveToBack failed");
+        tracing::warn!(error = %e, "AppHost.moveToBack failed");
         clear_jni_exception(&mut env);
     }
 }
@@ -952,14 +952,14 @@ pub async fn pick_folder() -> Option<String> {
     let launched = (|| {
         let vm = JVM.get()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let result = find_app_class(&mut env, "dev/dioxus/main/MainActivity").and_then(|class| {
+        let result = find_app_class(&mut env, "moe/kopuz/kopuz/AppHost").and_then(|class| {
             env.call_static_method(&class, "pickFolder", "()Z", &[])?
                 .z()
         });
         match result {
             Ok(launched) => Some(launched),
             Err(e) => {
-                tracing::warn!(error = %e, "MainActivity.pickFolder failed");
+                tracing::warn!(error = %e, "AppHost.pickFolder failed");
                 clear_jni_exception(&mut env);
                 None
             }

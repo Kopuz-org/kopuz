@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library">Library</string>
+    <plurals name="track_count">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <string name="library_empty">No music yet</string>
+    <string name="library_empty_hint">Songs in your Music folder show up here.</string>
+    <string name="library_error">Could not reach the library</string>
+    <string name="tracks">Tracks</string>
+    <string name="albums">Albums</string>
+    <string name="artists">Artists</string>
+    <string name="playlists">Playlists</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Songs, albums, artists</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="play_all">Play</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="play_next">Play next</string>
+    <string name="add_to_queue">Add to queue</string>
+    <string name="go_to_album">Go to album</string>
+    <string name="go_to_artist">Go to artist</string>
+    <string name="favorite">Favorite</string>
+    <string name="unfavorite">Remove from favorites</string>
+    <string name="more">More</string>
+    <string name="back">Back</string>
+    <string name="up_next">Up next</string>
+    <string name="remove">Remove</string>
+    <string name="now_playing">Now playing</string>
+    <string name="close">Close</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+</resources>

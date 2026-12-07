@@ -24,12 +24,12 @@ service Kopuz {
   rpc Next(NextRequest) returns (MutationResult);
   rpc Previous(PreviousRequest) returns (MutationResult);
   rpc Stop(StopRequest) returns (MutationResult);
-  rpc Seek(Seek) returns (MutationResult);
-  rpc SetVolume(SetVolume) returns (MutationResult);
-  rpc SetMuted(SetMuted) returns (MutationResult);
-  rpc SetSpeed(SetSpeed) returns (MutationResult);
-  rpc SetMode(SetMode) returns (MutationResult);
-  rpc SetVersion(SetVersion) returns (MutationResult);
+  rpc Seek(.kopuz.v1.Seek) returns (MutationResult);
+  rpc SetVolume(.kopuz.v1.SetVolume) returns (MutationResult);
+  rpc SetMuted(.kopuz.v1.SetMuted) returns (MutationResult);
+  rpc SetSpeed(.kopuz.v1.SetSpeed) returns (MutationResult);
+  rpc SetMode(.kopuz.v1.SetMode) returns (MutationResult);
+  rpc SetVersion(.kopuz.v1.SetVersion) returns (MutationResult);
 
   rpc GetStatus(GetStatusRequest) returns (DaemonStatus);
   rpc GetUpdateStatus(GetUpdateStatusRequest) returns (UpdateStatus);
