@@ -19,6 +19,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
@@ -60,6 +61,11 @@ fun toggleColors(): ListItemColors = MaterialTheme.colorScheme.surfaceContainer.
 fun SettingsGroup(title: String? = null, build: SettingsRows.() -> Unit) {
     val rows = SettingsRows().apply(build).rows
     if (rows.isEmpty()) return
+    if (kopuzLook()) {
+        val flat = ListItemDefaults.segmentedShapes(0, 1)
+        KopuzCard(title, rows.mapIndexed { index, row -> @Composable { key(index) { row(flat) } } })
+        return
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         title?.let {
             Text(
@@ -77,6 +83,39 @@ fun SettingsGroup(title: String? = null, build: SettingsRows.() -> Unit) {
     }
 }
 
+/**
+ * One row of a [SettingsGroup]: Material's segmented item, or the Kopuz card's row. [selected] makes
+ * it one of a set to pick from; [onClick] alone, a row that does something.
+ */
+@Composable
+fun GroupItem(
+    shapes: ListItemShapes,
+    onClick: (() -> Unit)? = null,
+    selected: Boolean? = null,
+    enabled: Boolean = true,
+    colors: ListItemColors = groupColors(),
+    leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    when {
+        kopuzLook() -> KopuzRow(content, supportingContent, leadingContent, trailingContent, selected == true, enabled, onClick)
+        selected != null -> SegmentedListItem(
+            selected = selected, onClick = onClick ?: {}, shapes = shapes, enabled = enabled, colors = colors,
+            leadingContent = leadingContent, trailingContent = trailingContent, supportingContent = supportingContent, content = content,
+        )
+        onClick != null -> SegmentedListItem(
+            onClick = onClick, shapes = shapes, enabled = enabled, colors = colors,
+            leadingContent = leadingContent, trailingContent = trailingContent, supportingContent = supportingContent, content = content,
+        )
+        else -> SegmentedListItem(
+            shapes = shapes, enabled = enabled, colors = colors,
+            leadingContent = leadingContent, trailingContent = trailingContent, supportingContent = supportingContent, content = content,
+        )
+    }
+}
+
 /** A plain row: tappable when [onClick] is given. */
 fun SettingsRows.entry(
     title: String,
@@ -86,18 +125,10 @@ fun SettingsRows.entry(
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) = row { shapes ->
-    val supporting: (@Composable () -> Unit)? = detail?.let { { Text(it) } }
-    if (onClick != null) {
-        SegmentedListItem(
-            onClick = onClick, shapes = shapes, enabled = enabled, colors = groupColors(),
-            leadingContent = leading, trailingContent = trailing, supportingContent = supporting,
-        ) { Text(title) }
-    } else {
-        SegmentedListItem(
-            shapes = shapes, enabled = enabled, colors = groupColors(),
-            leadingContent = leading, trailingContent = trailing, supportingContent = supporting,
-        ) { Text(title) }
-    }
+    GroupItem(
+        shapes, onClick = onClick, enabled = enabled,
+        leadingContent = leading, trailingContent = trailing, supportingContent = detail?.let { { Text(it) } },
+    ) { Text(title) }
 }
 
 /** A row that opens another page. */
@@ -106,6 +137,16 @@ fun SettingsRows.link(title: String, icon: ImageVector, onClick: () -> Unit) =
 
 /** A switch row; the whole row toggles. */
 fun SettingsRows.toggle(title: String, checked: Boolean, detail: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) = row { shapes ->
+    if (kopuzLook()) {
+        KopuzRow(
+            headline = { Text(title) },
+            supporting = detail?.let { { Text(it) } },
+            trailing = { KopuzSwitch(checked, enabled) },
+            enabled = enabled,
+            onClick = { onChange(!checked) },
+        )
+        return@row
+    }
     SegmentedListItem(
         checked = checked,
         onCheckedChange = onChange,
@@ -119,6 +160,18 @@ fun SettingsRows.toggle(title: String, checked: Boolean, detail: String? = null,
 
 /** One choice of several. */
 fun SettingsRows.option(title: String, selected: Boolean, detail: String? = null, enabled: Boolean = true, leading: (@Composable () -> Unit)? = null, onPick: () -> Unit) = row { shapes ->
+    if (kopuzLook()) {
+        KopuzRow(
+            headline = { Text(title) },
+            supporting = detail?.let { { Text(it) } },
+            leading = leading,
+            trailing = if (selected) { { Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) } } else null,
+            selected = selected,
+            enabled = enabled,
+            onClick = onPick,
+        )
+        return@row
+    }
     SegmentedListItem(
         selected = selected,
         onClick = onPick,
@@ -133,6 +186,10 @@ fun SettingsRows.option(title: String, selected: Boolean, detail: String? = null
 
 /** Free-form content in the group's container, for sliders and progress a list row cannot hold. */
 fun SettingsRows.cell(content: @Composable ColumnScope.() -> Unit) = row { shapes ->
+    if (kopuzLook()) {
+        KopuzCell(content)
+        return@row
+    }
     Column(
         Modifier
             .fillMaxWidth()

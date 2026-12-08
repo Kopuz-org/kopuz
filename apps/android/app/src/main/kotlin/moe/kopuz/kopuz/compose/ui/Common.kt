@@ -118,6 +118,7 @@ fun TrackRow(
     cover: CoverLoader,
     actions: TrackActions,
 ) {
+    val kopuz = kopuzLook()
     val track = tracks[index]
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
@@ -218,11 +219,19 @@ fun TrackRow(
             }
         },
         colors = ListItemDefaults.colors(
-            containerColor = if (current) colors.secondaryContainer else Color.Transparent,
-            headlineColor = if (current) colors.onSecondaryContainer else colors.onSurface,
-            supportingColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
-            leadingIconColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
-            trailingIconColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            containerColor = when {
+                !current -> Color.Transparent
+                kopuz -> colors.primary.copy(alpha = 0.12f)
+                else -> colors.secondaryContainer
+            },
+            headlineColor = when {
+                !current -> colors.onSurface
+                kopuz -> colors.primary
+                else -> colors.onSecondaryContainer
+            },
+            supportingColor = if (current && !kopuz) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            leadingIconColor = if (current && !kopuz) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            trailingIconColor = if (current && !kopuz) colors.onSecondaryContainer else colors.onSurfaceVariant,
         ),
     )
 }

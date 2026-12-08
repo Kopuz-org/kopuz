@@ -253,6 +253,13 @@ enum class UiStyle(val key: String) {
     Kopuz("kopuz"),
 }
 
+/** The style the tree under [KopuzTheme] draws in, for the components that have a Kopuz look of their own. */
+val LocalUiStyle = staticCompositionLocalOf { UiStyle.MaterialYou }
+
+/** Whether the desktop app's look applies here, in place of Material's components. */
+@Composable
+fun kopuzLook(): Boolean = LocalUiStyle.current == UiStyle.Kopuz
+
 /** The chosen [UiStyle], kept on this device only: the desktop has no use for it. */
 object UiStyles {
     private const val PREFS = "kopuz"
@@ -307,7 +314,7 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Uni
             }
         }
     }
-    CompositionLocalProvider(LocalKopuzColors provides extra) {
+    CompositionLocalProvider(LocalKopuzColors provides extra, LocalUiStyle provides style) {
         MaterialExpressiveTheme(
             colorScheme = scheme,
             motionScheme = if (style == UiStyle.Kopuz) MotionScheme.standard() else MotionScheme.expressive(),

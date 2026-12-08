@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DownloadForOffline
@@ -101,7 +102,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val scheme = MaterialTheme.colorScheme
     Scaffold(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
-        topBar = { LargeFlexibleTopAppBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
+        topBar = { PageBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
     ) { padding ->
         LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             item { SourceCard(viewModel, sources.firstOrNull { it.active }) { onPage(SettingsPage.Sources) } }
@@ -166,6 +167,31 @@ private fun summary(vararg parts: String): String = parts.filter { it.isNotBlank
 /** The active source as a large card, the way a phone's settings lead with the signed-in account. */
 @Composable
 private fun SourceCard(viewModel: KopuzViewModel, source: kopuz.v1.KopuzOuterClass.SourceInfo?, onClick: () -> Unit) {
+    if (kopuzLook()) {
+        KopuzCard(null, listOf {
+            KopuzRow(
+                headline = { Text(source?.name ?: t("add_source")) },
+                supporting = {
+                    Text(
+                        source?.let {
+                            listOfNotNull(I18n.text(it.service.name).takeIf(String::isNotBlank), stateLabel(it)).joinToString(" · ")
+                        } ?: t("sources"),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leading = {
+                    if (source != null && source.hasAvatar()) {
+                        Cover(source.avatar.art(), false, viewModel::cover, CircleShape, Modifier.size(40.dp), Icons.Rounded.Person)
+                    } else {
+                        Icon(if (source == null) Icons.Rounded.Add else Icons.Rounded.Person, null)
+                    }
+                },
+                trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, t("sources")) },
+                onClick = onClick,
+            )
+        })
+        return
+    }
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -203,17 +229,22 @@ private fun SourceCard(viewModel: KopuzViewModel, source: kopuz.v1.KopuzOuterCla
 }
 
 private fun SettingsRows.category(icon: ImageVector, container: Color, tint: Color, title: String, summary: String?, onClick: () -> Unit) = row { shapes ->
-    SegmentedListItem(
+    val kopuz = kopuzLook()
+    GroupItem(
+        shapes,
         onClick = onClick,
-        shapes = shapes,
-        colors = groupColors(),
         supportingContent = summary?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         leadingContent = {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = tint)
+            if (kopuz) {
+                Icon(icon, null)
+            } else {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = tint)
+                }
             }
         },
-    ) { Text(title, style = MaterialTheme.typography.titleMedium) }
+        trailingContent = if (kopuz) { { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) } } else null,
+    ) { Text(title, style = if (kopuz) LocalTextStyle.current else MaterialTheme.typography.titleMedium) }
 }
 
 /** A setting's switch, or the file or variable pinning it when it is locked. */
