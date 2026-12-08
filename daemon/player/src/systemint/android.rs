@@ -905,6 +905,62 @@ pub fn login_close() {
     }
 }
 
+/// Calls a static `SpotifyApp` method that takes the context and maybe a string, for its boolean answer.
+fn spotify_call(method: &str, uri: Option<&str>) -> bool {
+    init();
+    let Some(vm) = JVM.get() else {
+        return false;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
+    let ctx = ndk_context::android_context();
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let result: Result<bool, jni::errors::Error> = (|env: &mut JNIEnv| {
+        let class = find_app_class(env, "moe/kopuz/kopuz/SpotifyApp")?;
+        match uri {
+            Some(uri) => {
+                let j_uri = env.new_string(uri)?;
+                env.call_static_method(
+                    &class,
+                    method,
+                    "(Landroid/content/Context;Ljava/lang/String;)Z",
+                    &[JValue::Object(&context), JValue::Object(&j_uri)],
+                )?
+                .z()
+            }
+            None => env
+                .call_static_method(
+                    &class,
+                    method,
+                    "(Landroid/content/Context;)Z",
+                    &[JValue::Object(&context)],
+                )?
+                .z(),
+        }
+    })(&mut env);
+    result.unwrap_or_else(|error| {
+        tracing::warn!(%error, method, "SpotifyApp call failed");
+        clear_jni_exception(&mut env);
+        false
+    })
+}
+
+/// Whether the official Spotify app is installed, the only way Spotify plays on Android.
+pub fn spotify_installed() -> bool {
+    spotify_call("isInstalled", None)
+}
+
+/// Start the Spotify app's process in the background so it registers as a Connect device.
+pub fn spotify_wake_quietly() -> bool {
+    spotify_call("wakeQuietly", None)
+}
+
+/// Open the Spotify app on `uri`, for when the quiet wake registers no device.
+pub fn spotify_open(uri: &str) -> bool {
+    spotify_call("open", Some(uri))
+}
+
 /// Send the app to the background (like Home) instead of finishing it, so playback
 /// survives. Delegates to AppHost.moveToBack(), which marshals onto the UI thread.
 pub fn move_task_to_back() {
