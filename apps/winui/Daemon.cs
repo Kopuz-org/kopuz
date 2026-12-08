@@ -29,7 +29,17 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     private string _title = "Nothing playing";
     private string _artist = "";
     private bool _loaded;
+    private string _commandError = "";
+    private double _positionMs;
+    private long _positionTime;
+    private ulong? _positionToken;
+    private bool _positionPlaying;
 
+    internal V1.Kopuz.KopuzClient Api => _client;
+    internal PlayerState? State { get; private set; }
+    internal event Action? CatalogChanged;
+    internal event Action? QueueChanged;
+    internal event Action? StateChanged;
     public Daemon(DispatcherQueue ui)
     {
         _ui = ui;
@@ -66,7 +76,17 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for the stable flavor.</summary>
     public static string PipeName { get; } = $"kopuz-{User?.Value}";
 
-    public bool Connected { get => _connected; private set => Set(ref _connected, value); }
+    public bool Connected
+    {
+        get => _connected;
+        private set
+        {
+            if (Set(ref _connected, value))
+            {
+                Changed(nameof(CanTransport));
+            }
+        }
+    }
 
     public string Status { get => _status; private set => Set(ref _status, value); }
 
@@ -83,7 +103,19 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         }
     }
 
-    public bool Loaded { get => _loaded; private set => Set(ref _loaded, value); }
+    public bool Loaded
+    {
+        get => _loaded;
+        private set
+        {
+            if (Set(ref _loaded, value))
+            {
+                Changed(nameof(CanTransport));
+            }
+        }
+    }
+    public bool CanTransport => Connected && Loaded;
+    public string CommandError { get => _commandError; private set => Set(ref _commandError, value); }
 
     public string Title { get => _title; private set => Set(ref _title, value); }
 
@@ -101,6 +133,36 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     public void Previous() => Send(token => _client.PreviousAsync(new PreviousRequest(), cancellationToken: token).ResponseAsync);
 
+    internal void Seek(ulong milliseconds) => Send(token =>
+        _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync);
+
+    internal void SetVolume(float volume) => Send(token =>
+        _client.SetVolumeAsync(new SetVolume { Volume = volume }, cancellationToken: token).ResponseAsync);
+
+    internal void SetMuted(bool muted) => Send(token =>
+        _client.SetMutedAsync(new SetMuted { Muted = muted }, cancellationToken: token).ResponseAsync);
+
+    internal void SetMode(SetMode mode) => Send(token =>
+        _client.SetModeAsync(mode, cancellationToken: token).ResponseAsync);
+
+    internal void Play(QueueContext context, uint index = 0) => Send(token =>
+        _client.SetQueueAsync(new SetQueueRequest
+        {
+            Mode = QueueMode.Replace,
+            Context = context,
+            StartIndex = index,
+        }, cancellationToken: token).ResponseAsync);
+
+    internal ulong PositionMs
+    {
+        get
+        {
+            var speed = State is { Speed: > 0 } state ? state.Speed : 1;
+            var elapsed = _positionPlaying ? Stopwatch.GetElapsedTime(_positionTime).TotalMilliseconds * speed : 0;
+            return (ulong)(_positionMs + elapsed);
+        }
+    }
+
     public void Dispose()
     {
         _stop.Cancel();
@@ -117,6 +179,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             {
                 Show(await _client.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: token));
                 Report(true, "");
+                NotifyCatalogAndQueue();
                 starts = 0;
                 using var call = _client.Subscribe(new SubscribeRequest(), cancellationToken: token);
                 await foreach (var envelope in call.ResponseStream.ReadAllAsync(token))
@@ -158,45 +221,95 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.Resync:
                 Show(await _client.GetPlayerStateAsync(new GetPlayerStateRequest(), cancellationToken: token));
+                NotifyCatalogAndQueue();
+                break;
+            case Event.KindOneofCase.Position:
+                var position = update.Position;
+                _ui.TryEnqueue(() =>
+                {
+                    if (_positionToken == position.Token)
+                    {
+                        SetPosition(position.PositionMs, position.Playing);
+                    }
+                });
+                break;
+            case Event.KindOneofCase.LibraryInvalidated:
+            case Event.KindOneofCase.SourceStatus:
+                _ui.TryEnqueue(() => CatalogChanged?.Invoke());
+                break;
+            case Event.KindOneofCase.QueueChanged:
+                _ui.TryEnqueue(() => QueueChanged?.Invoke());
                 break;
         }
     }
 
     private void Show(PlayerState state)
     {
-        var playing = state.Phase == Phase.Playing;
-        var row = state.Row;
+        var playing = state.Phase == Phase.Playing || state.Intent?.Loading is not null;
+        var row = state.Fading?.Row ?? state.Row;
         _ui.TryEnqueue(() =>
         {
+            State = state;
+            _positionToken = state.Fading?.FromToken ?? state.Intent?.Committed?.Token ?? state.Intent?.Loading?.Token;
+            var anchor = state.Position;
+            var speed = state.Speed > 0 ? state.Speed : 1;
+            var age = anchor is { Playing: true } && state.NowMs >= anchor.AtMs ? (state.NowMs - anchor.AtMs) * (double)speed : 0;
+            SetPosition((anchor?.Ms ?? 0) + age, anchor?.Playing == true);
             Playing = playing;
             Loaded = row is not null;
             Title = row?.Title ?? "Nothing playing";
             Artist = row?.Artist ?? "";
+            StateChanged?.Invoke();
         });
     }
+
+    private void SetPosition(double milliseconds, bool playing)
+    {
+        _positionMs = milliseconds;
+        _positionTime = Stopwatch.GetTimestamp();
+        _positionPlaying = playing;
+    }
+
+    private void NotifyCatalogAndQueue() => _ui.TryEnqueue(() =>
+    {
+        CatalogChanged?.Invoke();
+        QueueChanged?.Invoke();
+    });
 
     private void Report(bool connected, string status)
     {
         _ui.TryEnqueue(() =>
         {
+            Status = connected ? "" : "Waiting for kopuzd…";
+            if (!connected)
+            {
+                Debug.WriteLine(status);
+                _positionPlaying = false;
+            }
             Connected = connected;
-            Status = connected ? "" : status;
         });
     }
 
-    private void Send(Func<CancellationToken, Task<MutationResult>> command)
+    private void Send<T>(Func<CancellationToken, Task<T>> command)
     {
-        _ = Task.Run(async () =>
+        var token = _stop.Token;
+        _ = SendAsync();
+        async Task SendAsync()
         {
             try
             {
-                await command(_stop.Token);
+                await command(token);
+                _ui.TryEnqueue(() => CommandError = "");
             }
-            catch (RpcException error)
+            catch (RpcException error) when (!token.IsCancellationRequested)
             {
-                Report(Connected, error.Status.Detail);
+                _ui.TryEnqueue(() => CommandError = error.Status.Detail);
             }
-        });
+            catch (Exception error) when (token.IsCancellationRequested &&
+                error is RpcException or OperationCanceledException or ObjectDisposedException)
+            {
+            }
+        }
     }
 
     /// <summary><c>KOPUZD</c>, else a kopuzd.exe beside this app, else the one on <c>PATH</c>, the way <c>client::launch</c> looks.</summary>
