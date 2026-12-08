@@ -1,5 +1,11 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.rememberSearchBarState
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,14 +64,19 @@ fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
         }
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        SearchBarDefaults.InputField(
-            query = query,
-            onQueryChange = { query = it },
-            onSearch = { },
-            expanded = false,
-            onExpandedChange = { },
-            placeholder = { Text(t("radio_search_stations")) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        SearchBar(
+            state = rememberSearchBarState(),
+            inputField = {
+                    SearchBarDefaults.InputField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSearch = { },
+                    expanded = false,
+                    onExpandedChange = { },
+                    placeholder = { Text(t("radio_search_stations")) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
@@ -120,7 +131,7 @@ private fun StationRow(station: RadioStationInfo, viewModel: KopuzViewModel, onP
         },
         trailingContent = {
             if (!station.fromSource) {
-                IconToggleButton(
+                IconToggleButton(shapes = IconButtonDefaults.toggleableShapes(), 
                     checked = station.pinned,
                     onCheckedChange = { pinned ->
                         scope.launch {

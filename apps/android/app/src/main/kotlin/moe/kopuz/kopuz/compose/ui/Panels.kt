@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -118,7 +121,7 @@ private fun PanelBlockView(block: K.PanelBlock, panel: K.PluginPanel, viewModel:
             }
             tracks.indices.forEach { index -> TrackRow(tracks, index, false, false, viewModel::cover, actions) }
         }
-        K.PanelBlock.KindCase.ACTION -> FilledTonalButton(
+        K.PanelBlock.KindCase.ACTION -> FilledTonalButton(shapes = ButtonDefaults.shapes(), 
             onClick = {
                 scope.launch {
                     viewModel.attempt {
@@ -159,7 +162,7 @@ fun IntegrationPanelView(panel: K.IntegrationPanel, viewModel: KopuzViewModel, o
                             val span = (control.kind.max - control.kind.min).takeIf { it > 0f } ?: 1f
                             LinearProgressIndicator(progress = { ((control.value - control.kind.min) / span).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                         }
-                        K.PanelControlTag.PANEL_CONTROL_TAG_BUTTON -> FilledTonalButton(onClick = { act(section.key, control.key, 1f) }) { Text(control.label) }
+                        K.PanelControlTag.PANEL_CONTROL_TAG_BUTTON -> FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { act(section.key, control.key, 1f) }) { Text(control.label) }
                         K.PanelControlTag.PANEL_CONTROL_TAG_TOGGLE -> Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(control.label, Modifier.weight(1f))
                             Switch(checked = control.value > 0.5f, onCheckedChange = { act(section.key, control.key, if (it) 1f else 0f) })

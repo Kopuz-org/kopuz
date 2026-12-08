@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,7 +71,7 @@ fun FieldsPage(
             fieldRows(list, values)
             item(key = "save") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = {
                         val changed = list.filter { values[it.key].orEmpty() != it.value }
                             .map { K.FieldValue.newBuilder().setKey(it.key).setValue(values[it.key].orEmpty()).build() }
                         scope.launch { save(changed)?.let(::show) }

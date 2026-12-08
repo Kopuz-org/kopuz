@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -302,7 +306,7 @@ fun LazyListScope.playlistRows(
                     }
                 },
                 trailingContent = {
-                    IconButton(onClick = { onFolderMenu(folder) }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { onFolderMenu(folder) }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
                 },
             )
         }

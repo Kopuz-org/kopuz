@@ -1,5 +1,26 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.SliderState
+import kotlin.math.sin
+import kotlin.math.PI
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -123,7 +144,7 @@ fun MiniPlayer(
                     )
                 }
                 PlayPauseButton(playing, onToggle, large = false)
-                IconButton(onClick = { haptics.tick(); onNext() }) {
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { haptics.tick(); onNext() }) {
                     Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
             }
@@ -169,7 +190,7 @@ fun NowPlaying(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = onClose) {
+                FilledTonalIconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Rounded.KeyboardArrowDown, t("close"))
                 }
                 Column(
@@ -198,7 +219,7 @@ fun NowPlaying(
                     Art.Track(track.key),
                     hq = true,
                     cover = cover,
-                    shape = RoundedCornerShape(32.dp),
+                    shape = MaterialTheme.shapes.extraLargeIncreased,
                     modifier = Modifier.fillMaxWidth().aspectRatio(1f)
                         .trackSwipe(onNext = viewModel::next, onPrevious = viewModel::previous, onDown = onClose),
                 )
@@ -206,7 +227,7 @@ fun NowPlaying(
             Spacer(Modifier.height(32.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         track.artist,
                         style = MaterialTheme.typography.titleMedium,
@@ -234,7 +255,7 @@ fun NowPlaying(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconToggleButton(checked = shuffle, onCheckedChange = { haptics.toggle(it); viewModel.toggleShuffle() }) {
+                IconToggleButton(checked = shuffle, onCheckedChange = { haptics.toggle(it); viewModel.toggleShuffle() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(Icons.Rounded.Shuffle, t("shuffle"))
                 }
                 FilledTonalIconButton(
@@ -252,7 +273,7 @@ fun NowPlaying(
                 ) {
                     Icon(Icons.Rounded.SkipNext, t("next_track"))
                 }
-                IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }) {
+                IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(
                         if (loop == LoopMode.LOOP_MODE_TRACK) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         t("repeat_queue"),
@@ -360,6 +381,10 @@ private fun QueueSheet(
                 },
                 colors = ListItemDefaults.colors(
                     containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    headlineColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                    supportingColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    leadingIconColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    trailingIconColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             )
             }
@@ -367,8 +392,11 @@ private fun QueueSheet(
     }
 }
 
-/** The wavy line is the playhead; a tap or a drag along it seeks. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * The playhead as Material's slider: a handle with a gap either side, the played part drawn as a
+ * wave while music plays, and the slider's own semantics so TalkBack and keys can scrub.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSeek: (Long) -> Unit) {
     val position by rememberPosition(playhead)
@@ -376,47 +404,75 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
     var scrub by remember { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
     val haptics = rememberHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val amplitude by animateFloatAsState(
+        if (playing && scrub == null) 1f else 0f,
+        MaterialTheme.motionScheme.slowEffectsSpec(),
+        label = "wave",
+    )
+    val phase by rememberInfiniteTransition(label = "wave").animateFloat(
+        0f, 1f,
+        infiniteRepeatable(tween(1600, easing = LinearEasing)),
+        label = "phase",
+    )
+    val active = MaterialTheme.colorScheme.primary
+    val inactive = MaterialTheme.colorScheme.secondaryContainer
+    val slider = remember { SliderState() }
+    slider.value = scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f)
     Column(Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .then(
-                    if (!seekable) Modifier else Modifier
-                        .pointerInput(duration) {
-                            detectTapGestures {
-                                haptics.tick()
-                                onSeek((it.x / size.width * duration).toLong().coerceIn(0, duration))
+        Slider(
+            state = slider,
+            onValueChange = { next: Float ->
+                val previous = scrub
+                if (previous == null) haptics.threshold() else if ((next * 20).toInt() != (previous * 20).toInt()) haptics.fineTick()
+                scrub = next
+            },
+            onValueChangeFinished = {
+                haptics.release()
+                scrub?.let { onSeek((it * duration).toLong()) }
+                scrub = null
+            },
+            enabled = seekable,
+            interactionSource = interaction,
+            thumb = { _: SliderState ->
+                SliderDefaults.Thumb(
+                    interactionSource = interaction,
+                    enabled = seekable,
+                    thumbSize = DpSize(4.dp, 44.dp),
+                    colors = SliderDefaults.colors(thumbColor = active),
+                )
+            },
+            track = { state: SliderState ->
+                val fraction = state.value
+                Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    val stroke = 4.dp.toPx()
+                    val gap = 8.dp.toPx()
+                    val mid = size.height / 2
+                    val split = fraction.coerceIn(0f, 1f) * size.width
+                    val end = (split - gap).coerceAtLeast(0f)
+                    if (end > 0f) {
+                        val wave = amplitude * 3.dp.toPx()
+                        val length = 28.dp.toPx()
+                        val path = Path().apply {
+                            moveTo(0f, mid)
+                            var x = 0f
+                            while (x <= end) {
+                                lineTo(x, mid + wave * sin((x / length + phase) * 2f * PI.toFloat()))
+                                x += 2f
                             }
+                            lineTo(end, mid + wave * sin((end / length + phase) * 2f * PI.toFloat()))
                         }
-                        .pointerInput(duration) {
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    haptics.threshold()
-                                    scrub = (it.x / size.width).coerceIn(0f, 1f)
-                                },
-                                onDragEnd = {
-                                    haptics.release()
-                                    scrub?.let { onSeek((it * duration).toLong()) }
-                                    scrub = null
-                                },
-                                onDragCancel = { scrub = null },
-                            ) { change, _ ->
-                                val next = (change.position.x / size.width).coerceIn(0f, 1f)
-                                if ((next * 20).toInt() != ((scrub ?: next) * 20).toInt()) haptics.fineTick()
-                                scrub = next
-                            }
-                        },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            LinearWavyProgressIndicator(
-                progress = { scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f) },
-                
-                modifier = Modifier.fillMaxWidth(),
-                amplitude = { if (playing && scrub == null) 1f else 0f },
-            )
-        }
+                        drawPath(path, active, style = Stroke(stroke, cap = StrokeCap.Round))
+                    }
+                    val start = split + gap
+                    if (start < size.width) {
+                        drawLine(inactive, Offset(start, mid), Offset(size.width, mid), stroke, StrokeCap.Round)
+                        drawCircle(active, stroke / 2, Offset(size.width - stroke / 2, mid))
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
         Row(Modifier.fillMaxWidth()) {
             val shown = scrub?.let { (it * duration).toLong() } ?: position
             Text(formatTime(shown), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -439,8 +495,8 @@ fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, large: Boolean) {
         )
     } else {
         IconButtonDefaults.shapes(
-            shape = if (playing) IconButtonDefaults.smallSquareShape else IconButtonDefaults.smallRoundShape,
-            pressedShape = IconButtonDefaults.smallPressedShape,
+            shape = if (playing) IconButtonDefaults.mediumSquareShape else IconButtonDefaults.mediumRoundShape,
+            pressedShape = IconButtonDefaults.mediumPressedShape,
         )
     }
     val size = if (large) IconButtonDefaults.largeContainerSize() else IconButtonDefaults.mediumContainerSize()

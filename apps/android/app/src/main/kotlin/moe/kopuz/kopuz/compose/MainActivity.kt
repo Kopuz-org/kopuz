@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity(), AppHost {
             val config by viewModel.config.collectAsStateWithLifecycle()
             val style by moe.kopuz.kopuz.compose.ui.UiStyles.style.collectAsStateWithLifecycle()
             KopuzTheme(config, style) {
-                val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val dark = MaterialTheme.colorScheme.background.luminance() < 0.179f
                 LaunchedEffect(dark) {
                     val bars = if (dark) {
                         SystemBarStyle.dark(Color.TRANSPARENT)

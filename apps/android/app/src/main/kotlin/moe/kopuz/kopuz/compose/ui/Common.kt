@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -139,7 +143,7 @@ fun TrackRow(
         },
         trailingContent = {
             Box {
-                IconButton(onClick = { menu = true }) {
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to track.title))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -216,6 +220,9 @@ fun TrackRow(
         colors = ListItemDefaults.colors(
             containerColor = if (current) colors.secondaryContainer else Color.Transparent,
             headlineColor = if (current) colors.onSecondaryContainer else colors.onSurface,
+            supportingColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            leadingIconColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
+            trailingIconColor = if (current) colors.onSecondaryContainer else colors.onSurfaceVariant,
         ),
     )
 }
@@ -247,7 +254,7 @@ fun Centered(padding: PaddingValues, content: @Composable () -> Unit) {
 @Composable
 fun Message(title: String, detail: String?) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(title, style = MaterialTheme.typography.titleLargeEmphasized)
         if (detail != null) {
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

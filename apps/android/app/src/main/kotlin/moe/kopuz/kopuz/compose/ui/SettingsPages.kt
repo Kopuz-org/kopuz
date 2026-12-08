@@ -2,6 +2,12 @@
 
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
@@ -160,74 +166,72 @@ private fun AudioPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
         viewModel.editConfig(K.ConfigEdit.newBuilder().setReplayGain(next).build())
     }
     ListPage(t("equalizer"), padding, onBack) {
-        item { SectionTitle(t("equalizer")) }
         item {
-            SwitchRow(t("equalizer"), eq.enabled) { saveEq(eq.toBuilder().setEnabled(it).build()) }
-        }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(K.EqPreset.entries.filter { it != K.EqPreset.EQ_PRESET_UNSPECIFIED && it != K.EqPreset.UNRECOGNIZED }) { preset ->
-                    FilterChip(
-                        selected = eq.preset == preset,
-                        onClick = { saveEq(eq.toBuilder().setPreset(preset).clearBands().addAllBands(presetBands(preset, eq.bandsList)).build()) },
-                        label = { Text(t("eq_preset_" + preset.name.removePrefix("EQ_PRESET_").lowercase())) },
-                    )
-                }
-            }
-        }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                eq.bandsList.forEachIndexed { index, value ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(bandLabels.getOrElse(index) { "" }, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium)
-                        Slider(
-                            value = value, valueRange = -12f..12f, enabled = eq.enabled, modifier = Modifier.weight(1f),
-                            onValueChange = { previewEq(eq.toBuilder().setBands(index, it).setPreset(K.EqPreset.EQ_PRESET_CUSTOM).build()) },
-                            onValueChangeFinished = { saveEq(eq) },
-                        )
-                        Text("%+.0f".format(value), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+            SettingsGroup(t("equalizer")) {
+                toggle(t("equalizer"), eq.enabled) { saveEq(eq.toBuilder().setEnabled(it).build()) }
+                cell {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        K.EqPreset.entries.filter { it != K.EqPreset.EQ_PRESET_UNSPECIFIED && it != K.EqPreset.UNRECOGNIZED }.forEach { preset ->
+                            FilterChip(
+                                selected = eq.preset == preset,
+                                onClick = { saveEq(eq.toBuilder().setPreset(preset).clearBands().addAllBands(presetBands(preset, eq.bandsList)).build()) },
+                                label = { Text(t("eq_preset_" + preset.name.removePrefix("EQ_PRESET_").lowercase())) },
+                            )
+                        }
                     }
                 }
-                LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..12f, "%+.1f dB", enabled = eq.enabled, onChange = {
-                    previewEq(eq.toBuilder().setPreampDb(it).build())
-                }) { saveEq(eq) }
-            }
-        }
-        item { SectionTitle(t("replay_gain")) }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf(K.ReplayGainMode.REPLAY_GAIN_MODE_OFF, K.ReplayGainMode.REPLAY_GAIN_MODE_TRACK, K.ReplayGainMode.REPLAY_GAIN_MODE_ALBUM, K.ReplayGainMode.REPLAY_GAIN_MODE_AUTO)) { mode ->
-                    FilterChip(
-                        selected = gain.mode == mode,
-                        onClick = { saveGain(gain.toBuilder().setMode(mode).build()) },
-                        label = { Text(t("replay_gain_mode_" + mode.name.removePrefix("REPLAY_GAIN_MODE_").lowercase())) },
-                    )
+                cell {
+                    eq.bandsList.forEachIndexed { index, value ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(bandLabels.getOrElse(index) { "" }, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium)
+                            Slider(
+                                value = value, valueRange = -12f..12f, enabled = eq.enabled, modifier = Modifier.weight(1f),
+                                onValueChange = { previewEq(eq.toBuilder().setBands(index, it).setPreset(K.EqPreset.EQ_PRESET_CUSTOM).build()) },
+                                onValueChangeFinished = { saveEq(eq) },
+                            )
+                            Text("%+.0f".format(value), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    LabeledSlider(t("eq_preamp"), eq.preampDb, -12f..12f, "%+.1f dB", enabled = eq.enabled, onChange = {
+                        previewEq(eq.toBuilder().setPreampDb(it).build())
+                    }) { saveEq(eq) }
                 }
             }
         }
-        item { SwitchRow(t("replay_gain_prevent_clipping"), gain.preventClipping) { saveGain(gain.toBuilder().setPreventClipping(it).build()) } }
-        item { SwitchRow(t("replay_gain_youtube_loudness"), gain.normalizeLoudness) { saveGain(gain.toBuilder().setNormalizeLoudness(it).build()) } }
         item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                LabeledSlider(t("replay_gain_preamp"), gain.preampDb, -15f..15f, "%+.1f dB", onChange = {
-                    gain = gain.toBuilder().setPreampDb(it).build()
-                    viewModel.command { previewReplayGain(gain) }
-                }) { saveGain(gain) }
-                LabeledSlider(t("replay_gain_fallback"), gain.fallbackGainDb, -15f..15f, "%+.1f dB", onChange = {
-                    gain = gain.toBuilder().setFallbackGainDb(it).build()
-                    viewModel.command { previewReplayGain(gain) }
-                }) { saveGain(gain) }
+            SettingsGroup(t("replay_gain")) {
+                cell {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(K.ReplayGainMode.REPLAY_GAIN_MODE_OFF, K.ReplayGainMode.REPLAY_GAIN_MODE_TRACK, K.ReplayGainMode.REPLAY_GAIN_MODE_ALBUM, K.ReplayGainMode.REPLAY_GAIN_MODE_AUTO).forEach { mode ->
+                            FilterChip(
+                                selected = gain.mode == mode,
+                                onClick = { saveGain(gain.toBuilder().setMode(mode).build()) },
+                                label = { Text(t("replay_gain_mode_" + mode.name.removePrefix("REPLAY_GAIN_MODE_").lowercase())) },
+                            )
+                        }
+                    }
+                }
+                toggle(t("replay_gain_prevent_clipping"), gain.preventClipping) { saveGain(gain.toBuilder().setPreventClipping(it).build()) }
+                toggle(t("replay_gain_youtube_loudness"), gain.normalizeLoudness) { saveGain(gain.toBuilder().setNormalizeLoudness(it).build()) }
+                cell {
+                    LabeledSlider(t("replay_gain_preamp"), gain.preampDb, -15f..15f, "%+.1f dB", onChange = {
+                        gain = gain.toBuilder().setPreampDb(it).build()
+                        viewModel.command { previewReplayGain(gain) }
+                    }) { saveGain(gain) }
+                    LabeledSlider(t("replay_gain_fallback"), gain.fallbackGainDb, -15f..15f, "%+.1f dB", onChange = {
+                        gain = gain.toBuilder().setFallbackGainDb(it).build()
+                        viewModel.command { previewReplayGain(gain) }
+                    }) { saveGain(gain) }
+                }
             }
         }
-        item { SectionTitle(t("channel_mode")) }
         item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(K.ChannelMode.entries.filter { it != K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && it != K.ChannelMode.UNRECOGNIZED }) { mode ->
-                    FilterChip(
-                        selected = config.channelMode == mode || (config.channelMode == K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && mode == K.ChannelMode.CHANNEL_MODE_STEREO),
-                        onClick = { viewModel.editConfig(K.ConfigEdit.newBuilder().setChannelMode(mode).build()) },
-                        label = { Text(t("channel_mode_" + mode.name.removePrefix("CHANNEL_MODE_").lowercase())) },
-                    )
+            SettingsGroup(t("channel_mode")) {
+                K.ChannelMode.entries.filter { it != K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && it != K.ChannelMode.UNRECOGNIZED }.forEach { mode ->
+                    val selected = config.channelMode == mode || (config.channelMode == K.ChannelMode.CHANNEL_MODE_UNSPECIFIED && mode == K.ChannelMode.CHANNEL_MODE_STEREO)
+                    option(t("channel_mode_" + mode.name.removePrefix("CHANNEL_MODE_").lowercase()), selected) {
+                        viewModel.editConfig(K.ConfigEdit.newBuilder().setChannelMode(mode).build())
+                    }
                 }
             }
         }
@@ -244,16 +248,6 @@ private fun presetBands(preset: K.EqPreset, current: List<Float>): List<Float> =
     K.EqPreset.EQ_PRESET_VOCAL_BOOST -> listOf(-2f, -1f, 0f, 2f, 4f, 4f, 3f, 1f, 0f, -1f)
     K.EqPreset.EQ_PRESET_LOUDNESS -> listOf(5f, 4f, 2f, 0f, -1f, -1f, 0f, 2f, 4f, 5f)
     else -> current
-}
-
-@Composable
-fun SwitchRow(title: String, checked: Boolean, detail: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    ListItem(
-        modifier = Modifier.clickable(enabled = enabled) { onChange(!checked) },
-        headlineContent = { Text(title) },
-        supportingContent = detail?.let { { Text(it) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange, enabled = enabled) },
-    )
 }
 
 @Composable
@@ -286,28 +280,35 @@ private fun RegistriesPage(viewModel: KopuzViewModel, padding: PaddingValues, on
     fun put(entry: K.RegistryEntry) =
         viewModel.editConfig(K.ConfigEdit.newBuilder().setRadioRegistries(K.RadioRegistryOp.newBuilder().setPut(entry)).build())
     ListPage(t("radio_registries"), padding, onBack) {
-        items(registries, key = { it.url }) { entry ->
-            ListItem(
-                headlineContent = { Text(entry.url) },
-                supportingContent = if (entry.isDefault) { { Text(t("radio_default_registry")) } } else null,
-                leadingContent = { Switch(checked = entry.enabled, onCheckedChange = { put(entry.toBuilder().setEnabled(it).build()) }) },
-                trailingContent = {
-                    if (!entry.isDefault) {
-                        IconButton(onClick = {
-                            viewModel.editConfig(
-                                K.ConfigEdit.newBuilder().setRadioRegistries(
-                                    K.RadioRegistryOp.newBuilder().setRemove(K.RemoveRadioRegistry.newBuilder().setUrl(entry.url)),
-                                ).build(),
-                            )
-                        }) { Icon(Icons.Rounded.Delete, t("delete")) }
+        item {
+            SettingsGroup {
+                registries.forEach { entry ->
+                    toggle(entry.url, entry.enabled, if (entry.isDefault) t("radio_default_registry") else null) { put(entry.toBuilder().setEnabled(it).build()) }
+                }
+            }
+        }
+        val removable = registries.filter { !it.isDefault }
+        if (removable.isNotEmpty()) {
+            item {
+                SettingsGroup {
+                    removable.forEach { entry ->
+                        entry(entry.url, trailing = {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
+                                viewModel.editConfig(
+                                    K.ConfigEdit.newBuilder().setRadioRegistries(
+                                        K.RadioRegistryOp.newBuilder().setRemove(K.RemoveRadioRegistry.newBuilder().setUrl(entry.url)),
+                                    ).build(),
+                                )
+                            }) { Icon(Icons.Rounded.Delete, t("delete")) }
+                        })
                     }
-                },
-            )
+                }
+            }
         }
         item {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(url, { url = it }, label = { Text(t("radio_registry_url")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(enabled = url.isNotBlank() && !checking, onClick = {
+                Button(shapes = ButtonDefaults.shapes(), enabled = url.isNotBlank() && !checking, onClick = {
                     checking = true
                     scope.launch {
                         val target = url.trim()
@@ -346,33 +347,40 @@ private fun PluginsPage(viewModel: KopuzViewModel, padding: PaddingValues, onBac
             return@ListPage
         }
         if (list.hasMarketplaceError()) item { Message(t("plugins_marketplace_unreachable", "error" to list.marketplaceError), null) }
-        items(list.pluginsList, key = { it.id }) { plugin ->
-            val installed = plugin.hasInstalledVersion()
-            ListItem(
-                headlineContent = { Text(plugin.name) },
-                supportingContent = {
-                    Column {
-                        Text(plugin.description, maxLines = 3)
-                        val version = if (installed) plugin.installedVersion else plugin.availableVersion
-                        Text(
-                            listOf(plugin.author, version).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (plugin.networkCount > 0) {
-                            Text(t("plugin_reaches", "hosts" to plugin.networkList.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
-                        }
+        item {
+            SettingsGroup {
+                list.pluginsList.forEach { plugin ->
+                    row { shapes ->
+                        val installed = plugin.hasInstalledVersion()
+                        SegmentedListItem(
+                            shapes = shapes,
+                            colors = groupColors(),
+                            supportingContent = {
+                                Column {
+                                    Text(plugin.description, maxLines = 3)
+                                    val version = if (installed) plugin.installedVersion else plugin.availableVersion
+                                    Text(
+                                        listOf(plugin.author, version).filter { it.isNotBlank() }.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (plugin.networkCount > 0) {
+                                        Text(t("plugin_reaches", "hosts" to plugin.networkList.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            },
+                            trailingContent = {
+                                when {
+                                    busy == plugin.id -> androidx.compose.material3.LoadingIndicator(Modifier.padding(4.dp))
+                                    plugin.system -> Unit
+                                    installed && plugin.hasUpdate() -> FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { run(plugin.id) { installPlugin(plugin.id, plugin.networkList) } }) { Text(t("plugin_update")) }
+                                    installed -> OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { run(plugin.id) { uninstallPlugin(plugin.id) } }) { Text(t("plugin_remove")) }
+                                    else -> FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { run(plugin.id) { installPlugin(plugin.id, plugin.networkList) } }) { Text(t("plugin_install")) }
+                                }
+                            },
+                        ) { Text(plugin.name) }
                     }
-                },
-                trailingContent = {
-                    when {
-                        busy == plugin.id -> androidx.compose.material3.LoadingIndicator(Modifier.padding(4.dp))
-                        plugin.system -> Unit
-                        installed && plugin.hasUpdate() -> FilledTonalButton(onClick = { run(plugin.id) { installPlugin(plugin.id, plugin.networkList) } }) { Text(t("plugin_update")) }
-                        installed -> OutlinedButton(onClick = { run(plugin.id) { uninstallPlugin(plugin.id) } }) { Text(t("plugin_remove")) }
-                        else -> FilledTonalButton(onClick = { run(plugin.id) { installPlugin(plugin.id, plugin.networkList) } }) { Text(t("plugin_install")) }
-                    }
-                },
-            )
+                }
+            }
         }
     }
 }
@@ -404,14 +412,14 @@ private fun IntegrationsPage(viewModel: KopuzViewModel, padding: PaddingValues, 
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (integration.fieldsCount > 0) {
-                                FilledTonalButton(onClick = {
+                                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = {
                                     val changed = integration.fieldsList.filter { values[it.key].orEmpty() != it.value }
                                         .map { K.FieldValue.newBuilder().setKey(it.key).setValue(values[it.key].orEmpty()).build() }
                                     run { setIntegrationSettings(integration.id, changed) }
                                 }) { Text(t("save")) }
                             }
                             if (integration.connect == K.ConnectKind.CONNECT_KIND_WEB_SIGN_IN || integration.connect == K.ConnectKind.CONNECT_KIND_BROWSER_PROFILE) {
-                                Button(onClick = { run { authenticateIntegration(integration.id) } }) { Text(t("integration_connect", "name" to I18n.text(integration.name))) }
+                                Button(shapes = ButtonDefaults.shapes(), onClick = { run { authenticateIntegration(integration.id) } }) { Text(t("integration_connect", "name" to I18n.text(integration.name))) }
                             }
                             if (integration.configured) {
                                 TextButton(onClick = { run { clearIntegration(integration.id) } }) { Text(t("integration_disconnect")) }
@@ -464,7 +472,7 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = email.isNotBlank() && password.isNotBlank(), onClick = {
+                        Button(shapes = ButtonDefaults.shapes(), enabled = email.isNotBlank() && password.isNotBlank(), onClick = {
                             run { if (registering) hubRegister(email, password, name) else hubLogin(email, password) }
                         }) { Text(t(if (registering) "hub_create_account" else "hub_sign_in")) }
                         TextButton(onClick = { registering = !registering }) { Text(t(if (registering) "hub_switch_to_login" else "hub_switch_to_register")) }
@@ -474,48 +482,41 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
             return@ListPage
         }
         item {
-            ListItem(
-                headlineContent = { Text(current.user.displayName.ifBlank { current.user.email }) },
-                supportingContent = { Text(current.user.email) },
-                trailingContent = { TextButton(onClick = { run { hubLogout() } }) { Text(t("sign_out")) } },
-            )
-        }
-        if (config != null) {
-            item {
-                SwitchRow(t("hub_sync_enabled"), config.hubSyncEnabled) { viewModel.editConfig(K.ConfigEdit.newBuilder().setHubSyncEnabled(it).build()) }
-            }
-            item {
-                SwitchRow(t("hub_remote_control_enabled"), config.hubRemoteControlEnabled) {
-                    viewModel.editConfig(K.ConfigEdit.newBuilder().setHubRemoteControlEnabled(it).build())
+            SettingsGroup {
+                entry(current.user.displayName.ifBlank { current.user.email }, current.user.email, trailing = {
+                    TextButton(onClick = { run { hubLogout() } }) { Text(t("sign_out")) }
+                })
+                if (config != null) {
+                    toggle(t("hub_sync_enabled"), config.hubSyncEnabled) { viewModel.editConfig(K.ConfigEdit.newBuilder().setHubSyncEnabled(it).build()) }
+                    toggle(t("hub_remote_control_enabled"), config.hubRemoteControlEnabled) {
+                        viewModel.editConfig(K.ConfigEdit.newBuilder().setHubRemoteControlEnabled(it).build())
+                    }
+                }
+                sync?.let { state ->
+                    entry(
+                        t(if (state.syncing) "hub_sync_status_syncing" else if (state.connected) "hub_sync_status_synced" else "disconnected"),
+                        if (state.hasLastError()) state.lastError
+                        else if (state.lastSyncedAtUnix > 0) DateUtils.getRelativeTimeSpanString(state.lastSyncedAtUnix * 1000).toString()
+                        else t("hub_sync_status_pending", "count" to state.pendingOps),
+                        trailing = { FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { run { hubSyncNow() } }) { Text(t("hub_sync_now")) } },
+                    )
                 }
             }
         }
-        sync?.let { state ->
-            item {
-                ListItem(
-                    headlineContent = { Text(t(if (state.syncing) "hub_sync_status_syncing" else if (state.connected) "hub_sync_status_synced" else "disconnected")) },
-                    supportingContent = {
-                        Text(
-                            if (state.hasLastError()) state.lastError
-                            else if (state.lastSyncedAtUnix > 0) DateUtils.getRelativeTimeSpanString(state.lastSyncedAtUnix * 1000).toString()
-                            else t("hub_sync_status_pending", "count" to state.pendingOps),
-                        )
-                    },
-                    trailingContent = { FilledTonalButton(onClick = { run { hubSyncNow() } }) { Text(t("hub_sync_now")) } },
-                )
+        item {
+            SettingsGroup(t("hub_devices")) {
+                devices.forEach { device ->
+                    entry(
+                        device.name + if (device.isCurrent) " · " + t("hub_this_device") else "",
+                        listOf(device.platform, DateUtils.getRelativeTimeSpanString(device.lastSeenAtUnix * 1000).toString()).joinToString(" · "),
+                        trailing = if (!device.isCurrent) {
+                            { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { run { hubRevoke(device.deviceId) } }) { Icon(Icons.Rounded.RemoveCircleOutline, t("hub_revoke_device")) } }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
-        }
-        item { SectionTitle(t("hub_devices")) }
-        items(devices, key = { it.deviceId }) { device ->
-            ListItem(
-                headlineContent = { Text(device.name + if (device.isCurrent) " · " + t("hub_this_device") else "") },
-                supportingContent = {
-                    Text(listOf(device.platform, DateUtils.getRelativeTimeSpanString(device.lastSeenAtUnix * 1000).toString()).joinToString(" · "))
-                },
-                trailingContent = {
-                    if (!device.isCurrent) IconButton(onClick = { run { hubRevoke(device.deviceId) } }) { Icon(Icons.Rounded.RemoveCircleOutline, t("hub_revoke_device")) }
-                },
-            )
         }
     }
 }
@@ -542,20 +543,19 @@ private fun JamPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
         val room = current?.takeIf { it.hasActive() }?.active
         if (room != null) {
             item {
-                ListItem(
-                    headlineContent = { Text(room.name) },
-                    supportingContent = { Text(room.inviteCode) },
-                    trailingContent = {
+                SettingsGroup {
+                    entry(room.name, room.inviteCode, trailing = {
                         TextButton(onClick = { shareText(context, room.inviteUrl.ifBlank { room.inviteCode }) }) { Text(t("share")) }
-                    },
-                )
-            }
-            item { SectionTitle(t("hub_jam_members")) }
-            items(room.membersList, key = { it.deviceId + it.userId }) { member ->
-                ListItem(headlineContent = { Text(member.displayName + if (member.isHost) " · " + t("jam_host") else "") })
+                    })
+                }
             }
             item {
-                Row(Modifier.padding(16.dp)) { OutlinedButton(onClick = { run { jamLeave() } }) { Text(t("hub_jam_leave")) } }
+                SettingsGroup(t("hub_jam_members")) {
+                    room.membersList.forEach { member -> entry(member.displayName + if (member.isHost) " · " + t("jam_host") else "") }
+                }
+            }
+            item {
+                Row(Modifier.padding(16.dp)) { OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { run { jamLeave() } }) { Text(t("hub_jam_leave")) } }
             }
             return@ListPage
         }
@@ -574,10 +574,10 @@ private fun JamPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
                     Text(t("jam_seed_queue"), Modifier.weight(1f))
                     Switch(checked = seed, onCheckedChange = { seed = it })
                 }
-                Button(enabled = name.isNotBlank(), onClick = { run { jamCreate(name, policy, seed) } }) { Text(t("create")) }
+                Button(shapes = ButtonDefaults.shapes(), enabled = name.isNotBlank(), onClick = { run { jamCreate(name, policy, seed) } }) { Text(t("create")) }
                 Text(t("hub_jam_join"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
                 OutlinedTextField(code, { code = it }, label = { Text(t("hub_jam_invite_code")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                FilledTonalButton(enabled = code.isNotBlank(), onClick = { run { jamJoin(code.trim()) } }) { Text(t("hub_jam_join")) }
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = code.isNotBlank(), onClick = { run { jamJoin(code.trim()) } }) { Text(t("hub_jam_join")) }
             }
         }
     }
@@ -589,16 +589,15 @@ private fun AboutPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack:
     val status by produceState<K.DaemonStatus?>(null) { value = viewModel.fetch { status() } }
     val app = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
     ListPage(t("artist_about"), padding, onBack) {
-        item { ListItem(headlineContent = { Text("Kopuz") }, supportingContent = { Text(app.versionName.orEmpty()) }) }
-        status?.let { daemon ->
-            item { ListItem(headlineContent = { Text(t("daemon_version")) }, supportingContent = { Text(daemon.version) }) }
-            item {
-                ListItem(
-                    headlineContent = { Text(t("daemon_uptime")) },
-                    supportingContent = { Text(DateUtils.formatElapsedTime(daemon.uptimeSecs.toLong())) },
-                )
+        item {
+            SettingsGroup {
+                entry("Kopuz", app.versionName.orEmpty())
+                status?.let { daemon ->
+                    entry(t("daemon_version"), daemon.version)
+                    entry(t("daemon_uptime"), DateUtils.formatElapsedTime(daemon.uptimeSecs.toLong()))
+                    entry(t("protocol_revision"), daemon.protoRevision.toString())
+                }
             }
-            item { ListItem(headlineContent = { Text(t("protocol_revision")) }, supportingContent = { Text(daemon.protoRevision.toString()) }) }
         }
     }
 }
@@ -623,7 +622,7 @@ fun SourceToolsScreen(source: K.SourceInfo, viewModel: KopuzViewModel, padding: 
             fieldRows(source.settingsList, values)
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = {
+                    Button(shapes = ButtonDefaults.shapes(), onClick = {
                         val changed = source.settingsList.filter { values[it.key].orEmpty() != it.value }
                             .map { K.FieldValue.newBuilder().setKey(it.key).setValue(values[it.key].orEmpty()).build() }
                         viewModel.command { setSourceSettings(source.id, changed) }
@@ -632,60 +631,65 @@ fun SourceToolsScreen(source: K.SourceInfo, viewModel: KopuzViewModel, padding: 
             }
         }
         if (accounts.isNotEmpty()) {
-            item { SectionTitle(t("source_account")) }
-            items(accounts, key = { it.id + it.name }) { account ->
-                ListItem(
-                    modifier = Modifier.clickable {
-                        scope.launch {
-                            viewModel.attempt { switchAccount(source.id, account.takeIf { it.hasId() }?.id) }.onFailure(viewModel::failed)
-                            revision++
+            item {
+                SettingsGroup(t("source_account")) {
+                    accounts.forEach { account ->
+                        option(account.name, account.active, if (account.hasHandle()) account.handle else null) {
+                            scope.launch {
+                                viewModel.attempt { switchAccount(source.id, account.takeIf { it.hasId() }?.id) }.onFailure(viewModel::failed)
+                                revision++
+                            }
                         }
-                    },
-                    headlineContent = { Text(account.name) },
-                    supportingContent = if (account.hasHandle()) { { Text(account.handle) } } else null,
-                    trailingContent = { if (account.active) Icon(Icons.Rounded.Check, null) },
-                )
+                    }
+                }
             }
         }
         quota?.let { q ->
             item {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        t("cloud_storage_usage", "used" to Formatter.formatShortFileSize(context, q.usedBytes), "total" to Formatter.formatShortFileSize(context, q.quotaBytes)),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (q.quotaBytes > 0) LinearProgressIndicator(progress = { (q.usedBytes.toFloat() / q.quotaBytes).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                SettingsGroup {
+                    cell {
+                        Text(
+                            t("cloud_storage_usage", "used" to Formatter.formatShortFileSize(context, q.usedBytes), "total" to Formatter.formatShortFileSize(context, q.quotaBytes)),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (q.quotaBytes > 0) {
+                            LinearWavyProgressIndicator(progress = { (q.usedBytes.toFloat() / q.quotaBytes).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                        }
+                    }
                 }
             }
         }
         item { SectionTitle(t("connectivity")) }
         item {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { scope.launch { checks = viewModel.attempt { testConnection(source.id) }.onFailure(viewModel::failed).getOrNull() } }) {
+                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { scope.launch { checks = viewModel.attempt { testConnection(source.id) }.onFailure(viewModel::failed).getOrNull() } }) {
                     Text(t("connection_test"))
                 }
-                OutlinedButton(onClick = { scope.launch { state = viewModel.attempt { validateSource(source.id) }.onFailure(viewModel::failed).getOrNull() } }) {
+                OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { scope.launch { state = viewModel.attempt { validateSource(source.id) }.onFailure(viewModel::failed).getOrNull() } }) {
                     Text(t("source_validate"))
                 }
             }
         }
-        state?.let { s ->
-            item { ListItem(headlineContent = { Text(t("source_state_" + s.name.removePrefix("SOURCE_STATE_").lowercase())) }) }
-        }
-        checks?.let { list ->
-            items(list.size) { index ->
-                val check = list[index]
-                ListItem(
-                    headlineContent = { Text(t("connection_step_" + check.step.name.removePrefix("CHECK_STEP_").lowercase())) },
-                    supportingContent = if (check.detail.isNotBlank()) { { Text(check.detail) } } else null,
-                    leadingContent = {
-                        when (check.outcome) {
-                            K.CheckOutcome.CHECK_OUTCOME_PASSED -> Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-                            K.CheckOutcome.CHECK_OUTCOME_FAILED -> Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-                            else -> Icon(Icons.Rounded.Cancel, null)
-                        }
-                    },
-                )
+        val outcome = state
+        val list = checks
+        if (outcome != null || list != null) {
+            item {
+                SettingsGroup {
+                    outcome?.let { entry(t("source_state_" + it.name.removePrefix("SOURCE_STATE_").lowercase())) }
+                    list?.forEach { check ->
+                        entry(
+                            t("connection_step_" + check.step.name.removePrefix("CHECK_STEP_").lowercase()),
+                            check.detail.takeIf { it.isNotBlank() },
+                            leading = {
+                                when (check.outcome) {
+                                    K.CheckOutcome.CHECK_OUTCOME_PASSED -> Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+                                    K.CheckOutcome.CHECK_OUTCOME_FAILED -> Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                                    else -> Icon(Icons.Rounded.Cancel, null)
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }

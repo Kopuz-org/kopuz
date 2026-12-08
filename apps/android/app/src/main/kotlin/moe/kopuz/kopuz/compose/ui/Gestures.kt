@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
@@ -49,6 +52,7 @@ fun Modifier.trackSwipe(
     val scope = rememberCoroutineScope()
     val x = remember { Animatable(0f) }
     val y = remember { Animatable(0f) }
+    val snapBack = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val threshold = with(LocalDensity.current) { 72.dp.toPx() }
     return this
         .graphicsLayer {
@@ -71,12 +75,12 @@ fun Modifier.trackSwipe(
                         dy < -threshold && onUp != null -> onUp()
                         dy > threshold && onDown != null -> onDown()
                     }
-                    scope.launch { x.animateTo(0f) }
-                    scope.launch { y.animateTo(0f) }
+                    scope.launch { x.animateTo(0f, snapBack) }
+                    scope.launch { y.animateTo(0f, snapBack) }
                 },
                 onDragCancel = {
-                    scope.launch { x.animateTo(0f) }
-                    scope.launch { y.animateTo(0f) }
+                    scope.launch { x.animateTo(0f, snapBack) }
+                    scope.launch { y.animateTo(0f, snapBack) }
                 },
             ) { change, drag ->
                 change.consume()

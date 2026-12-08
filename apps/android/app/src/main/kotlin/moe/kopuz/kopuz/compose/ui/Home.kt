@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -182,7 +185,7 @@ fun HomeScreen(
                 title = { Text(t("home")) },
                 actions = {
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.Refresh, t("refresh")) }
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.Refresh, t("refresh")) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(t("refresh")) }, onClick = {
                                 menu = false
@@ -209,8 +212,17 @@ fun HomeScreen(
             Centered(padding) { Message(t("add_music_to_get_started"), null) }
             return@Scaffold
         }
+        val refresh = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = refreshing,
+            state = refresh,
+            indicator = {
+                androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.LoadingIndicator(
+                    state = refresh,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            },
             onRefresh = {
                 haptics.threshold()
                 refreshing = true
@@ -268,7 +280,7 @@ fun HomeScreen(
 private fun ShelfTitle(title: String) {
     Text(
         title,
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleLargeEmphasized,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
     )
 }
@@ -349,10 +361,17 @@ private fun SpeedDial(dial: List<Dial>, viewModel: KopuzViewModel, onAlbum: (Alb
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                 repeat(pages.size) { index ->
                     val selected = pager.currentPage == index
-                    Box(
-                        Modifier.height(6.dp).width(if (selected) 18.dp else 6.dp).clip(CircleShape)
-                            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    val width by androidx.compose.animation.core.animateDpAsState(
+                        if (selected) 18.dp else 6.dp,
+                        MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "dot",
                     )
+                    val color by androidx.compose.animation.animateColorAsState(
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "dot",
+                    )
+                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(color))
                 }
             }
         }
@@ -374,7 +393,7 @@ private fun DialTile(entry: Dial, viewModel: KopuzViewModel, onAlbum: (AlbumInfo
         },
     ) {
         Cover(art, hq = false, cover = viewModel::cover, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.75f))))
         Text(
             title, color = Color.White, style = MaterialTheme.typography.labelLarge,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -500,19 +519,19 @@ fun CatalogScreen(
                 subtitle = (detail?.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() })
                     ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
                 },
                 actions = {
                     val page = detail
                     if (page != null) {
                         val a = page.actions
                         if (a.hasFollowRef()) {
-                            FilledTonalButton(onClick = {
+                            FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = {
                                 act(a.toBuilder().setFollowed(!a.followed).build()) { follow(a.followRef, !a.followed) }
                             }) { Text(t(if (a.followed) "catalog_following" else "catalog_follow")) }
                         }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 if (a.hasRateRef()) {
                                     val liked = a.rating == Rating.RATING_LIKE

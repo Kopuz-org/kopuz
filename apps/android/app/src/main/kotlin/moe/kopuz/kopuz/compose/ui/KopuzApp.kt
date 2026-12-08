@@ -1,5 +1,12 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.rememberSearchBarState
+import androidx.compose.material3.SearchBar
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
+import androidx.compose.material3.IconButtonDefaults
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.runtime.mutableFloatStateOf
@@ -13,8 +20,10 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.FilterChip
@@ -92,8 +101,8 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBarDefaults
@@ -282,17 +291,29 @@ fun KopuzApp(
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
         if (wide) {
-            NavigationRail(Modifier.fillMaxHeight()) {
-                Spacer(Modifier.weight(1f))
+            val rail = rememberWideNavigationRailState(
+                if (LocalConfiguration.current.screenWidthDp >= 840) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
+            )
+            val railScope = rememberCoroutineScope()
+            val railExpanded = rail.targetValue == WideNavigationRailValue.Expanded
+            WideNavigationRail(
+                modifier = Modifier.fillMaxHeight(),
+                state = rail,
+                header = {
+                    IconButton(onClick = { railScope.launch { rail.toggle() } }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(if (railExpanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu, t("more_options"))
+                    }
+                },
+            ) {
                 tabs.forEach { tab ->
-                    NavigationRailItem(
+                    WideNavigationRailItem(
                         selected = stack.first() == tab.route,
                         onClick = { select(tab) },
                         icon = { Icon(tab.icon, null) },
                         label = { Text(tab.label, maxLines = 1) },
+                        railExpanded = railExpanded,
                     )
                 }
-                Spacer(Modifier.weight(1f))
             }
         }
         Scaffold(
@@ -316,10 +337,10 @@ fun KopuzApp(
                             onPrevious = viewModel::previous,
                         )
                     }
-                    if (!wide) NavigationBar {
+                    if (!wide) ShortNavigationBar {
                         val root = stack.first()
                         tabs.forEach { tab ->
-                            NavigationBarItem(
+                            ShortNavigationBarItem(
                                 selected = root == tab.route,
                                 onClick = { select(tab) },
                                 icon = { Icon(tab.icon, null) },
@@ -470,10 +491,13 @@ fun KopuzApp(
 
 @Composable
 private fun Banner(text: String, action: String, onAction: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onAction) { Text(action) }
+            TextButton(
+                onClick = onAction,
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
+            ) { Text(action) }
         }
     }
 }
@@ -530,10 +554,10 @@ private fun LibraryScreen(
                         null
                     },
                     actions = {
-                        IconButton(onClick = { onBrowse(Route.Favorites) }) { Icon(Icons.Rounded.Favorite, t("favorites")) }
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { onBrowse(Route.Favorites) }) { Icon(Icons.Rounded.Favorite, t("favorites")) }
                         Box {
                             var more by remember { mutableStateOf(false) }
-                            IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
                             DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                                 listOfNotNull(
                                     Triple(Route.Genres, "genres", Icons.Rounded.Sell),
@@ -668,13 +692,13 @@ fun DetailScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
                 },
                 actions = {
                     if (menu != null) {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to title)) }
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to title)) }
                             DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
                         }
                     }
@@ -789,14 +813,19 @@ private fun SearchScreen(
         }
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        SearchBarDefaults.InputField(
-            query = query,
-            onQueryChange = { query = it },
-            onSearch = { },
-            expanded = false,
-            onExpandedChange = { },
-            placeholder = { Text(t("search_placeholder")) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        SearchBar(
+            state = rememberSearchBarState(),
+            inputField = {
+                    SearchBarDefaults.InputField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    onSearch = { },
+                    expanded = false,
+                    onExpandedChange = { },
+                    placeholder = { Text(t("search_placeholder")) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())

@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,14 +88,7 @@ import kopuz.v1.KopuzOuterClass.StringList
 import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.KopuzViewModel
 
-/** The corners between rows of one settings group; the group itself rounds its outer edge. */
-internal val CellShape = RoundedCornerShape(4.dp)
-
-@Composable
-internal fun settingsCellColors(): ListItemColors =
-    ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-
-/** The settings hub: the active source up top, then each category as one row in a rounded group. */
+/** The settings hub: the active source up top, then each category as one row in a segmented group. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: () -> Unit, onPage: (SettingsPage) -> Unit) {
@@ -111,21 +107,21 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
             item { SourceCard(viewModel, sources.firstOrNull { it.active }) { onPage(SettingsPage.Sources) } }
             item {
                 SettingsGroup {
-                    Category(Icons.Rounded.Cloud, scheme.primaryContainer, scheme.onPrimaryContainer, t("hub_account"), null) { onPage(SettingsPage.Hub) }
-                    Category(Icons.Rounded.Groups, scheme.primaryContainer, scheme.onPrimaryContainer, t("hub_jam"), null) { onPage(SettingsPage.Jam) }
+                    category(Icons.Rounded.Cloud, scheme.primaryContainer, scheme.onPrimaryContainer, t("hub_account"), null) { onPage(SettingsPage.Hub) }
+                    category(Icons.Rounded.Groups, scheme.primaryContainer, scheme.onPrimaryContainer, t("hub_jam"), null) { onPage(SettingsPage.Jam) }
                 }
             }
             item {
                 SettingsGroup {
-                    Category(
+                    category(
                         Icons.Rounded.PlayCircle, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("settings_group_playback"),
                         summary(t("crossfade"), t("stream_quality"), t("autoplay_radio")),
                     ) { onPage(SettingsPage.Playback) }
-                    Category(
+                    category(
                         Icons.Rounded.GraphicEq, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("equalizer"),
                         summary(t("equalizer"), t("replay_gain")),
                     ) { onPage(SettingsPage.Audio) }
-                    Category(
+                    category(
                         Icons.Rounded.Lyrics, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("lyrics"),
                         summary(t("romanize_lyrics"), t("lyrics_offset")),
                     ) { onPage(SettingsPage.Lyrics) }
@@ -133,15 +129,15 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
             }
             item {
                 SettingsGroup {
-                    Category(
+                    category(
                         Icons.Rounded.Palette, scheme.secondaryContainer, scheme.onSecondaryContainer, t("appearance"),
                         summary(if (style == UiStyle.Kopuz) t("ui_style_kopuz") else t("ui_style_material"), languageName(config?.language.orEmpty())),
                     ) { onPage(SettingsPage.Appearance) }
-                    Category(
+                    category(
                         Icons.Rounded.LibraryMusic, scheme.secondaryContainer, scheme.onSecondaryContainer, t("settings_library"),
                         summary(t("rescan_library"), t("sync_interval")),
                     ) { onPage(SettingsPage.Library) }
-                    Category(
+                    category(
                         Icons.Rounded.DownloadForOffline, scheme.secondaryContainer, scheme.onSecondaryContainer, t("offline_mode"),
                         if (network?.offlineMode == OfflineMode.OFFLINE_MODE_REQUESTED) t("offline_mode_on") else summary(t("downloads"), t("download_quality")),
                     ) { onPage(SettingsPage.Offline) }
@@ -149,16 +145,16 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
             }
             item {
                 SettingsGroup {
-                    Category(Icons.Rounded.Image, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("settings_metadata"), null) { onPage(SettingsPage.Artwork) }
-                    Category(Icons.Rounded.Radio, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("radio_registries"), null) { onPage(SettingsPage.Registries) }
-                    Category(Icons.Rounded.Extension, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("plugins"), null) { onPage(SettingsPage.Plugins) }
-                    Category(Icons.Rounded.Hub, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("settings_connectivity"), null) { onPage(SettingsPage.Integrations) }
+                    category(Icons.Rounded.Image, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("settings_metadata"), null) { onPage(SettingsPage.Artwork) }
+                    category(Icons.Rounded.Radio, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("radio_registries"), null) { onPage(SettingsPage.Registries) }
+                    category(Icons.Rounded.Extension, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("plugins"), null) { onPage(SettingsPage.Plugins) }
+                    category(Icons.Rounded.Hub, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("settings_connectivity"), null) { onPage(SettingsPage.Integrations) }
                 }
             }
             item {
                 SettingsGroup {
-                    Category(Icons.Rounded.Info, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("artist_about"), null) { onPage(SettingsPage.About) }
-                    Category(Icons.Rounded.Refresh, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("onboarding_run_again"), null, onRunSetup)
+                    category(Icons.Rounded.Info, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("artist_about"), null) { onPage(SettingsPage.About) }
+                    category(Icons.Rounded.Refresh, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("onboarding_run_again"), null, onRunSetup)
                 }
             }
         }
@@ -192,7 +188,7 @@ private fun SourceCard(viewModel: KopuzViewModel, source: kopuz.v1.KopuzOuterCla
         Column(Modifier.weight(1f)) {
             Text(
                 source?.name ?: t("add_source"),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLargeEmphasized,
                 color = scheme.onPrimaryContainer,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -200,50 +196,49 @@ private fun SourceCard(viewModel: KopuzViewModel, source: kopuz.v1.KopuzOuterCla
             val line = source?.let {
                 listOfNotNull(I18n.text(it.service.name).takeIf(String::isNotBlank), stateLabel(it)).joinToString(" · ")
             } ?: t("sources")
-            Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onPrimaryContainer.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, t("sources"), tint = scheme.onPrimaryContainer)
     }
 }
 
-/** Rows sharing one rounded container, split by thin gaps, as Material 3 Expressive lists are. */
-@Composable
-internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        title?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp, top = 8.dp),
-            )
-        }
-        Column(Modifier.clip(MaterialTheme.shapes.extraLarge), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
-    }
-}
-
-/** A free-form row inside a group, for sliders and progress that a list row cannot hold. */
-@Composable
-private fun Cell(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(CellShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun Category(icon: ImageVector, container: Color, tint: Color, title: String, summary: String?, onClick: () -> Unit) {
-    ListItem(
-        colors = settingsCellColors(),
-        modifier = Modifier.clip(CellShape).clickable(onClick = onClick),
-        headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
+private fun SettingsRows.category(icon: ImageVector, container: Color, tint: Color, title: String, summary: String?, onClick: () -> Unit) = row { shapes ->
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = shapes,
+        colors = groupColors(),
         supportingContent = summary?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         leadingContent = {
             Box(Modifier.size(40.dp).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = tint)
             }
         },
-    )
+    ) { Text(title, style = MaterialTheme.typography.titleMedium) }
+}
+
+/** A setting's switch, or the file or variable pinning it when it is locked. */
+private fun SettingsRows.setting(title: String, checked: Boolean, lock: SettingLock?, detail: String? = null, onChange: (Boolean) -> Unit) {
+    if (lock != null) {
+        entry(title, lockText(lock), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false)
+    } else {
+        toggle(title, checked, detail, onChange = onChange)
+    }
+}
+
+/** A setting's slider, with its lock spelled out beneath when a file or variable pins it. */
+private fun SettingsRows.slider(
+    title: String,
+    saved: Float,
+    range: ClosedFloatingPointRange<Float>,
+    format: (Float) -> String,
+    lock: SettingLock?,
+    enabled: Boolean = true,
+    steps: Int = 0,
+    onDone: (Float) -> Unit,
+) = cell {
+    var value by remember(saved) { mutableFloatStateOf(saved) }
+    LabeledSlider(title, value, range, format(value).replace("%", "%%"), enabled = lock == null && enabled, steps = steps, onChange = { value = it }) { onDone(value) }
+    lock?.let { Text(lockText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable
@@ -260,7 +255,7 @@ private fun SettingsSubPage(title: String, padding: PaddingValues, onBack: () ->
 internal fun SourcesPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit, onEditSource: (SourceEditor) -> Unit) {
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     ListPage(t("sources"), padding, onBack) {
-        item { SettingsGroup { SourceRows(viewModel, sources, onEditSource) } }
+        item { SourceRows(viewModel, sources, onEditSource) }
     }
 }
 
@@ -270,28 +265,24 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
     SettingsSubPage(t("settings_group_playback"), padding, onBack, viewModel = viewModel, content = { locks, config ->
         item {
             SettingsGroup {
-                Cell {
-                    var seconds by remember(config.crossfadeSeconds) { mutableFloatStateOf(config.crossfadeSeconds.toFloat()) }
-                    val lock = locks.lock(SettingKey.SETTING_KEY_CROSSFADE_SECONDS)
-                    LabeledSlider(t("crossfade"), seconds, 0f..12f, if (seconds < 1f) t("crossfade_off") else "%.0f s", enabled = lock == null, steps = 11,
-                        onChange = { seconds = it }) {
-                        viewModel.editConfig(ConfigEdit.newBuilder().setCrossfadeSeconds(seconds.toInt()).build())
-                    }
-                    lock?.let { Text(lockText(it), style = MaterialTheme.typography.bodySmall) }
-                }
-                Toggle(t("smart_crossfade"), config.smartCrossfade, locks.lock(SettingKey.SETTING_KEY_SMART_CROSSFADE)) {
+                slider(
+                    t("crossfade"), config.crossfadeSeconds.toFloat(), 0f..12f,
+                    { if (it < 1f) t("crossfade_off") else "%.0f s".format(it) },
+                    locks.lock(SettingKey.SETTING_KEY_CROSSFADE_SECONDS), steps = 11,
+                ) { viewModel.editConfig(ConfigEdit.newBuilder().setCrossfadeSeconds(it.toInt()).build()) }
+                setting(t("smart_crossfade"), config.smartCrossfade, locks.lock(SettingKey.SETTING_KEY_SMART_CROSSFADE)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setSmartCrossfade(it).build())
                 }
-                Toggle(t("autoplay_radio"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO)) {
+                setting(t("autoplay_radio"), config.autoplayRadio, locks.lock(SettingKey.SETTING_KEY_AUTOPLAY_RADIO)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(it).build())
                 }
                 if (capabilities.explicitFlags) {
-                    Toggle(t("skip_explicit"), config.skipExplicit, locks.lock(SettingKey.SETTING_KEY_SKIP_EXPLICIT)) {
+                    setting(t("skip_explicit"), config.skipExplicit, locks.lock(SettingKey.SETTING_KEY_SKIP_EXPLICIT)) {
                         viewModel.editConfig(ConfigEdit.newBuilder().setSkipExplicit(it).build())
                     }
                 }
                 if (capabilities.watchHistory) {
-                    Toggle(t("pause_watch_history"), config.pauseWatchHistory, locks.lock(SettingKey.SETTING_KEY_PAUSE_WATCH_HISTORY)) {
+                    setting(t("pause_watch_history"), config.pauseWatchHistory, locks.lock(SettingKey.SETTING_KEY_PAUSE_WATCH_HISTORY)) {
                         viewModel.editConfig(ConfigEdit.newBuilder().setPauseWatchHistory(it).build())
                     }
                 }
@@ -312,7 +303,7 @@ internal fun PlaybackPage(viewModel: KopuzViewModel, padding: PaddingValues, onB
             }
         }
         item {
-            SettingsGroup { PageLink(t("equalizer"), Icons.Rounded.GraphicEq) { onPage(SettingsPage.Audio) } }
+            SettingsGroup { link(t("equalizer"), Icons.Rounded.GraphicEq) { onPage(SettingsPage.Audio) } }
         }
     })
 }
@@ -322,31 +313,26 @@ internal fun LyricsPage(viewModel: KopuzViewModel, padding: PaddingValues, onBac
     SettingsSubPage(t("lyrics"), padding, onBack, viewModel = viewModel, content = { locks, config ->
         item {
             SettingsGroup {
-                Toggle(t("prefer_local_lyrics"), config.preferLocalLyrics, locks.lock(SettingKey.SETTING_KEY_PREFER_LOCAL_LYRICS)) {
+                setting(t("prefer_local_lyrics"), config.preferLocalLyrics, locks.lock(SettingKey.SETTING_KEY_PREFER_LOCAL_LYRICS)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setPreferLocalLyrics(it).build())
                 }
-                Toggle(t("prefer_word_synced_lyrics"), config.preferWordSyncedLyrics, locks.lock(SettingKey.SETTING_KEY_PREFER_WORD_SYNCED_LYRICS)) {
+                setting(t("prefer_word_synced_lyrics"), config.preferWordSyncedLyrics, locks.lock(SettingKey.SETTING_KEY_PREFER_WORD_SYNCED_LYRICS)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setPreferWordSyncedLyrics(it).build())
                 }
-                Toggle(t("romanize_lyrics"), config.romanizeLyrics, locks.lock(SettingKey.SETTING_KEY_ROMANIZE_LYRICS)) {
+                setting(t("romanize_lyrics"), config.romanizeLyrics, locks.lock(SettingKey.SETTING_KEY_ROMANIZE_LYRICS)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setRomanizeLyrics(it).build())
                 }
             }
         }
         item {
             SettingsGroup(t("lyrics_offset")) {
-                Toggle(t("lyrics_offset_auto"), config.lyricsOffsetAuto, locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_AUTO)) {
+                setting(t("lyrics_offset_auto"), config.lyricsOffsetAuto, locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_AUTO)) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setLyricsOffsetAuto(it).build())
                 }
-                Cell {
-                    var offset by remember(config.lyricsOffsetMs) { mutableFloatStateOf(config.lyricsOffsetMs.toFloat()) }
-                    val lock = locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_MS)
-                    LabeledSlider(t("lyrics_offset"), offset / 1000f, -3f..3f, "%+.1f s", enabled = lock == null && !config.lyricsOffsetAuto, steps = 59,
-                        onChange = { offset = it * 1000f }) {
-                        viewModel.editConfig(ConfigEdit.newBuilder().setLyricsOffsetMs(offset.toInt()).build())
-                    }
-                    lock?.let { Text(lockText(it), style = MaterialTheme.typography.bodySmall) }
-                }
+                slider(
+                    t("lyrics_offset"), config.lyricsOffsetMs / 1000f, -3f..3f, { "%+.1f s".format(it) },
+                    locks.lock(SettingKey.SETTING_KEY_LYRICS_OFFSET_MS), enabled = !config.lyricsOffsetAuto, steps = 59,
+                ) { viewModel.editConfig(ConfigEdit.newBuilder().setLyricsOffsetMs((it * 1000f).toInt()).build()) }
             }
         }
     })
@@ -359,29 +345,27 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
     val view by viewModel.config.collectAsStateWithLifecycle()
     val style by UiStyles.style.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val wallpaper = wallpaperScheme()
     SettingsSubPage(t("appearance"), padding, onBack, viewModel = viewModel, content = { locks, config ->
         item {
-            SettingsGroup(t("ui_style")) {
-                StyleOptions(style, view) { UiStyles.set(context, it) }
-            }
+            SettingsGroup(t("ui_style")) { styleOptions(style, view, wallpaper) { UiStyles.set(context, it) } }
         }
         if (style == UiStyle.Kopuz) {
             item {
                 SettingsGroup {
                     val lock = locks.lock(SettingKey.SETTING_KEY_THEME)
-                    ListItem(
-                        colors = settingsCellColors(),
-                        modifier = Modifier.clip(CellShape).clickable(enabled = lock == null) { theming = true },
-                        headlineContent = { Text(t("theme")) },
-                        supportingContent = { Text(lock?.let(::lockText) ?: themeLabel(config.theme.ifBlank { DEFAULT_THEME })) },
-                        trailingContent = { if (lock != null) Icon(Icons.Rounded.Lock, null) else ThemeSwatch(config.theme, locks) },
-                    )
+                    entry(
+                        t("theme"),
+                        lock?.let(::lockText) ?: themeLabel(config.theme.ifBlank { DEFAULT_THEME }),
+                        trailing = { if (lock != null) Icon(Icons.Rounded.Lock, null) else ThemeSwatch(config.theme, locks) },
+                        enabled = lock == null,
+                    ) { theming = true }
                 }
             }
         }
         item {
             SettingsGroup {
-                Toggle(
+                setting(
                     t("cover_art_background"),
                     config.coverArtBackground,
                     locks.lock(SettingKey.SETTING_KEY_COVER_ART_BACKGROUND),
@@ -392,13 +376,12 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
         item {
             SettingsGroup(t("settings_general")) {
                 val lock = locks.lock(SettingKey.SETTING_KEY_LANGUAGE)
-                ListItem(
-                    colors = settingsCellColors(),
-                    modifier = Modifier.clip(CellShape).clickable(enabled = lock == null) { picking = true },
-                    headlineContent = { Text(t("language")) },
-                    supportingContent = { Text(lock?.let(::lockText) ?: languageName(config.language)) },
-                    trailingContent = { if (lock != null) Icon(Icons.Rounded.Lock, null) },
-                )
+                entry(
+                    t("language"),
+                    lock?.let(::lockText) ?: languageName(config.language),
+                    trailing = if (lock != null) { { Icon(Icons.Rounded.Lock, null) } } else null,
+                    enabled = lock == null,
+                ) { picking = true }
             }
         }
     })
@@ -416,32 +399,29 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
     }
 }
 
-/** Material You or the Kopuz look, each shown with the colors it would draw with. */
+/** The wallpaper's own scheme, for previewing Material You while the Kopuz style is showing. */
 @Composable
-internal fun StyleOptions(style: UiStyle, view: ConfigView?, onPick: (UiStyle) -> Unit) {
+internal fun wallpaperScheme(): androidx.compose.material3.ColorScheme {
     val context = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val wallpaper = remember(dark) {
+    return remember(dark, androidx.compose.ui.platform.LocalConfiguration.current) {
         if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
     }
+}
+
+/** Material You or the Kopuz look, each shown with the colors it would draw with. */
+internal fun SettingsRows.styleOptions(style: UiStyle, view: ConfigView?, wallpaper: androidx.compose.material3.ColorScheme, onPick: (UiStyle) -> Unit) {
     UiStyle.entries.forEach { option ->
         val (title, detail) = when (option) {
             UiStyle.MaterialYou -> t("ui_style_material") to t("ui_style_material_description")
             UiStyle.Kopuz -> t("ui_style_kopuz") to t("ui_style_kopuz_description")
         }
-        ListItem(
-            colors = settingsCellColors(),
-            modifier = Modifier.clip(CellShape).selectable(option == style) { onPick(option) },
-            headlineContent = { Text(title) },
-            supportingContent = { Text(detail) },
-            leadingContent = {
-                when (option) {
-                    UiStyle.MaterialYou -> Swatch(wallpaper.surface, wallpaper.primary, wallpaper.tertiary, CircleShape)
-                    UiStyle.Kopuz -> ThemeSwatch(view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }.takeIf { it != "system" } ?: DEFAULT_THEME, view, RoundedCornerShape(8.dp))
-                }
-            },
-            trailingContent = { RadioButton(selected = option == style, onClick = null) },
-        )
+        option(title, option == style, detail, leading = {
+            when (option) {
+                UiStyle.MaterialYou -> Swatch(wallpaper.surface, wallpaper.primary, wallpaper.tertiary, CircleShape)
+                UiStyle.Kopuz -> ThemeSwatch(view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }.takeIf { it != "system" } ?: DEFAULT_THEME, view, MaterialTheme.shapes.small)
+            }
+        }) { onPick(option) }
     }
 }
 
@@ -492,7 +472,6 @@ internal fun ThemeDialog(view: ConfigView?, onDismiss: () -> Unit, onPick: (Stri
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun LibraryPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
@@ -502,36 +481,24 @@ internal fun LibraryPage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
             SettingsGroup {
                 if (capabilities.scanFolders) {
                     val scan = jobs.values.firstOrNull { it.kind == JobKind.JOB_KIND_SCAN }
-                    ListItem(
-                        colors = settingsCellColors(),
-                        modifier = Modifier.clip(CellShape).clickable(enabled = scan == null) { viewModel.rescan() },
-                        headlineContent = { Text(t("rescan_library")) },
-                        supportingContent = scan?.let { job ->
-                            {
-                                Column {
-                                    Text(t("scanning_library"))
-                                    if (job.hasTotal() && job.total > 0) {
-                                        LinearWavyProgressIndicator(progress = { job.current.toFloat() / job.total })
-                                    } else {
-                                        LinearWavyProgressIndicator()
-                                    }
-                                }
+                    if (scan == null) {
+                        link(t("rescan_library"), Icons.Rounded.Refresh) { viewModel.rescan() }
+                    } else {
+                        cell {
+                            Text(t("scanning_library"), style = MaterialTheme.typography.bodyLarge)
+                            if (scan.hasTotal() && scan.total > 0) {
+                                LinearWavyProgressIndicator(progress = { scan.current.toFloat() / scan.total }, Modifier.fillMaxWidth().padding(top = 8.dp))
+                            } else {
+                                LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
                             }
-                        },
-                        leadingContent = { Icon(Icons.Rounded.Refresh, null) },
-                    )
+                        }
+                    }
                 }
                 if (capabilities.sync) {
-                    Cell {
-                        var minutes by remember(config.syncIntervalMinutes) {
-                            mutableFloatStateOf(config.syncIntervalMinutes.toFloat().takeIf { config.hasSyncIntervalMinutes() } ?: 60f)
-                        }
-                        val lock = locks.lock(SettingKey.SETTING_KEY_SYNC_INTERVAL_MINUTES)
-                        LabeledSlider(t("sync_interval"), minutes, 0f..240f, "%.0f min", enabled = lock == null, steps = 15, onChange = { minutes = it }) {
-                            viewModel.editConfig(ConfigEdit.newBuilder().setSyncIntervalMinutes(minutes.toInt()).build())
-                        }
-                        lock?.let { Text(lockText(it), style = MaterialTheme.typography.bodySmall) }
-                    }
+                    slider(
+                        t("sync_interval"), config.syncIntervalMinutes.toFloat().takeIf { config.hasSyncIntervalMinutes() } ?: 60f, 0f..240f,
+                        { "%.0f min".format(it) }, locks.lock(SettingKey.SETTING_KEY_SYNC_INTERVAL_MINUTES), steps = 15,
+                    ) { viewModel.editConfig(ConfigEdit.newBuilder().setSyncIntervalMinutes(it.toInt()).build()) }
                 }
             }
         }
@@ -542,34 +509,28 @@ internal fun LibraryPage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
 internal fun OfflinePage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit, onDownloads: () -> Unit) {
     val network by viewModel.network.collectAsStateWithLifecycle()
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
+    val view by viewModel.config.collectAsStateWithLifecycle()
+    var editing by remember { mutableStateOf(false) }
     SettingsSubPage(t("offline_mode"), padding, onBack, viewModel = viewModel, content = { locks, config ->
         item {
             SettingsGroup {
                 val offline = network?.offlineMode == OfflineMode.OFFLINE_MODE_REQUESTED
-                Toggle(t("offline_mode"), offline, null, t("offline_mode_description")) { viewModel.setOffline(it) }
-                if (capabilities.downloads) {
-                    PageLink(t("downloads"), Icons.Rounded.DownloadForOffline, onClick = onDownloads)
-                }
+                toggle(t("offline_mode"), offline, t("offline_mode_description")) { viewModel.setOffline(it) }
+                if (capabilities.downloads) link(t("downloads"), Icons.Rounded.DownloadForOffline, onDownloads)
             }
         }
         item {
             SettingsGroup {
-                Toggle(
+                setting(
                     t("offline_cache_enabled"),
                     !config.hasOfflineCacheEnabled() || config.offlineCacheEnabled,
                     locks.lock(SettingKey.SETTING_KEY_OFFLINE_CACHE_ENABLED),
                 ) { viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheEnabled(it).build()) }
-                Cell {
-                    val gib = 1024f * 1024f * 1024f
-                    var size by remember(config.offlineCacheMaxBytes) {
-                        mutableFloatStateOf(if (config.hasOfflineCacheMaxBytes()) config.offlineCacheMaxBytes / gib else 2f)
-                    }
-                    val lock = locks.lock(SettingKey.SETTING_KEY_OFFLINE_CACHE_MAX_BYTES)
-                    LabeledSlider(t("offline_cache_max_size"), size, 0.5f..32f, "%.1f GB", enabled = lock == null, onChange = { size = it }) {
-                        viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheMaxBytes((size * gib).toLong()).build())
-                    }
-                    lock?.let { Text(lockText(it), style = MaterialTheme.typography.bodySmall) }
-                }
+                val gib = 1024f * 1024f * 1024f
+                slider(
+                    t("offline_cache_max_size"), if (config.hasOfflineCacheMaxBytes()) config.offlineCacheMaxBytes / gib else 2f, 0.5f..32f,
+                    { "%.1f GB".format(it) }, locks.lock(SettingKey.SETTING_KEY_OFFLINE_CACHE_MAX_BYTES),
+                ) { viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheMaxBytes((it * gib).toLong()).build()) }
             }
         }
         if (capabilities.downloads) {
@@ -591,44 +552,31 @@ internal fun OfflinePage(viewModel: KopuzViewModel, padding: PaddingValues, onBa
         item {
             SettingsGroup {
                 val lock = locks.lock(SettingKey.SETTING_KEY_CONNECTIVITY_CHECK_URLS)
-                var editing by remember { mutableStateOf(false) }
                 val urls = config.connectivityCheckUrls.valuesList
-                ListItem(
-                    colors = settingsCellColors(),
-                    modifier = Modifier.clip(CellShape).clickable(enabled = lock == null) { editing = true },
-                    headlineContent = { Text(t("connectivity_check_urls")) },
-                    supportingContent = { Text(lock?.let(::lockText) ?: urls.joinToString("\n").ifBlank { t("connectivity_check_urls_description") }) },
-                )
-                if (editing) {
-                    var text by remember { mutableStateOf(urls.joinToString("\n")) }
-                    AlertDialog(
-                        onDismissRequest = { editing = false },
-                        title = { Text(t("connectivity_check_urls")) },
-                        text = { OutlinedTextField(text, { text = it }, minLines = 3) },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                editing = false
-                                val list = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                                viewModel.editConfig(ConfigEdit.newBuilder().setConnectivityCheckUrls(StringList.newBuilder().addAllValues(list)).build())
-                            }) { Text(t("save")) }
-                        },
-                        dismissButton = { TextButton(onClick = { editing = false }) { Text(t("cancel")) } },
-                    )
-                }
+                entry(
+                    t("connectivity_check_urls"),
+                    lock?.let(::lockText) ?: urls.joinToString("\n").ifBlank { t("connectivity_check_urls_description") },
+                    enabled = lock == null,
+                ) { editing = true }
             }
         }
     })
-}
-
-@Composable
-private fun PageLink(title: String, icon: ImageVector, onClick: () -> Unit) {
-    ListItem(
-        colors = settingsCellColors(),
-        modifier = Modifier.clip(CellShape).clickable(onClick = onClick),
-        headlineContent = { Text(title) },
-        leadingContent = { Icon(icon, null) },
-        trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null) },
-    )
+    if (editing) {
+        var text by remember { mutableStateOf(view?.config?.connectivityCheckUrls?.valuesList.orEmpty().joinToString("\n")) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(t("connectivity_check_urls")) },
+            text = { OutlinedTextField(text, { text = it }, minLines = 3) },
+            confirmButton = {
+                TextButton(onClick = {
+                    editing = false
+                    val list = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    viewModel.editConfig(ConfigEdit.newBuilder().setConnectivityCheckUrls(StringList.newBuilder().addAllValues(list)).build())
+                }) { Text(t("save")) }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text(t("cancel")) } },
+        )
+    }
 }
 
 private fun ConfigView.lock(key: SettingKey): SettingLock? = locksList.firstOrNull { it.key == key }
@@ -641,30 +589,10 @@ private fun lockText(lock: SettingLock): String = when (lock.byCase) {
 }
 
 @Composable
-private fun Toggle(title: String, checked: Boolean, lock: SettingLock?, detail: String? = null, onChange: (Boolean) -> Unit) {
-    ListItem(
-        colors = settingsCellColors(),
-        modifier = Modifier.clip(CellShape).clickable(enabled = lock == null) { onChange(!checked) },
-        headlineContent = { Text(title) },
-        supportingContent = (lock?.let(::lockText) ?: detail)?.let { { Text(it) } },
-        trailingContent = {
-            if (lock != null) Icon(Icons.Rounded.Lock, null) else Switch(checked = checked, onCheckedChange = onChange)
-        },
-    )
-}
-
-@Composable
 private fun <T> Choice(title: String, lock: SettingLock?, options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
     SettingsGroup(title) {
-        lock?.let { Cell { Text(lockText(it)) } }
-        options.forEach { (value, label) ->
-            ListItem(
-                colors = settingsCellColors(),
-                modifier = Modifier.clip(CellShape).selectable(value == selected, enabled = lock == null) { onPick(value) },
-                headlineContent = { Text(label) },
-                leadingContent = { RadioButton(selected = value == selected, onClick = null, enabled = lock == null) },
-            )
-        }
+        lock?.let { entry(lockText(it), trailing = { Icon(Icons.Rounded.Lock, null) }, enabled = false) }
+        options.forEach { (value, label) -> option(label, value == selected, enabled = lock == null) { onPick(value) } }
     }
 }
 
