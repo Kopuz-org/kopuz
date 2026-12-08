@@ -4,8 +4,8 @@ import SwiftUI
 /// The current app's Home: the newest recent album as the hero, then Jump Back In, Recently
 /// Added, Recently Played and the playlists.
 struct HomePage: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     @State private var feed: Feed?
     @State private var error: String?
 
@@ -19,6 +19,8 @@ struct HomePage: View {
         ScrollView {
             Loadable(value: feed, error: error) { feed in
                 VStack(alignment: .leading, spacing: 34) {
+                    PageHeader("Home")
+                        .padding(.bottom, -18)
                     if let hero = feed.jumpBackIn.first {
                         Hero(album: hero)
                     }
@@ -55,7 +57,7 @@ struct HomePage: View {
                         }
                     }
                 }
-                .padding(.vertical, 24)
+                .padding(.bottom, 24)
             }
         }
         .navigationTitle("Home")
@@ -102,8 +104,8 @@ struct HomePage: View {
 }
 
 private struct Hero: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let album: Album
 
     var body: some View {
@@ -161,7 +163,7 @@ private struct Hero: View {
 }
 
 private struct RecentlyPlayed: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     let tracks: [Track]
 
     var body: some View {

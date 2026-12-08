@@ -2,8 +2,8 @@ import KopuzProto
 import SwiftUI
 
 struct ContentView: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
 
     var body: some View {
         @Bindable var shell = shell
@@ -26,32 +26,15 @@ struct ContentView: View {
                     }
             }
         }
+        .toolbar(removing: .title)
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
         .inspector(isPresented: $shell.inspector) {
             InspectorPane()
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                SourceMenu()
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Up Next", systemImage: "sidebar.trailing") {
-                    shell.inspector.toggle()
-                }
-                .help("Show or hide Up Next and Lyrics")
-            }
-        }
         .overlay {
             if !daemon.connected {
-                ContentUnavailableView {
-                    Label("Connecting to kopuzd", systemImage: "bolt.horizontal")
-                } description: {
-                    Text(daemon.status.isEmpty ? String(localized: "Starting the music daemon…") : daemon.status)
-                } actions: {
-                    ProgressView()
-                }
-                .background(.background)
+                Connecting()
             }
         }
     }
@@ -73,12 +56,14 @@ struct ContentView: View {
 }
 
 struct Sidebar: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
 
     var body: some View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
+            SourceMenu()
+                .padding(.bottom, 4)
             ForEach([Destination.home, .library, .favorites, .playlists], id: \.self) { section in
                 Label(section.title, systemImage: section.symbol)
                     .tag(section)
@@ -103,34 +88,42 @@ struct Sidebar: View {
 
 /// The active source and a switch to any other, where the current app keeps its source switcher.
 struct SourceMenu: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
 
     var body: some View {
         Menu {
-            ForEach(daemon.sources, id: \.id) { source in
-                Button {
-                    daemon.selectSource(source.id)
-                } label: {
-                    if source.active {
-                        Label(source.name, systemImage: "checkmark")
-                    } else {
-                        Text(source.name)
-                    }
+            Picker("Source", selection: Binding(
+                get: { daemon.activeSource?.id ?? "" },
+                set: { daemon.selectSource($0) }
+            )) {
+                ForEach(daemon.sources, id: \.id) { source in
+                    Text(source.name).tag(source.id)
                 }
             }
-        } label: {
-            Label {
-                Text(daemon.activeSource?.name ?? String(localized: "Source"))
-            } icon: {
-                Image(systemName: "circle.fill")
-                    .foregroundStyle(stateColor)
-                    .font(.system(size: 7))
+            .pickerStyle(.inline)
+            Divider()
+            SettingsLink {
+                Text("Manage Sources…")
             }
-            .labelStyle(.titleAndIcon)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(stateColor)
+                Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
         }
-        .menuIndicator(.visible)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .help("Music source")
-        .fixedSize()
     }
 
     private var stateColor: Color {
@@ -142,5 +135,35 @@ struct SourceMenu: View {
         case .offline: .red
         default: .secondary
         }
+    }
+}
+
+private struct Connecting: View {
+    private var daemon: Daemon { .shared }
+    @State private var details = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Connecting to Kopuz", systemImage: "music.note.house")
+        } description: {
+            Text("Kopuz is starting its music service. This takes a moment the first time.")
+        } actions: {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                if !daemon.status.isEmpty {
+                    DisclosureGroup("Details", isExpanded: $details) {
+                        Text(daemon.status)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: 420, alignment: .leading)
+                    }
+                    .frame(maxWidth: 420)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.windowBackground)
     }
 }

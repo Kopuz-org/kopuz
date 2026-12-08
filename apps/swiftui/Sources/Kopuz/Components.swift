@@ -4,8 +4,8 @@ import SwiftUI
 /// A list of tracks as rows: cover or number, title and artist, album, favorite and length.
 /// Double-click or Return plays from the row; the context menu queues, favorites and navigates.
 struct TrackRows: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let tracks: [Track]
     var numbered = false
     var showsAlbum = true
@@ -23,8 +23,8 @@ struct TrackRows: View {
 }
 
 struct TrackRow: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let track: Track
     let index: Int
     var numbered = false
@@ -108,8 +108,8 @@ struct TrackRow: View {
 }
 
 struct TrackMenu: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let track: Track
     var play: () -> Void
 
@@ -137,7 +137,7 @@ struct TrackMenu: View {
 }
 
 struct FavoriteButton: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     let key: String
 
     var body: some View {
@@ -230,14 +230,15 @@ struct PageHeader<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center) {
             Text(title)
                 .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }
         .padding(.horizontal, 28)
-        .padding(.top, 20)
+        .padding(.top, 16)
     }
 }
 
@@ -301,4 +302,18 @@ func readAll<Item>(
 func counted(_ count: some BinaryInteger, _ noun: String) -> String {
     let n = Int(count)
     return String(AttributedString(localized: "^[\(n) \(noun)](inflect: true)").characters)
+}
+
+extension View {
+    /// Let header art run under the toolbar and, from macOS 26, mirror out under the floating
+    /// sidebar and inspector, the way the system's own media apps draw their headers.
+    @ViewBuilder
+    func extendedBehindChrome() -> some View {
+        if #available(macOS 26.0, *) {
+            backgroundExtensionEffect()
+                .ignoresSafeArea(edges: .top)
+        } else {
+            ignoresSafeArea(edges: .top)
+        }
+    }
 }

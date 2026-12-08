@@ -1,2 +1,4 @@
-/.build
-/.swiftpm
+.build/
+.build-native/
+.swiftpm/
+build/
