@@ -18,10 +18,11 @@ struct I18nState {
 
 impl I18nState {
     fn new(lang: &str) -> Self {
-        let bundle = make_bundle(lang)
+        let resolved = resolve_language(lang);
+        let bundle = make_bundle(&resolved)
             .or_else(|| make_bundle("en"))
             .expect("English locale must exist");
-        let fallback = if lang != "en" {
+        let fallback = if resolved != "en" {
             make_bundle("en")
         } else {
             None
@@ -120,6 +121,71 @@ pub fn is_rtl() -> bool {
     t("is_rtl") == "true"
 }
 
+/// The locale the session asks for, by POSIX precedence.
+pub fn session_locale() -> Option<String> {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.trim().is_empty())
+}
+
+/// The Kopuz language a POSIX locale such as `pt_BR.UTF-8` names, among those `available`.
+pub fn language_for(locale: &str, available: &[&str]) -> Option<String> {
+    let bare = locale.split(['.', '@']).next()?.trim();
+    if bare.is_empty() || bare == "C" || bare == "POSIX" {
+        return None;
+    }
+    let mut parts = bare.split(['_', '-']);
+    let language = parts.next()?.to_ascii_lowercase();
+    let region = parts.next().map(str::to_ascii_uppercase);
+    // Greek ships as `gr`, which is a country code, not a language one.
+    let language = match language.as_str() {
+        "el" => "gr".to_string(),
+        _ => language,
+    };
+    let find = |code: &str| {
+        available
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(code))
+            .map(|found| found.to_string())
+    };
+    if let Some(region) = &region
+        && let Some(found) = find(&format!("{language}-{region}"))
+    {
+        return Some(found);
+    }
+    if let Some(found) = find(&language) {
+        return Some(found);
+    }
+    // A bare language with only regional builds, such as `pt` or `vi`, takes the first of them.
+    available
+        .iter()
+        .find(|candidate| {
+            candidate
+                .split('-')
+                .next()
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&language))
+                && region.is_none()
+        })
+        .map(|found| found.to_string())
+}
+
+/// Replace the "auto" language with the system locale or fall back to English
+fn resolve_language(saved: &str) -> String {
+    if saved != "auto" {
+        return saved.to_string();
+    }
+
+    let codes: Vec<&str> = available_languages()
+        .iter()
+        .map(|(code, _)| *code)
+        .collect();
+
+    session_locale()
+        .and_then(|locale| language_for(&locale, &codes))
+        .unwrap_or_else(|| "en".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +193,10 @@ mod tests {
     fn plain(text: String) -> String {
         text.replace(['\u{2068}', '\u{2069}'], "")
     }
+
+    const LANGUAGES: &[&str] = &[
+        "en", "de", "tr", "pt-BR", "pt-PT", "zh-CN", "vi-VN", "gr", "tok",
+    ];
 
     #[test]
     fn a_count_selects_the_plural_variant() {
@@ -178,5 +248,41 @@ mod tests {
                 panic!("{code}: {errors:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_locale_names_its_language() {
+        assert_eq!(language_for("tr_TR.UTF-8", LANGUAGES), Some("tr".into()));
+        assert_eq!(language_for("de_DE@euro", LANGUAGES), Some("de".into()));
+        assert_eq!(language_for("en_US.UTF-8", LANGUAGES), Some("en".into()));
+    }
+
+    #[test]
+    fn a_region_picks_its_own_build() {
+        assert_eq!(language_for("pt_PT.UTF-8", LANGUAGES), Some("pt-PT".into()));
+        assert_eq!(language_for("pt_BR", LANGUAGES), Some("pt-BR".into()));
+        assert_eq!(language_for("zh_CN.UTF-8", LANGUAGES), Some("zh-CN".into()));
+        assert_eq!(language_for("vi", LANGUAGES), Some("vi-VN".into()));
+    }
+
+    #[test]
+    fn greek_maps_to_the_code_kopuz_ships_it_under() {
+        assert_eq!(language_for("el_GR.UTF-8", LANGUAGES), Some("gr".into()));
+    }
+
+    #[test]
+    fn nothing_matches_the_c_locale_or_an_unshipped_language() {
+        assert_eq!(language_for("C", LANGUAGES), None);
+        assert_eq!(language_for("POSIX", LANGUAGES), None);
+        assert_eq!(language_for("C.UTF-8", LANGUAGES), None);
+        assert_eq!(language_for("", LANGUAGES), None);
+        assert_eq!(language_for("fi_FI.UTF-8", LANGUAGES), None);
+        assert_eq!(language_for("zh_TW.UTF-8", LANGUAGES), None);
+    }
+
+    #[test]
+    fn an_explicit_language_is_never_replaced() {
+        assert_eq!(resolve_language("en"), "en");
+        assert_eq!(resolve_language("fr"), "fr");
     }
 }

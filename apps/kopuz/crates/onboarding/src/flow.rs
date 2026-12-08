@@ -139,55 +139,6 @@ pub fn grouped(services: &[ServiceInfo]) -> Vec<(Group, Vec<ServiceInfo>)> {
         .collect()
 }
 
-/// The locale the session asks for, by POSIX precedence.
-pub fn session_locale() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.trim().is_empty())
-}
-
-/// The Kopuz language a POSIX locale such as `pt_BR.UTF-8` names, among those `available`.
-pub fn language_for(locale: &str, available: &[&str]) -> Option<String> {
-    let bare = locale.split(['.', '@']).next()?.trim();
-    if bare.is_empty() || bare == "C" || bare == "POSIX" {
-        return None;
-    }
-    let mut parts = bare.split(['_', '-']);
-    let language = parts.next()?.to_ascii_lowercase();
-    let region = parts.next().map(str::to_ascii_uppercase);
-    // Greek ships as `gr`, which is a country code, not a language one.
-    let language = match language.as_str() {
-        "el" => "gr".to_string(),
-        _ => language,
-    };
-    let find = |code: &str| {
-        available
-            .iter()
-            .find(|candidate| candidate.eq_ignore_ascii_case(code))
-            .map(|found| found.to_string())
-    };
-    if let Some(region) = &region
-        && let Some(found) = find(&format!("{language}-{region}"))
-    {
-        return Some(found);
-    }
-    if let Some(found) = find(&language) {
-        return Some(found);
-    }
-    // A bare language with only regional builds, such as `pt` or `vi`, takes the first of them.
-    available
-        .iter()
-        .find(|candidate| {
-            candidate
-                .split('-')
-                .next()
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(&language))
-                && region.is_none()
-        })
-        .map(|found| found.to_string())
-}
-
 /// The guide opened again since this state was built, so none of it applies any more.
 pub fn starts_over(held: u64, current: u64) -> bool {
     held != current
@@ -298,10 +249,6 @@ mod tests {
         }
     }
 
-    const LANGUAGES: &[&str] = &[
-        "en", "de", "tr", "pt-BR", "pt-PT", "zh-CN", "vi-VN", "gr", "tok",
-    ];
-
     #[test]
     fn music_is_one_rail_step_and_the_rail_has_no_gap() {
         let steps = [
@@ -369,36 +316,6 @@ mod tests {
     fn an_empty_group_is_left_out() {
         let groups = grouped(&[service("folders", &[FieldKind::Directories])]);
         assert_eq!(groups.len(), 1);
-    }
-
-    #[test]
-    fn a_locale_names_its_language() {
-        assert_eq!(language_for("tr_TR.UTF-8", LANGUAGES), Some("tr".into()));
-        assert_eq!(language_for("de_DE@euro", LANGUAGES), Some("de".into()));
-        assert_eq!(language_for("en_US.UTF-8", LANGUAGES), Some("en".into()));
-    }
-
-    #[test]
-    fn a_region_picks_its_own_build() {
-        assert_eq!(language_for("pt_PT.UTF-8", LANGUAGES), Some("pt-PT".into()));
-        assert_eq!(language_for("pt_BR", LANGUAGES), Some("pt-BR".into()));
-        assert_eq!(language_for("zh_CN.UTF-8", LANGUAGES), Some("zh-CN".into()));
-        assert_eq!(language_for("vi", LANGUAGES), Some("vi-VN".into()));
-    }
-
-    #[test]
-    fn greek_maps_to_the_code_kopuz_ships_it_under() {
-        assert_eq!(language_for("el_GR.UTF-8", LANGUAGES), Some("gr".into()));
-    }
-
-    #[test]
-    fn nothing_matches_the_c_locale_or_an_unshipped_language() {
-        assert_eq!(language_for("C", LANGUAGES), None);
-        assert_eq!(language_for("POSIX", LANGUAGES), None);
-        assert_eq!(language_for("C.UTF-8", LANGUAGES), None);
-        assert_eq!(language_for("", LANGUAGES), None);
-        assert_eq!(language_for("fi_FI.UTF-8", LANGUAGES), None);
-        assert_eq!(language_for("zh_TW.UTF-8", LANGUAGES), None);
     }
 
     #[test]
