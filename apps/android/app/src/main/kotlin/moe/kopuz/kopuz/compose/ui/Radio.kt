@@ -2,8 +2,6 @@
 
 package moe.kopuz.kopuz.compose.ui
 
-import androidx.compose.material3.rememberSearchBarState
-import androidx.compose.material3.SearchBar
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
@@ -29,7 +27,6 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,24 +65,10 @@ fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
         directory = found.orEmpty()
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        SearchBar(
-            state = rememberSearchBarState(),
-            inputField = {
-                SearchBarDefaults.InputField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    onSearch = { },
-                    expanded = false,
-                    onExpandedChange = { },
-                    placeholder = { Text(t("radio_search_stations")) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                )
-            },
-            modifier = Modifier
+        SearchField(query, { query = it }, t("radio_search_stations"), Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+                .padding(horizontal = 16.dp, vertical = 12.dp))
         val ours = saved
         if (ours == null) {
             Centered(PaddingValues()) { LoadingIndicator() }
