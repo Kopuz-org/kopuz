@@ -301,9 +301,18 @@ fn place_in_album(
     let Some(number) = number else {
         return Ok(());
     };
-    let current = client.album_track_ids(album)?;
-    if let Some(order) = placed(&current, track, number) {
-        client.reorder_album(album, &order)?;
+    // The track is in the album by now; only its position is left to lose.
+    let ordered =
+        client
+            .album_track_ids(album)
+            .and_then(|current| match placed(&current, track, number) {
+                Some(order) => client.reorder_album(album, &order),
+                None => Ok(()),
+            });
+    if let Err(error) = ordered {
+        kopuz_plugin_sdk::warn!(
+            "Clippsly track {track} left at the end of album {album}: {error:?}"
+        );
     }
     Ok(())
 }

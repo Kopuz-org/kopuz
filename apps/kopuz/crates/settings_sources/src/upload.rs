@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use api::{JobKind, Table, UploadTargets};
-use components::dialogs::{DialogSize, FormDialog};
+use components::dialogs::{ConfirmKind, DialogSize, FormDialog, confirm};
 use components::format::{t, t_with};
 use components::settings::Choice;
 use components::{IconButton, LabeledInput, ProgressBar, StatusRow, icons, style};
@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled, Subscription, Window, px,
+    Styled, Subscription, Window, div, px,
 };
 use link::Link;
 use store::{JobsModel, Notices, Query, SourcesModel};
@@ -386,7 +386,37 @@ impl UploadDialog {
             ))
     }
 
+    /// Said in place of the album picker when the source would not list its albums.
+    fn albums_failed(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let reason = store::human(self.targets.read(cx).error()?);
+        Some(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .justify_between()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(reason),
+                )
+                .child(
+                    Button::new("upload-albums-retry")
+                        .ghost()
+                        .small()
+                        .label(t("retry"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.targets.update(cx, |targets, cx| targets.refresh(cx));
+                        })),
+                ),
+        )
+    }
+
     fn album_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.targets.read(cx).error().is_some() {
+            return None;
+        }
         let targets = self.targets.read(cx).value()?;
         if targets.albums.is_empty() && !targets.new_albums {
             return None;
@@ -503,6 +533,7 @@ impl Render for UploadDialog {
             .gap_3()
             .child(ui::hint(t("upload_tags_hint"), cx))
             .child(self.drop_zone(cx))
+            .children(self.albums_failed(cx))
             .children(self.album_row(cx))
             .when(!rows.is_empty(), |column| {
                 column.child(
@@ -538,7 +569,17 @@ impl Render for UploadDialog {
                             .ghost()
                             .label(t("close"))
                             .disabled(self.running)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(move |_, window, cx| match waiting {
+                                0 => window.close_dialog(cx),
+                                _ => confirm(
+                                    ConfirmKind::Discard,
+                                    t("form_discard_title"),
+                                    t("form_discard_body"),
+                                    |window, cx| window.close_dialog(cx),
+                                    window,
+                                    cx,
+                                ),
+                            }),
                     )
                     .child(
                         Button::new("upload-start")
