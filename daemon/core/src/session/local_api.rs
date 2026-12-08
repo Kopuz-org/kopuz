@@ -1327,8 +1327,12 @@ impl api::SourceApi for LocalApi {
         self.sources()?.upload_track(upload).await
     }
 
-    async fn upload_albums(&self, id: String) -> Result<Vec<api::UploadAlbum>, ApiError> {
-        self.sources()?.upload_albums(&id).await
+    async fn upload_album(&self, upload: api::AlbumUpload) -> Result<(), ApiError> {
+        self.sources()?.upload_album(upload).await
+    }
+
+    async fn upload_targets(&self, id: String) -> Result<api::UploadTargets, ApiError> {
+        self.sources()?.upload_targets(&id).await
     }
 
     async fn sources(&self) -> Result<Vec<api::SourceInfo>, ApiError> {

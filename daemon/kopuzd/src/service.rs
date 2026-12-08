@@ -104,6 +104,42 @@ impl KopuzGrpc {
         let ack = self.0.api.player_command(command).await.map_err(failed)?;
         Ok(Response::new(proto::MutationResult { rev: ack.rev }))
     }
+
+    #[allow(clippy::result_large_err)]
+    async fn uploads_to(&self, source_id: &str) -> Result<(), Status> {
+        let source = self
+            .0
+            .api
+            .sources()
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .find(|source| source.id == source_id)
+            .ok_or_else(|| Status::not_found("no such source"))?;
+        match source.capabilities.uploads {
+            true => Ok(()),
+            false => Err(Status::unimplemented(
+                "this source does not support music uploads",
+            )),
+        }
+    }
+}
+
+#[allow(clippy::result_large_err)]
+async fn next_upload_message<T>(stream: &mut tonic::Streaming<T>) -> Result<Option<T>, Status> {
+    tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
+        .await
+        .map_err(|_| Status::deadline_exceeded("upload timed out"))?
+}
+
+/// One upload is buffered at a time, so several cannot add up in memory.
+#[allow(clippy::result_large_err)]
+async fn upload_buffer() -> Result<tokio::sync::SemaphorePermit<'static>, Status> {
+    static BUFFERING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    BUFFERING
+        .acquire()
+        .await
+        .map_err(|_| Status::unavailable("uploads have stopped"))
 }
 
 /// The live broadcast, nothing else. A subscriber that falls behind is
@@ -1861,9 +1897,8 @@ impl Kopuz for KopuzGrpc {
         request: Request<tonic::Streaming<proto::TrackUploadChunk>>,
     ) -> Result<Response<proto::Unit>, Status> {
         let mut stream = request.into_inner();
-        let header = tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
-            .await
-            .map_err(|_| Status::deadline_exceeded("upload timed out"))??
+        let header = next_upload_message(&mut stream)
+            .await?
             .ok_or_else(|| Status::invalid_argument("missing upload metadata"))?;
         if header.total_bytes == 0
             || header.total_bytes > api::MAX_MUSIC_UPLOAD_BYTES as u64
@@ -1874,31 +1909,10 @@ impl Kopuz for KopuzGrpc {
         {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
-        let source = self
-            .0
-            .api
-            .sources()
-            .await
-            .map_err(failed)?
-            .into_iter()
-            .find(|source| source.id == header.source_id)
-            .ok_or_else(|| Status::not_found("no such source"))?;
-        if !source.capabilities.uploads {
-            return Err(Status::unimplemented(
-                "this source does not support music uploads",
-            ));
-        }
-        static BUFFERING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let _buffering = BUFFERING
-            .acquire()
-            .await
-            .map_err(|_| Status::unavailable("uploads have stopped"))?;
+        self.uploads_to(&header.source_id).await?;
+        let _buffering = upload_buffer().await?;
         let mut content = Vec::new();
-        while let Some(chunk) =
-            tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
-                .await
-                .map_err(|_| Status::deadline_exceeded("upload timed out"))??
-        {
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
             if !chunk.source_id.is_empty()
                 || !chunk.filename.is_empty()
                 || chunk.total_bytes != 0
@@ -1927,18 +1941,95 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
-    async fn get_upload_albums(
+    async fn upload_album(
         &self,
-        request: Request<proto::SourceId>,
-    ) -> Result<Response<proto::UploadAlbums>, Status> {
-        let albums = self
-            .0
+        request: Request<tonic::Streaming<proto::AlbumUploadChunk>>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let mut stream = request.into_inner();
+        let header = next_upload_message(&mut stream)
+            .await?
+            .ok_or_else(|| Status::invalid_argument("missing upload metadata"))?;
+        if header.total_bytes == 0
+            || header.total_bytes > api::MAX_MUSIC_UPLOAD_BYTES as u64
+            || header.source_id.is_empty()
+            || header.title.is_empty()
+            || !header.filename.is_empty()
+            || !header.content.is_empty()
+        {
+            return Err(Status::invalid_argument("invalid upload metadata"));
+        }
+        self.uploads_to(&header.source_id).await?;
+        let _buffering = upload_buffer().await?;
+        // Each file's declared size, checked against what arrives for it.
+        let mut declared: Vec<u64> = Vec::new();
+        let mut files: Vec<api::UploadFile> = Vec::new();
+        let mut received: u64 = 0;
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
+            if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some() {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            }
+            if !chunk.filename.is_empty() {
+                let complete = files
+                    .last()
+                    .zip(declared.last())
+                    .is_none_or(|(file, size)| file.content.len() as u64 == *size);
+                if !complete
+                    || chunk.total_bytes == 0
+                    || !chunk.content.is_empty()
+                    || received + chunk.total_bytes > header.total_bytes
+                {
+                    return Err(Status::invalid_argument("invalid upload chunk"));
+                }
+                received += chunk.total_bytes;
+                declared.push(chunk.total_bytes);
+                files.push(api::UploadFile {
+                    filename: chunk.filename,
+                    content: Vec::new(),
+                });
+                continue;
+            }
+            let Some((file, size)) = files.last_mut().zip(declared.last()) else {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            };
+            if chunk.total_bytes != 0
+                || chunk.content.is_empty()
+                || chunk.content.len() > 256 * 1024
+                || file.content.len() as u64 + chunk.content.len() as u64 > *size
+            {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            }
+            file.content.extend(chunk.content);
+        }
+        let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
+        if held != header.total_bytes || received != header.total_bytes {
+            return Err(Status::invalid_argument("incomplete upload"));
+        }
+        self.0
             .api
-            .upload_albums(request.into_inner().id)
+            .upload_album(api::AlbumUpload {
+                source_id: header.source_id,
+                title: header.title,
+                artist: header.artist,
+                files,
+            })
             .await
             .map_err(failed)?;
-        Ok(Response::new(proto::UploadAlbums {
-            albums: albums
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn get_upload_targets(
+        &self,
+        request: Request<proto::SourceId>,
+    ) -> Result<Response<proto::UploadTargets>, Status> {
+        let targets = self
+            .0
+            .api
+            .upload_targets(request.into_inner().id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::UploadTargets {
+            albums: targets
+                .albums
                 .into_iter()
                 .map(|album| proto::UploadAlbum {
                     id: album.id,
@@ -1946,6 +2037,7 @@ impl Kopuz for KopuzGrpc {
                     artist: album.artist,
                 })
                 .collect(),
+            new_albums: targets.new_albums,
         }))
     }
 

@@ -4,12 +4,13 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use api::{JobKind, Table, UploadAlbum};
+use api::{JobKind, Table, UploadTargets};
 use components::dialogs::{DialogSize, FormDialog};
 use components::format::{t, t_with};
 use components::settings::Choice;
-use components::{IconButton, ProgressBar, StatusRow, icons, style};
+use components::{IconButton, LabeledInput, ProgressBar, StatusRow, icons, style};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
@@ -42,7 +43,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let view = cx.new(|cx| UploadDialog::new(source_id, Rc::new(uploaded), cx));
+    let view = cx.new(|cx| UploadDialog::new(source_id, Rc::new(uploaded), window, cx));
     let (busy, dirty) = (view.clone(), view.clone());
     FormDialog::new(t("upload_music"))
         .size(DialogSize::Wide)
@@ -59,6 +60,16 @@ enum State {
     Failed(SharedString),
 }
 
+/// Where the queued files go.
+#[derive(Clone, PartialEq)]
+enum Album {
+    /// Wherever each file's own tags put it.
+    Tags,
+    /// One new album holding all of them.
+    New,
+    Existing(String),
+}
+
 struct Entry {
     path: PathBuf,
     name: SharedString,
@@ -68,37 +79,52 @@ struct Entry {
 
 struct UploadDialog {
     source_id: String,
-    albums: Entity<Query<Vec<UploadAlbum>>>,
-    /// The album every file joins; `None` leaves each one to its own tags.
-    album: Option<String>,
+    targets: Entity<Query<UploadTargets>>,
+    album: Album,
+    title: Entity<InputState>,
+    artist: Entity<InputState>,
     files: Vec<Entry>,
     running: bool,
     uploaded: Uploaded,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 impl UploadDialog {
-    fn new(source_id: String, uploaded: Uploaded, cx: &mut Context<Self>) -> Self {
+    fn new(
+        source_id: String,
+        uploaded: Uploaded,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let id = source_id.clone();
-        let albums = cx.new(|cx| {
+        let targets = cx.new(|cx| {
             Query::new(
                 &[Table::Servers],
                 move |api| {
                     let id = id.clone();
-                    async move { api.upload_albums(id).await }
+                    async move { api.upload_targets(id).await }
                 },
                 cx,
             )
         });
-        let subscription = cx.observe(&albums, |_, _, cx| cx.notify());
+        let title = cx.new(|cx| InputState::new(window, cx));
+        let artist =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t("upload_album_artist_hint")));
+        let subscriptions = [
+            cx.observe(&targets, |_, _, cx| cx.notify()),
+            cx.observe(&title, |_, _, cx| cx.notify()),
+            cx.observe(&artist, |_, _, cx| cx.notify()),
+        ];
         Self {
             source_id,
-            albums,
-            album: None,
+            targets,
+            album: Album::Tags,
+            title,
+            artist,
             files: Vec::new(),
             running: false,
             uploaded,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -107,6 +133,18 @@ impl UploadDialog {
             .iter()
             .filter(|file| file.state == State::Waiting)
             .count()
+    }
+
+    fn typed(&self, input: &Entity<InputState>, cx: &App) -> Option<String> {
+        let value = input.read(cx).value().trim().to_string();
+        (!value.is_empty()).then_some(value)
+    }
+
+    /// Whether the queue can go: a new album also needs its title.
+    fn ready(&self, cx: &App) -> bool {
+        !self.running
+            && self.waiting() > 0
+            && (self.album != Album::New || self.typed(&self.title, cx).is_some())
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
@@ -163,21 +201,34 @@ impl UploadDialog {
         cx.notify();
     }
 
-    /// One file at a time: the daemon takes one upload at a time anyway.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready(cx) {
+            return;
+        }
         let queue: Vec<(PathBuf, String)> = self
             .files
             .iter()
             .filter(|file| file.state == State::Waiting)
             .map(|file| (file.path.clone(), file.name.to_string()))
             .collect();
-        if self.running || queue.is_empty() {
-            return;
-        }
         self.running = true;
         cx.notify();
+        match self.album.clone() {
+            Album::New => self.send_album(queue, window, cx),
+            Album::Tags => self.send_each(queue, None, window, cx),
+            Album::Existing(id) => self.send_each(queue, Some(id), window, cx),
+        }
+    }
+
+    /// One file at a time: the daemon takes one upload at a time anyway.
+    fn send_each(
+        &mut self,
+        queue: Vec<(PathBuf, String)>,
+        album: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let source = self.source_id.clone();
-        let album = self.album.clone();
         let link = Link::global(cx).clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut uploaded: i64 = 0;
@@ -208,10 +259,7 @@ impl UploadDialog {
                             .map_err(|error| store::human(&error))
                     }
                     Ok(None) => Err(t("music_upload_too_large")),
-                    Err(error) => Err(t_with(
-                        "music_upload_read_failed",
-                        &[("error", error.to_string().into())],
-                    )),
+                    Err(error) => Err(read_failed(&error)),
                 };
                 let state = match sent {
                     Ok(()) => {
@@ -222,29 +270,83 @@ impl UploadDialog {
                 };
                 this.update(cx, |this, cx| this.set(&path, state, cx)).ok();
             }
+            this.update_in(cx, |this, window, cx| this.finish(uploaded, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Every file in one call: the source makes the album out of what arrives together.
+    fn send_album(
+        &mut self,
+        queue: Vec<(PathBuf, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(title), artist) = (self.typed(&self.title, cx), self.typed(&self.artist, cx))
+        else {
+            return;
+        };
+        for (path, _) in &queue {
+            self.set(path, State::Uploading, cx);
+        }
+        let source_id = self.source_id.clone();
+        let link = Link::global(cx).clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = {
+                let queue = queue.clone();
+                cx.background_executor()
+                    .spawn(async move { read_album(&queue, api::MAX_MUSIC_UPLOAD_BYTES) })
+                    .await
+            };
+            let sent = match read {
+                Ok(Some(files)) => {
+                    let upload = api::AlbumUpload {
+                        source_id,
+                        title,
+                        artist,
+                        files,
+                    };
+                    link.call(move |api| async move { api.upload_album(upload).await })
+                        .await
+                        .map_err(|error| store::human(&error))
+                }
+                Ok(None) => Err(t("upload_album_too_large")),
+                Err(error) => Err(read_failed(&error)),
+            };
             this.update_in(cx, |this, window, cx| {
-                this.running = false;
-                cx.notify();
-                if uploaded > 0 {
-                    Notices::info(t_with("music_uploaded", &[("count", uploaded.into())]), cx);
-                    let active = SourcesModel::global(cx)
-                        .read(cx)
-                        .active()
-                        .is_some_and(|source| source.id == this.source_id);
-                    if active {
-                        JobsModel::global(cx)
-                            .update(cx, |jobs, cx| jobs.start(JobKind::LibrarySync, cx));
-                    }
-                    (this.uploaded)(cx);
+                let (state, uploaded) = match sent {
+                    Ok(()) => (State::Done, queue.len() as i64),
+                    Err(reason) => (State::Failed(reason), 0),
+                };
+                for (path, _) in &queue {
+                    this.set(path, state.clone(), cx);
                 }
-                // A file that failed keeps the dialog open, so its reason can be read.
-                if this.files.iter().all(|file| file.state == State::Done) {
-                    window.close_dialog(cx);
-                }
+                this.finish(uploaded, window, cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    fn finish(&mut self, uploaded: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.running = false;
+        cx.notify();
+        if uploaded > 0 {
+            Notices::info(t_with("music_uploaded", &[("count", uploaded.into())]), cx);
+            let active = SourcesModel::global(cx)
+                .read(cx)
+                .active()
+                .is_some_and(|source| source.id == self.source_id);
+            if active {
+                JobsModel::global(cx).update(cx, |jobs, cx| jobs.start(JobKind::LibrarySync, cx));
+            }
+            (self.uploaded)(cx);
+        }
+        // A file that failed keeps the dialog open, so its reason can be read.
+        if self.files.iter().all(|file| file.state == State::Done) {
+            window.close_dialog(cx);
+        }
     }
 
     fn drop_zone(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -285,39 +387,55 @@ impl UploadDialog {
     }
 
     fn album_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let albums = self.albums.read(cx).value().filter(|all| !all.is_empty())?;
-        let options = std::iter::once((String::new(), t("upload_album_from_tags")))
-            .chain(albums.iter().map(|album| {
-                let label = match &album.artist {
-                    Some(artist) => format!("{} · {artist}", album.title),
-                    None => album.title.clone(),
-                };
-                (album.id.clone(), label.into())
-            }))
+        let targets = self.targets.read(cx).value()?;
+        if targets.albums.is_empty() && !targets.new_albums {
+            return None;
+        }
+        let existing = targets.albums.iter().map(|album| {
+            let label = match &album.artist {
+                Some(artist) => format!("{} · {artist}", album.title),
+                None => album.title.clone(),
+            };
+            (Album::Existing(album.id.clone()), label.into())
+        });
+        let options = std::iter::once((Album::Tags, t("upload_album_from_tags")))
+            .chain(
+                targets
+                    .new_albums
+                    .then(|| (Album::New, t("upload_album_new"))),
+            )
+            .chain(existing)
             .collect();
         let this = cx.entity().downgrade();
         Some(
-            h_flex()
+            v_flex()
                 .w_full()
                 .gap_3()
-                .justify_between()
-                .child(ui::label(t("album")))
                 .child(
-                    Choice::new(
-                        "upload-album",
-                        self.album.clone().unwrap_or_default(),
-                        options,
-                    )
-                    .on_change(move |picked: String, cx| {
-                        this.update(cx, |this, cx| {
-                            if !this.running {
-                                this.album = (!picked.is_empty()).then_some(picked);
-                                cx.notify();
-                            }
-                        })
-                        .ok();
-                    }),
-                ),
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .justify_between()
+                        .child(ui::label(t("album")))
+                        .child(
+                            Choice::new("upload-album", self.album.clone(), options).on_change(
+                                move |picked: Album, cx| {
+                                    this.update(cx, |this, cx| {
+                                        if !this.running {
+                                            this.album = picked;
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                                },
+                            ),
+                        ),
+                )
+                .when(self.album == Album::New, |column| {
+                    column
+                        .child(LabeledInput::new(t("title"), &self.title))
+                        .child(LabeledInput::new(t("artist"), &self.artist))
+                }),
         )
     }
 
@@ -370,11 +488,16 @@ impl Render for UploadDialog {
             .iter()
             .filter(|file| matches!(file.state, State::Done | State::Failed(_)))
             .count();
-        let current = self
-            .files
-            .iter()
-            .find(|file| file.state == State::Uploading)
-            .map(|file| file.name.clone());
+        let sending = self.album == Album::New;
+        let current = match sending {
+            true => self.typed(&self.title, cx).map(SharedString::from),
+            false => self
+                .files
+                .iter()
+                .find(|file| file.state == State::Uploading)
+                .map(|file| file.name.clone()),
+        }
+        .filter(|_| self.running);
         let rows: Vec<_> = self.files.iter().map(|file| self.row(file, cx)).collect();
         v_flex()
             .gap_3()
@@ -403,7 +526,7 @@ impl Render for UploadDialog {
                     ))
                     .child(ProgressBar::new(
                         "upload-progress",
-                        Some(settled as f32 / total),
+                        (!sending).then_some(settled as f32 / total),
                     ))
             })
             .child(
@@ -422,7 +545,7 @@ impl Render for UploadDialog {
                             .primary()
                             .label(t_with("upload_start", &[("count", waiting.into())]))
                             .loading(self.running)
-                            .disabled(self.running || waiting == 0)
+                            .disabled(!self.ready(cx))
                             .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
                     ),
             )
@@ -437,6 +560,33 @@ fn is_audio(path: &Path) -> bool {
                 .iter()
                 .any(|audio| extension.eq_ignore_ascii_case(audio))
         })
+}
+
+fn read_failed(error: &io::Error) -> SharedString {
+    t_with(
+        "music_upload_read_failed",
+        &[("error", error.to_string().into())],
+    )
+}
+
+/// Every queued file, or `None` when together they are over `limit`.
+fn read_album(
+    queue: &[(PathBuf, String)],
+    limit: usize,
+) -> io::Result<Option<Vec<api::UploadFile>>> {
+    let mut room = limit;
+    let mut files = Vec::with_capacity(queue.len());
+    for (path, filename) in queue {
+        let Some(content) = read_capped(path, room)? else {
+            return Ok(None);
+        };
+        room -= content.len();
+        files.push(api::UploadFile {
+            filename: filename.clone(),
+            content,
+        });
+    }
+    Ok(Some(files))
 }
 
 /// The file, or `None` when it is over `limit`: sized from metadata first, and never more than `limit + 1` bytes read.
@@ -482,8 +632,8 @@ mod tests {
         });
         let song = std::env::temp_dir().join(format!("kopuz-queue-{}.flac", std::process::id()));
         std::fs::write(&song, [7u8; 10]).unwrap();
-        let (dialog, cx) = cx.add_window_view(|_, cx| {
-            super::UploadDialog::new("locker".into(), std::rc::Rc::new(|_| {}), cx)
+        let (dialog, cx) = cx.add_window_view(|window, cx| {
+            super::UploadDialog::new("locker".into(), std::rc::Rc::new(|_| {}), window, cx)
         });
         dialog.update(cx, |dialog, cx| {
             let album = api::UploadAlbum {
@@ -491,11 +641,17 @@ mod tests {
                 title: "Hits".into(),
                 artist: Some("Ada".into()),
             };
-            dialog.albums = cx.new(|cx| store::Query::held(&[], vec![album], cx));
+            let targets = api::UploadTargets {
+                albums: vec![album],
+                new_albums: true,
+            };
+            dialog.targets = cx.new(|cx| store::Query::held(&[], targets, cx));
+            dialog.album = super::Album::New;
             dialog.add(&[song.clone(), song.clone(), "cover.jpg".into()], cx);
         });
         cx.run_until_parked();
-        dialog.read_with(cx, |dialog, _| {
+        dialog.read_with(cx, |dialog, cx| {
+            assert!(!dialog.ready(cx), "a new album waits for its title");
             assert_eq!(dialog.waiting(), 1);
             assert_eq!(dialog.files[0].size, "0.0 MiB");
         });
@@ -503,6 +659,21 @@ mod tests {
         cx.run_until_parked();
         assert!(dialog.read_with(cx, |dialog, _| dialog.files.is_empty()));
         let _ = std::fs::remove_file(&song);
+    }
+
+    #[test]
+    fn an_album_is_read_whole_or_not_at_all() {
+        let path = std::env::temp_dir().join(format!("kopuz-album-{}", std::process::id()));
+        std::fs::write(&path, [7u8; 10]).unwrap();
+        let queue = [
+            (path.clone(), "one.flac".to_string()),
+            (path.clone(), "two.flac".to_string()),
+        ];
+        assert!(super::read_album(&queue, 19).unwrap().is_none());
+        let files = super::read_album(&queue, 20).unwrap().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].filename, "two.flac");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

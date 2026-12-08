@@ -15,8 +15,8 @@ use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
     FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
     Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
-    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, mirror_added,
-    mirror_created,
+    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, UploadFile, UploadTargets,
+    mirror_added, mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -564,16 +564,42 @@ impl MediaSource for PluginSource {
         answer(uploaded)
     }
 
-    async fn upload_albums(&self) -> Result<Vec<UploadAlbum>, SourceError> {
-        let albums = answer(self.session.upload_albums().await)?;
-        Ok(albums
+    async fn upload_album(
+        &self,
+        title: String,
+        artist: Option<String>,
+        files: Vec<UploadFile>,
+    ) -> Result<(), SourceError> {
+        let files: Vec<wit::UploadFile> = files
             .into_iter()
-            .map(|album| UploadAlbum {
-                id: album.id,
-                title: album.title,
-                artist: album.artist,
+            .map(|file| wit::UploadFile {
+                filename: file.filename,
+                content: file.content,
             })
-            .collect())
+            .collect();
+        let uploaded = self
+            .session
+            .upload_album(&title, artist.as_deref(), &files)
+            .await;
+        drop(files);
+        self.session.release_idle().await;
+        answer(uploaded)
+    }
+
+    async fn upload_targets(&self) -> Result<UploadTargets, SourceError> {
+        let targets = answer(self.session.upload_targets().await)?;
+        Ok(UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     /// Without favorites of its own, the remote set is kopuz's, so a

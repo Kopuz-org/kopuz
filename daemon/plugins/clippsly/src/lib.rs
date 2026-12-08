@@ -12,7 +12,7 @@ use client::ClippslyClient;
 use kopuz_plugin_sdk::{
     Album, ArtistCredit, AuthOutcome, AuthSession, Connection, LibrarySnapshot, PlaylistEntry,
     PlaylistMeta, Result, Source, SourceError, StorageQuota, StreamInfo, StreamQuality, Track,
-    UploadAlbum, cover,
+    UploadAlbum, UploadFile, UploadTargets, cover,
 };
 
 const SERVICE: &str = "clippsly";
@@ -162,7 +162,27 @@ impl Source for Clippsly {
         Ok(())
     }
 
-    fn upload_albums(&self) -> Result<Vec<UploadAlbum>> {
+    fn upload_album(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        files: Vec<UploadFile>,
+    ) -> Result<()> {
+        let client = self.client()?;
+        // The album's cover and, unless one was given, its artist are the first file's.
+        let tags = files
+            .first()
+            .map(|file| tags::read(&file.content))
+            .unwrap_or_default();
+        let artist = artist.or(tags.album_artist.as_deref().or(tags.artist.as_deref()));
+        let files = files
+            .into_iter()
+            .map(|file| (file.filename, file.content))
+            .collect();
+        client.upload_album(title, artist, tags.cover.as_ref(), files)
+    }
+
+    fn upload_targets(&self) -> Result<UploadTargets> {
         let mut albums: Vec<UploadAlbum> = self
             .client()?
             .albums()?
@@ -174,7 +194,10 @@ impl Source for Clippsly {
             })
             .collect();
         albums.sort_by_cached_key(|album| album.title.to_lowercase());
-        Ok(albums)
+        Ok(UploadTargets {
+            albums,
+            new_albums: true,
+        })
     }
 
     fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>> {

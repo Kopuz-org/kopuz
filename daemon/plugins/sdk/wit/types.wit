@@ -176,10 +176,22 @@ interface types {
         remaining-bytes: u64,
     }
 
+    /// An album on the source that an upload can join.
     record upload-album {
         id: string,
         title: string,
         artist: option<string>,
+    }
+
+    record upload-targets {
+        albums: list<upload-album>,
+        /// Whether `upload-album` is supported.
+        new-albums: bool,
+    }
+
+    record upload-file {
+        filename: string,
+        content: list<u8>,
     }
 
     enum check-step {

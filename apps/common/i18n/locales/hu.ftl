@@ -1055,6 +1055,9 @@ upload_tags_hint = Title, artist, genre and cover come from each file's tags. A 
 upload_drop_hint = Drop audio files here
 upload_choose_files = Choose files
 upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
 upload_done = Uploaded
 upload_start =
     { $count ->

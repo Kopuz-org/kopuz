@@ -279,6 +279,16 @@ fn capabilities(source: &dyn server::source::MediaSource) -> SourceCapabilities 
     }
 }
 
+/// A plugin holds an upload in its sandbox, which can grow to hold the
+/// largest; one at a time keeps several from adding up.
+async fn upload_turn() -> Result<tokio::sync::SemaphorePermit<'static>, ApiError> {
+    static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    ONE_AT_A_TIME
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal("uploads have stopped"))
+}
+
 pub(crate) fn source_error(error: server::source::SourceError) -> ApiError {
     use server::source::SourceError;
     match error {
@@ -331,13 +341,7 @@ impl SourceService {
                 "audio files must be between 1 byte and 500 MiB",
             ));
         }
-        // A plugin holds an upload in its sandbox, which can grow to hold the
-        // largest; one at a time keeps several from adding up.
-        static ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let _turn = ONE_AT_A_TIME
-            .acquire()
-            .await
-            .map_err(|_| ApiError::internal("uploads have stopped"))?;
+        let _turn = upload_turn().await?;
         let (_, source) = self.resolve(&upload.source_id).await?;
         source
             .upload_track(upload.filename, upload.content, upload.album)
@@ -345,17 +349,55 @@ impl SourceService {
             .map_err(source_error)
     }
 
-    pub async fn upload_albums(&self, id: &str) -> Result<Vec<api::UploadAlbum>, ApiError> {
-        let (_, source) = self.resolve(id).await?;
-        let albums = source.upload_albums().await.map_err(source_error)?;
-        Ok(albums
+    pub async fn upload_album(&self, upload: api::AlbumUpload) -> Result<(), ApiError> {
+        let total: usize = upload.files.iter().map(|file| file.content.len()).sum();
+        if upload.files.iter().any(|file| file.content.is_empty())
+            || total == 0
+            || total > api::MAX_MUSIC_UPLOAD_BYTES
+        {
+            return Err(ApiError::invalid_input(
+                "an album must be between 1 byte and 500 MiB",
+            ));
+        }
+        let title = upload.title.trim().to_string();
+        if title.is_empty() {
+            return Err(ApiError::invalid_input("an album needs a title"));
+        }
+        let artist = upload
+            .artist
+            .map(|artist| artist.trim().to_string())
+            .filter(|artist| !artist.is_empty());
+        let files = upload
+            .files
             .into_iter()
-            .map(|album| api::UploadAlbum {
-                id: album.id,
-                title: album.title,
-                artist: album.artist,
+            .map(|file| server::source::UploadFile {
+                filename: file.filename,
+                content: file.content,
             })
-            .collect())
+            .collect();
+        let _turn = upload_turn().await?;
+        let (_, source) = self.resolve(&upload.source_id).await?;
+        source
+            .upload_album(title, artist, files)
+            .await
+            .map_err(source_error)
+    }
+
+    pub async fn upload_targets(&self, id: &str) -> Result<api::UploadTargets, ApiError> {
+        let (_, source) = self.resolve(id).await?;
+        let targets = source.upload_targets().await.map_err(source_error)?;
+        Ok(api::UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| api::UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     pub fn new(

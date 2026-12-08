@@ -114,7 +114,8 @@ service Kopuz {
   rpc UploadArtwork(ArtworkUpload) returns (Unit);
   rpc GetStorageQuota(SourceId) returns (StorageQuota);
   rpc UploadTrack(stream TrackUploadChunk) returns (Unit);
-  rpc GetUploadAlbums(SourceId) returns (UploadAlbums);
+  rpc UploadAlbum(stream AlbumUploadChunk) returns (Unit);
+  rpc GetUploadTargets(SourceId) returns (UploadTargets);
   rpc RemoveArtwork(ArtworkTarget) returns (Unit);
   rpc StartJob(StartJobRequest) returns (JobRef);
   rpc CancelJob(JobId) returns (CancelJobResponse);
@@ -3057,8 +3058,21 @@ message UploadAlbum {
   optional string artist = 3;
 }
 
-message UploadAlbums {
+message UploadTargets {
   repeated UploadAlbum albums = 1;
+  bool new_albums = 2;
+}
+
+// The first message names the album and the size of all its files. Each file
+// then opens with a message holding its name and size, and its content
+// follows in bounded chunks.
+message AlbumUploadChunk {
+  string source_id = 1;
+  string title = 2;
+  optional string artist = 3;
+  string filename = 4;
+  uint64 total_bytes = 5;
+  bytes content = 6;
 }
 
 message RipAudioRequest {

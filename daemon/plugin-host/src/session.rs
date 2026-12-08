@@ -323,7 +323,12 @@ calls! {
         content: &[u8] => content,
         album: Option<&str> => album
     ) -> Fallible<()>;
-    fn upload_albums => call_upload_albums() -> Fallible<Vec<wit::UploadAlbum>>;
+    fn upload_album => call_upload_album(
+        title: &str => title,
+        artist: Option<&str> => artist,
+        files: &[wit::UploadFile] => files
+    ) -> Fallible<()>;
+    fn upload_targets => call_upload_targets() -> Fallible<wit::UploadTargets>;
     fn storage_quota => call_storage_quota() -> Fallible<wit::StorageQuota>;
 
     fn start_radio => call_start_radio(seed_ref: &str => seed_ref) -> Fallible<wit::TrackPage>;

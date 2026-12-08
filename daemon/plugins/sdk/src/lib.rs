@@ -26,7 +26,7 @@ pub use bindings::kopuz::plugin::types::{
     Album, ArtistCredit, ArtistInfo, ArtistListing, AuthOutcome, AuthSession, Check, CheckOutcome,
     CheckStep, Connection, LibrarySnapshot, MixBasis, MixSeed, PlaylistEntry, PlaylistMeta,
     RadioStation, RemotePlayQueue, ReplayGain, SearchResults, SourceError, StorageQuota,
-    StreamInfo, StreamQuality, Track, TrackPage, UploadAlbum,
+    StreamInfo, StreamQuality, Track, TrackPage, UploadAlbum, UploadFile, UploadTargets,
 };
 
 pub type Result<T, E = SourceError> = std::result::Result<T, E>;
@@ -357,16 +357,29 @@ pub trait Source: Sized + 'static {
 
     /// `content` is the plugin's to keep, so a request body can be built in
     /// place: a large upload held twice would not fit in the sandbox.
-    /// `album` is the id of one of [`Self::upload_albums`]; `None` leaves
-    /// the album to the file's own tags.
+    /// `album` is the id of one of [`Self::upload_targets`]' albums; `None`
+    /// leaves the album to the file's own tags.
     fn upload_track(&self, filename: &str, content: Vec<u8>, album: Option<&str>) -> Result<()> {
         let _ = (filename, content, album);
         Err(SourceError::unsupported("music uploads"))
     }
 
-    /// The albums an upload can join.
-    fn upload_albums(&self) -> Result<Vec<UploadAlbum>> {
-        Ok(Vec::new())
+    /// Several files as one new album. The files are the plugin's to keep.
+    fn upload_album(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        files: Vec<UploadFile>,
+    ) -> Result<()> {
+        let _ = (title, artist, files);
+        Err(SourceError::unsupported("album uploads"))
+    }
+
+    fn upload_targets(&self) -> Result<UploadTargets> {
+        Ok(UploadTargets {
+            albums: Vec::new(),
+            new_albums: false,
+        })
     }
 
     fn storage_quota(&self) -> Result<StorageQuota> {
@@ -605,8 +618,16 @@ macro_rules! export_source {
             ) -> $crate::Result<()> {
                 $crate::Source::upload_track(&self.0, &filename, content, album.as_deref())
             }
-            fn upload_albums(&self) -> $crate::Result<::std::vec::Vec<$crate::UploadAlbum>> {
-                $crate::Source::upload_albums(&self.0)
+            fn upload_album(
+                &self,
+                title: ::std::string::String,
+                artist: ::std::option::Option<::std::string::String>,
+                files: ::std::vec::Vec<$crate::UploadFile>,
+            ) -> $crate::Result<()> {
+                $crate::Source::upload_album(&self.0, &title, artist.as_deref(), files)
+            }
+            fn upload_targets(&self) -> $crate::Result<$crate::UploadTargets> {
+                $crate::Source::upload_targets(&self.0)
             }
             fn storage_quota(&self) -> $crate::Result<$crate::StorageQuota> {
                 $crate::Source::storage_quota(&self.0)

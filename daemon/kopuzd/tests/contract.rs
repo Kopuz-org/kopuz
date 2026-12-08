@@ -358,6 +358,15 @@ async fn clippsly_pair() -> (Pair, String, tokio::task::JoinHandle<()>) {
             }
             let body = if headers.starts_with("GET /v1/account/storage ") {
                 r#"{"track_count":1,"used_bytes":10,"quota_bytes":10000000,"quota_remaining_bytes":9999990}"#
+            } else if headers.starts_with("POST /v1/upload/album ") {
+                let body = &data[end..end + length];
+                let holds = |part: &[u8]| body.windows(part.len()).any(|window| window == part);
+                assert!(holds(b"name=\"album_title\"\r\n\r\nNew album\r\n"));
+                assert!(holds(b"name=\"artist\"\r\n\r\nAda\r\n"));
+                assert!(holds(b"name=\"files[]\"; filename=\"one.flac\""));
+                assert!(holds(b"name=\"files[]\"; filename=\"two.flac\""));
+                assert!(length > 2 * 1024 * 1024);
+                r#"{"success":true}"#
             } else if headers.starts_with("POST /v1/upload ") {
                 assert!(length > 4 * 1024 * 1024);
                 r#"{"success":true,"track_id":5}"#
@@ -402,13 +411,38 @@ async fn clippsly_quota_and_large_uploads_agree_across_transports() {
         .await
         .unwrap();
         assert_eq!(
-            api.upload_albums(id.clone()).await.unwrap(),
-            [api::UploadAlbum {
-                id: "7".into(),
-                title: "Hits".into(),
-                artist: Some("Ada".into()),
-            }]
+            api.upload_targets(id.clone()).await.unwrap(),
+            api::UploadTargets {
+                albums: vec![api::UploadAlbum {
+                    id: "7".into(),
+                    title: "Hits".into(),
+                    artist: Some("Ada".into()),
+                }],
+                new_albums: true,
+            }
         );
+        let file = |filename: &str| api::UploadFile {
+            filename: filename.into(),
+            content: vec![b'a'; 1024 * 1024 + 7],
+        };
+        api.upload_album(api::AlbumUpload {
+            source_id: id.clone(),
+            title: " New album ".into(),
+            artist: Some("Ada".into()),
+            files: vec![file("one.flac"), file("two.flac")],
+        })
+        .await
+        .unwrap();
+        let error = api
+            .upload_album(api::AlbumUpload {
+                source_id: id.clone(),
+                title: "New album".into(),
+                artist: None,
+                files: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
         let added = CLIPPSLY_ALBUM_ADDS.load(std::sync::atomic::Ordering::SeqCst);
         api.upload_track(api::TrackUpload {
             source_id: id.clone(),
@@ -495,6 +529,42 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
     ] {
         let request = tonic::Request::new(tokio_stream::iter(chunks));
         let error = client.upload_track(request).await.unwrap_err();
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    }
+    let album = proto::AlbumUploadChunk {
+        source_id: id.clone(),
+        title: "New album".into(),
+        total_bytes: 4,
+        ..Default::default()
+    };
+    let opening = proto::AlbumUploadChunk {
+        filename: "one.flac".into(),
+        total_bytes: 4,
+        ..Default::default()
+    };
+    let content = |bytes: usize| proto::AlbumUploadChunk {
+        content: vec![0; bytes],
+        ..Default::default()
+    };
+    for chunks in [
+        vec![],
+        vec![album.clone()],
+        vec![proto::AlbumUploadChunk {
+            title: String::new(),
+            ..album.clone()
+        }],
+        // Content before any file is named.
+        vec![album.clone(), content(4)],
+        // A file that stops short of its size, then one that runs over it.
+        vec![album.clone(), opening.clone(), content(3)],
+        vec![album.clone(), opening.clone(), content(5)],
+        // A second file opened before the first is whole.
+        vec![album.clone(), opening.clone(), content(2), opening.clone()],
+        // Files that add up to more than the album declared.
+        vec![album.clone(), opening.clone(), content(4), opening.clone()],
+    ] {
+        let request = tonic::Request::new(tokio_stream::iter(chunks));
+        let error = client.upload_album(request).await.unwrap_err();
         assert_eq!(error.code(), tonic::Code::InvalidArgument);
     }
     server.abort();

@@ -150,8 +150,8 @@ pub trait MediaSource: Send + Sync {
         Err(SourceError::unsupported("storage quota"))
     }
 
-    /// `album` is the id of one of [`Self::upload_albums`]; `None` leaves
-    /// the album to the file's own tags.
+    /// `album` is the id of one of [`Self::upload_targets`]' albums; `None`
+    /// leaves the album to the file's own tags.
     async fn upload_track(
         &self,
         _filename: String,
@@ -161,9 +161,18 @@ pub trait MediaSource: Send + Sync {
         Err(SourceError::unsupported("music uploads"))
     }
 
-    /// The albums an upload can join.
-    async fn upload_albums(&self) -> Result<Vec<UploadAlbum>, SourceError> {
-        Ok(Vec::new())
+    /// Several files as one new album.
+    async fn upload_album(
+        &self,
+        _title: String,
+        _artist: Option<String>,
+        _files: Vec<UploadFile>,
+    ) -> Result<(), SourceError> {
+        Err(SourceError::unsupported("album uploads"))
+    }
+
+    async fn upload_targets(&self) -> Result<UploadTargets, SourceError> {
+        Ok(UploadTargets::default())
     }
 
     /// All favorited item ids on the remote (YT pages internally). Local has no

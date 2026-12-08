@@ -481,3 +481,25 @@ pub struct UploadAlbum {
     pub title: String,
     pub artist: Option<String>,
 }
+
+/// Where an upload to a source can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadTargets {
+    pub albums: Vec<UploadAlbum>,
+    /// Whether the source takes an [`AlbumUpload`].
+    pub new_albums: bool,
+}
+
+/// Several files sent together as one new album. Their sizes add up to no
+/// more than [`MAX_MUSIC_UPLOAD_BYTES`].
+pub struct AlbumUpload {
+    pub source_id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub files: Vec<UploadFile>,
+}
+
+pub struct UploadFile {
+    pub filename: String,
+    pub content: Vec<u8>,
+}
