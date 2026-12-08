@@ -1,6 +1,7 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,7 +95,8 @@ internal fun settingsCellColors(): ListItemColors =
 /** The settings hub: the active source up top, then each category as one row in a rounded group. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onPage: (SettingsPage) -> Unit) {
+fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: () -> Unit, onPage: (SettingsPage) -> Unit) {
+    val style by UiStyles.style.collectAsStateWithLifecycle()
     val view by viewModel.config.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
@@ -133,7 +135,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onPage: (Set
                 SettingsGroup {
                     Category(
                         Icons.Rounded.Palette, scheme.secondaryContainer, scheme.onSecondaryContainer, t("appearance"),
-                        summary(t("cover_art_background"), languageName(config?.language.orEmpty())),
+                        summary(if (style == UiStyle.Kopuz) t("ui_style_kopuz") else t("ui_style_material"), languageName(config?.language.orEmpty())),
                     ) { onPage(SettingsPage.Appearance) }
                     Category(
                         Icons.Rounded.LibraryMusic, scheme.secondaryContainer, scheme.onSecondaryContainer, t("settings_library"),
@@ -156,6 +158,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onPage: (Set
             item {
                 SettingsGroup {
                     Category(Icons.Rounded.Info, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("artist_about"), null) { onPage(SettingsPage.About) }
+                    Category(Icons.Rounded.Refresh, scheme.surfaceContainerHighest, scheme.onSurfaceVariant, t("onboarding_run_again"), null, onRunSetup)
                 }
             }
         }
@@ -172,7 +175,7 @@ private fun SourceCard(viewModel: KopuzViewModel, source: kopuz.v1.KopuzOuterCla
         Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
+            .clip(MaterialTheme.shapes.extraLarge)
             .background(scheme.primaryContainer)
             .clickable(onClick = onClick)
             .padding(20.dp),
@@ -215,7 +218,7 @@ internal fun SettingsGroup(title: String? = null, content: @Composable ColumnSco
                 modifier = Modifier.padding(start = 16.dp, bottom = 8.dp, top = 8.dp),
             )
         }
-        Column(Modifier.clip(RoundedCornerShape(24.dp)), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
+        Column(Modifier.clip(MaterialTheme.shapes.extraLarge), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
     }
 }
 
@@ -352,8 +355,30 @@ internal fun LyricsPage(viewModel: KopuzViewModel, padding: PaddingValues, onBac
 @Composable
 internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
+    var theming by remember { mutableStateOf(false) }
     val view by viewModel.config.collectAsStateWithLifecycle()
+    val style by UiStyles.style.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     SettingsSubPage(t("appearance"), padding, onBack, viewModel = viewModel, content = { locks, config ->
+        item {
+            SettingsGroup(t("ui_style")) {
+                StyleOptions(style, view) { UiStyles.set(context, it) }
+            }
+        }
+        if (style == UiStyle.Kopuz) {
+            item {
+                SettingsGroup {
+                    val lock = locks.lock(SettingKey.SETTING_KEY_THEME)
+                    ListItem(
+                        colors = settingsCellColors(),
+                        modifier = Modifier.clip(CellShape).clickable(enabled = lock == null) { theming = true },
+                        headlineContent = { Text(t("theme")) },
+                        supportingContent = { Text(lock?.let(::lockText) ?: themeLabel(config.theme.ifBlank { DEFAULT_THEME })) },
+                        trailingContent = { if (lock != null) Icon(Icons.Rounded.Lock, null) else ThemeSwatch(config.theme, locks) },
+                    )
+                }
+            }
+        }
         item {
             SettingsGroup {
                 Toggle(
@@ -383,6 +408,88 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
             viewModel.editConfig(ConfigEdit.newBuilder().setLanguage(it).build())
         }
     }
+    if (theming) {
+        ThemeDialog(view, onDismiss = { theming = false }) {
+            theming = false
+            viewModel.editConfig(ConfigEdit.newBuilder().setTheme(it).build())
+        }
+    }
+}
+
+/** Material You or the Kopuz look, each shown with the colors it would draw with. */
+@Composable
+internal fun StyleOptions(style: UiStyle, view: ConfigView?, onPick: (UiStyle) -> Unit) {
+    val context = LocalContext.current
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val wallpaper = remember(dark) {
+        if (dark) androidx.compose.material3.dynamicDarkColorScheme(context) else androidx.compose.material3.dynamicLightColorScheme(context)
+    }
+    UiStyle.entries.forEach { option ->
+        val (title, detail) = when (option) {
+            UiStyle.MaterialYou -> t("ui_style_material") to t("ui_style_material_description")
+            UiStyle.Kopuz -> t("ui_style_kopuz") to t("ui_style_kopuz_description")
+        }
+        ListItem(
+            colors = settingsCellColors(),
+            modifier = Modifier.clip(CellShape).selectable(option == style) { onPick(option) },
+            headlineContent = { Text(title) },
+            supportingContent = { Text(detail) },
+            leadingContent = {
+                when (option) {
+                    UiStyle.MaterialYou -> Swatch(wallpaper.surface, wallpaper.primary, wallpaper.tertiary, CircleShape)
+                    UiStyle.Kopuz -> ThemeSwatch(view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }.takeIf { it != "system" } ?: DEFAULT_THEME, view, RoundedCornerShape(8.dp))
+                }
+            },
+            trailingContent = { RadioButton(selected = option == style, onClick = null) },
+        )
+    }
+}
+
+/** A theme's canvas with its accent and progress on it, as the desktop's theme cards show it. */
+@Composable
+internal fun ThemeSwatch(name: String, view: ConfigView?, shape: androidx.compose.ui.graphics.Shape = CircleShape) {
+    val palette = (themeNamed(name, view) as? ThemeChoice.Fixed)?.palette
+    Swatch(
+        palette?.let { Color(it.bg) } ?: MaterialTheme.colorScheme.surface,
+        palette?.let { Color(it.accent) } ?: MaterialTheme.colorScheme.primary,
+        palette?.let { Color(it.progress) } ?: MaterialTheme.colorScheme.tertiary,
+        shape,
+    )
+}
+
+@Composable
+private fun Swatch(bg: Color, accent: Color, progress: Color, shape: androidx.compose.ui.graphics.Shape) {
+    Box(
+        Modifier.size(40.dp).clip(shape).background(bg).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
+            Box(Modifier.size(10.dp).clip(CircleShape).background(progress))
+        }
+    }
+}
+
+@Composable
+internal fun ThemeDialog(view: ConfigView?, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val current = view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("theme")) },
+        text = {
+            LazyColumn {
+                items(themeNames(view)) { name ->
+                    ListItem(
+                        modifier = Modifier.selectable(name == current) { onPick(name) },
+                        headlineContent = { Text(themeLabel(name)) },
+                        leadingContent = { ThemeSwatch(name, view) },
+                        trailingContent = { RadioButton(selected = name == current, onClick = null) },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("cancel")) } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -561,11 +668,11 @@ private fun <T> Choice(title: String, lock: SettingLock?, options: List<Pair<T, 
     }
 }
 
-private fun languageName(tag: String): String =
+internal fun languageName(tag: String): String =
     if (tag.isBlank()) t("system_language") else Locale.forLanguageTag(tag).let { it.getDisplayName(it) }.replaceFirstChar { it.uppercase() }
 
 @Composable
-private fun LanguageDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+internal fun LanguageDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     val context = LocalContext.current
     val languages = remember { listOf("") + I18n.languages(context) }
     AlertDialog(

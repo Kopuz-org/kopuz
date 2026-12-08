@@ -253,19 +253,14 @@ fun KopuzApp(
     BackHandler(enabled = !expanded && stack.size > 1) { back() }
 
     if (welcome) {
-        Welcome(
-            onAddSource = {
+        CompositionLocalProvider(LocalFolderPicker provides pickFolder) {
+            SetupFlow(viewModel) {
                 welcome = false
-                onOnboarded()
                 stack.clear()
-                stack += Route.Settings
-                stack += Route.Sources(SourceEditor.PickService)
-            },
-            onContinue = {
-                welcome = false
+                stack += Route.Home
                 onOnboarded()
-            },
-        )
+            }
+        }
         return
     }
 
@@ -361,7 +356,7 @@ fun KopuzApp(
                     onCatalog = { open(Route.Catalog(it)) },
                 )
                 Route.Radio -> RadioScreen(viewModel, padding)
-                Route.Settings -> SettingsScreen(viewModel, padding) { open(Route.SettingsSub(it)) }
+                Route.Settings -> SettingsScreen(viewModel, padding, onRunSetup = { welcome = true }) { open(Route.SettingsSub(it)) }
                 is Route.SettingsSub -> SettingsPageScreen(
                     route.page, viewModel, padding, ::back,
                     onPage = { open(Route.SettingsSub(it)) },
@@ -495,41 +490,6 @@ private fun JobBar(job: JobProgress) {
                 LinearWavyProgressIndicator(progress = { job.current.toFloat() / job.total }, modifier = Modifier.fillMaxWidth())
             } else {
                 LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-/** First run: what Kopuz is, and where its music comes from. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun Welcome(onAddSource: () -> Unit, onContinue: () -> Unit) {
-    Surface(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(32.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                Icons.Rounded.LibraryMusic, null,
-                Modifier.size(96.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.height(24.dp))
-            Text(t("welcome_title"), style = MaterialTheme.typography.displaySmall)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                t("onboarding_welcome_blurb"),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(32.dp))
-            Button(onClick = onContinue, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
-                Text(t("source_on_this_device"))
-            }
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(onClick = onAddSource, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
-                Text(t("add_source"))
             }
         }
     }
@@ -736,7 +696,7 @@ fun DetailScreen(
                 ) {
                     Cover(
                         art, hq = true, cover = cover,
-                        shape = if (round) CircleShape else RoundedCornerShape(28.dp),
+                        shape = if (round) CircleShape else MaterialTheme.shapes.extraLarge,
                         modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
                         placeholder = if (round) Icons.Rounded.Person else Icons.Rounded.LibraryMusic,
                     )

@@ -16,6 +16,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,12 +66,15 @@ class MainActivity : ComponentActivity(), AppHost {
         AppHost.current = this
         KopuzCore.load()
         I18n.load(this, null)
+        moe.kopuz.kopuz.compose.ui.UiStyles.load(this)
         MediaSessionHelper.init(this)
         askForPermissions()
         shortcut.value = intent?.let(::shortcutOf)
         publishShortcuts()
         setContent {
-            KopuzTheme {
+            val config by viewModel.config.collectAsStateWithLifecycle()
+            val style by moe.kopuz.kopuz.compose.ui.UiStyles.style.collectAsStateWithLifecycle()
+            KopuzTheme(config, style) {
                 val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 LaunchedEffect(dark) {
                     val bars = if (dark) {
