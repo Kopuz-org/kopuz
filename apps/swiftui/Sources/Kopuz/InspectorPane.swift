@@ -2,7 +2,7 @@ import KopuzProto
 import SwiftUI
 
 struct InspectorPane: View {
-    @Environment(Shell.self) private var shell
+    private var shell: Shell { .shared }
 
     var body: some View {
         @Bindable var shell = shell
@@ -14,17 +14,22 @@ struct InspectorPane: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(12)
-            switch shell.pane {
-            case .queue: QueuePane()
-            case .lyrics: LyricsPane()
+            .controlSize(.large)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Group {
+                switch shell.pane {
+                case .queue: QueuePane()
+                case .lyrics: LyricsPane()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }
 
 private struct QueuePane: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     @State private var items: [Kopuz_V1_QueueItem] = []
 
     private var current: UInt32? { daemon.state.queue.hasIndex ? daemon.state.queue.index : nil }
@@ -96,7 +101,7 @@ private struct QueueRow: View {
 /// Synced lyrics follow the playhead and scroll the current line to the middle; a click on a line
 /// seeks there. Plain lyrics show as text.
 private struct LyricsPane: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     @State private var lyrics: Kopuz_V1_Lyrics?
     @State private var loading = false
 

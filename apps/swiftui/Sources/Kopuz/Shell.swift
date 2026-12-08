@@ -57,6 +57,8 @@ enum Pane: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class Shell {
+    static let shared = Shell()
+
     var section: Destination? = .home {
         didSet { if section != oldValue { path = [] } }
     }

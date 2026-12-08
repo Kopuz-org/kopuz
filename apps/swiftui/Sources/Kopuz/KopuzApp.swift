@@ -12,14 +12,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct KopuzApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var daemon = Daemon()
-    @State private var shell = Shell()
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
 
     var body: some Scene {
-        WindowGroup("Kopuz") {
+        Window("Kopuz", id: "main") {
             ContentView()
-                .environment(daemon)
-                .environment(shell)
                 .frame(minWidth: 900, minHeight: 560)
                 .frame(idealWidth: 1280, idealHeight: 800)
                 .task { await daemon.run() }

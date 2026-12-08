@@ -56,7 +56,7 @@ final class ArtworkStore {
 
 /// A cover, or a tinted placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     let ref: Kopuz_V1_ArtworkRef?
     var symbol = "music.note"
     var hq = false

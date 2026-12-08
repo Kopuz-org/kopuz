@@ -6,16 +6,25 @@ over the daemon's Unix socket.
 
 ## Building
 
-It is a Swift package, outside every Cargo workspace. It needs Xcode 16 or newer (Swift 6),
-macOS 15, and `protoc` on `PATH` (or `PROTOC_PATH`); the client and messages are generated from
-the shared proto at build time by grpc-swift-protobuf's build plugin.
+It is a Swift package, outside every Cargo workspace. It needs Xcode 26 or newer, macOS 15, and
+`protoc` on `PATH` (or `PROTOC_PATH`); the client and messages are generated from the shared proto
+at build time by grpc-swift-protobuf's build plugin.
 
 ```sh
-swift run
+./bundle.sh            # build/Kopuz.app, release
+./bundle.sh debug
+KOPUZD=/path/to/kopuzd ./bundle.sh   # ship a kopuzd inside the app
+open build/Kopuz.app
 ```
 
+`bundle.sh` builds with SwiftPM's native build system on purpose. The default build system stamps
+the deployment target (15.0) as the SDK version in the binary, and macOS 26 and later then run the
+app in compatibility mode, with the controls from before Liquid Glass. Check with
+`otool -l build/Kopuz.app/Contents/MacOS/Kopuz | grep -A3 LC_BUILD_VERSION`: `sdk` must be 26 or
+newer.
+
 From the nix dev shell, run it with a clean environment so Swift does not pick up nix's compiler
-flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin swift run`.
+flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bundle.sh`.
 
 ## Layout
 

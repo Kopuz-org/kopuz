@@ -21,7 +21,7 @@ struct LibraryPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            PageHeader(title: "Library") {
                 Picker("Library", selection: $tab) {
                     ForEach(LibraryTab.allCases) { tab in
                         Text(tab.title).tag(tab)
@@ -30,11 +30,8 @@ struct LibraryPage: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                Spacer()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            Divider()
+            .padding(.bottom, 8)
             switch tab {
             case .songs: SongsTable()
             case .albums: AlbumsGrid()
@@ -49,8 +46,8 @@ struct LibraryPage: View {
 /// Every track in a sortable table. Sorting happens here, since the whole library is loaded, and
 /// playing a row queues the table in the order it shows.
 struct SongsTable: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     @State private var tracks: [Track]?
     @State private var error: String?
     @State private var selection: Set<String> = []
@@ -100,8 +97,6 @@ struct SongsTable: View {
                 }
             }
             .alternatingRowBackgrounds()
-            .environment(daemon)
-            .environment(shell)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
@@ -114,7 +109,7 @@ struct SongsTable: View {
                     shuffle: { daemon.play(tracks: rows, shuffle: true) }
                 )
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 28)
             .padding(.vertical, 8)
             .opacity(rows.isEmpty ? 0 : 1)
         }
@@ -138,8 +133,8 @@ extension Track: Identifiable {
 }
 
 struct AlbumsGrid: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     @State private var albums: [Album]?
     @State private var error: String?
     @SceneStorage("albums.sort") private var sort: AlbumSort = .artist
@@ -228,8 +223,8 @@ struct AlbumsGrid: View {
 }
 
 struct ArtistsGrid: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     @State private var artists: [Artist]?
     @State private var error: String?
 
@@ -271,14 +266,17 @@ struct ArtistsGrid: View {
 
 struct PlaylistsPage: View {
     var body: some View {
-        PlaylistsGrid()
-            .navigationTitle("Playlists")
+        VStack(spacing: 0) {
+            PageHeader("Playlists")
+            PlaylistsGrid()
+        }
+        .navigationTitle("Playlists")
     }
 }
 
 struct PlaylistsGrid: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
 
     var body: some View {
         ScrollView {
@@ -305,7 +303,7 @@ struct PlaylistsGrid: View {
 }
 
 struct FavoritesPage: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     @State private var tracks: [Track]?
     @State private var error: String?
 

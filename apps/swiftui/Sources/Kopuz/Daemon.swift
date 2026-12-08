@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GRPCCore
 import GRPCNIOTransportHTTP2
@@ -17,6 +18,8 @@ typealias Source = Kopuz_V1_SourceInfo
 @MainActor
 @Observable
 final class Daemon {
+    static let shared = Daemon()
+
     private(set) var connected = false
     private(set) var status = ""
     private(set) var state = Kopuz_V1_PlayerState()
@@ -193,15 +196,21 @@ final class Daemon {
         folders = answer.folders
     }
 
-    /// `KOPUZD`, else a kopuzd beside this binary, else the one on `PATH`, the way `client::launch` looks.
+    /// `KOPUZD`, else a kopuzd beside this binary, the way `client::launch` looks; then the one the
+    /// installed Kopuz app ships, so this app runs on a Mac that has Kopuz; else the one on `PATH`.
     private nonisolated static func startDaemon() {
         let environment = ProcessInfo.processInfo.environment
         let process = Process()
         let beside = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("kopuzd")
+        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "moe.kopuz.kopuz")?
+            .appendingPathComponent("Contents/MacOS/kopuzd")
+        let executable = { (url: URL?) in url.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false }
         if let program = environment["KOPUZD"], !program.isEmpty {
             process.executableURL = URL(fileURLWithPath: program)
-        } else if let beside, FileManager.default.isExecutableFile(atPath: beside.path) {
+        } else if executable(beside) {
             process.executableURL = beside
+        } else if executable(installed) {
+            process.executableURL = installed
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["kopuzd"]
