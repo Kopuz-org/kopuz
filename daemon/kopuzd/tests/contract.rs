@@ -564,6 +564,14 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
         vec![album.clone(), opening.clone(), content(4), opening.clone()],
         vec![
             album.clone(),
+            proto::AlbumUploadChunk {
+                filename: "a".repeat(1025),
+                ..opening.clone()
+            },
+            content(4),
+        ],
+        vec![
+            album.clone(),
             opening.clone(),
             content(4),
             proto::AlbumUploadChunk {

@@ -132,6 +132,10 @@ async fn next_upload_message<T>(stream: &mut tonic::Streaming<T>) -> Result<Opti
         .map_err(|_| Status::deadline_exceeded("upload timed out"))?
 }
 
+/// What an album stream may name: without these, tiny files with huge names add up unseen by the size cap.
+const MAX_ALBUM_FILES: usize = 1000;
+const MAX_UPLOAD_FILENAME_BYTES: usize = 1024;
+
 /// One upload is buffered at a time, so several cannot add up in memory.
 #[allow(clippy::result_large_err)]
 async fn upload_buffer() -> Result<tokio::sync::SemaphorePermit<'static>, Status> {
@@ -1974,6 +1978,8 @@ impl Kopuz for KopuzGrpc {
                     .zip(declared.last())
                     .is_none_or(|(file, size)| file.content.len() as u64 == *size);
                 if !complete
+                    || files.len() >= MAX_ALBUM_FILES
+                    || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
                     || chunk.total_bytes == 0
                     || !chunk.content.is_empty()
                     || received.saturating_add(chunk.total_bytes) > header.total_bytes
