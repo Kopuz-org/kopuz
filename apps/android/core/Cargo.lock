@@ -3614,6 +3614,7 @@ name = "kopuz-plugin-host"
 version = "1.2.0"
 dependencies = [
  "kopuz-utils",
+ "libc",
  "reqwest 0.13.4",
  "serde",
  "serde_json",
