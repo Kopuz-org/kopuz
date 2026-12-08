@@ -1555,3 +1555,4 @@ ui_style_material = Material You
 ui_style_material_description = Duvar kağıdından gelen renkler, Android'in kendi şekilleri ve hareketleriyle.
 ui_style_kopuz = Kopuz
 ui_style_kopuz_description = Masaüstü uygulamanın temaları, daha düz köşeler ve daha sakin hareketlerle.
+theme_mode_system = Sistem

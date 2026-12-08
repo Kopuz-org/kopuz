@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
@@ -457,6 +458,46 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun rescan() = command { scan() }
     fun toggle() = command { toggle() }
+
+    private val _sleep = MutableStateFlow<Sleep?>(null)
+    val sleep: StateFlow<Sleep?> = _sleep.asStateFlow()
+    private var sleeping: kotlinx.coroutines.Job? = null
+
+    /** Arm the sleep timer for `minutes`, to the end of the playing track, or, with neither, turn it off. */
+    fun setSleep(minutes: Int?, endOfTrack: Boolean = false) {
+        sleeping?.cancel()
+        sleeping = null
+        val playing = _player.value?.takeIf { it.hasRow() }?.row?.key
+        _sleep.value = when {
+            endOfTrack -> Sleep.EndOfTrack(playing)
+            minutes != null -> Sleep.At(SystemClock.elapsedRealtime() + minutes * 60_000L)
+            else -> null
+        }
+        sleeping = when (val armed = _sleep.value) {
+            is Sleep.At -> viewModelScope.launch {
+                delay(armed.deadline - SystemClock.elapsedRealtime())
+                fallAsleep()
+            }
+            is Sleep.EndOfTrack -> viewModelScope.launch {
+                _player.map { it?.takeIf { state -> state.hasRow() }?.row?.key }.distinctUntilChanged().collect { now ->
+                    val track = (_sleep.value as? Sleep.EndOfTrack)?.track
+                    when {
+                        track == null -> _sleep.value = Sleep.EndOfTrack(now)
+                        now != track -> fallAsleep()
+                    }
+                }
+            }
+            null -> null
+        }
+    }
+
+    private fun fallAsleep() {
+        _sleep.value = null
+        val job = sleeping
+        sleeping = null
+        if (_player.value?.phase == Phase.PHASE_PLAYING) command { toggle() }
+        job?.cancel()
+    }
     fun next() = command { next() }
     fun previous() = command { previous() }
 
@@ -499,4 +540,10 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
             else -> "job"
         }
     }
+}
+
+/** An armed sleep timer: a deadline on the elapsed-realtime clock, or the track whose end pauses playback. */
+sealed interface Sleep {
+    data class At(val deadline: Long) : Sleep
+    data class EndOfTrack(val track: String?) : Sleep
 }

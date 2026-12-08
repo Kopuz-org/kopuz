@@ -1559,3 +1559,4 @@ ui_style_material = Material You
 ui_style_material_description = Colors from your wallpaper, with Android's own shapes and motion.
 ui_style_kopuz = Kopuz
 ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = Hệ thống
