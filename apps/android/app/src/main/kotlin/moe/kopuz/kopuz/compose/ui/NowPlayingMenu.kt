@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +65,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         value = viewModel.pluginPanels().filter { K.PanelPlace.PANEL_PLACE_NOW_PLAYING in it.placesList }
     }
     Box {
-        FilledTonalIconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+        FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             val close = { menu = false }
             DropdownMenuItem(text = { Text(t("playback_speed")) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, onClick = {

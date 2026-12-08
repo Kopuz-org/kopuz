@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,88 +89,89 @@ sealed interface SourceEditor {
     data class Tools(val source: SourceInfo) : SourceEditor
 }
 
+/** Every source as a segmented group: tap to make one active, its menu for the rest, then "Add source". */
 @Composable
 fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (SourceEditor) -> Unit) {
     var deleting by remember { mutableStateOf<SourceInfo?>(null) }
     var signingIn by remember { mutableStateOf<SourceInfo?>(null) }
     val scope = rememberCoroutineScope()
-    sources.forEach { source ->
-        var menu by remember(source.id) { mutableStateOf(false) }
-        ListItem(
-            colors = settingsCellColors(),
-            modifier = Modifier.clip(CellShape).selectable(selected = source.active, onClick = { if (!source.active) viewModel.selectSource(source) }),
-            headlineContent = { Text(source.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                val line = listOfNotNull(
-                    I18n.text(source.service.name).takeIf { it.isNotBlank() },
-                    source.detail.takeIf { source.hasDetail() && it.isNotBlank() },
-                    stateLabel(source),
-                ).joinToString(" · ")
-                Text(line, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            },
-            leadingContent = {
-                Box(contentAlignment = Alignment.Center) {
-                    if (source.hasAvatar()) {
-                        Cover(source.avatar.art(), false, viewModel::cover, CircleShape, Modifier.size(40.dp), Icons.Rounded.Person)
-                    } else {
-                        RadioButton(selected = source.active, onClick = null)
-                    }
-                }
-            },
-            trailingContent = {
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to source.name)) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (!source.active) {
-                            DropdownMenuItem(text = { Text(t("source_use")) }, onClick = {
-                                menu = false
-                                viewModel.selectSource(source)
-                            })
+    SettingsGroup {
+        sources.forEach { source ->
+            row { shapes ->
+                var menu by remember(source.id) { mutableStateOf(false) }
+                SegmentedListItem(
+                    selected = source.active,
+                    onClick = { if (!source.active) viewModel.selectSource(source) },
+                    shapes = shapes,
+                    colors = groupColors(),
+                    supportingContent = {
+                        val line = listOfNotNull(
+                            I18n.text(source.service.name).takeIf { it.isNotBlank() },
+                            source.detail.takeIf { source.hasDetail() && it.isNotBlank() },
+                            stateLabel(source),
+                        ).joinToString(" · ")
+                        Text(line, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    },
+                    leadingContent = {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (source.hasAvatar()) {
+                                Cover(source.avatar.art(), false, viewModel::cover, CircleShape, Modifier.size(40.dp), Icons.Rounded.Person)
+                            } else {
+                                RadioButton(selected = source.active, onClick = null)
+                            }
                         }
-                        if (source.settingsCount > 0) {
-                            DropdownMenuItem(text = { Text(t("edit")) }, onClick = {
-                                menu = false
-                                onEdit(SourceEditor.Edit(source))
-                            })
-                        }
-                        DropdownMenuItem(text = { Text(t("source_tools")) }, onClick = {
-                            menu = false
-                            onEdit(SourceEditor.Tools(source))
-                        })
-                        val reauth = source.reauth.takeIf { it != SignInKind.SIGN_IN_KIND_NONE && it != SignInKind.SIGN_IN_KIND_UNSPECIFIED }
-                        if (reauth != null) {
-                            DropdownMenuItem(text = { Text(t("login")) }, onClick = {
-                                menu = false
-                                if (reauth == SignInKind.SIGN_IN_KIND_PASSWORD) {
-                                    signingIn = source
-                                } else {
-                                    scope.launch { viewModel.authenticate(source) }
+                    },
+                    trailingContent = {
+                        Box {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to source.name)) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                if (!source.active) {
+                                    DropdownMenuItem(text = { Text(t("source_use")) }, onClick = {
+                                        menu = false
+                                        viewModel.selectSource(source)
+                                    })
                                 }
-                            })
+                                if (source.settingsCount > 0) {
+                                    DropdownMenuItem(text = { Text(t("edit")) }, onClick = {
+                                        menu = false
+                                        onEdit(SourceEditor.Edit(source))
+                                    })
+                                }
+                                DropdownMenuItem(text = { Text(t("source_tools")) }, onClick = {
+                                    menu = false
+                                    onEdit(SourceEditor.Tools(source))
+                                })
+                                val reauth = source.reauth.takeIf { it != SignInKind.SIGN_IN_KIND_NONE && it != SignInKind.SIGN_IN_KIND_UNSPECIFIED }
+                                if (reauth != null) {
+                                    DropdownMenuItem(text = { Text(t("login")) }, onClick = {
+                                        menu = false
+                                        if (reauth == SignInKind.SIGN_IN_KIND_PASSWORD) {
+                                            signingIn = source
+                                        } else {
+                                            scope.launch { viewModel.authenticate(source) }
+                                        }
+                                    })
+                                }
+                                if (source.authenticated && reauth != null) {
+                                    DropdownMenuItem(text = { Text(t("sign_out")) }, onClick = {
+                                        menu = false
+                                        viewModel.signOut(source)
+                                    })
+                                }
+                                if (!source.permanent) {
+                                    DropdownMenuItem(text = { Text(t("delete")) }, onClick = {
+                                        menu = false
+                                        deleting = source
+                                    })
+                                }
+                            }
                         }
-                        if (source.authenticated && reauth != null) {
-                            DropdownMenuItem(text = { Text(t("sign_out")) }, onClick = {
-                                menu = false
-                                viewModel.signOut(source)
-                            })
-                        }
-                        if (!source.permanent) {
-                            DropdownMenuItem(text = { Text(t("delete")) }, onClick = {
-                                menu = false
-                                deleting = source
-                            })
-                        }
-                    }
-                }
-            },
-        )
+                    },
+                ) { Text(source.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+        entry(t("add_source"), leading = { Icon(Icons.Rounded.Add, null) }) { onEdit(SourceEditor.PickService) }
     }
-    ListItem(
-        colors = settingsCellColors(),
-        modifier = Modifier.clip(CellShape).clickable { onEdit(SourceEditor.PickService) },
-        headlineContent = { Text(t("add_source")) },
-        leadingContent = { Icon(Icons.Rounded.Add, null) },
-    )
     deleting?.let { source ->
         AlertDialog(
             onDismissRequest = { deleting = null },
@@ -241,7 +246,7 @@ fun ServicePicker(services: List<ServiceInfo>, onPick: (ServiceInfo) -> Unit, on
         topBar = {
             TopAppBar(
                 title = { Text(t("choose_service")) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) } },
+                navigationIcon = { IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) } },
             )
         },
     ) { padding ->
@@ -321,7 +326,7 @@ fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Un
         topBar = {
             TopAppBar(
                 title = { Text(existing?.name ?: service?.let { I18n.text(it.name) } ?: t("add_source")) },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.Rounded.Close, t("cancel")) } },
+                navigationIcon = { IconButton(shapes = IconButtonDefaults.shapes(), onClick = onDone) { Icon(Icons.Rounded.Close, t("cancel")) } },
             )
         },
     ) { padding ->
@@ -441,7 +446,7 @@ internal fun Field(field: FieldSpec, value: String, problem: String?, onChange: 
                 isError = problem != null,
                 supportingText = problem?.let { { Text(it) } },
                 trailingIcon = {
-                    IconButton(onClick = { pick { path -> path?.let(onChange) } }) { Icon(Icons.Rounded.CreateNewFolder, t("add_folder")) }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { pick { path -> path?.let(onChange) } }) { Icon(Icons.Rounded.CreateNewFolder, t("add_folder")) }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -480,10 +485,10 @@ private fun Directories(label: String, value: String, onChange: (String) -> Unit
         paths.forEach { path ->
             ListItem(
                 headlineContent = { Text(path, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                trailingContent = { IconButton(onClick = { write(paths - path) }) { Icon(Icons.Rounded.Close, t("remove")) } },
+                trailingContent = { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { write(paths - path) }) { Icon(Icons.Rounded.Close, t("remove")) } },
             )
         }
-        OutlinedButton(onClick = { pick { path -> if (path != null && path !in paths) write(paths + path) } }) {
+        OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { pick { path -> if (path != null && path !in paths) write(paths + path) } }) {
             Icon(Icons.Rounded.CreateNewFolder, null, Modifier.size(ButtonDefaults.IconSize))
             Text(t("add_folder"), Modifier.padding(start = 8.dp))
         }

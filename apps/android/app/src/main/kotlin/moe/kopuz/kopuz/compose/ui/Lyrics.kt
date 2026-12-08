@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.animation.animateColorAsState
@@ -23,7 +25,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kopuz.v1.KopuzOuterClass.Lyrics
 import moe.kopuz.kopuz.compose.Playhead
@@ -77,12 +78,12 @@ private fun SyncedLyrics(lyrics: Lyrics, playhead: Playhead, onSeek: (Long) -> U
         itemsIndexed(lines) { index, line ->
             val color by animateColorAsState(
                 if (index == active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                MaterialTheme.motionScheme.fastEffectsSpec(),
                 label = "lyric",
             )
             Text(
                 line.text.ifBlank { "♪" },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = if (index == active) FontWeight.Bold else FontWeight.SemiBold,
+                style = if (index == active) MaterialTheme.typography.headlineSmallEmphasized else MaterialTheme.typography.headlineSmall,
                 color = color,
                 modifier = Modifier
                     .fillMaxWidth()

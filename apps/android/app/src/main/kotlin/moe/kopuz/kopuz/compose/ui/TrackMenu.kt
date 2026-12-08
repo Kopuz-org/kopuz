@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -134,7 +138,7 @@ private fun StarsDialog(viewModel: KopuzViewModel, track: K.TrackInfo, onDismiss
         text = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (1..5).forEach { n ->
-                    IconButton(onClick = { stars = if (stars == n) 0 else n }) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { stars = if (stars == n) 0 else n }) {
                         Icon(if (n <= stars) Icons.Rounded.Star else Icons.Rounded.StarBorder, n.toString())
                     }
                 }

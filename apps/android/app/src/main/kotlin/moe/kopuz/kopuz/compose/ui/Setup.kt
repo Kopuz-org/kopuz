@@ -2,6 +2,7 @@
 
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
@@ -101,7 +102,7 @@ fun SetupFlow(viewModel: KopuzViewModel, onDone: () -> Unit) {
             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (index > 0) {
-                        IconButton(onClick = { go(steps[index - 1]) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { go(steps[index - 1]) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
                     } else {
                         Box(Modifier.size(48.dp))
                     }
@@ -137,11 +138,12 @@ fun SetupFlow(viewModel: KopuzViewModel, onDone: () -> Unit) {
             }
         },
     ) { padding ->
+        val slide = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
         AnimatedContent(
             targetState = step,
             transitionSpec = {
                 val forward = targetState.ordinal > initialState.ordinal
-                slideInHorizontally { if (forward) it else -it } togetherWith slideOutHorizontally { if (forward) -it else it }
+                slideInHorizontally(slide) { if (forward) it else -it } togetherWith slideOutHorizontally(slide) { if (forward) -it else it }
             },
             label = "setup",
         ) { shown ->
@@ -161,7 +163,7 @@ fun SetupFlow(viewModel: KopuzViewModel, onDone: () -> Unit) {
 private fun LazyListScope.heading(title: String, blurb: String?) {
     item {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium)
+            Text(title, style = MaterialTheme.typography.headlineMediumEmphasized)
             blurb?.let {
                 Text(it, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -182,14 +184,7 @@ private fun LazyListScope.welcomeStep(viewModel: KopuzViewModel) {
         val view by viewModel.config.collectAsStateWithLifecycle()
         var picking by remember { mutableStateOf(false) }
         val language = view?.config?.language.orEmpty()
-        SettingsGroup {
-            ListItem(
-                colors = settingsCellColors(),
-                modifier = Modifier.clip(CellShape).clickable { picking = true },
-                headlineContent = { Text(t("language")) },
-                supportingContent = { Text(languageName(language)) },
-            )
-        }
+        SettingsGroup { entry(t("language"), languageName(language)) { picking = true } }
         if (picking) {
             LanguageDialog(language, onDismiss = { picking = false }) {
                 picking = false
@@ -205,16 +200,13 @@ private fun LazyListScope.musicStep(viewModel: KopuzViewModel, onEdit: (SourceEd
     heading(t("music"), null)
     item {
         val sources by viewModel.sources.collectAsStateWithLifecycle()
-        SettingsGroup { SourceRows(viewModel, sources, onEdit) }
+        SourceRows(viewModel, sources, onEdit)
     }
     item {
         val jobs by viewModel.jobs.collectAsStateWithLifecycle()
         val job = jobs.values.firstOrNull { it.kind in FILLING } ?: return@item
         SettingsGroup {
-            Column(
-                Modifier.fillMaxWidth().clip(CellShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            cell {
                 Text(t("first_run_sync_title"), style = MaterialTheme.typography.titleMedium)
                 Text(t("first_run_sync_hint"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (job.hasTotal() && job.total > 0) {
@@ -233,7 +225,8 @@ private fun LazyListScope.lookStep(viewModel: KopuzViewModel) {
         val view by viewModel.config.collectAsStateWithLifecycle()
         val style by UiStyles.style.collectAsStateWithLifecycle()
         val context = LocalContext.current
-        SettingsGroup(t("ui_style")) { StyleOptions(style, view) { UiStyles.set(context, it) } }
+        val wallpaper = wallpaperScheme()
+        SettingsGroup(t("ui_style")) { styleOptions(style, view, wallpaper) { UiStyles.set(context, it) } }
         if (style == UiStyle.Kopuz) {
             val current = view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }
             Text(
@@ -278,7 +271,7 @@ private fun LazyListScope.lookStep(viewModel: KopuzViewModel) {
         val view by viewModel.config.collectAsStateWithLifecycle()
         val config = view?.config ?: return@item
         SettingsGroup {
-            SetupToggle(t("cover_art_background"), t("cover_art_background_description"), config.coverArtBackground) {
+            toggle(t("cover_art_background"), config.coverArtBackground, t("cover_art_background_description")) {
                 viewModel.editConfig(ConfigEdit.newBuilder().setCoverArtBackground(it).build())
             }
         }
@@ -292,22 +285,22 @@ private fun LazyListScope.playbackStep(viewModel: KopuzViewModel) {
         val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
         val config = view?.config ?: return@item
         SettingsGroup {
-            Column(Modifier.fillMaxWidth().clip(CellShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            cell {
                 var seconds by remember(config.crossfadeSeconds) { mutableFloatStateOf(config.crossfadeSeconds.toFloat()) }
-                LabeledSlider(t("crossfade"), seconds, 0f..12f, if (seconds < 1f) t("crossfade_off") else "%.0f s", steps = 11, onChange = { seconds = it }) {
+                LabeledSlider(t("crossfade"), seconds, 0f..12f, if (seconds < 1f) t("crossfade_off") else "%.0f s".format(seconds), steps = 11, onChange = { seconds = it }) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setCrossfadeSeconds(seconds.toInt()).build())
                 }
             }
-            SetupToggle(t("autoplay_radio"), null, config.autoplayRadio) {
+            toggle(t("autoplay_radio"), config.autoplayRadio) {
                 viewModel.editConfig(ConfigEdit.newBuilder().setAutoplayRadio(it).build())
             }
-            SetupToggle(t("offline_cache_enabled"), null, !config.hasOfflineCacheEnabled() || config.offlineCacheEnabled) {
+            toggle(t("offline_cache_enabled"), !config.hasOfflineCacheEnabled() || config.offlineCacheEnabled) {
                 viewModel.editConfig(ConfigEdit.newBuilder().setOfflineCacheEnabled(it).build())
             }
         }
         if (capabilities.watchHistory) {
             SettingsGroup(t("onboarding_privacy_title")) {
-                SetupToggle(t("pause_watch_history"), t("onboarding_privacy_watch_history"), config.pauseWatchHistory) {
+                toggle(t("pause_watch_history"), config.pauseWatchHistory, t("onboarding_privacy_watch_history")) {
                     viewModel.editConfig(ConfigEdit.newBuilder().setPauseWatchHistory(it).build())
                 }
             }
@@ -330,7 +323,7 @@ private fun LazyListScope.readyStep(viewModel: KopuzViewModel) {
             t("onboarding_ready_summary", "tracks" to library.tracks.size, "albums" to library.albums.size)
         }
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(t("onboarding_ready_title"), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text(t("onboarding_ready_title"), style = MaterialTheme.typography.headlineMediumEmphasized, textAlign = TextAlign.Center)
             Text(
                 line,
                 Modifier.padding(top = 8.dp),
@@ -340,15 +333,4 @@ private fun LazyListScope.readyStep(viewModel: KopuzViewModel) {
             )
         }
     }
-}
-
-@Composable
-private fun SetupToggle(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    ListItem(
-        colors = settingsCellColors(),
-        modifier = Modifier.clip(CellShape).clickable { onChange(!checked) },
-        headlineContent = { Text(title) },
-        supportingContent = detail?.let { { Text(it) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
-    )
 }

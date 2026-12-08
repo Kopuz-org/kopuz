@@ -140,48 +140,85 @@ private fun fromVars(name: String, vars: Map<String, String>): KopuzPalette? {
     )
 }
 
-private fun on(color: Color): Color = if (color.luminance() > 0.4f) Color(0xFF111111) else Color.White
+/** WCAG contrast between two colors, 1 to 21. */
+private fun contrast(a: Color, b: Color): Float {
+    val (hi, lo) = a.luminance().let { la -> b.luminance().let { lb -> if (la > lb) la to lb else lb to la } }
+    return (hi + 0.05f) / (lo + 0.05f)
+}
 
-/** Kopuz's tokens laid onto Material's roles: `bg` is the canvas, `raised` the cards, `accent` the primary. */
+/** Near-black or white, whichever reads better on [color]; 0.179 is where both give equal contrast. */
+private fun on(color: Color): Color = if (color.luminance() > 0.179f) Color(0xFF111111) else Color.White
+
+/** [preferred] when it passes AA (4.5:1) on [container], the better of black or white when it does not. */
+private fun ink(container: Color, preferred: Color): Color =
+    if (contrast(container, preferred) >= 4.5f) preferred else on(container)
+
+/** [color] pushed until it reaches 3:1 against [surface], so accents stay visible as Material asks of them. */
+private fun visible(color: Color, surface: Color, dark: Boolean): Color {
+    var shade = color
+    var step = 0
+    while (contrast(shade, surface) < 3f && step < 10) {
+        shade = lerp(shade, if (dark) Color.White else Color.Black, 0.1f)
+        step++
+    }
+    return shade
+}
+
+/**
+ * Kopuz's tokens laid onto Material's roles: `bg` is the canvas, `raised` the cards, `accent` the
+ * primary. Every `on*` role is checked to reach AA on what it sits on, and the fixed accent roles
+ * are built from the palette rather than left at Material's baseline purple.
+ */
 fun KopuzPalette.colorScheme(): ColorScheme {
     val bg = Color(bg)
     val raised = Color(raised)
     val text = Color(text)
     val muted = Color(textMuted)
-    val accent = Color(accent)
+    val accent = visible(Color(accent), bg, dark)
     val accentSoft = Color(accentSoft)
-    val accentAlt = Color(accentAlt)
+    val accentAlt = visible(Color(accentAlt), bg, dark)
     val accentDeep = Color(accentDeep)
-    val highlight = Color(highlight)
+    val highlight = visible(Color(highlight), bg, dark)
     val highlightDark = Color(highlightDark)
     val surface = Color(surface)
-    val danger = Color(danger)
+    val danger = visible(Color(danger), bg, dark)
+    val toward = if (dark) Color.Black else Color.White
     val step = { amount: Float -> lerp(bg, raised, amount) }
+    val primaryContainer = lerp(accentDeep, accent, if (dark) 0.35f else 0.25f)
+    val secondaryContainer = lerp(raised, accent, 0.22f)
+    val tertiaryContainer = lerp(raised, highlightDark, 0.4f)
+    val errorContainer = lerp(bg, danger, 0.3f)
+    val primaryFixed = lerp(accent, Color.White, 0.7f)
+    val primaryFixedDim = lerp(accent, Color.White, 0.45f)
+    val secondaryFixed = lerp(accentAlt, Color.White, 0.7f)
+    val secondaryFixedDim = lerp(accentAlt, Color.White, 0.45f)
+    val tertiaryFixed = lerp(highlight, Color.White, 0.7f)
+    val tertiaryFixedDim = lerp(highlight, Color.White, 0.45f)
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = accent,
         onPrimary = on(accent),
-        primaryContainer = lerp(accentDeep, accent, if (dark) 0.35f else 0.25f),
-        onPrimaryContainer = if (dark) accentSoft else text,
+        primaryContainer = primaryContainer,
+        onPrimaryContainer = ink(primaryContainer, if (dark) accentSoft else text),
         inversePrimary = accentSoft,
         secondary = accentAlt,
         onSecondary = on(accentAlt),
-        secondaryContainer = lerp(raised, accent, 0.22f),
-        onSecondaryContainer = text,
+        secondaryContainer = secondaryContainer,
+        onSecondaryContainer = ink(secondaryContainer, text),
         tertiary = highlight,
         onTertiary = on(highlight),
-        tertiaryContainer = lerp(raised, highlightDark, 0.4f),
-        onTertiaryContainer = text,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = ink(tertiaryContainer, text),
         background = bg,
         onBackground = text,
         surface = bg,
         onSurface = text,
         surfaceVariant = raised,
-        onSurfaceVariant = muted,
+        onSurfaceVariant = ink(lerp(raised, surface, 0.25f), muted),
         surfaceTint = accent,
-        surfaceBright = step(1.4f),
-        surfaceDim = bg,
-        surfaceContainerLowest = bg,
+        surfaceBright = if (dark) lerp(raised, Color.White, 0.08f) else lerp(bg, Color.White, 0.5f),
+        surfaceDim = if (dark) lerp(bg, Color.Black, 0.3f) else lerp(raised, Color.Black, 0.04f),
+        surfaceContainerLowest = lerp(bg, toward, 0.4f),
         surfaceContainerLow = step(0.5f),
         surfaceContainer = step(0.8f),
         surfaceContainerHigh = raised,
@@ -190,10 +227,23 @@ fun KopuzPalette.colorScheme(): ColorScheme {
         inverseOnSurface = bg,
         error = danger,
         onError = on(danger),
-        errorContainer = lerp(bg, danger, 0.3f),
-        onErrorContainer = text,
+        errorContainer = errorContainer,
+        onErrorContainer = ink(errorContainer, text),
         outline = surface,
         outlineVariant = lerp(raised, surface, 0.4f),
+        primaryFixed = primaryFixed,
+        primaryFixedDim = primaryFixedDim,
+        onPrimaryFixed = on(primaryFixed),
+        onPrimaryFixedVariant = ink(primaryFixed, accentDeep),
+        secondaryFixed = secondaryFixed,
+        secondaryFixedDim = secondaryFixedDim,
+        onSecondaryFixed = on(secondaryFixed),
+        onSecondaryFixedVariant = ink(secondaryFixed, lerp(accentAlt, Color.Black, 0.5f)),
+        tertiaryFixed = tertiaryFixed,
+        tertiaryFixedDim = tertiaryFixedDim,
+        onTertiaryFixed = on(tertiaryFixed),
+        onTertiaryFixedVariant = ink(tertiaryFixed, highlightDark),
+        scrim = Color.Black,
     )
 }
 
@@ -228,6 +278,9 @@ private val KopuzShapes = Shapes(
     medium = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
     large = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    largeIncreased = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+    extraLargeIncreased = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    extraExtraLarge = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
 )
 
 /**
@@ -240,7 +293,8 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Uni
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     val choice = if (style == UiStyle.Kopuz) resolveTheme(view) else ThemeChoice.System
-    val (scheme, extra) = remember(choice, dark) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val (scheme, extra) = remember(choice, dark, configuration) {
         when (choice) {
             is ThemeChoice.Fixed -> choice.palette.colorScheme() to KopuzColors(
                 progress = Color(choice.palette.progress),

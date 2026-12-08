@@ -1,5 +1,9 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,7 +91,7 @@ fun DownloadsScreen(
     }
 
     ListPage(t("downloads"), padding, nav.back, actions = {
-        IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, t("settings")) }
+        IconButton(shapes = IconButtonDefaults.shapes(), onClick = onSettings) { Icon(Icons.Rounded.Settings, t("settings")) }
     }) {
         cache?.let { status ->
             item(key = "cache") {
@@ -132,7 +136,7 @@ fun DownloadsScreen(
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(enabled = query.isNotBlank(), onClick = {
+                    FilledTonalButton(shapes = ButtonDefaults.shapes(), enabled = query.isNotBlank(), onClick = {
                         val text = query.trim()
                         if (text.startsWith("http://") || text.startsWith("https://")) {
                             fetch(text)
@@ -149,7 +153,7 @@ fun DownloadsScreen(
                 headlineContent = { Text(candidate.title) },
                 supportingContent = { Text(listOf(candidate.artist, candidate.album).filter { it.isNotBlank() }.joinToString(" · ")) },
                 trailingContent = {
-                    IconButton(onClick = { fetch(candidate.url) }) { Icon(Icons.Rounded.Download, t("downloader_download")) }
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { fetch(candidate.url) }) { Icon(Icons.Rounded.Download, t("downloader_download")) }
                 },
             )
         }
