@@ -59,6 +59,9 @@ import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.Playhead
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.StateFlow
 
 /** A Fluent message, resolved in the current language. */
 fun t(key: String, vararg args: Pair<String, Any>): String = I18n.t(key, *args)
@@ -245,15 +248,24 @@ private fun MenuEntry(label: String, icon: ImageVector, onClick: () -> Unit) {
     )
 }
 
-/** The playhead advanced every frame while playing; only what reads it redraws. */
+/**
+ * The playhead advanced every frame while playing. Collected here rather than above, so a new
+ * anchor from the daemon recomposes only what reads the position, never the screen that holds it.
+ */
 @Composable
-fun rememberPosition(playhead: Playhead): State<Long> = produceState(playhead.now(), playhead) {
-    value = playhead.now()
-    while (playhead.playing) {
-        withFrameMillis { }
-        value = playhead.now()
+fun rememberPosition(playhead: StateFlow<Playhead>): State<Long> = produceState(playhead.value.now(), playhead) {
+    playhead.collectLatest { head ->
+        value = head.now()
+        while (head.playing) {
+            withFrameMillis { }
+            value = head.now()
+        }
     }
 }
+
+/** The position in whole seconds, which is all a clock label shows, so it recomposes once a second. */
+@Composable
+fun rememberSeconds(position: State<Long>): State<Long> = remember(position) { derivedStateOf { position.value / 1000 } }
 
 @Composable
 fun Centered(padding: PaddingValues, content: @Composable () -> Unit) {

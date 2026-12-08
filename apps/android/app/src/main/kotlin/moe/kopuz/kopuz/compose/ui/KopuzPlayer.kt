@@ -68,6 +68,9 @@ import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
 import moe.kopuz.kopuz.compose.Playhead
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** The desktop's phone bar: cover, two lines, and bare play and next glyphs under a hairline. */
 @Composable
@@ -124,7 +127,7 @@ private enum class Pane { Queue, Lyrics }
 internal fun KopuzNowPlaying(
     track: TrackInfo,
     player: PlayerState?,
-    playhead: Playhead,
+    playhead: StateFlow<Playhead>,
     favorite: Boolean,
     queue: List<QueueItem>,
     cover: CoverLoader,
@@ -273,8 +276,9 @@ private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewM
 
 /** The desktop's seek bar: a hair of track between the two clocks, the played part in the text color, a knob only while dragged. */
 @Composable
-private fun ThinSeek(track: TrackInfo, playhead: Playhead, onSeek: (Long) -> Unit) {
-    val position by rememberPosition(playhead)
+private fun ThinSeek(track: TrackInfo, playhead: StateFlow<Playhead>, onSeek: (Long) -> Unit) {
+    val position = rememberPosition(playhead)
+    val seconds by rememberSeconds(position)
     val duration = track.durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
@@ -285,10 +289,12 @@ private fun ThinSeek(track: TrackInfo, playhead: Playhead, onSeek: (Long) -> Uni
     val fill = MaterialTheme.colorScheme.onSurface
     val rest = wash(Wash.ACTIVE)
     val slider = remember { SliderState() }
-    slider.value = scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f)
+    LaunchedEffect(slider, duration) {
+        snapshotFlow { scrub ?: (position.value.toFloat() / duration).coerceIn(0f, 1f) }.collect { slider.value = it }
+    }
     val clock = TextStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFeatureSettings = "tnum")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(formatTime(scrub?.let { (it * duration).toLong() } ?: position), style = clock)
+        Text(formatTime(scrub?.let { (it * duration).toLong() } ?: (seconds * 1000)), style = clock)
         Slider(
             state = slider,
             onValueChange = { next: Float ->

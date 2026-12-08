@@ -19,9 +19,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
@@ -110,13 +107,17 @@ import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
 import moe.kopuz.kopuz.compose.Playhead
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MiniPlayer(
     track: TrackInfo,
     playing: Boolean,
-    playhead: Playhead,
+    playhead: StateFlow<Playhead>,
     cover: CoverLoader,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -172,7 +173,7 @@ fun MiniPlayer(
 fun NowPlaying(
     track: TrackInfo,
     player: PlayerState?,
-    playhead: Playhead,
+    playhead: StateFlow<Playhead>,
     favorite: Boolean,
     queue: List<QueueItem>,
     cover: CoverLoader,
@@ -449,27 +450,35 @@ internal fun QueueSheet(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSeek: (Long) -> Unit) {
-    val position by rememberPosition(playhead)
+private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: StateFlow<Playhead>, onSeek: (Long) -> Unit) {
+    val position = rememberPosition(playhead)
+    val seconds by rememberSeconds(position)
     val duration = track.durationMs.coerceAtLeast(1)
     var scrub by remember { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
-    val amplitude by animateFloatAsState(
+    val amplitudeState = animateFloatAsState(
         if (playing && scrub == null) 1f else 0f,
         MaterialTheme.motionScheme.slowEffectsSpec(),
         label = "wave",
     )
-    val phase by rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, 1f,
-        infiniteRepeatable(tween(1600, easing = LinearEasing)),
-        label = "phase",
-    )
+    val amplitude by amplitudeState
+    val waving by remember { derivedStateOf { amplitudeState.value > 0f } }
+    val phase = remember { Animatable(0f) }
+    LaunchedEffect(waving) {
+        while (waving) {
+            phase.animateTo(1f, tween(1600, easing = LinearEasing))
+            phase.snapTo(0f)
+        }
+    }
+    val wavePath = remember { Path() }
     val active = MaterialTheme.colorScheme.primary
     val inactive = MaterialTheme.colorScheme.secondaryContainer
     val slider = remember { SliderState() }
-    slider.value = scrub ?: (position.toFloat() / duration).coerceIn(0f, 1f)
+    LaunchedEffect(slider, duration) {
+        snapshotFlow { scrub ?: (position.value.toFloat() / duration).coerceIn(0f, 1f) }.collect { slider.value = it }
+    }
     Column(Modifier.fillMaxWidth()) {
         Slider(
             state = slider,
@@ -504,16 +513,16 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
                     if (end > 0f) {
                         val wave = amplitude * 3.dp.toPx()
                         val length = 28.dp.toPx()
-                        val path = Path().apply {
-                            moveTo(0f, mid)
-                            var x = 0f
-                            while (x <= end) {
-                                lineTo(x, mid + wave * sin((x / length + phase) * 2f * PI.toFloat()))
-                                x += 2f
-                            }
-                            lineTo(end, mid + wave * sin((end / length + phase) * 2f * PI.toFloat()))
+                        val shift = phase.value
+                        wavePath.reset()
+                        wavePath.moveTo(0f, mid)
+                        var x = 0f
+                        while (x <= end) {
+                            wavePath.lineTo(x, mid + wave * sin((x / length + shift) * 2f * PI.toFloat()))
+                            x += 2f
                         }
-                        drawPath(path, active, style = Stroke(stroke, cap = StrokeCap.Round))
+                        wavePath.lineTo(end, mid + wave * sin((end / length + shift) * 2f * PI.toFloat()))
+                        drawPath(wavePath, active, style = Stroke(stroke, cap = StrokeCap.Round))
                     }
                     val start = split + gap
                     if (start < size.width) {
@@ -525,7 +534,7 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
             modifier = Modifier.fillMaxWidth(),
         )
         Row(Modifier.fillMaxWidth()) {
-            val shown = scrub?.let { (it * duration).toLong() } ?: position
+            val shown = scrub?.let { (it * duration).toLong() } ?: (seconds * 1000)
             Text(formatTime(shown), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             if (track.hasDurationMs()) {

@@ -7,6 +7,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +52,10 @@ fun Modifier.trackSwipe(
 ): Modifier {
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
+    val next by rememberUpdatedState(onNext)
+    val previous by rememberUpdatedState(onPrevious)
+    val up by rememberUpdatedState(onUp)
+    val down by rememberUpdatedState(onDown)
     val x = remember { Animatable(0f) }
     val y = remember { Animatable(0f) }
     val snapBack = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
@@ -70,10 +76,10 @@ fun Modifier.trackSwipe(
                     when {
                         abs(dx) > threshold && abs(dx) > abs(dy) -> {
                             haptics.confirm()
-                            if (dx < 0) onNext() else onPrevious()
+                            if (dx < 0) next() else previous()
                         }
-                        dy < -threshold && onUp != null -> onUp()
-                        dy > threshold && onDown != null -> onDown()
+                        dy < -threshold -> up?.invoke()
+                        dy > threshold -> down?.invoke()
                     }
                     scope.launch { x.animateTo(0f, snapBack) }
                     scope.launch { y.animateTo(0f, snapBack) }

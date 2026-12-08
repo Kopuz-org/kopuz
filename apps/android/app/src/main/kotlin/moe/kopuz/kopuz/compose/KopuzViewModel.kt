@@ -34,6 +34,7 @@ import kopuz.v1.KopuzOuterClass.DiscoverRows
 import kopuz.v1.KopuzOuterClass.DraftCheck
 import kopuz.v1.KopuzOuterClass.ForYou
 import kopuz.v1.KopuzOuterClass.JobProgress
+import kopuz.v1.KopuzOuterClass.Table
 import kopuz.v1.KopuzOuterClass.Lyrics
 import kopuz.v1.KopuzOuterClass.NetworkStatus
 import kopuz.v1.KopuzOuterClass.NoticeLevel
@@ -117,7 +118,10 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     /** This device's monotonic clock minus the daemon's, from the last player state. */
     private var clockOffset = 0L
 
-    private val covers = LruCache<String, ImageBitmap>(64)
+    /** Sized in bytes, an eighth of the heap: a count lets a page of full-size covers exhaust memory. */
+    private val covers = object : LruCache<String, ImageBitmap>((Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
 
     init {
         viewModelScope.launch {
@@ -212,8 +216,13 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             Event.KindCase.LIBRARY_INVALIDATED -> daemon?.let {
-                loadLibrary(it)
-                runCatching { _favorites.value = it.favorites() }
+                when (event.libraryInvalidated.table) {
+                    Table.TABLE_SERVERS, Table.TABLE_PLUGINS -> loadSources(it)
+                    else -> {
+                        loadLibrary(it)
+                        runCatching { _favorites.value = it.favorites() }
+                    }
+                }
             }
             Event.KindCase.QUEUE_CHANGED -> daemon?.let { loadQueue(it) }
             Event.KindCase.RESYNC -> refresh()
