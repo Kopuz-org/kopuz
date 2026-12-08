@@ -231,8 +231,29 @@ pub fn lock(dir: &Path) -> Result<std::fs::File, MarketError> {
         .truncate(false)
         .write(true)
         .open(dir.join(LOCK_FILE))?;
-    file.lock()?;
+    lock_exclusive(&file)?;
     Ok(file)
+}
+
+/// Android's std has no `File::lock`, so the flock it would have used is called directly, on the
+/// descriptor `file` keeps open for the whole call.
+#[cfg(target_os = "android")]
+fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    file.lock()
 }
 
 const LOCK_FILE: &str = ".lock";
