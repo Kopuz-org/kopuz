@@ -65,7 +65,11 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         value = viewModel.pluginPanels().filter { K.PanelPlace.PANEL_PLACE_NOW_PLAYING in it.placesList }
     }
     Box {
-        FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+        if (kopuzLook()) {
+            QuietButton(Icons.Rounded.MoreVert, t("more_options"), onClick = { menu = true }, tone = Tone.Scrim)
+        } else {
+            FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             val close = { menu = false }
             DropdownMenuItem(text = { Text(t("playback_speed")) }, leadingIcon = { Icon(Icons.Rounded.Speed, null) }, onClick = {

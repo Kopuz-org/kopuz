@@ -290,7 +290,11 @@ fun KopuzApp(
     }
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
-        if (wide) {
+        val kopuz = kopuzLook()
+        val entries = tabs.map { tab -> NavEntry(tab.label, tab.icon, stack.first() == tab.route) { select(tab) } }
+        if (wide && kopuz) {
+            KopuzRail(entries, wide = LocalConfiguration.current.screenWidthDp >= 840)
+        } else if (wide) {
             val rail = rememberWideNavigationRailState(
                 if (LocalConfiguration.current.screenWidthDp >= 840) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
             )
@@ -337,7 +341,9 @@ fun KopuzApp(
                             onPrevious = viewModel::previous,
                         )
                     }
-                    if (!wide) ShortNavigationBar {
+                    if (!wide && kopuz) {
+                        KopuzTabBar(entries)
+                    } else if (!wide) ShortNavigationBar {
                         val root = stack.first()
                         tabs.forEach { tab ->
                             ShortNavigationBarItem(
@@ -546,7 +552,7 @@ private fun LibraryScreen(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             Column {
-                LargeFlexibleTopAppBar(
+                PageBar(
                     title = { Text(t("library")) },
                     subtitle = if (library.tracks.isNotEmpty()) {
                         { Text(t("track_count", "count" to library.tracks.size)) }
@@ -681,7 +687,7 @@ fun DetailScreen(
     Scaffold(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            PageBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = subtitle?.let {
                     {

@@ -181,7 +181,7 @@ fun HomeScreen(
     Scaffold(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            PageBar(
                 title = { Text(t("home")) },
                 actions = {
                     Box {
@@ -514,7 +514,7 @@ fun CatalogScreen(
     Scaffold(
         modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            PageBar(
                 title = { Text(detail?.title ?: item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = (detail?.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() })
                     ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },

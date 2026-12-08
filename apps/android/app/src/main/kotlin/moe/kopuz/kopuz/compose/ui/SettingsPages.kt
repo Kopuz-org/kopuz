@@ -352,9 +352,8 @@ private fun PluginsPage(viewModel: KopuzViewModel, padding: PaddingValues, onBac
                 list.pluginsList.forEach { plugin ->
                     row { shapes ->
                         val installed = plugin.hasInstalledVersion()
-                        SegmentedListItem(
-                            shapes = shapes,
-                            colors = groupColors(),
+                        GroupItem(
+                            shapes,
                             supportingContent = {
                                 Column {
                                     Text(plugin.description, maxLines = 3)

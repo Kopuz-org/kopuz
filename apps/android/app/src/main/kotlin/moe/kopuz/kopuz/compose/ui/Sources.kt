@@ -99,11 +99,10 @@ fun SourceRows(viewModel: KopuzViewModel, sources: List<SourceInfo>, onEdit: (So
         sources.forEach { source ->
             row { shapes ->
                 var menu by remember(source.id) { mutableStateOf(false) }
-                SegmentedListItem(
+                GroupItem(
+                    shapes,
                     selected = source.active,
                     onClick = { if (!source.active) viewModel.selectSource(source) },
-                    shapes = shapes,
-                    colors = groupColors(),
                     supportingContent = {
                         val line = listOfNotNull(
                             I18n.text(source.service.name).takeIf { it.isNotBlank() },
@@ -244,7 +243,7 @@ fun LoginDialog(viewModel: KopuzViewModel, source: SourceInfo, onDone: () -> Uni
 fun ServicePicker(services: List<ServiceInfo>, onPick: (ServiceInfo) -> Unit, onBack: () -> Unit) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            PageBar(large = false, 
                 title = { Text(t("choose_service")) },
                 navigationIcon = { IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) } },
             )
@@ -324,7 +323,7 @@ fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Un
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
-            TopAppBar(
+            PageBar(large = false, 
                 title = { Text(existing?.name ?: service?.let { I18n.text(it.name) } ?: t("add_source")) },
                 navigationIcon = { IconButton(shapes = IconButtonDefaults.shapes(), onClick = onDone) { Icon(Icons.Rounded.Close, t("cancel")) } },
             )

@@ -123,6 +123,10 @@ fun MiniPlayer(
     onOpen: () -> Unit,
     onPrevious: () -> Unit = {},
 ) {
+    if (kopuzLook()) {
+        KopuzMiniPlayer(track, playing, cover, onToggle, onNext, onOpen, onPrevious)
+        return
+    }
     val haptics = rememberHaptics()
     val position by rememberPosition(playhead)
     val duration = track.durationMs.coerceAtLeast(1)
@@ -178,6 +182,10 @@ fun NowPlaying(
     playingFrom: String? = null,
     onPlayingFrom: (() -> Unit)? = null,
 ) {
+    if (kopuzLook()) {
+        KopuzNowPlaying(track, player, playhead, favorite, queue, cover, onClose, viewModel, actions, playingFrom, onPlayingFrom)
+        return
+    }
     val playing = player?.phase == Phase.PHASE_PLAYING
     val shuffle = player?.queue?.shuffle == true
     val loop = player?.queue?.loop ?: LoopMode.LOOP_MODE_NONE
@@ -350,7 +358,7 @@ fun NowPlaying(
 
 /** The playing cover behind Now Playing, blurred and darkened by the cover-art background settings, fading into the surface. */
 @Composable
-private fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
+internal fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
     val config = view?.config
     val blur = config?.coverArtBlur?.takeIf { it > 0 } ?: DEFAULT_BLUR
     val darkening = config?.coverArtDarkening?.coerceAtMost(95) ?: DEFAULT_DARKENING
@@ -370,7 +378,7 @@ private const val DEFAULT_BLUR = 80
 private const val DEFAULT_DARKENING = 60
 
 @Composable
-private fun QueueSheet(
+internal fun QueueSheet(
     queue: List<QueueItem>,
     currentIndex: Int?,
     cover: CoverLoader,
@@ -379,12 +387,15 @@ private fun QueueSheet(
 ) {
     val list = rememberLazyListState()
     val haptics = rememberHaptics()
+    val kopuz = kopuzLook()
     LaunchedEffect(currentIndex) { if (currentIndex != null) list.scrollToItem(currentIndex.coerceAtLeast(0)) }
-    Text(
-        t("up_next"),
-        style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-    )
+    if (!kopuz) {
+        Text(
+            t("up_next"),
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+    }
     LazyColumn(state = list) {
         items(queue, key = { "${it.index}:${it.track.key}" }) { item ->
             val current = item.index == currentIndex
@@ -411,9 +422,15 @@ private fun QueueSheet(
                 headlineContent = { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingContent = {
-                    Cover(Art.Track(item.track.key), false, cover, MaterialTheme.shapes.medium, Modifier.size(48.dp))
+                    Cover(Art.Track(item.track.key), false, cover, if (kopuz) RoundedCornerShape(6.dp) else MaterialTheme.shapes.medium, Modifier.size(if (kopuz) 40.dp else 48.dp))
                 },
-                colors = ListItemDefaults.colors(
+                colors = if (kopuz) {
+                    ListItemDefaults.colors(
+                        containerColor = if (current) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.background,
+                        headlineColor = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else ListItemDefaults.colors(
                     containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                     headlineColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
                     supportingColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
