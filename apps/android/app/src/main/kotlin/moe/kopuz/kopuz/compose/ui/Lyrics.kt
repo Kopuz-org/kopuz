@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kopuz.v1.KopuzOuterClass.Lyrics
 import moe.kopuz.kopuz.compose.Playhead
+import kotlinx.coroutines.flow.StateFlow
 
 /** Loading, then the lyrics the daemon found for the track, or a line saying there are none. */
 private sealed interface LyricsLoad {
@@ -40,7 +41,7 @@ private sealed interface LyricsLoad {
 @Composable
 fun LyricsView(
     trackKey: String,
-    playhead: Playhead,
+    playhead: StateFlow<Playhead>,
     load: suspend (String) -> Lyrics?,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -66,7 +67,7 @@ fun LyricsView(
 }
 
 @Composable
-private fun SyncedLyrics(lyrics: Lyrics, playhead: Playhead, onSeek: (Long) -> Unit) {
+private fun SyncedLyrics(lyrics: Lyrics, playhead: StateFlow<Playhead>, onSeek: (Long) -> Unit) {
     val lines = remember(lyrics) { lyrics.syncedList.filter { !it.background } }
     val position by rememberPosition(playhead)
     val active by remember(lines) {

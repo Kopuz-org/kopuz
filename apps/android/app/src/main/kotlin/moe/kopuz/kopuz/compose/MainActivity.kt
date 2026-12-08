@@ -17,6 +17,7 @@ import androidx.activity.SystemBarStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.luminance
 import androidx.activity.compose.setContent
@@ -84,10 +85,11 @@ class MainActivity : ComponentActivity(), AppHost {
                     }
                     enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
                 }
-                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val prefs = remember { getSharedPreferences(PREFS, MODE_PRIVATE) }
+                val onboarded = remember { prefs.getBoolean(ONBOARDED, false) }
                 KopuzApp(
                     viewModel = viewModel,
-                    onboarded = prefs.getBoolean(ONBOARDED, false),
+                    onboarded = onboarded,
                     onOnboarded = { prefs.edit().putBoolean(ONBOARDED, true).apply() },
                     pickFolder = { reply ->
                         pendingFolder = reply

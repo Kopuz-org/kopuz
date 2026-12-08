@@ -7,8 +7,15 @@ import androidx.compose.material3.SearchBar
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material3.IconButtonDefaults
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
+import androidx.activity.BackEventCompat
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.WindowInsets
@@ -171,7 +178,7 @@ fun KopuzApp(
 ) {
     val library by viewModel.library.collectAsStateWithLifecycle()
     val player by viewModel.player.collectAsStateWithLifecycle()
-    val playhead by viewModel.playhead.collectAsStateWithLifecycle()
+    val playhead = viewModel.playhead
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val queue by viewModel.queue.collectAsStateWithLifecycle()
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
@@ -237,8 +244,10 @@ fun KopuzApp(
         stack += next
     }
 
+    val pages = rememberSaveableStateHolder()
+
     fun back() {
-        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (stack.size > 1) pages.removeState(pageKey(stack.lastIndex, stack.removeAt(stack.lastIndex)))
     }
 
     val nav = Navigate(
@@ -259,7 +268,19 @@ fun KopuzApp(
             backProgress = 0f
         }
     }
-    BackHandler(enabled = !expanded && stack.size > 1) { back() }
+    var pageBack by remember { mutableFloatStateOf(0f) }
+    var pageEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    PredictiveBackHandler(enabled = !expanded && stack.size > 1) { events ->
+        try {
+            events.collect { event ->
+                pageEdge = event.swipeEdge
+                pageBack = event.progress
+            }
+            back()
+        } finally {
+            pageBack = 0f
+        }
+    }
 
     if (welcome) {
         CompositionLocalProvider(LocalFolderPicker provides pickFolder) {
@@ -285,6 +306,7 @@ fun KopuzApp(
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     fun select(tab: Tab) {
         if (stack.first() != tab.route) haptics.tick()
+        stack.forEachIndexed { depth, page -> pages.removeState(pageKey(depth, page)) }
         stack.clear()
         stack += tab.route
     }
@@ -358,6 +380,25 @@ fun KopuzApp(
             },
         ) { padding ->
             val current = track?.key
+            val depth = stack.lastIndex
+            val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+            val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
+                modifier = Modifier.graphicsLayer {
+                    val progress = pageBack
+                    val scale = 1f - progress * 0.1f
+                    scaleX = scale
+                    scaleY = scale
+                    val toward = if (pageEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                    translationX = toward * progress * size.width * 0.05f
+                    shape = RoundedCornerShape((progress * 32).dp)
+                    clip = progress > 0f
+                },
+                label = "page",
+            ) { route ->
+            pages.SaveableStateProvider(pageKey(depth, route)) {
             when (route) {
                 Route.Home -> HomeScreen(
                     viewModel, capabilities, library.tracks.size, padding,
@@ -413,13 +454,17 @@ fun KopuzApp(
                     onBack = ::back,
                 )
                 is Route.Sources -> when (val editor = route.editor) {
-                    SourceEditor.PickService -> ServicePicker(services, onPick = {
-                        back()
-                        open(Route.Sources(SourceEditor.New(it)))
-                    }, onBack = ::back)
+                    SourceEditor.PickService -> AboveBottomBar(padding) {
+                        ServicePicker(services, onPick = {
+                            back()
+                            open(Route.Sources(SourceEditor.New(it)))
+                        }, onBack = ::back)
+                    }
                     is SourceEditor.Tools -> SourceToolsScreen(editor.source, viewModel, padding, ::back)
-                    else -> SourceForm(viewModel, editor, onDone = ::back)
+                    else -> AboveBottomBar(padding) { SourceForm(viewModel, editor, onDone = ::back) }
                 }
+            }
+            }
             }
         }
         }
@@ -911,4 +956,14 @@ private fun SearchScreen(
             }
         }
     }
+}
+
+/** Per stack slot, by hash: a route's text can hold a source's credentials, and keys reach the saved-state bundle. */
+private fun pageKey(depth: Int, route: Route): String = "$depth:${route::class.simpleName}:${route.hashCode()}"
+
+/** For a screen with a Scaffold of its own: it ends above the mini player and tab bar instead of running under them. */
+@Composable
+private fun AboveBottomBar(padding: PaddingValues, content: @Composable () -> Unit) {
+    val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
+    Box(Modifier.padding(bottom).consumeWindowInsets(bottom)) { content() }
 }
