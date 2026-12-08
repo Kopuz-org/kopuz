@@ -12,7 +12,7 @@ use client::ClippslyClient;
 use kopuz_plugin_sdk::{
     Album, ArtistCredit, AuthOutcome, AuthSession, Connection, LibrarySnapshot, PlaylistEntry,
     PlaylistMeta, Result, Source, SourceError, StorageQuota, StreamInfo, StreamQuality, Track,
-    cover,
+    UploadAlbum, UploadFile, UploadTargets, cover,
 };
 
 const SERVICE: &str = "clippsly";
@@ -129,10 +129,29 @@ impl Source for Clippsly {
         })
     }
 
-    fn upload_track(&self, filename: &str, content: Vec<u8>) -> Result<()> {
+    fn upload_track(&self, filename: &str, content: Vec<u8>, album: Option<&str>) -> Result<()> {
         let client = self.client()?;
+        let chosen = album
+            .map(|id| {
+                id.parse::<u64>()
+                    .map_err(|_| SourceError::InvalidInput("not a Clippsly album".into()))
+            })
+            .transpose()?;
         let tags = tags::read(&content);
         let track = client.upload(filename, content, &tags)?;
+        if let Some(album) = chosen {
+            // The file is in the locker by now, so the error says so rather
+            // than invite a second upload.
+            return track
+                .ok_or_else(malformed_upload)
+                .and_then(|track| place_in_album(client, album, track, tags.track_number))
+                .map_err(|error| {
+                    kopuz_plugin_sdk::warn!("Clippsly upload kept out of album {album}: {error:?}");
+                    SourceError::Backend(
+                        "the track was uploaded, but Clippsly did not add it to the album".into(),
+                    )
+                });
+        }
         // The upload stands whatever happens here; failing the call would
         // only invite a duplicate upload.
         if let (Some(track), Some(album)) = (track, tags.album.as_deref())
@@ -141,6 +160,44 @@ impl Source for Clippsly {
             kopuz_plugin_sdk::warn!("Clippsly upload kept out of album {album}: {error:?}");
         }
         Ok(())
+    }
+
+    fn upload_album(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        files: Vec<UploadFile>,
+    ) -> Result<()> {
+        let client = self.client()?;
+        // The album's cover and, unless one was given, its artist are the first file's.
+        let tags = files
+            .first()
+            .map(|file| tags::read(&file.content))
+            .unwrap_or_default();
+        let artist = artist.or(tags.album_artist.as_deref().or(tags.artist.as_deref()));
+        let files = files
+            .into_iter()
+            .map(|file| (file.filename, file.content))
+            .collect();
+        client.upload_album(title, artist, tags.cover.as_ref(), files)
+    }
+
+    fn upload_targets(&self) -> Result<UploadTargets> {
+        let mut albums: Vec<UploadAlbum> = self
+            .client()?
+            .albums()?
+            .into_iter()
+            .map(|album| UploadAlbum {
+                id: album.id.to_string(),
+                title: album.title,
+                artist: album.artist.filter(|artist| !artist.trim().is_empty()),
+            })
+            .collect();
+        albums.sort_by_cached_key(|album| album.title.to_lowercase());
+        Ok(UploadTargets {
+            albums,
+            new_albums: true,
+        })
     }
 
     fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>> {
@@ -231,15 +288,37 @@ fn file_into_album(
     let Some(id) = album_for(&client.albums()?, album, artist) else {
         return Ok(());
     };
-    client.add_album_tracks(id, &[track])?;
-    let Some(number) = tags.track_number else {
+    place_in_album(client, id, track, tags.track_number)
+}
+
+fn place_in_album(
+    client: &ClippslyClient,
+    album: u64,
+    track: u64,
+    number: Option<u32>,
+) -> Result<()> {
+    client.add_album_tracks(album, &[track])?;
+    let Some(number) = number else {
         return Ok(());
     };
-    let current = client.album_track_ids(id)?;
-    if let Some(order) = placed(&current, track, number) {
-        client.reorder_album(id, &order)?;
+    // The track is in the album by now; only its position is left to lose.
+    let ordered =
+        client
+            .album_track_ids(album)
+            .and_then(|current| match placed(&current, track, number) {
+                Some(order) => client.reorder_album(album, &order),
+                None => Ok(()),
+            });
+    if let Err(error) = ordered {
+        kopuz_plugin_sdk::warn!(
+            "Clippsly track {track} left at the end of album {album}: {error:?}"
+        );
     }
     Ok(())
+}
+
+fn malformed_upload() -> SourceError {
+    SourceError::Backend("Clippsly did not name the uploaded track".into())
 }
 
 /// The album with this title by this artist. Without an artist on both

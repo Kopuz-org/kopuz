@@ -318,7 +318,17 @@ calls! {
         quality: wit::StreamQuality => quality
     ) -> Fallible<wit::StreamInfo>;
     fn download_track => call_download_track(item_id: &str => item_id) -> Fallible<Vec<u8>>;
-    fn upload_track => call_upload_track(filename: &str => filename, content: &[u8] => content) -> Fallible<()>;
+    fn upload_track => call_upload_track(
+        filename: &str => filename,
+        content: &[u8] => content,
+        album: Option<&str> => album
+    ) -> Fallible<()>;
+    fn upload_album => call_upload_album(
+        title: &str => title,
+        artist: Option<&str> => artist,
+        files: &[wit::UploadFile] => files
+    ) -> Fallible<()>;
+    fn upload_targets => call_upload_targets() -> Fallible<wit::UploadTargets>;
     fn storage_quota => call_storage_quota() -> Fallible<wit::StorageQuota>;
 
     fn start_radio => call_start_radio(seed_ref: &str => seed_ref) -> Fallible<wit::TrackPage>;

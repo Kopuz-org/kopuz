@@ -188,6 +188,7 @@ playlist_name_input = Çalma Listesi Adı
 browser_sign_in_needs_host = Tarayıcıyla oturum açmak için ana makineye erişim gerekiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 browser_playback_needs_host = Oynatma, ana makinedeki bir tarayıcıda çalışır ve bu Flatpak henüz ona erişemiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Medya Sunucusu
 saved_servers = Kayıtlı Sunucular
@@ -1050,6 +1051,19 @@ music_uploaded =
        *[other] { $count } dosya yüklendi.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music

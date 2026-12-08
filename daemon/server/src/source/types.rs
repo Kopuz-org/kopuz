@@ -584,6 +584,27 @@ pub struct StorageQuota {
     pub remaining_bytes: u64,
 }
 
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// Where an upload can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadTargets {
+    pub albums: Vec<UploadAlbum>,
+    /// Whether [`super::MediaSource::upload_album`] is supported.
+    pub new_albums: bool,
+}
+
+pub struct UploadFile {
+    pub filename: String,
+    pub content: Vec<u8>,
+}
+
 pub struct RemotePlayQueue {
     pub tracks: Vec<reader::Track>,
     /// The playing track's item id, matched against `tracks[i].id.key()`.

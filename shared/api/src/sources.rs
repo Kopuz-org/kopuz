@@ -153,6 +153,8 @@ pub struct ServiceInfo {
     /// A colour to tint its rows with.
     pub accent: String,
     pub experimental: bool,
+    /// Tagged as sponsored where sources are picked.
+    pub sponsored: bool,
     pub fields: Vec<FieldSpec>,
 }
 
@@ -465,6 +467,39 @@ pub struct StorageQuota {
 
 pub struct TrackUpload {
     pub source_id: String,
+    pub filename: String,
+    pub content: Vec<u8>,
+    /// The id of an [`UploadAlbum`] to file the track into. `None` leaves
+    /// the album to what the file's own tags say.
+    pub album: Option<String>,
+}
+
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// Where an upload to a source can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadTargets {
+    pub albums: Vec<UploadAlbum>,
+    /// Whether the source takes an [`AlbumUpload`].
+    pub new_albums: bool,
+}
+
+/// Several files sent together as one new album. Their sizes add up to no
+/// more than [`MAX_MUSIC_UPLOAD_BYTES`].
+pub struct AlbumUpload {
+    pub source_id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub files: Vec<UploadFile>,
+}
+
+pub struct UploadFile {
     pub filename: String,
     pub content: Vec<u8>,
 }

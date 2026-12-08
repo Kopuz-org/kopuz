@@ -255,6 +255,7 @@ playlist_name_input = Pangalan ng Playlist
 browser_sign_in_needs_host = Kailangan ng pag-sign in sa browser ng access sa host. Patakbuhin ang command sa ibaba at i-restart ang kopuz.
 browser_playback_needs_host = Tumatakbo ang playback sa isang browser sa host, na hindi pa naaabot ng Flatpak na ito. Patakbuhin ang command sa ibaba at i-restart ang kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Media Server
 saved_servers = Mga Naka-save na Server
@@ -1044,6 +1045,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music

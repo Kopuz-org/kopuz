@@ -149,7 +149,9 @@ API 0.2 adds `set-rating`, `start-mix` (seeded by `album`, `artist` or `tracks`
 in `radio`), `sonic-path`, `fetch-artist-info` and `fetch-radio-stations`; each
 is unsupported unless the plugin implements it. Tracks carry
 `play-count`, `last-played` and `rating`, and a radio or mix page
-says its `basis` (`sonic` or `metadata`). The manifest's `api` is `"0.2"`;
+says its `basis` (`sonic` or `metadata`). `upload-track` takes the album the
+file should join, `upload-album` sends several files as one new album, and
+`upload-targets` says which of the two a source offers. The manifest's `api` is `"0.2"`;
 a plugin built against 0.1 is refused and needs a rebuild. 0.2 was widened
 while only in nightlies, so a plugin built against an earlier 0.2 nightly also
 needs a rebuild: its manifest still passes, but it fails to load.

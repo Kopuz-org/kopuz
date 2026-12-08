@@ -18,11 +18,11 @@
     "kopuz-legacy": {
       "flake": false,
       "locked": {
-        "lastModified": 1796120567,
-        "narHash": "sha256-UeMUYk7qpjA+rw+0CAT9zdkgHHxkllxh8m3wIflF+Qw=",
+        "lastModified": 1796738610,
+        "narHash": "sha256-R7y+eEQQxlibDHGLuZEzanonjmiYPVusB/JPj7RS3xA=",
         "owner": "Kopuz-org",
         "repo": "kopuz-legacy",
-        "rev": "ac76c79788e886da3b0eedade3229bbbf9af0c41",
+        "rev": "d74dae5cc0cda969c73f776e05e45b76042c6cad",
         "type": "github"
       },
       "original": {

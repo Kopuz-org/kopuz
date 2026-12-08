@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::tags::Tags;
+use crate::tags::{Cover, Tags};
 
 pub const MAX_UPLOAD_BYTES: usize = 500 * 1024 * 1024;
 
@@ -176,6 +176,63 @@ fn multipart(
     content.splice(0..0, head);
     content.extend_from_slice(tail.as_bytes());
     Ok((content, format!("multipart/form-data; boundary={boundary}")))
+}
+
+/// A `multipart/form-data` body holding several audio files under one field.
+/// Each file is dropped once it is copied in, so the body and the files are
+/// never both whole in memory.
+fn multipart_files(
+    fields: &[(&str, &str)],
+    attachments: &[Attachment<'_>],
+    file_field: &str,
+    files: Vec<(String, Vec<u8>)>,
+) -> Result<(Vec<u8>, String), SourceError> {
+    let (first, rest) = files
+        .split_first()
+        .ok_or_else(|| SourceError::InvalidInput("an album needs at least one file".into()))?;
+    let others: Vec<&[u8]> = fields
+        .iter()
+        .map(|(_, value)| value.as_bytes())
+        .chain(attachments.iter().map(|attachment| attachment.data))
+        .chain(rest.iter().map(|(_, content)| content.as_slice()))
+        .collect();
+    let boundary = boundary_for(&first.1, &others).ok_or_else(|| {
+        SourceError::InvalidInput("the files hold every multipart boundary tried".into())
+    })?;
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    for attachment in attachments {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                attachment.field, attachment.filename, attachment.content_type
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(attachment.data);
+        body.extend_from_slice(b"\r\n");
+    }
+    let audio: usize = files.iter().map(|(_, content)| content.len()).sum();
+    body.reserve_exact(audio + files.len() * (boundary.len() + 256) + boundary.len() + 8);
+    for (filename, content) in files {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(&content);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Ok((body, format!("multipart/form-data; boundary={boundary}")))
 }
 
 const BOUNDARY_TRIES: u32 = 16;
@@ -475,6 +532,57 @@ impl ClippslyClient {
     }
 }
 
+impl ClippslyClient {
+    /// Uploads several files as one new album.
+    pub fn upload_album(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        cover: Option<&Cover>,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), SourceError> {
+        let mut total: usize = 0;
+        for (filename, content) in &files {
+            validate_upload(filename, content.len())?;
+            total += content.len();
+        }
+        if total > MAX_UPLOAD_BYTES {
+            return Err(SourceError::InvalidInput(
+                "an album must be no larger than 500 MiB".into(),
+            ));
+        }
+        if total as u64 > self.storage()?.quota_remaining_bytes {
+            return Err(SourceError::InvalidInput(
+                "the album exceeds the remaining Clippsly storage quota".into(),
+            ));
+        }
+        let clean = |value: &str| value.replace(['\r', '\n'], " ");
+        let (title, artist) = (clean(title), artist.map(clean));
+        let mut fields = vec![("album_title", title.as_str())];
+        if let Some(artist) = &artist {
+            fields.push(("artist", artist.as_str()));
+        }
+        let attachments: Vec<Attachment<'_>> = cover
+            .iter()
+            .map(|cover| Attachment {
+                field: "cover",
+                filename: cover.filename,
+                content_type: cover.content_type,
+                data: &cover.data,
+            })
+            .collect();
+        // The spec lists `files` as an array; a form carries one as repeated `files[]` parts.
+        let (body, content_type) = multipart_files(&fields, &attachments, "files[]", files)?;
+        Self::response(
+            self.request("POST", "v1/upload/album")?
+                .timeout(Duration::from_secs(1800))
+                .header("Content-Type", content_type)
+                .body(body),
+        )
+        .map(drop)
+    }
+}
+
 /// Form fields hold no CR or LF: one would end the part early.
 fn upload_fields(tags: &Tags) -> Vec<(&'static str, String)> {
     let clean = |value: &str| value.replace(['\r', '\n'], " ");
@@ -685,6 +793,31 @@ mod tests {
         let taken = boundary_for(b"audio", &[]).unwrap();
         let chosen = boundary_for(b"audio", &[taken.as_bytes()]).unwrap();
         assert_ne!(taken, chosen);
+    }
+
+    #[test]
+    fn an_album_body_holds_every_file_under_one_field() {
+        let files = vec![
+            ("one.flac".to_string(), b"first".to_vec()),
+            ("two.flac".to_string(), b"second".to_vec()),
+        ];
+        let (body, content_type) =
+            multipart_files(&[("album_title", "Hits")], &[], "files[]", files).unwrap();
+        let boundary = content_type.rsplit_once('=').unwrap().1;
+        let body = String::from_utf8(body).unwrap();
+        let parts: Vec<&str> = body.split(&format!("--{boundary}")).collect();
+        assert_eq!(
+            parts.len(),
+            5,
+            "three parts between the opening and the close"
+        );
+        assert!(parts[1].contains("name=\"album_title\"\r\n\r\nHits\r\n"));
+        assert!(parts[2].contains("name=\"files[]\"; filename=\"one.flac\""));
+        assert!(parts[2].ends_with("\r\n\r\nfirst\r\n"));
+        assert!(parts[3].contains("name=\"files[]\"; filename=\"two.flac\""));
+        assert!(parts[3].ends_with("\r\n\r\nsecond\r\n"));
+        assert_eq!(parts[4], "--\r\n");
+        assert!(multipart_files(&[], &[], "files[]", Vec::new()).is_err());
     }
 
     #[test]

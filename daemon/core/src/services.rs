@@ -104,6 +104,7 @@ pub fn all() -> Vec<ServiceInfo> {
             icon: icon(*service),
             accent: accent(*service).to_string(),
             experimental: matches!(service, MusicService::Spotify),
+            sponsored: matches!(service, MusicService::Clippsly),
             fields: add_fields(*service),
         })
         .collect();
@@ -129,6 +130,7 @@ fn plugin_service_info(own: &server::plugins::OwnService) -> ServiceInfo {
             .clone()
             .unwrap_or_else(|| PLUGIN_ACCENT.to_string()),
         experimental: own.origin != plugin_host::Origin::Bundled,
+        sponsored: false,
         fields: match (&service.url, own.reads_folders) {
             (_, true) => vec![directories_field(&[])],
             (Some(_), false) => Vec::new(),
@@ -202,6 +204,7 @@ pub fn folders() -> ServiceInfo {
         icon: Icon::Class("fa-solid fa-folder-tree".into()),
         accent: "#6366f1".to_string(),
         experimental: false,
+        sponsored: false,
         fields: vec![folder_source_field(&[])],
     }
 }

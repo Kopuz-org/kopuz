@@ -1,9 +1,6 @@
 //! What a source card offers past its options: the account it plays as, a connection test, cloud storage.
 
-use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
-
-use api::{CheckOutcome, CheckStep, ConnectionCheck, JobKind, SourceAccount, StorageQuota, Table};
+use api::{CheckOutcome, CheckStep, ConnectionCheck, SourceAccount, StorageQuota, Table};
 use components::format::{t, t_with};
 use components::settings::Choice;
 use components::{icons, style};
@@ -12,19 +9,16 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_fl
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Div, Entity, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled, Subscription, Window, div,
+    Render, SharedString, Styled, Subscription, Window, div,
 };
 use link::Link;
-use store::{JobsModel, Notices, Query, SourcesModel};
+use store::{Notices, Query, SourcesModel};
 
 use crate::ui;
 
 /// `text-white/90` on a test step, `text-white/50` on what the source answered.
 const STEP: f32 = 0.90;
 const DETAIL: f32 = 0.50;
-
-/// The `accept` list the Dioxus upload input offered.
-const AUDIO: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "wma", "aiff"];
 
 /// The rule over each block, the way the card already separates its folders and options.
 fn block(cx: &App) -> Div {
@@ -301,12 +295,11 @@ fn report_text(checks: &[ConnectionCheck]) -> String {
     text
 }
 
-/// The source's cloud storage: how full it is, and an upload when the source takes one.
+/// The source's cloud storage: how full it is, and the way into the upload dialog when the source takes one.
 pub struct CloudStorage {
     source_id: String,
     uploads: bool,
     quota: Entity<Query<StorageQuota>>,
-    uploading: Option<SharedString>,
     _subscription: Subscription,
 }
 
@@ -328,7 +321,6 @@ impl CloudStorage {
             source_id,
             uploads: false,
             quota,
-            uploading: None,
             _subscription: subscription,
         }
     }
@@ -340,101 +332,14 @@ impl CloudStorage {
         }
     }
 
-    fn pick(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let paths: Vec<PathBuf> = paths.into_iter().filter(|path| is_audio(path)).collect();
-            if paths.is_empty() {
-                return;
-            }
-            this.update(cx, |this, cx| this.upload(paths, cx)).ok();
-        })
-        .detach();
-    }
-
-    /// One file at a time, stopping at the first that fails, as the Dioxus page did.
-    fn upload(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let id = self.source_id.clone();
-        let link = Link::global(cx).clone();
-        cx.spawn(async move |this, cx| {
-            let mut uploaded: i64 = 0;
-            for path in paths {
-                let filename = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let shown = SharedString::from(filename.clone());
-                let started = this.update(cx, |this, cx| {
-                    this.uploading = Some(shown);
-                    cx.notify();
-                });
-                if started.is_err() {
-                    return;
-                }
-                let read = cx
-                    .background_executor()
-                    .spawn(async move { read_capped(&path, api::MAX_MUSIC_UPLOAD_BYTES) })
-                    .await;
-                let content = match read {
-                    Ok(Some(content)) => content,
-                    Ok(None) => {
-                        cx.update(|cx| Notices::error(t("music_upload_too_large"), cx));
-                        break;
-                    }
-                    Err(error) => {
-                        cx.update(|cx| {
-                            Notices::error(
-                                t_with(
-                                    "music_upload_read_failed",
-                                    &[("error", error.to_string().into())],
-                                ),
-                                cx,
-                            )
-                        });
-                        break;
-                    }
-                };
-                let upload = api::TrackUpload {
-                    source_id: id.clone(),
-                    filename,
-                    content,
-                };
-                if let Err(error) = link
-                    .call(move |api| async move { api.upload_track(upload).await })
-                    .await
-                {
-                    cx.update(|cx| Notices::failed(&error, cx));
-                    break;
-                }
-                uploaded += 1;
-            }
-            this.update(cx, |this, cx| {
-                if uploaded > 0 {
-                    Notices::info(t_with("music_uploaded", &[("count", uploaded.into())]), cx);
-                    let active = SourcesModel::global(cx)
-                        .read(cx)
-                        .active()
-                        .is_some_and(|source| source.id == this.source_id);
-                    if active {
-                        JobsModel::global(cx)
-                            .update(cx, |jobs, cx| jobs.start(JobKind::LibrarySync, cx));
-                    }
-                }
-                this.quota.update(cx, |quota, cx| quota.refresh(cx));
-                this.uploading = None;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+    fn open_upload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let quota = self.quota.clone();
+        crate::upload::open(
+            self.source_id.clone(),
+            move |cx| quota.update(cx, |quota, cx| quota.refresh(cx)),
+            window,
+            cx,
+        );
     }
 }
 
@@ -455,67 +360,22 @@ impl Render for CloudStorage {
             ),
             (None, None) => ui::hint(t("cloud_storage_loading"), cx),
         };
-        let busy = self.uploading.is_some();
-        block(cx)
-            .child(usage)
-            .when(self.uploads, |column| {
-                column.child(
-                    h_flex().child(components::phone::touch_height(
-                        Button::new(SharedString::from(format!("upload-{}", self.source_id)))
-                            .custom(style::soft_button(cx.theme().foreground, cx))
-                            .small()
-                            .icon(icons::icon(icons::PLUS))
-                            .label(t("upload_music"))
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
-                        cx,
-                    )),
-                )
-            })
-            .when_some(self.uploading.clone(), |column, name| {
-                column.child(ui::hint(
-                    t_with("uploading_music", &[("name", name.to_string().into())]),
+        block(cx).child(usage).when(self.uploads, |column| {
+            column.child(
+                h_flex().child(components::phone::touch_height(
+                    Button::new(SharedString::from(format!("upload-{}", self.source_id)))
+                        .custom(style::soft_button(cx.theme().foreground, cx))
+                        .small()
+                        .icon(icons::icon(icons::PLUS))
+                        .label(t("upload_music"))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_upload(window, cx))),
                     cx,
-                ))
-            })
-    }
-}
-
-fn mebibytes(bytes: u64) -> String {
-    format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
-}
-
-fn is_audio(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            AUDIO
-                .iter()
-                .any(|audio| extension.eq_ignore_ascii_case(audio))
+                )),
+            )
         })
+    }
 }
 
-/// The file, or `None` when it is over `limit`: sized from metadata first, and never more than `limit + 1` bytes read.
-fn read_capped(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
-    let file = std::fs::File::open(path)?;
-    if file.metadata()?.len() > limit as u64 {
-        return Ok(None);
-    }
-    let mut content = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut content)?;
-    Ok((content.len() <= limit).then_some(content))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::read_capped;
-
-    #[test]
-    fn read_capped_refuses_a_file_over_the_limit() {
-        let path = std::env::temp_dir().join(format!("kopuz-upload-{}", std::process::id()));
-        std::fs::write(&path, [7u8; 10]).unwrap();
-        assert_eq!(read_capped(&path, 9).unwrap(), None);
-        assert_eq!(read_capped(&path, 10).unwrap(), Some(vec![7u8; 10]));
-        let _ = std::fs::remove_file(&path);
-    }
+pub(crate) fn mebibytes(bytes: u64) -> String {
+    format!("{:.1} MiB", bytes as f64 / 1_048_576.0)
 }

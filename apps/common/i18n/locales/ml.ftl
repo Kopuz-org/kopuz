@@ -279,6 +279,7 @@ playlist_name_input = പ്ലേലിസ്റ്റ് പേര്
 browser_sign_in_needs_host = ബ്രൗസർ സൈൻ-ഇന്നിന് ഹോസ്റ്റിലേക്ക് ആക്സസ് ആവശ്യമാണ്. താഴെയുള്ള കമാൻഡ് പ്രവർത്തിപ്പിച്ച് kopuz പുനരാരംഭിക്കുക.
 browser_playback_needs_host = പ്ലേബാക്ക് ഹോസ്റ്റിലെ ഒരു ബ്രൗസറിലാണ് പ്രവർത്തിക്കുന്നത്, ഈ Flatpak-ന് ഇതുവരെ അവിടേക്ക് എത്താനാകില്ല. താഴെയുള്ള കമാൻഡ് പ്രവർത്തിപ്പിച്ച് kopuz പുനരാരംഭിക്കുക.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = മീഡിയ സെർവർ
 saved_servers = സംരക്ഷിച്ച സെർവറുകൾ
@@ -1088,6 +1089,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music

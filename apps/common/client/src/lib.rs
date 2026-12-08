@@ -1621,6 +1621,43 @@ impl api::PlaylistApi for GrpcApi {
     }
 }
 
+/// An upload's content in the pieces the daemon takes it in.
+fn upload_chunks(content: Vec<u8>) -> impl Iterator<Item = Vec<u8>> {
+    let mut bytes = content.into_iter();
+    std::iter::from_fn(move || {
+        let chunk: Vec<u8> = bytes.by_ref().take(256 * 1024).collect();
+        (!chunk.is_empty()).then_some(chunk)
+    })
+}
+
+/// An album's files as upload messages: each one named, then its content.
+struct AlbumChunks {
+    files: std::vec::IntoIter<api::UploadFile>,
+    content: std::vec::IntoIter<u8>,
+}
+
+impl Iterator for AlbumChunks {
+    type Item = proto::AlbumUploadChunk;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let content: Vec<u8> = self.content.by_ref().take(256 * 1024).collect();
+        if !content.is_empty() {
+            return Some(proto::AlbumUploadChunk {
+                content,
+                ..Default::default()
+            });
+        }
+        let file = self.files.next()?;
+        let total_bytes = file.content.len() as u64;
+        self.content = file.content.into_iter();
+        Some(proto::AlbumUploadChunk {
+            filename: file.filename,
+            total_bytes,
+            ..Default::default()
+        })
+    }
+}
+
 #[async_trait::async_trait]
 impl api::SourceApi for GrpcApi {
     async fn storage_quota(&self, id: String) -> Result<api::StorageQuota, ApiError> {
@@ -1648,14 +1685,11 @@ impl api::SourceApi for GrpcApi {
             filename: upload.filename,
             total_bytes: upload.content.len() as u64,
             content: Vec::new(),
+            album: upload.album,
         };
-        let mut bytes = upload.content.into_iter();
-        let chunks = std::iter::from_fn(move || {
-            let content: Vec<u8> = bytes.by_ref().take(256 * 1024).collect();
-            (!content.is_empty()).then_some(proto::TrackUploadChunk {
-                content,
-                ..Default::default()
-            })
+        let chunks = upload_chunks(upload.content).map(|content| proto::TrackUploadChunk {
+            content,
+            ..Default::default()
         });
         let stream = futures_util::stream::iter(std::iter::once(header).chain(chunks));
         self.client()
@@ -1663,6 +1697,56 @@ impl api::SourceApi for GrpcApi {
             .await
             .map_err(wire_error)?;
         Ok(())
+    }
+
+    async fn upload_album(&self, upload: api::AlbumUpload) -> Result<(), ApiError> {
+        let total: usize = upload.files.iter().map(|file| file.content.len()).sum();
+        if upload.files.iter().any(|file| file.content.is_empty())
+            || total == 0
+            || total > api::MAX_MUSIC_UPLOAD_BYTES
+        {
+            return Err(ApiError::invalid_input(
+                "an album must be between 1 byte and 500 MiB",
+            ));
+        }
+        let header = proto::AlbumUploadChunk {
+            source_id: upload.source_id,
+            title: upload.title,
+            artist: upload.artist,
+            total_bytes: total as u64,
+            ..Default::default()
+        };
+        let files = AlbumChunks {
+            files: upload.files.into_iter(),
+            content: Vec::new().into_iter(),
+        };
+        let stream = futures_util::stream::iter(std::iter::once(header).chain(files));
+        self.client()
+            .upload_album(Request::new(stream))
+            .await
+            .map_err(wire_error)?;
+        Ok(())
+    }
+
+    async fn upload_targets(&self, id: String) -> Result<api::UploadTargets, ApiError> {
+        let targets = self
+            .client()
+            .get_upload_targets(Request::new(proto::SourceId { id }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(api::UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| api::UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     async fn sources(&self) -> Result<Vec<api::SourceInfo>, ApiError> {

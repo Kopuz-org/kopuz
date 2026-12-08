@@ -817,6 +817,23 @@ impl AddSource {
         }
     }
 
+    /// The picker's entries, sorted by name and with sponsored services tagged.
+    fn menu_entries(services: Vec<ServiceInfo>) -> Vec<(SharedString, ServiceInfo)> {
+        let mut entries: Vec<_> = services
+            .into_iter()
+            .map(|service| {
+                let label = Self::service_label(&service);
+                let label = match service.sponsored {
+                    true => SharedString::from(format!("{label} ({})", t("sponsored"))),
+                    false => label,
+                };
+                (label, service)
+            })
+            .collect();
+        entries.sort_by_cached_key(|(_, service)| text(&service.name).to_lowercase());
+        entries
+    }
+
     fn probe_line(&self, cx: &App) -> Option<Callout> {
         let note = self.probe_note(cx)?;
         let tone = match note.warns() {
@@ -829,7 +846,7 @@ impl AddSource {
 
 impl Render for AddSource {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let services = self.offered(cx);
+        let services = Self::menu_entries(self.offered(cx));
         let chosen = self
             .service
             .as_ref()
@@ -890,19 +907,17 @@ impl Render for AddSource {
                         .label(chosen)
                         .disabled(saving)
                         .dropdown_menu(move |mut menu, _, _| {
-                            for service in &services {
+                            for (label, service) in &services {
                                 let service = service.clone();
                                 let this = this.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(Self::service_label(&service)).on_click(
-                                        move |_, window, cx| {
-                                            this.update(cx, |this, cx| {
-                                                this.select(service.clone(), window, cx)
-                                            })
-                                            .ok();
-                                        },
-                                    ),
-                                );
+                                menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                                    move |_, window, cx| {
+                                        this.update(cx, |this, cx| {
+                                            this.select(service.clone(), window, cx)
+                                        })
+                                        .ok();
+                                    },
+                                ));
                             }
                             menu
                         }),

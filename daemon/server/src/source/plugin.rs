@@ -15,7 +15,8 @@ use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
     FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
     Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
-    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, mirror_added, mirror_created,
+    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, UploadFile, UploadTargets,
+    mirror_added, mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -548,11 +549,57 @@ impl MediaSource for PluginSource {
         })
     }
 
-    async fn upload_track(&self, filename: String, content: Vec<u8>) -> Result<(), SourceError> {
-        let uploaded = self.session.upload_track(&filename, &content).await;
+    async fn upload_track(
+        &self,
+        filename: String,
+        content: Vec<u8>,
+        album: Option<String>,
+    ) -> Result<(), SourceError> {
+        let uploaded = self
+            .session
+            .upload_track(&filename, &content, album.as_deref())
+            .await;
         drop(content);
         self.session.release_idle().await;
         answer(uploaded)
+    }
+
+    async fn upload_album(
+        &self,
+        title: String,
+        artist: Option<String>,
+        files: Vec<UploadFile>,
+    ) -> Result<(), SourceError> {
+        let files: Vec<wit::UploadFile> = files
+            .into_iter()
+            .map(|file| wit::UploadFile {
+                filename: file.filename,
+                content: file.content,
+            })
+            .collect();
+        let uploaded = self
+            .session
+            .upload_album(&title, artist.as_deref(), &files)
+            .await;
+        drop(files);
+        self.session.release_idle().await;
+        answer(uploaded)
+    }
+
+    async fn upload_targets(&self) -> Result<UploadTargets, SourceError> {
+        let targets = answer(self.session.upload_targets().await)?;
+        Ok(UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     /// Without favorites of its own, the remote set is kopuz's, so a
