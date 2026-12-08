@@ -23,13 +23,27 @@ flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin swift
 apps/swiftui/
   Package.swift
   Sources/KopuzProto/   the contract: a symlink to kopuz.proto plus the generator config
-  Sources/Kopuz/        the app: Daemon (connection and state), views
+  Sources/Kopuz/
+    Daemon.swift        the connection: socket, event stream, player state, commands
+    Shell.swift         window state: sidebar selection, navigation path, search, inspector
+    ContentView.swift   NavigationSplitView, toolbar search, source menu, inspector
+    PlayerBar.swift     the floating glass player bar
+    HomePage.swift, LibraryPage.swift, DetailPages.swift, SearchPage.swift, InspectorPane.swift
+    Artwork.swift, Components.swift   covers, track rows, tiles, shelves
 ```
+
+## Look
+
+The information architecture is the GPUI app's: a sidebar with Home, Library, Favorites and
+Playlists, search in the toolbar, the source switcher at the top right, and a three-part player
+bar. The chrome is the system's own: `NavigationSplitView`, a unified toolbar with `.searchable`,
+a `Table` for songs, an `.inspector` for Up Next and Lyrics, SF Symbols, the accent color, and
+Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## Connecting to the daemon
 
-- The socket is `~/Library/Caches/kopuz/kopuzd.sock`, or `kopuzd.sock` under `KOPUZ_RUNTIME_DIR`,
-  matching `proto::default_socket_path`. Its 0600 mode is the access control.
+- The socket is `KOPUZ_SOCKET`, else `~/Library/Caches/kopuz/kopuzd.sock`, or `kopuzd.sock` under
+  `KOPUZ_RUNTIME_DIR`, matching `proto::default_socket_path`. Its 0600 mode is the access control.
 - The transport sets `:authority` to `localhost`. Left alone, grpc-swift sends the socket path,
   which the daemon's HTTP/2 server rejects as malformed.
 - When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`, beside
@@ -41,12 +55,14 @@ apps/swiftui/
 
 ## Pages, in order
 
-1. Shell: window, sidebar, player bar. *(this PR: the window, sidebar and a working player bar)*
-2. Library: tracks, albums, artists, playlists (paged), and their detail pages.
-3. Playback: queue, seek, volume, shuffle and repeat; the menu bar's Controls menu and media keys.
-4. Search, with filters from the source's capabilities.
-5. Now Playing: synced lyrics and favorites.
-6. Home, Discover and Radio, gated on `SourceCapabilities`, never on a service name.
+1. Shell: window, sidebar, toolbar search, source menu, player bar, Controls menu. *(done)*
+2. Library: songs table, albums, artists and playlists, and album, artist and playlist pages.
+   *(done; whole tables are read up front, paging comes with large libraries)*
+3. Playback: seek, volume, shuffle and repeat, Up Next and synced lyrics in the inspector.
+   *(done; queue editing, drag to the queue and media keys are next)*
+4. Search, with filters from the source's capabilities. *(songs and albums done; filters next)*
+5. Now Playing: a full-window player.
+6. Discover and Radio, gated on `SourceCapabilities`, never on a service name.
 7. Sources: one generic form for each service's `FieldSpec`s, then check, probe, save and sign in.
 8. Settings as a Settings scene: typed `ConfigEdit`s, locked keys shown as locked with their source.
 9. Plugin panels: one renderer for `PanelBlock`s.
