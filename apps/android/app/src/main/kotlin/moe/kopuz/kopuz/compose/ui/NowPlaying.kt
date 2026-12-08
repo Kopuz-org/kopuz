@@ -2,6 +2,11 @@
 
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.SliderState
 import kotlin.math.sin
 import kotlin.math.PI
@@ -258,20 +263,41 @@ fun NowPlaying(
                 IconToggleButton(checked = shuffle, onCheckedChange = { haptics.toggle(it); viewModel.toggleShuffle() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(Icons.Rounded.Shuffle, t("shuffle"))
                 }
-                FilledTonalIconButton(
-                    onClick = { haptics.tick(); viewModel.previous() },
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
+                val previousPress = remember { MutableInteractionSource() }
+                val playPress = remember { MutableInteractionSource() }
+                val nextPress = remember { MutableInteractionSource() }
+                ButtonGroup(
+                    overflowIndicator = {},
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, t("previous_track"))
-                }
-                PlayPauseButton(playing, viewModel::toggle, large = true)
-                FilledTonalIconButton(
-                    onClick = { haptics.tick(); viewModel.next() },
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize()),
-                ) {
-                    Icon(Icons.Rounded.SkipNext, t("next_track"))
+                    customItem(
+                        buttonGroupContent = {
+                            FilledTonalIconButton(
+                                onClick = { haptics.tick(); viewModel.previous() },
+                                shapes = IconButtonDefaults.shapes(),
+                                interactionSource = previousPress,
+                                modifier = Modifier.animateWidth(previousPress).size(IconButtonDefaults.mediumContainerSize()),
+                            ) { Icon(Icons.Rounded.SkipPrevious, t("previous_track")) }
+                        },
+                        menuContent = {},
+                    )
+                    customItem(
+                        buttonGroupContent = { PlayPauseButton(playing, viewModel::toggle, large = true, interaction = playPress, modifier = Modifier.animateWidth(playPress)) },
+                        menuContent = {},
+                    )
+                    customItem(
+                        buttonGroupContent = {
+                            FilledTonalIconButton(
+                                onClick = { haptics.tick(); viewModel.next() },
+                                shapes = IconButtonDefaults.shapes(),
+                                interactionSource = nextPress,
+                                modifier = Modifier.animateWidth(nextPress).size(IconButtonDefaults.mediumContainerSize()),
+                            ) { Icon(Icons.Rounded.SkipNext, t("next_track")) }
+                        },
+                        menuContent = {},
+                    )
                 }
                 IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(
@@ -281,21 +307,29 @@ fun NowPlaying(
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                FilledTonalIconToggleButton(
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            ) {
+                FilledTonalToggleButton(
                     checked = showLyrics,
                     onCheckedChange = { haptics.toggle(it); showLyrics = it },
-                    shapes = IconButtonDefaults.toggleableShapes(),
-                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide)),
+                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Rounded.Lyrics, t("lyrics"))
+                    Icon(Icons.Rounded.Lyrics, null, Modifier.size(ToggleButtonDefaults.IconSize))
+                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                    Text(t("lyrics"), maxLines = 1)
                 }
-                FilledTonalIconButton(
-                    onClick = { showQueue = true },
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(IconButtonDefaults.mediumContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide)),
+                FilledTonalToggleButton(
+                    checked = showQueue,
+                    onCheckedChange = { haptics.tick(); showQueue = it },
+                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, t("up_next"))
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(ToggleButtonDefaults.IconSize))
+                    Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
+                    Text(t("up_next"), maxLines = 1)
                 }
             }
             if (showLyrics) Spacer(Modifier.height(24.dp)) else Spacer(Modifier.weight(1f))
@@ -446,7 +480,7 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
                 val fraction = state.value
                 Canvas(Modifier.fillMaxWidth().height(16.dp)) {
                     val stroke = 4.dp.toPx()
-                    val gap = 8.dp.toPx()
+                    val gap = 6.dp.toPx() + 2.dp.toPx()
                     val mid = size.height / 2
                     val split = fraction.coerceIn(0f, 1f) * size.width
                     val end = (split - gap).coerceAtLeast(0f)
@@ -487,7 +521,13 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: Playhead, onSe
 /** Play and pause morph between a circle and a rounded square, as Expressive's toggle buttons do. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, large: Boolean) {
+fun PlayPauseButton(
+    playing: Boolean,
+    onToggle: () -> Unit,
+    large: Boolean,
+    interaction: MutableInteractionSource? = null,
+    modifier: Modifier = Modifier,
+) {
     val shapes = if (large) {
         IconButtonDefaults.shapes(
             shape = if (playing) IconButtonDefaults.largeSquareShape else IconButtonDefaults.largeRoundShape,
@@ -499,10 +539,10 @@ fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit, large: Boolean) {
             pressedShape = IconButtonDefaults.mediumPressedShape,
         )
     }
-    val size = if (large) IconButtonDefaults.largeContainerSize() else IconButtonDefaults.mediumContainerSize()
+    val size = if (large) IconButtonDefaults.largeContainerSize(IconButtonDefaults.IconButtonWidthOption.Wide) else IconButtonDefaults.mediumContainerSize()
     val iconSize = if (large) IconButtonDefaults.largeIconSize else IconButtonDefaults.mediumIconSize
     val haptics = rememberHaptics()
-    FilledIconButton(onClick = { haptics.toggle(!playing); onToggle() }, shapes = shapes, modifier = Modifier.size(size)) {
+    FilledIconButton(onClick = { haptics.toggle(!playing); onToggle() }, shapes = shapes, interactionSource = interaction, modifier = modifier.size(size)) {
         Icon(
             if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             t(if (playing) "pause" else "play"),
