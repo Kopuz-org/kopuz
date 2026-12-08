@@ -1976,7 +1976,7 @@ impl Kopuz for KopuzGrpc {
                 if !complete
                     || chunk.total_bytes == 0
                     || !chunk.content.is_empty()
-                    || received + chunk.total_bytes > header.total_bytes
+                    || received.saturating_add(chunk.total_bytes) > header.total_bytes
                 {
                     return Err(Status::invalid_argument("invalid upload chunk"));
                 }

@@ -562,6 +562,15 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
         vec![album.clone(), opening.clone(), content(2), opening.clone()],
         // Files that add up to more than the album declared.
         vec![album.clone(), opening.clone(), content(4), opening.clone()],
+        vec![
+            album.clone(),
+            opening.clone(),
+            content(4),
+            proto::AlbumUploadChunk {
+                total_bytes: u64::MAX,
+                ..opening.clone()
+            },
+        ],
     ] {
         let request = tonic::Request::new(tokio_stream::iter(chunks));
         let error = client.upload_album(request).await.unwrap_err();

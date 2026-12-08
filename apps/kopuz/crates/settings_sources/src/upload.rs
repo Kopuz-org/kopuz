@@ -414,9 +414,6 @@ impl UploadDialog {
     }
 
     fn album_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.targets.read(cx).error().is_some() {
-            return None;
-        }
         let targets = self.targets.read(cx).value()?;
         if targets.albums.is_empty() && !targets.new_albums {
             return None;
