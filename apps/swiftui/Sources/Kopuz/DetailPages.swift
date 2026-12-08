@@ -46,19 +46,20 @@ struct DetailHeader<Byline: View>: View {
         .padding(.bottom, 8)
         .background(alignment: .top) {
             Artwork(ref: artwork, symbol: symbol)
-                .frame(height: 320)
+                .frame(height: 380)
                 .frame(maxWidth: .infinity)
                 .blur(radius: 80, opaque: true)
-                .opacity(0.45)
-                .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
+                .opacity(0.5)
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+                .extendedBehindChrome()
                 .allowsHitTesting(false)
         }
     }
 }
 
 struct AlbumPage: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let id: String
     let title: String
     @State private var album: Album?
@@ -137,8 +138,8 @@ struct AlbumPage: View {
 }
 
 struct ArtistPage: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let key: String
     let name: String
     @State private var artist: Artist?
@@ -241,7 +242,7 @@ struct ArtistPage: View {
 }
 
 struct PlaylistPage: View {
-    @Environment(Daemon.self) private var daemon
+    private var daemon: Daemon { .shared }
     let id: String
     @State private var tracks: [Track]?
     @State private var error: String?

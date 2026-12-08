@@ -2,8 +2,8 @@ import KopuzProto
 import SwiftUI
 
 struct SearchPage: View {
-    @Environment(Daemon.self) private var daemon
-    @Environment(Shell.self) private var shell
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
     let query: String
     @State private var results: Kopuz_V1_SearchResults?
     @State private var error: String?
@@ -11,6 +11,11 @@ struct SearchPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
+                PageHeader(title: "Search") {
+                    Text("Results for \u{201C}\(query)\u{201D}")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, -12)
                 Loadable(
                     value: results,
                     error: error,
@@ -49,7 +54,7 @@ struct SearchPage: View {
                     }
                 }
             }
-            .padding(.vertical, 24)
+            .padding(.bottom, 24)
         }
         .navigationTitle("Search")
         .task(id: query) {
