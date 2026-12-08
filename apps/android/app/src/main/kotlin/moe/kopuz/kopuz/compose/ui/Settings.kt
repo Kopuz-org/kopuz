@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -97,6 +102,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val view by viewModel.config.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
     val network by viewModel.network.collectAsStateWithLifecycle()
+    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val config = view?.config
     val scheme = MaterialTheme.colorScheme
@@ -116,7 +122,7 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
                 SettingsGroup {
                     category(
                         Icons.Rounded.PlayCircle, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("settings_group_playback"),
-                        summary(t("crossfade"), t("stream_quality"), t("autoplay_radio")),
+                        summary(t("crossfade"), if (capabilities.streamQuality) t("stream_quality") else "", t("autoplay_radio")),
                     ) { onPage(SettingsPage.Playback) }
                     category(
                         Icons.Rounded.GraphicEq, scheme.tertiaryContainer, scheme.onTertiaryContainer, t("equalizer"),
@@ -391,6 +397,31 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                         trailing = { if (lock != null) Icon(Icons.Rounded.Lock, null) else ThemeSwatch(config.theme, locks) },
                         enabled = lock == null,
                     ) { theming = true }
+                }
+            }
+        } else {
+            item {
+                SettingsGroup(t("theme")) {
+                    cell {
+                        val mode by UiStyles.mode.collectAsStateWithLifecycle()
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                        ) {
+                            DarkMode.entries.forEachIndexed { index, option ->
+                                ToggleButton(
+                                    checked = mode == option,
+                                    onCheckedChange = { UiStyles.setMode(context, option) },
+                                    modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                                    shapes = when (index) {
+                                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                        DarkMode.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                    },
+                                ) { Text(t(option.label), maxLines = 1) }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -7,6 +7,8 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -264,18 +266,34 @@ fun kopuzLook(): Boolean = LocalUiStyle.current == UiStyle.Kopuz
 object UiStyles {
     private const val PREFS = "kopuz"
     private const val KEY = "ui_style"
+    private const val MODE = "dark_mode"
     private val state = MutableStateFlow(UiStyle.MaterialYou)
     val style: StateFlow<UiStyle> = state
+    private val modeState = MutableStateFlow(DarkMode.System)
+    val mode: StateFlow<DarkMode> = modeState
 
     fun load(context: Context) {
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-        state.value = UiStyle.entries.firstOrNull { it.key == saved } ?: UiStyle.MaterialYou
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        state.value = UiStyle.entries.firstOrNull { it.key == prefs.getString(KEY, null) } ?: UiStyle.MaterialYou
+        modeState.value = DarkMode.entries.firstOrNull { it.key == prefs.getString(MODE, null) } ?: DarkMode.System
     }
 
     fun set(context: Context, style: UiStyle) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, style.key).apply()
         state.value = style
     }
+
+    fun setMode(context: Context, mode: DarkMode) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(MODE, mode.key).apply()
+        modeState.value = mode
+    }
+}
+
+/** Whether Material You draws light or dark: with the system, or pinned to one. */
+enum class DarkMode(val key: String, val label: String) {
+    System("system", "theme_mode_system"),
+    Light("light", "theme_group_light"),
+    Dark("dark", "theme_group_dark"),
 }
 
 /** The desktop's corners: small and even, where Material You rounds generously. */
@@ -298,7 +316,12 @@ private val KopuzShapes = Shapes(
 @Composable
 fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    val mode by UiStyles.mode.collectAsState()
+    val dark = when (mode) {
+        DarkMode.System -> isSystemInDarkTheme()
+        DarkMode.Light -> false
+        DarkMode.Dark -> true
+    }
     val choice = if (style == UiStyle.Kopuz) resolveTheme(view) else ThemeChoice.System
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val (scheme, extra) = remember(choice, dark, configuration) {

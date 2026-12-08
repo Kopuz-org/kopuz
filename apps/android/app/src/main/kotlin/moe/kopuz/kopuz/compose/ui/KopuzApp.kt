@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kopuz.v1.KopuzOuterClass.SearchSuggestion
+import kopuz.v1.KopuzOuterClass.CatalogItemKind
+import kopuz.v1.KopuzOuterClass.ArtistPresentation
 import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.searchIn
 import moe.kopuz.kopuz.compose.openListenLink
@@ -97,6 +99,14 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import moe.kopuz.kopuz.compose.genres
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -269,6 +279,7 @@ fun KopuzApp(
         }
     }
     var pageBack by remember { mutableFloatStateOf(0f) }
+    var gestureBack by remember { mutableStateOf(false) }
     var pageEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     PredictiveBackHandler(enabled = !expanded && stack.size > 1) { events ->
         try {
@@ -276,6 +287,7 @@ fun KopuzApp(
                 pageEdge = event.swipeEdge
                 pageBack = event.progress
             }
+            gestureBack = true
             back()
         } finally {
             pageBack = 0f
@@ -383,9 +395,24 @@ fun KopuzApp(
             val depth = stack.lastIndex
             val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+            var shownDepth by remember { mutableIntStateOf(depth) }
+            val direction = if (gestureBack) 0 else depth.compareTo(shownDepth)
+            SideEffect {
+                shownDepth = depth
+                gestureBack = false
+            }
             AnimatedContent(
                 targetState = route,
-                transitionSpec = { fadeIn(enter) togetherWith fadeOut(exit) },
+                transitionSpec = {
+                    when {
+                        direction > 0 -> (slideInHorizontally(slide) { it / 6 } + fadeIn(enter)) togetherWith
+                            (slideOutHorizontally(slide) { -it / 6 } + fadeOut(exit))
+                        direction < 0 -> (slideInHorizontally(slide) { -it / 6 } + fadeIn(enter)) togetherWith
+                            (slideOutHorizontally(slide) { it / 6 } + fadeOut(exit))
+                        else -> fadeIn(enter) togetherWith fadeOut(exit)
+                    }
+                },
                 modifier = Modifier.graphicsLayer {
                     val progress = pageBack
                     val scale = 1f - progress * 0.1f
@@ -422,6 +449,7 @@ fun KopuzApp(
                     padding = padding,
                     onAlbum = { open(Route.Album(it.id)) },
                     onCatalog = { open(Route.Catalog(it)) },
+                    onGenre = { open(Route.Genre(it)) },
                 )
                 Route.Radio -> RadioScreen(viewModel, padding)
                 Route.Settings -> SettingsScreen(viewModel, padding, onRunSetup = { welcome = true }) { open(Route.SettingsSub(it)) }
@@ -431,7 +459,16 @@ fun KopuzApp(
                     onDownloads = { open(Route.Downloads) },
                 ) { open(Route.Sources(it)) }
                 is Route.Album -> AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
-                is Route.Artist -> ArtistScreen(route.key, viewModel, current, favorites, actions, padding, nav)
+                is Route.Artist -> if (capabilities.artists == ArtistPresentation.ARTIST_PRESENTATION_REMOTE) {
+                    CatalogScreen(
+                        CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ARTIST).setId(route.key).build(),
+                        viewModel, current, favorites, actions, padding,
+                        onCatalog = { open(Route.Catalog(it)) },
+                        onBack = ::back,
+                    )
+                } else {
+                    ArtistScreen(route.key, viewModel, current, favorites, actions, padding, nav)
+                }
                 Route.Genres -> GenresScreen(viewModel, padding, nav)
                 is Route.Genre -> GenreScreen(route.name, viewModel, current, favorites, actions, padding, nav)
                 Route.Folders -> FoldersScreen(viewModel, padding, nav)
@@ -570,6 +607,30 @@ private fun JobBar(job: JobProgress) {
     }
 }
 
+/** How the Tracks tab lists the library; `Library` keeps the order the daemon gave. */
+private enum class TrackOrder(val label: String) {
+    Library("sort_none"),
+    Title("sort_field_title"),
+    Artist("sort_field_artist"),
+    Album("sort_field_album"),
+    Duration("sort_field_duration"),
+    ;
+
+    fun apply(tracks: List<TrackInfo>, descending: Boolean): List<TrackInfo> {
+        val comparator: Comparator<TrackInfo> = when (this) {
+            Library -> return if (descending) tracks.asReversed() else tracks
+            Title -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            Artist -> compareBy<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.artist }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+                .thenBy { it.discNumber }.thenBy { it.trackNumber }
+            Album -> compareBy<TrackInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+                .thenBy { it.discNumber }.thenBy { it.trackNumber }
+            Duration -> compareBy { it.durationMs }
+        }
+        return tracks.sortedWith(if (descending) comparator.reversed() else comparator)
+    }
+}
+
 private enum class LibraryTab(val label: String) { Tracks("tracks"), Albums("albums"), Artists("artists"), Playlists("playlists") }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -647,9 +708,55 @@ private fun LibraryScreen(
                 Message(t("no_tracks_in_library"), t("no_music_folders"))
             }
             else -> when (tab) {
-                LibraryTab.Tracks -> LazyColumn(contentPadding = padding) {
-                    itemsIndexed(library.tracks, key = { _, t -> t.key }) { index, t ->
-                        TrackRow(library.tracks, index, t.key == current, t.key in favorites, cover, actions)
+                LibraryTab.Tracks -> {
+                    var order by rememberSaveable { mutableStateOf(TrackOrder.Library) }
+                    var descending by rememberSaveable { mutableStateOf(false) }
+                    val sorted = remember(library.tracks, order, descending) { order.apply(library.tracks, descending) }
+                    LazyColumn(contentPadding = padding) {
+                        item(key = "tools") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledTonalButton(onClick = { viewModel.shuffle(sorted) }, shapes = ButtonDefaults.shapes()) {
+                                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                    Text(t("shuffle"))
+                                }
+                                Spacer(Modifier.weight(1f))
+                                Box {
+                                    var sorting by remember { mutableStateOf(false) }
+                                    TextButton(onClick = { sorting = true }, shapes = ButtonDefaults.shapes()) {
+                                        Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(ButtonDefaults.IconSize))
+                                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                        Text(t(if (order == TrackOrder.Library) "sort_by" else order.label))
+                                    }
+                                    DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
+                                        TrackOrder.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(t(option.label)) },
+                                                leadingIcon = { if (option == order) Icon(Icons.Rounded.Check, null) },
+                                                onClick = {
+                                                    sorting = false
+                                                    if (option == order) descending = !descending else { order = option; descending = false }
+                                                },
+                                            )
+                                        }
+                                        if (order != TrackOrder.Library) {
+                                            HorizontalDivider()
+                                            DropdownMenuItem(
+                                                text = { Text(t(if (descending) "sort_ascending" else "sort_descending")) },
+                                                onClick = { sorting = false; descending = !descending },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        itemsIndexed(sorted, key = { _, t -> t.key }) { index, t ->
+                            TrackRow(sorted, index, t.key == current, t.key in favorites, cover, actions)
+                        }
                     }
                 }
                 LibraryTab.Albums -> LazyVerticalGrid(
@@ -777,7 +884,7 @@ fun DetailScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        listOfNotNull(info, t("track_count", "count" to list.size)).joinToString(" · "),
+                        listOfNotNull(info, t("track_count", "count" to list.size), runtime(list)).joinToString(" · "),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -823,9 +930,14 @@ private fun SearchScreen(
     padding: PaddingValues,
     onAlbum: (AlbumInfo) -> Unit,
     onCatalog: (CatalogItem) -> Unit,
+    onGenre: (String) -> Unit,
 ) {
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    val genres by produceState(emptyList<String>()) { value = viewModel.fetch { genres() }.orEmpty() }
+    val history by produceState(emptyList<SearchSuggestion>(), query.isBlank()) {
+        if (query.isBlank()) value = viewModel.fetch { suggestions("") }.orEmpty().filter { it.fromHistory }
+    }
     val pending by viewModel.pendingSearch.collectAsStateWithLifecycle()
     LaunchedEffect(pending) {
         pending?.let {
@@ -916,7 +1028,41 @@ private fun SearchScreen(
                 }
             }
             when {
-                query.isBlank() -> Unit
+                query.isBlank() -> {
+                    if (history.isNotEmpty()) {
+                        item(key = "history") {
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(history.take(12), key = { "h:" + it.text }) { past ->
+                                    AssistChip(
+                                        onClick = { if (past.hasItem()) onCatalog(past.item) else query = past.text },
+                                        label = { Text(past.text) },
+                                        leadingIcon = { Icon(Icons.Rounded.History, null, Modifier.size(AssistChipDefaults.IconSize)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (genres.isEmpty()) {
+                        item(key = "prompt") { Centered(PaddingValues(48.dp)) { Message(t("search_prompt"), null) } }
+                    } else {
+                        item(key = "browse") {
+                            Text(
+                                t("browse_genres"),
+                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                            )
+                        }
+                        items(genres.chunked(2), key = { "g:" + it.first() }) { pair ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                pair.forEach { genre -> GenreTile(genre, Modifier.weight(1f)) { onGenre(genre) } }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
                 found == null -> item(key = "loading") { Centered(PaddingValues(32.dp)) { LoadingIndicator() } }
                 found.tracksCount == 0 && found.albumsCount == 0 && found.shelvesCount == 0 -> item(key = "none") {
                     Centered(PaddingValues(32.dp)) { Message(t("no_tracks_found"), null) }
@@ -955,6 +1101,39 @@ private fun SearchScreen(
                 }
             }
         }
+    }
+}
+
+/** A genre to browse, tinted by its name so the grid keeps its colors between visits. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun GenreTile(genre: String, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val (container, content) = when (Math.floorMod(genre.hashCode(), 3)) {
+        0 -> scheme.primaryContainer to scheme.onPrimaryContainer
+        1 -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(88.dp),
+        shape = MaterialTheme.shapes.large,
+        color = container,
+        contentColor = content,
+    ) {
+        Box(Modifier.padding(16.dp), contentAlignment = Alignment.BottomStart) {
+            Text(genre, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The total length of a list, or `null` when none of its tracks says how long it is. */
+private fun runtime(tracks: List<TrackInfo>): String? {
+    val minutes = tracks.sumOf { if (it.hasDurationMs()) it.durationMs else 0L } / 60_000
+    return when {
+        minutes <= 0 -> null
+        minutes < 60 -> t("duration_minutes", "minutes" to minutes)
+        else -> t("duration_hours_minutes", "hours" to minutes / 60, "minutes" to minutes % 60)
     }
 }
 

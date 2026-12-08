@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MoreVert
@@ -26,6 +27,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -44,15 +47,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kopuz.v1.KopuzOuterClass as K
 import moe.kopuz.kopuz.compose.KopuzViewModel
+import moe.kopuz.kopuz.compose.Sleep
 import moe.kopuz.kopuz.compose.externalDevices
 import moe.kopuz.kopuz.compose.selectDevice
 import moe.kopuz.kopuz.compose.setSpeed
 import moe.kopuz.kopuz.compose.setVersion
 import moe.kopuz.kopuz.compose.stop
 
-private enum class Sheet { Speed, Devices, Panels }
+private enum class Sheet { Speed, Sleep, Devices, Panels }
 
-/** Now Playing's overflow: speed, output device, song or video, stop, plugin panels, and the track's own menu. */
+private val SLEEP_MINUTES = listOf(5, 15, 30, 45, 60)
+
+/** Now Playing's overflow: speed, sleep timer, output device, song or video, stop, plugin panels, and the track's own menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.PlayerState?, actions: TrackActions?) {
@@ -61,6 +67,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
     val source = sources.firstOrNull { it.active }
     var menu by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    val sleep by viewModel.sleep.collectAsStateWithLifecycle()
     val panels by produceState(emptyList<K.PluginPanel>()) {
         value = viewModel.pluginPanels().filter { K.PanelPlace.PANEL_PLACE_NOW_PLAYING in it.placesList }
     }
@@ -76,6 +83,15 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                 close()
                 sheet = Sheet.Speed
             })
+            DropdownMenuItem(
+                text = { Text(sleepLabel(sleep)) },
+                leadingIcon = { Icon(Icons.Rounded.Bedtime, null) },
+                trailingIcon = { if (sleep != null) Icon(Icons.Rounded.Check, null) },
+                onClick = {
+                    close()
+                    sheet = Sheet.Sleep
+                },
+            )
             if (capabilities.externalDevices && source != null) {
                 DropdownMenuItem(text = { Text(t("output_device")) }, leadingIcon = { Icon(Icons.Rounded.Cast, null) }, onClick = {
                     close()
@@ -110,12 +126,27 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
         Sheet.Speed -> SpeedDialog(player?.speed?.takeIf { it > 0f } ?: 1f, onDismiss = { sheet = null }) { speed ->
             viewModel.command { setSpeed(speed) }
         }
+        Sheet.Sleep -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
+            Column(Modifier.padding(bottom = 24.dp)) {
+                SectionTitle(t("sleep_timer"))
+                fun choose(minutes: Int?, endOfTrack: Boolean = false) {
+                    sheet = null
+                    viewModel.setSleep(minutes, endOfTrack)
+                }
+                SleepChoice(t("sleep_timer_off"), sleep == null) { choose(null) }
+                SLEEP_MINUTES.forEach { minutes ->
+                    SleepChoice(t("sleep_timer_minutes", "count" to minutes), false) { choose(minutes) }
+                }
+                SleepChoice(t("sleep_timer_end_of_track"), sleep is Sleep.EndOfTrack) { choose(null, endOfTrack = true) }
+            }
+        }
         Sheet.Devices -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             val id = source?.id.orEmpty()
             val devices by produceState(emptyList<K.ExternalDevice>(), id) { value = viewModel.fetch { externalDevices(id) }.orEmpty() }
             Column(Modifier.padding(bottom = 24.dp)) {
                 SectionTitle(t("output_device"))
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable {
                         sheet = null
                         viewModel.command { selectDevice(id, null) }
@@ -126,6 +157,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                 )
                 devices.forEach { device ->
                     ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
                             sheet = null
                             viewModel.command { selectDevice(id, device.id) }
@@ -174,4 +206,24 @@ private fun SpeedDialog(initial: Float, onDismiss: () -> Unit, onSet: (Float) ->
             }) { Text(t("reset_home")) }
         },
     )
+}
+
+@Composable
+private fun SleepChoice(label: String, chosen: Boolean, onClick: () -> Unit) {
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+        headlineContent = { Text(label) },
+        trailingContent = { if (chosen) Icon(Icons.Rounded.Check, null) },
+    )
+}
+
+/** The menu's sleep entry: what is armed, and for a deadline, the minutes left as the menu opens. */
+private fun sleepLabel(sleep: Sleep?): String = when (sleep) {
+    null -> t("sleep_timer")
+    is Sleep.EndOfTrack -> t("sleep_timer_end_of_track")
+    is Sleep.At -> {
+        val left = (sleep.deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0)
+        t("sleep_timer_left", "minutes" to ((left + 59_999) / 60_000))
+    }
 }

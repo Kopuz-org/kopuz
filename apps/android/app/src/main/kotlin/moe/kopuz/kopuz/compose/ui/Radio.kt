@@ -7,7 +7,9 @@ import androidx.compose.material3.SearchBar
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,26 +51,27 @@ import kopuz.v1.KopuzOuterClass.RadioStationInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
 
-/** Pinned and popular stations, or what a search over the registry finds. */
+/** Pinned stations and the server's own, above the radio-browser directory or what a search over it finds. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
     var query by rememberSaveable { mutableStateOf("") }
-    var stations by remember { mutableStateOf<List<RadioStationInfo>?>(null) }
+    var saved by remember { mutableStateOf<List<RadioStationInfo>?>(null) }
+    var directory by remember { mutableStateOf<List<RadioStationInfo>?>(null) }
+    var failed by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(query, reload) {
-        if (query.isBlank()) {
-            stations = viewModel.radioStations()
-        } else {
-            delay(300)
-            stations = viewModel.searchRadio(query)
-        }
+    LaunchedEffect(reload) { saved = viewModel.radioStations() }
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(300)
+        val found = viewModel.fetch { searchRadio(query.trim()) }
+        failed = found == null
+        directory = found.orEmpty()
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
         SearchBar(
             state = rememberSearchBarState(),
             inputField = {
-                    SearchBarDefaults.InputField(
+                SearchBarDefaults.InputField(
                     query = query,
                     onQueryChange = { query = it },
                     onSearch = { },
@@ -82,37 +86,68 @@ fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
                 .padding(top = padding.calculateTopPadding())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
-        val list = stations
-        when {
-            list == null -> Centered(PaddingValues()) { LoadingIndicator() }
-            list.isEmpty() -> Centered(PaddingValues()) {
-                Message(t(if (query.isBlank()) "radio_loading_stations" else "radio_no_stations_match"), null)
+        val ours = saved
+        if (ours == null) {
+            Centered(PaddingValues()) { LoadingIndicator() }
+            return@Column
+        }
+        val searching = query.isNotBlank()
+        val pinned = if (searching) emptyList() else ours.filter { it.pinned && !it.fromSource }
+        val server = if (searching) emptyList() else ours.filter { it.fromSource }
+        val shown = remember(ours) { ours.filter { it.pinned }.map { it.id }.toSet() }
+        val listed = directory?.filter { searching || it.id !in shown }
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (pinned.isNotEmpty()) {
+                item(key = "h:pinned") { Header(t("radio_selected")) }
+                items(pinned, key = { "p:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
             }
-            else -> LazyColumn {
-                if (query.isBlank()) {
-                    val pinned = list.filter { it.pinned }
-                    if (pinned.isNotEmpty()) {
-                        item(key = "h:pinned") { Header(t("radio_selected")) }
-                        items(pinned, key = { "p:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
-                    }
-                    item(key = "h:top") { Header(t("radio_top_stations")) }
-                    items(list.filter { !it.pinned }, key = { "s:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
-                } else {
-                    items(list, key = { "r:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
+            if (server.isNotEmpty()) {
+                item(key = "h:server") { Header(t("radio_from_server")) }
+                items(server, key = { "v:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
+            }
+            item(key = "h:directory") {
+                Header(t(if (searching) "radio_search_results" else "radio_top_stations"), t("radio_powered_by"))
+            }
+            when {
+                listed == null -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
                 }
+                listed.isEmpty() -> item(key = "empty") {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Message(
+                            t(
+                                when {
+                                    failed -> "radio_search_failed"
+                                    searching -> "radio_no_stations_match"
+                                    else -> "radio_no_stations"
+                                },
+                            ),
+                            null,
+                        )
+                    }
+                }
+                else -> items(listed, key = { "s:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
             }
         }
     }
 }
 
 @Composable
-private fun Header(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-    )
+private fun Header(text: String, note: String? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f),
+        )
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable
@@ -122,7 +157,7 @@ private fun StationRow(station: RadioStationInfo, viewModel: KopuzViewModel, onP
         modifier = Modifier.clickable { viewModel.playStation(station) },
         headlineContent = { Text(station.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            val line = station.description.ifBlank { station.tagsList.take(3).joinToString(" · ") }
+            val line = t(station.description).ifBlank { station.tagsList.take(3).joinToString(" · ") }
             if (line.isNotBlank()) Text(line, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         leadingContent = {
