@@ -2,8 +2,6 @@
 
 package moe.kopuz.kopuz.compose.ui
 
-import androidx.compose.material3.rememberSearchBarState
-import androidx.compose.material3.SearchBar
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material3.IconButtonDefaults
@@ -26,14 +24,12 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.WideNavigationRail
 import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -44,7 +40,6 @@ import moe.kopuz.kopuz.compose.I18n
 import moe.kopuz.kopuz.compose.searchIn
 import moe.kopuz.kopuz.compose.openListenLink
 import moe.kopuz.kopuz.compose.suggestions
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.rounded.BarChart
@@ -52,13 +47,10 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Sell
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.vector.ImageVector
 import kopuz.v1.KopuzOuterClass.CatalogItem
@@ -107,11 +99,9 @@ import androidx.compose.animation.slideInHorizontally
 import moe.kopuz.kopuz.compose.genres
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -122,7 +112,6 @@ import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -976,24 +965,10 @@ private fun SearchScreen(
         }
     }
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        SearchBar(
-            state = rememberSearchBarState(),
-            inputField = {
-                    SearchBarDefaults.InputField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    onSearch = { },
-                    expanded = false,
-                    onExpandedChange = { },
-                    placeholder = { Text(t("search_placeholder")) },
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                )
-            },
-            modifier = Modifier
+        SearchField(query, { query = it }, t("search_placeholder"), Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+                .padding(horizontal = 16.dp, vertical = 12.dp))
         val filters = capabilities.searchFiltersList
         if (filters.isNotEmpty()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
