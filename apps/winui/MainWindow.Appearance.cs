@@ -1,6 +1,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Kopuz;
@@ -8,12 +9,14 @@ namespace Kopuz;
 public sealed partial class MainWindow
 {
     private enum Appearance { Windows, Kopuz }
+    private enum SetupStep { Welcome, Music, Appearance }
 
     private static readonly string AppearancePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "appearance");
 
     private Appearance _appearance;
     private bool _firstLaunch;
+    private SetupStep _setupStep;
 
     private static Appearance? ReadAppearance()
     {
@@ -38,20 +41,29 @@ public sealed partial class MainWindow
         AppearanceChoices.SelectedIndex = (int)_appearance;
         ShellContent.Visibility = Visibility.Collapsed;
         SetupScreen.Visibility = Visibility.Visible;
-        ShowSetupStep(appearance: !firstLaunch);
+        ShowSetupStep(firstLaunch ? SetupStep.Welcome : SetupStep.Appearance);
     }
 
-    private void OnAppearance(object sender, RoutedEventArgs args) => OpenSetup(firstLaunch: false);
-
-    private void ShowSetupStep(bool appearance)
+    private void OnAppearance(object sender, RoutedEventArgs args)
     {
-        SetupWelcome.Visibility = appearance ? Visibility.Collapsed : Visibility.Visible;
-        SetupAppearance.Visibility = appearance ? Visibility.Visible : Visibility.Collapsed;
-        SetupBackButton.Visibility = appearance ? Visibility.Visible : Visibility.Collapsed;
+        if (_appearance == Appearance.Windows) Navigate(NavigationRoute("Settings"));
+        else OpenSetup(firstLaunch: false);
+    }
+
+    private void OnChangeLayout(object sender, RoutedEventArgs args) => OpenSetup(firstLaunch: false);
+
+    private void ShowSetupStep(SetupStep step)
+    {
+        _setupStep = step;
+        SetupWelcome.Visibility = step == SetupStep.Welcome ? Visibility.Visible : Visibility.Collapsed;
+        SetupMusic.Visibility = step == SetupStep.Music ? Visibility.Visible : Visibility.Collapsed;
+        SetupAppearance.Visibility = step == SetupStep.Appearance ? Visibility.Visible : Visibility.Collapsed;
+        SetupBackButton.Visibility = step == SetupStep.Welcome ? Visibility.Collapsed : Visibility.Visible;
         SetupBackButton.Content = _firstLaunch ? "Back" : "Cancel";
-        SetupContinueButton.Content = _firstLaunch ? "Continue" : "Apply";
+        SetupContinueButton.Content = !_firstLaunch ? "Apply" :
+            step == SetupStep.Music && _source is null ? "Skip for now" : "Continue";
         SetupScreen.ChangeView(null, 0, null);
-        if (appearance && AppearanceChoices.SelectedItem is Control selected)
+        if (step == SetupStep.Appearance && AppearanceChoices.SelectedItem is Control selected)
         {
             selected.Focus(FocusState.Programmatic);
         }
@@ -61,7 +73,7 @@ public sealed partial class MainWindow
     {
         if (_firstLaunch)
         {
-            ShowSetupStep(appearance: false);
+            ShowSetupStep(_setupStep == SetupStep.Appearance ? SetupStep.Music : SetupStep.Welcome);
         }
         else
         {
@@ -71,9 +83,9 @@ public sealed partial class MainWindow
 
     private void OnSetupContinue(object sender, RoutedEventArgs args)
     {
-        if (SetupWelcome.Visibility == Visibility.Visible)
+        if (_setupStep != SetupStep.Appearance)
         {
-            ShowSetupStep(appearance: true);
+            ShowSetupStep(_setupStep == SetupStep.Welcome ? SetupStep.Music : SetupStep.Appearance);
             return;
         }
 
@@ -81,6 +93,24 @@ public sealed partial class MainWindow
         if (selected != _appearance) ApplyAppearance(selected);
         SaveAppearance(selected);
         CloseSetup();
+    }
+
+    private void UpdateSetupMusic()
+    {
+        SetupConfigureSource.Visibility = _source is null ? Visibility.Collapsed : Visibility.Visible;
+        SetupAddSource.IsEnabled = Daemon.Connected;
+        SetupAddFolder.IsEnabled = Daemon.Connected;
+        SetupAddFolder.Visibility = _appearance == Appearance.Windows ? Visibility.Visible : Visibility.Collapsed;
+        SetupMusicStatus.Text = _source is { } source ? $"Current source: {source.Name}" :
+            Daemon.Connected ? "Add a music folder or connect a service." : "Kopuz is waiting for its music service. You can add music later.";
+        if (_setupStep == SetupStep.Music) SetupContinueButton.Content = _source is null ? "Skip for now" : "Continue";
+    }
+
+    private async void OnSetupAddSource(object sender, RoutedEventArgs args) => await AddSourceAsync(selectAfterSaving: true);
+
+    private async void OnSetupConfigureSource(object sender, RoutedEventArgs args)
+    {
+        if (_source is { } source) await ShowSourceAsync(source);
     }
 
     private void CloseSetup()
@@ -110,6 +140,10 @@ public sealed partial class MainWindow
         var windows = appearance == Appearance.Windows;
         NativeNavigation.Visibility = windows ? Visibility.Visible : Visibility.Collapsed;
         TopNavigation.Visibility = windows ? Visibility.Collapsed : Visibility.Visible;
+        MiniPlayerButton.Visibility = windows ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(AppearanceButton, windows ? "Settings" : "Appearance");
+        ToolTipService.SetToolTip(AppearanceButton, windows ? "Settings" : "Appearance");
+        Shell.RequestedTheme = windows ? _windowsTheme : ElementTheme.Dark;
         PlaylistsToggle.IsChecked = !windows;
         Shell.Background = windows ? null : Brush("KopuzBackground");
         foreach (var pane in new[] { PlaylistsPane, QueuePane, PlayerBar })
@@ -126,10 +160,26 @@ public sealed partial class MainWindow
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             var titleBar = AppWindow.TitleBar;
-            var background = windows ? Windows.UI.Color.FromArgb(255, 32, 32, 32) : Colors.Black;
-            titleBar.BackgroundColor = titleBar.ButtonBackgroundColor = background;
-            titleBar.ForegroundColor = titleBar.ButtonForegroundColor = Colors.White;
+            if (windows)
+            {
+                titleBar.ResetToDefault();
+            }
+            else
+            {
+                titleBar.BackgroundColor = titleBar.ButtonBackgroundColor = Colors.Black;
+                titleBar.ForegroundColor = titleBar.ButtonForegroundColor = Colors.White;
+            }
+        }
+        UpdateNativePalette();
+        if (!windows && _route.Name == "Settings")
+        {
+            _route = AvailableRoute(_route);
+            UpdateNavigation();
+            _ = LoadPageAsync();
         }
         ApplyWidth(Shell.ActualWidth);
     }
+
+    private Route AvailableRoute(Route route) =>
+        route.Name == "Settings" && _appearance == Appearance.Kopuz ? new Route("Home") : route;
 }

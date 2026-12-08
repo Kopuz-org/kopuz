@@ -40,6 +40,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal event Action? CatalogChanged;
     internal event Action? QueueChanged;
     internal event Action? StateChanged;
+    internal event Action? JobsChanged;
+    internal event Action<NetworkStatus>? NetworkChanged;
     public Daemon(DispatcherQueue ui)
     {
         _ui = ui;
@@ -145,13 +147,21 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal void SetMode(SetMode mode) => Send(token =>
         _client.SetModeAsync(mode, cancellationToken: token).ResponseAsync);
 
-    internal void Play(QueueContext context, uint index = 0) => Send(token =>
-        _client.SetQueueAsync(new SetQueueRequest
-        {
-            Mode = QueueMode.Replace,
-            Context = context,
-            StartIndex = index,
-        }, cancellationToken: token).ResponseAsync);
+    internal void Play(QueueContext context, uint index = 0) => ChangeQueue(context, QueueMode.Replace, index);
+
+    internal void ChangeQueue(QueueContext context, QueueMode mode, uint? index = null)
+    {
+        var request = new SetQueueRequest { Mode = mode, Context = context };
+        if (index.HasValue) request.StartIndex = index.Value;
+        Send(token => _client.SetQueueAsync(request, cancellationToken: token).ResponseAsync);
+    }
+
+    internal void EditQueue(QueueEditRequest edit) => Send(token =>
+        _client.EditQueueAsync(edit, cancellationToken: token).ResponseAsync);
+
+    internal void SetFavorite(string key, bool favorite) => Send(token =>
+        _client.SetFavoriteAsync(new FavoriteRequest { Key = key, Favorite = favorite },
+            cancellationToken: token).ResponseAsync);
 
     internal ulong PositionMs
     {
@@ -195,7 +205,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             catch (RpcException error)
             {
                 Report(false, error.Status.Detail);
-                if (error.StatusCode == StatusCode.Unavailable && starts < StartTries)
+                if (starts < StartTries && (error.StatusCode == StatusCode.Unavailable ||
+                    error.Status.DebugException?.GetBaseException() is TimeoutException))
                 {
                     starts++;
                     StartDaemon();
@@ -239,6 +250,14 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 break;
             case Event.KindOneofCase.QueueChanged:
                 _ui.TryEnqueue(() => QueueChanged?.Invoke());
+                break;
+            case Event.KindOneofCase.JobProgress:
+            case Event.KindOneofCase.JobFinished:
+                _ui.TryEnqueue(() => JobsChanged?.Invoke());
+                break;
+            case Event.KindOneofCase.NetworkStatus:
+                var network = update.NetworkStatus;
+                _ui.TryEnqueue(() => NetworkChanged?.Invoke(network));
                 break;
         }
     }

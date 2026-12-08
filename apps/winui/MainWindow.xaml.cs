@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Grpc.Core;
@@ -26,11 +27,14 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer _seek;
     private readonly DispatcherQueueTimer _volume;
     private readonly DispatcherQueueTimer _catalogRefresh;
+    private readonly DispatcherQueueTimer _jobsRefresh;
+    private readonly DispatcherQueueTimer _filterRefresh;
     private readonly Dictionary<string, Button> _navigation;
-    private readonly List<MusicRow> _rows = [];
+    private readonly ObservableCollection<MusicRow> _rows = [];
     private readonly Dictionary<Image, CancellationTokenSource> _albumCovers = new();
     private Route _route = new("Home");
     private CancellationTokenSource? _pageLoad;
+    private CancellationTokenSource? _catalogLoad;
     private CancellationTokenSource? _queueLoad;
     private CancellationTokenSource? _coverLoad;
     private uint _offset;
@@ -48,8 +52,14 @@ public sealed partial class MainWindow : Window
         _seek = Timer(220, () => Daemon.Seek((ulong)SeekBar.Value));
         _volume = Timer(160, () => Daemon.SetVolume((float)(VolumeSlider.Value / 100)));
         _catalogRefresh = Timer(200, () => _ = RefreshCatalogAsync());
+        _jobsRefresh = Timer(550, () =>
+        {
+            if (_route.Name is "Jobs" or "Downloads") _ = LoadPageAsync();
+        });
+        _filterRefresh = Timer(200, ApplyLibraryFilter);
 
         InitializeComponent();
+        InitializeNativeChrome();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Kopuz.ico"));
         AppWindow.Resize(new SizeInt32(1240, 800));
         _navigation = new()
@@ -71,6 +81,11 @@ public sealed partial class MainWindow : Window
         Daemon.StateChanged += UpdatePlayer;
         Daemon.CatalogChanged += () => Restart(_catalogRefresh);
         Daemon.QueueChanged += () => _ = RefreshQueueAsync();
+        Daemon.JobsChanged += () =>
+        {
+            if (_route.Name is "Jobs" or "Downloads" && !_jobsRefresh.IsRunning) _jobsRefresh.Start();
+        };
+        Daemon.NetworkChanged += ReceiveNetworkStatus;
         Closed += OnClosed;
         _clock.Start();
         Daemon.Start();
@@ -97,6 +112,9 @@ public sealed partial class MainWindow : Window
         _seek.Stop();
         _volume.Stop();
         _catalogRefresh.Stop();
+        _jobsRefresh.Stop();
+        _filterRefresh.Stop();
+        DisposeNativeChrome();
         _lifetime.Cancel();
         Daemon.Dispose();
         _lifetime.Dispose();
@@ -114,8 +132,7 @@ public sealed partial class MainWindow : Window
                 UpdatePlayer();
                 break;
             case nameof(Daemon.CommandError):
-                PlaybackError.Message = Daemon.CommandError;
-                PlaybackError.IsOpen = Daemon.CommandError.Length > 0;
+                if (Daemon.CommandError.Length > 0) ShowNotice(Daemon.CommandError, InfoBarSeverity.Error);
                 break;
         }
     }
@@ -125,10 +142,16 @@ public sealed partial class MainWindow : Window
         if (Daemon.Connected)
         {
             SourceLabel.Text = "Connected";
+            UpdateSidePanel();
+            _ = RefreshNetworkStatusAsync();
+            UpdateSetupMusic();
             return;
         }
 
         _pageLoad?.Cancel();
+        _catalogLoad?.Cancel();
+        _source = null;
+        _favoritesKnown = false;
         _queueLoad?.Cancel();
         _seek.Stop();
         _volume.Stop();
@@ -137,19 +160,23 @@ public sealed partial class MainWindow : Window
         PlaylistMessage.Text = "Connect to kopuzd to see your playlists.";
         QueueList.ItemsSource = null;
         QueueMessage.Text = "Connect to kopuzd to see the queue.";
+        UpdateSidePanel();
         _rows.Clear();
         PageRows.ItemsSource = null;
         HomeAlbums.ItemsSource = null;
         SectionTitle.Visibility = Visibility.Collapsed;
         LoadMoreButton.Visibility = Visibility.Collapsed;
         ShowPageMessage(Daemon.Status, "Your library will appear when Kopuz connects.");
+        UpdateSetupMusic();
+        UpdateLibraryChrome();
+        UpdateSearchFilters();
     }
 
     private void OnNavigate(object sender, RoutedEventArgs args)
     {
         if (sender is Button { Tag: string page })
         {
-            Navigate(new Route(page));
+            Navigate(NavigationRoute(page));
         }
     }
 
@@ -157,7 +184,7 @@ public sealed partial class MainWindow : Window
     {
         if (args.InvokedItemContainer?.Tag is string page)
         {
-            Navigate(new Route(page));
+            Navigate(NavigationRoute(page));
         }
     }
 
@@ -178,7 +205,7 @@ public sealed partial class MainWindow : Window
         if (_back.TryPop(out var previous))
         {
             _forward.Push(_route);
-            _route = previous;
+            _route = AvailableRoute(previous);
             UpdateNavigation();
             _ = LoadPageAsync();
         }
@@ -189,7 +216,7 @@ public sealed partial class MainWindow : Window
         if (_forward.TryPop(out var next))
         {
             _back.Push(_route);
-            _route = next;
+            _route = AvailableRoute(next);
             UpdateNavigation();
             _ = LoadPageAsync();
         }
@@ -200,18 +227,24 @@ public sealed partial class MainWindow : Window
         BackButton.IsEnabled = _back.Count > 0;
         ForwardButton.IsEnabled = _forward.Count > 0;
         PageTitle.Text = _route.Title ?? _route.Name;
-        NativeNavigation.SelectedItem = _route.Name switch
+        NowPlayingStage.Visibility = _route.Name == "NowPlaying" ? Visibility.Visible : Visibility.Collapsed;
+        NativeSettingsPage.Visibility = _route.Name == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        var navigationRoute = _route.Name is "Albums" or "Artists" or "Playlists" or "PlaylistFolder" ? "Library" : _route.Name;
+        NativeNavigation.SelectedItem = navigationRoute switch
         {
             "Home" => NativeHome,
             "Library" => NativeLibrary,
             "Discover" => NativeDiscover,
             "Radio" => NativeRadio,
             "Favorites" => NativeFavorites,
+            "Sources" => NativeSources,
+            "Jobs" => NativeJobs,
+            "Settings" => NativeSettings,
             _ => null,
         };
         foreach (var (page, button) in _navigation)
         {
-            var selected = _route.Name == page;
+            var selected = navigationRoute == page;
             if (selected)
             {
                 button.Background = Brush("Selected");
@@ -224,6 +257,8 @@ public sealed partial class MainWindow : Window
             }
             AutomationProperties.SetItemStatus(button, selected ? "Current page" : "");
         }
+        UpdateLibraryChrome();
+        UpdateSearchFilters();
     }
 
     private Brush Brush(string key) => (Brush)Shell.Resources[key];
@@ -233,6 +268,8 @@ public sealed partial class MainWindow : Window
         var query = args.QueryText.Trim();
         if (query.Length > 0)
         {
+            _suggestionLoad?.Cancel();
+            SearchBox.ItemsSource = null;
             Navigate(new Route("Search", query, $"Search results for “{query}”"));
         }
     }
@@ -261,7 +298,7 @@ public sealed partial class MainWindow : Window
             NativeNavigation.Width = wide ? NativeNavigation.OpenPaneLength : NativeNavigation.CompactPaneLength;
             width = Math.Max(0, width - NativeNavigation.Width);
         }
-        var queueOpen = QueueToggle.IsChecked == true;
+        var queueOpen = QueueToggle.IsChecked == true || LyricsToggle.IsChecked == true;
         var playlistsOpen = PlaylistsToggle.IsChecked == true;
         var compact = width < 1000;
         var compactLabels = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -283,14 +320,16 @@ public sealed partial class MainWindow : Window
         if (PlaylistsToggle.IsChecked == true && bodyWidth < 985)
         {
             QueueToggle.IsChecked = false;
+            LyricsToggle.IsChecked = false;
+            UpdateSidePanel();
         }
         ApplyWidth(Shell.ActualWidth);
     }
 
     private void OnQueueToggle(object sender, RoutedEventArgs args)
     {
-        ApplyWidth(Shell.ActualWidth);
-        _ = RefreshQueueAsync();
+        if (QueueToggle.IsChecked == true) LyricsToggle.IsChecked = false;
+        UpdateSidePanel();
     }
 
     private async Task RefreshCatalogAsync()
@@ -300,30 +339,35 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var token = _lifetime.Token;
+        _catalogLoad?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _catalogLoad = request;
+        var token = request.Token;
         try
         {
             var sources = await Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
             if (token.IsCancellationRequested || !Daemon.Connected) return;
             _source = sources.Sources.FirstOrDefault(source => source.Active);
             SourceLabel.Text = _source?.Name ?? "Connected";
+            UpdateSetupMusic();
+            UpdateLibraryChrome();
+            UpdateSearchFilters();
             var discover = _source?.Capabilities?.Discover == true;
             NativeDiscover.Visibility = DiscoverButton.Visibility = discover ? Visibility.Visible : Visibility.Collapsed;
             if (!discover && _route.Name == "Discover")
             {
                 Navigate(new Route("Home"));
             }
+            await Task.WhenAll(LoadPageAsync(), RefreshPlaylistsAsync(token), RefreshFavoritesAsync(token));
         }
-        catch (RpcException) when (!token.IsCancellationRequested)
+        catch (RpcException error)
         {
-            SourceLabel.Text = "Connected";
+            if (!token.IsCancellationRequested) ShowError(error);
         }
-        catch (RpcException) when (token.IsCancellationRequested)
+        finally
         {
-            return;
+            if (ReferenceEquals(_catalogLoad, request)) _catalogLoad = null;
         }
-
-        await Task.WhenAll(LoadPageAsync(), RefreshPlaylistsAsync(token));
     }
 
     private async Task RefreshPlaylistsAsync(CancellationToken token)
@@ -332,9 +376,7 @@ public sealed partial class MainWindow : Window
         {
             var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: token);
             if (token.IsCancellationRequested || !Daemon.Connected) return;
-            PlaylistList.ItemsSource = catalog.Playlists.Select(playlist => new MusicRow(
-                playlist.Name, playlist.TrackKeys.Count == 1 ? "1 track" : $"{playlist.TrackKeys.Count} tracks",
-                "\uE8FD", Value: playlist)).ToArray();
+            PlaylistList.ItemsSource = catalog.Playlists.Select(PlaylistRow).ToArray();
             PlaylistMessage.Text = catalog.Playlists.Count == 0 ? "No playlists yet." : "";
         }
         catch (RpcException error) when (!token.IsCancellationRequested && Daemon.Connected)
@@ -364,9 +406,11 @@ public sealed partial class MainWindow : Window
             QueueList.ItemsSource = order.Select((index, position) => (index, position))
                 .Where(entry => entry.index < queue.Items.Count).Select(entry =>
             {
-                var row = TrackRow(queue.Items[(int)entry.index]);
+                var row = TrackRow(queue.Items[(int)entry.index]) with { Value = new QueueEntry(
+                    queue.Rev, (uint)entry.position, (uint)queue.Items.Count) };
                 return queue.HasPosition && entry.position == queue.Position ? row with { Glyph = "\uE768" } : row;
             }).ToArray();
+            _queueRevision = queue.Rev;
             QueueMessage.Text = queue.Items.Count == 0 ? "The queue is empty." : "";
         }
         catch (RpcException error) when (!request.IsCancellationRequested)
@@ -386,6 +430,12 @@ public sealed partial class MainWindow : Window
     private async Task LoadPageAsync(bool more = false)
     {
         _pageLoad?.Cancel();
+        if (_route.Name is "NowPlaying" or "Settings")
+        {
+            PageRows.Visibility = HomeAlbums.Visibility = PageEmpty.Visibility = SectionTitle.Visibility =
+                LoadMoreButton.Visibility = Visibility.Collapsed;
+            return;
+        }
         if (!Daemon.Connected) return;
 
         using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -395,11 +445,13 @@ public sealed partial class MainWindow : Window
         if (!more)
         {
             _offset = 0;
+            _continuation = "";
             _rows.Clear();
             PageRows.ItemsSource = null;
             HomeAlbums.ItemsSource = null;
-            HomeAlbums.Visibility = route.Name == "Home" ? Visibility.Visible : Visibility.Collapsed;
-            PageRows.Visibility = route.Name == "Home" ? Visibility.Collapsed : Visibility.Visible;
+            var showTiles = route.Name is "Home" or "Albums";
+            HomeAlbums.Visibility = showTiles ? Visibility.Visible : Visibility.Collapsed;
+            PageRows.Visibility = showTiles ? Visibility.Collapsed : Visibility.Visible;
             SectionTitle.Visibility = Visibility.Collapsed;
             ShowPageMessage("Loading…");
         }
@@ -408,16 +460,16 @@ public sealed partial class MainWindow : Window
         {
             var (rows, next, heading) = await ReadPageAsync(route, _offset, token);
             if (token.IsCancellationRequested) return;
-            _rows.AddRange(rows);
             _offset = next ?? 0;
-            if (route.Name == "Home")
+            if (route.Name is "Home" or "Albums")
             {
-                HomeAlbums.ItemsSource = _rows.ToArray();
+                if (!ReferenceEquals(HomeAlbums.ItemsSource, _rows)) HomeAlbums.ItemsSource = _rows;
             }
             else
             {
-                PageRows.ItemsSource = _rows.ToArray();
+                if (!ReferenceEquals(PageRows.ItemsSource, _rows)) PageRows.ItemsSource = _rows;
             }
+            foreach (var row in rows) _rows.Add(row);
             SectionTitle.Text = heading;
             SectionTitle.Visibility = _rows.Count > 0 && heading.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             LoadMoreButton.Visibility = next.HasValue ? Visibility.Visible : Visibility.Collapsed;
@@ -428,6 +480,7 @@ public sealed partial class MainWindow : Window
             else if (route.Name == "Home")
             {
                 ShowPageMessage("No albums found in your library.", "Add music to get started.");
+                EmptyAddMusic.Visibility = Visibility.Visible;
             }
             else
             {
@@ -464,11 +517,43 @@ public sealed partial class MainWindow : Window
             case "Home":
                 var albums = await Daemon.Api.GetRecentlyAddedAlbumsAsync(new Page { Limit = 12 }, cancellationToken: token);
                 return (albums.Albums.Select(AlbumRow), null, "Recently added");
+            case "Albums":
+                var catalog = await Daemon.Api.GetAlbumsAsync(new AlbumsRequest
+                {
+                    Query = AlbumQueryFor(route), Page = new Page { Offset = offset, Limit = PageSize },
+                }, cancellationToken: token);
+                return (catalog.Albums.Select(AlbumRow), NextPage(offset, catalog.Albums.Count, catalog.Total), "");
+            case "Artists":
+                var artists = await Daemon.Api.GetArtistsAsync(new ArtistsRequest
+                {
+                    Query = ArtistQueryFor(route), Page = new Page { Offset = offset, Limit = PageSize },
+                }, cancellationToken: token);
+                return (artists.Artists.Select(artist => new MusicRow(artist.Name, CountTracks(artist.TrackCount),
+                    "\uE77B", Value: artist)), NextPage(offset, artists.Artists.Count, artists.Total), "");
+            case "Artist":
+                var artistTracks = await Daemon.Api.GetArtistTracksAsync(new ArtistTracksRequest
+                {
+                    Key = route.Id!, Page = new Page { Offset = offset, Limit = PageSize },
+                }, cancellationToken: token);
+                return PagedTracks(artistTracks, offset);
+            case "Playlists":
+            case "PlaylistFolder":
+                return await ReadPlaylistsAsync(route, token);
+            case "Sources":
+                var sources = await Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
+                return (sources.Sources.Select(SourceRow), null, "");
+            case "Jobs":
+                var jobs = await Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: token);
+                return (jobs.Jobs.Select(JobRow), null, "");
+            case "Downloads":
+                return await ReadDownloadsAsync(offset, token);
+            case "Listening":
+                return await ReadListeningHistoryAsync(token);
             case "Library":
             case "Favorites":
                 var tracks = await Daemon.Api.GetTracksAsync(new TracksRequest
                 {
-                    Filter = route.Name == "Favorites" ? new TrackFilter { Favorite = true } : new TrackFilter(),
+                    Filter = TrackFilterFor(route),
                     Page = new Page { Offset = offset, Limit = PageSize },
                 }, cancellationToken: token);
                 return PagedTracks(tracks, offset);
@@ -479,22 +564,28 @@ public sealed partial class MainWindow : Window
                 }, cancellationToken: token);
                 return PagedTracks(albumTracks, offset);
             case "Playlist":
-                var keys = route.PlaylistKeys ?? [];
-                var request = new TracksByKeysRequest();
-                request.Keys.AddRange(keys.Skip((int)offset).Take((int)PageSize));
-                var playlist = await Daemon.Api.GetTracksByKeysAsync(request, cancellationToken: token);
-                var next = offset + (uint)request.Keys.Count;
-                return (playlist.Items.Select(TrackRow), next < keys.Length ? next : null, "");
+                return await ReadPlaylistAsync(route, offset, token);
             case "Search":
-                var results = await Daemon.Api.SearchAsync(new SearchRequest { Query = route.Id! }, cancellationToken: token);
-                return (results.Tracks.Select(TrackRow).Concat(results.Albums.Select(AlbumRow)), null, "");
+                var search = new SearchRequest { Query = route.Id! };
+                if (route.Filter is { Length: > 0 } filter) search.Filter = filter;
+                if (_continuation.Length > 0) search.Continuation = _continuation;
+                var results = await Daemon.Api.SearchAsync(search, cancellationToken: token);
+                var hits = results.Tracks.Select(TrackRow).Concat(results.Albums.Select(AlbumRow))
+                    .Concat(CatalogRows(results.Shelves))
+                    .DistinctBy(row => row.Value switch
+                    {
+                        TrackInfo track => ("track", track.Key),
+                        AlbumInfo album => ("album", album.Id),
+                        CatalogItem item => (item.Kind.ToString(), item.Id),
+                        _ => ("", row.Title),
+                    }).ToArray();
+                return CursorPage(hits, results.Continuation, results.Correction, offset, token);
             case "Radio":
-                var stations = await Daemon.Api.GetRadioStationsAsync(new GetRadioStationsRequest(), cancellationToken: token);
-                return (stations.Stations.Where(station => station.Streams.Count > 0).Select(station =>
-                    new MusicRow(station.Name, station.Description, "\uE704", Value: station)), null, "");
+                return await ReadRadioAsync(route.LibraryQuery, token);
             case "Discover" when _source?.Capabilities?.Discover == true:
-                var discover = await Daemon.Api.GetDiscoverRowsAsync(new GetDiscoverRowsRequest(), cancellationToken: token);
-                return (discover.NeverPlayed.Select(AlbumRow).Concat(discover.ForgottenFavorites.Select(TrackRow)), null, "");
+                return await ReadDiscoverAsync(offset, token);
+            case "Catalog":
+                return await ReadCatalogDetailAsync(route, offset, token);
             default:
                 return ([], null, "");
         }
@@ -502,8 +593,7 @@ public sealed partial class MainWindow : Window
 
     private static (IEnumerable<MusicRow>, uint?, string) PagedTracks(TrackPage page, uint offset)
     {
-        var next = offset + (uint)page.Items.Count;
-        return (page.Items.Select(TrackRow), page.Items.Count > 0 && next < page.Total ? next : null, "");
+        return (page.Items.Select(TrackRow), NextPage(offset, page.Items.Count, page.Total), "");
     }
 
     private static MusicRow TrackRow(TrackInfo track) => new(track.Title, track.Artist, "\uE8D6",
@@ -513,10 +603,11 @@ public sealed partial class MainWindow : Window
 
     private void ShowPageMessage(string message, string detail = "")
     {
+        EmptyAddMusic.Visibility = Visibility.Collapsed;
         PageMessage.Text = message;
         PageDetail.Text = detail;
         PageDetail.Visibility = detail.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        PageEmpty.Visibility = Visibility.Visible;
+        PageEmpty.Visibility = _route.Name is "NowPlaying" or "Settings" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnLoadMore(object sender, RoutedEventArgs args) => _ = LoadPageAsync(more: true);
@@ -525,7 +616,7 @@ public sealed partial class MainWindow : Window
     {
         if (args.ClickedItem is MusicRow { Value: PlaylistInfo playlist })
         {
-            Navigate(new Route("Playlist", playlist.Id, playlist.Name, playlist.TrackKeys.ToArray()));
+            OpenPlaylist(playlist);
         }
     }
 
@@ -537,14 +628,32 @@ public sealed partial class MainWindow : Window
             case AlbumInfo album:
                 Navigate(new Route("Album", album.Id, album.Title));
                 break;
+            case ArtistInfo artist:
+                Navigate(new Route("Artist", artist.Key, artist.Name));
+                break;
+            case PlaylistInfo playlist:
+                OpenPlaylist(playlist);
+                break;
+            case PlaylistFolderInfo folder:
+                Navigate(new Route("PlaylistFolder", folder.Id, folder.Name));
+                break;
+            case SourceInfo source:
+                _ = ShowSourceAsync(source);
+                break;
+            case CatalogItem item:
+                Navigate(new Route("Catalog", item.Id, item.Title, CatalogKind: item.Kind));
+                break;
+            case JobStatus job when job.State == JobState.Running:
+                _ = ShowRunningJobAsync(job);
+                break;
+            case RankedTrack ranked:
+                Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { ranked.Key } } });
+                break;
             case TrackInfo track:
                 PlayTrack(row, track);
                 break;
             case RadioStationInfo station:
-                Daemon.Play(new QueueContext { Radio = new QueueContext.Types.Radio
-                {
-                    StationId = station.Id, StreamId = station.Streams[0].Id,
-                }});
+                PlayStation(station, station.Streams[0]);
                 break;
         }
     }
@@ -560,6 +669,11 @@ public sealed partial class MainWindow : Window
         var tracks = _rows.Where(row => row.Value is TrackInfo).ToArray();
         var index = Array.FindIndex(tracks, row => ReferenceEquals(row, selected));
         if (index < 0) return;
+        if (_appearance == Appearance.Windows && _route.Name is "Library" or "Favorites")
+        {
+            Daemon.Play(new QueueContext { Filter = TrackFilterFor(_route) }, (uint)index);
+            return;
+        }
         var keys = new QueueContext.Types.TrackKeys();
         keys.Keys.AddRange(tracks.Select(row => ((TrackInfo)row.Value!).Key));
         Daemon.Play(new QueueContext { Tracks = keys }, (uint)index);
@@ -569,12 +683,14 @@ public sealed partial class MainWindow : Window
     {
         var state = Daemon.State;
         var row = Daemon.Connected ? state?.Fading?.Row ?? state?.Row : null;
+        UpdateNowPlayingActions(row);
         if (_trackKey != row?.Key)
         {
             _trackKey = row?.Key;
             _seek.Stop();
-            PlayerCover.Source = null;
+            PlayerCover.Source = NowPlayingCover.Source = MiniPlayerCover.Source = null;
             _ = LoadCoverAsync(row);
+            _ = RefreshLyricsAsync();
         }
 
         var connected = Daemon.Connected;
@@ -622,7 +738,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var image = await ReadArtworkAsync(new ArtworkRequest { Track = row.Key }, 96, request.Token);
-            if (!request.IsCancellationRequested) PlayerCover.Source = image;
+            if (!request.IsCancellationRequested) PlayerCover.Source = NowPlayingCover.Source = MiniPlayerCover.Source = image;
         }
         finally
         {
@@ -700,6 +816,7 @@ public sealed partial class MainWindow : Window
         SeekBar.Value = position;
         _changingSliders = false;
         Elapsed.Text = FormatTime((ulong)position);
+        HighlightLyric(Daemon.PositionMs);
     }
 
     private static string FormatTime(ulong milliseconds)
@@ -742,10 +859,20 @@ public sealed partial class MainWindow : Window
         },
     });
 
-    private sealed record Route(string Name, string? Id = null, string? Title = null, string[]? PlaylistKeys = null);
+    private sealed record Route(string Name, string? Id = null, string? Title = null,
+        string? Filter = null, CatalogItemKind CatalogKind = CatalogItemKind.CatalogItemUnknown,
+        string LibraryQuery = "", LibrarySort Sort = LibrarySort.Default);
+
+    private static Route NavigationRoute(string page) => new(page, Title: page switch
+    {
+        "Sources" => "Music sources",
+        "Jobs" => "Background activity",
+        _ => null,
+    });
 }
 
-public sealed record MusicRow(string Title, string Detail, string Glyph, string Time = "", object? Value = null)
+public sealed record MusicRow(string Title, string Detail, string Glyph, string Time = "", object? Value = null,
+    uint? PlaylistIndex = null)
 {
     public override string ToString() => Title;
 }

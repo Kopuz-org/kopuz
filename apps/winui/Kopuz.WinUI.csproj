@@ -19,7 +19,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\common\i18n\locales\en.ftl" LogicalName="Kopuz.en.ftl" />
     <None Include="$(ApplicationIcon)" Link="Kopuz.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(KopuzDaemonPath)" Link="kopuzd.exe" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Condition="'$(KopuzDaemonPath)' != ''" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
     <PackageReference Include="Google.Protobuf" Version="3.29.3" />
@@ -37,6 +40,10 @@
   </ItemGroup>
 
   <Target Name="KopuzCompileProto" BeforeTargets="MarkupCompilePass1" DependsOnTargets="Protobuf_Compile" />
+
+  <Target Name="VerifyKopuzDaemon" BeforeTargets="PrepareForBuild" Condition="'$(KopuzDaemonPath)' != ''">
+    <Error Condition="!Exists('$(KopuzDaemonPath)')" Text="The kopuzd binary specified by KopuzDaemonPath was not found." />
+  </Target>
 
   <Target Name="KopuzProtoCopy" BeforeTargets="Protobuf_BeforeCompile">
     <PropertyGroup>

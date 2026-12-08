@@ -25,10 +25,27 @@ $env:KOPUZD = (Resolve-Path target/debug/kopuzd.exe).Path
 & apps/winui/bin/x64/Release/net8.0-windows10.0.19041.0/Kopuz.exe
 ```
 
-The first-launch setup screen includes an Appearance step. **Windows native** is selected by
+To use the normal Kopuz library, run WinUI alongside an existing stable `kopuzd` session or
+bundle a same-architecture **release** daemon with the build. A release daemon uses the same
+library, settings, and pipe as the stable GPUI app.
+
+```powershell
+cargo build -p kopuz-kopuzd --release
+$daemon = (Resolve-Path target/release/kopuzd.exe).Path
+dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:KopuzDaemonPath=$daemon"
+```
+
+Start `Kopuz.exe` in the publish directory. Keep `kopuzd.exe` and the other published files
+beside it.
+
+First-launch setup offers a Music step before Appearance. **Windows native** is selected by
 default and uses the WinUI navigation rail and Mica. **Kopuz (GPUI)** uses top navigation,
-a black background, and the original Kopuz accent. Switch between them at any time with
-the Appearance button.
+a black background, and the original Kopuz accent. To switch from Windows native, open
+**Settings → Change Kopuz layout**. The GPUI-style layout has an Appearance button.
+
+Windows native follows the Windows app theme and accent by default. Use
+**Settings → App theme** for a light or dark override. The mini-player button opens a
+Windows compact overlay, which stays above other windows until you restore the full player.
 
 ## Layout
 
@@ -65,30 +82,43 @@ too (the same for disc number), so the generated code does not compile. The proj
 copy under `obj/proto` with those two flags renamed to `unset_*`. Binary protobuf only carries
 field numbers, so the wire is unchanged.
 
-## Pages, in order
+## Frontend coverage
 
-1. Shell: top navigation, playlists and queue panes, and a player bar with seek, volume, shuffle and repeat.
-2. Library: Home shows recently added albums. Library and Favorites show paged tracks, and album
-   and playlist entries open their track lists.
-3. Playback: queue editing, media keys, and the system media overlay through `SystemMediaTransportControls`.
-4. Search: tracks and albums, with source-specific filters still to port.
-5. Now Playing: synced lyrics and favorites.
-6. Home, Discover and Radio, gated on `SourceCapabilities`, never on a service name.
-7. Sources: one generic form for each service's `FieldSpec`s, then check, probe, save and sign in.
-8. Settings: typed `ConfigEdit`s; locked keys render as locked rows citing their file or env var.
-9. Plugin panels: one renderer for `PanelBlock`s.
-10. The long tail: downloads and offline, jobs, playlist editing, the metadata editor, stats,
-    Hub/Jam and themes.
+- Library has native Tracks, Albums, Artists, and Playlists selectors, with paged tracks and
+  album and artist detail views. The native library supports filtering, sorting, and
+  selecting tracks for queue or playlist actions. Home shows recently added albums.
+- The player provides seek, volume, shuffle, repeat, queue reordering, and plain or synced
+  lyrics. Select the current cover or track title to open Now Playing with a larger cover,
+  album navigation, favorites, lyrics, and queue controls. The daemon
+  supplies Windows media keys and its system media session.
+- Search offers suggestions and source-specific filters. Search and Discover can follow
+  catalog entries and continuation tokens. The native Radio view offers station search,
+  pins, and stream selection.
+- Music sources can be added, configured, selected, tested, and signed in from daemon-provided
+  forms. The native setup and source manager can add a folder directly with the Windows
+  folder picker. Library commands expose refresh,
+  background jobs, downloads, and offline mode.
+- You can create, rename, and delete playlists, and add tracks to them from the context menu.
+  The native library supports playlist folders and moving or removing individual playlist
+  entries. Playback settings use typed daemon edits, expose Windows audio output selection,
+  and identify the layer managing a locked setting.
+- The track details editor supports metadata and cover art on sources that allow tag editing.
+  Listening history shows the last 30 days of plays and top tracks.
+
+The remaining parity work includes Home customization, more advanced library filters,
+GPUI's fullscreen modes, the rest of Settings,
+downloader search and history, plugin panels, advanced statistics, Hub/Jam, and themes.
+See the [GPUI parity checklist](../kopuz/docs/PARITY.md) for the individual flows.
 
 ## i18n
 
-Translations live in `apps/common/i18n/locales/*.ftl`. The daemon also sends `Text` values that
-are a key or a literal, so keys must resolve at runtime. The plan is to generate `.resw` files from
-the Fluent ones at build time rather than hand-maintain a second set of strings.
+Translations live in `apps/common/i18n/locales/*.ftl`. WinUI resolves simple daemon-provided
+labels from the embedded English baseline. Localized app strings and full Fluent formatting
+are still to port.
 
 ## Open questions
 
-- Packaging: MSIX or the current unpackaged build with an installer, and where `kopuzd.exe` comes
-  from in CI.
+- Packaging: MSIX or the current unpackaged build with an installer, and how CI supplies
+  `KopuzDaemonPath` for each architecture.
 - How this relates to the GPUI app on Windows: replace it or sit beside it.
 - Whether to share the Rust client through FFI later instead of a second gRPC client.
