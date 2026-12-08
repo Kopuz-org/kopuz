@@ -1,15 +1,54 @@
+import AppKit
 import SwiftUI
+
+/// Run as a regular app with a Dock icon and menu bar even when started as a bare binary.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+    }
+}
 
 @main
 struct KopuzApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var daemon = Daemon()
+    @State private var shell = Shell()
 
     var body: some Scene {
         WindowGroup("Kopuz") {
             ContentView()
                 .environment(daemon)
-                .frame(minWidth: 720, minHeight: 460)
+                .environment(shell)
+                .frame(minWidth: 900, minHeight: 560)
+                .frame(idealWidth: 1280, idealHeight: 800)
                 .task { await daemon.run() }
+        }
+        .defaultSize(width: 1280, height: 800)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandMenu("Controls") {
+                Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
+                    .keyboardShortcut(.space, modifiers: [])
+                Button("Next") { daemon.next() }
+                    .keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("Previous") { daemon.previous() }
+                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                Divider()
+                Button(daemon.shuffle ? "Turn Off Shuffle" : "Shuffle") { daemon.toggleShuffle() }
+                Button("Repeat") { daemon.cycleLoop() }
+                Divider()
+                Button("Increase Volume") { daemon.setVolume(min(1, daemon.state.volume + 0.1)) }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.state.volume - 0.1)) }
+                    .keyboardShortcut(.downArrow, modifiers: .command)
+            }
+            CommandGroup(after: .sidebar) {
+                Button("Show Up Next") { shell.show(.queue) }
+                    .keyboardShortcut("u", modifiers: [.command, .option])
+                Button("Show Lyrics") { shell.show(.lyrics) }
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+            }
         }
     }
 }
