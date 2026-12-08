@@ -153,6 +153,8 @@ pub struct ServiceInfo {
     /// A colour to tint its rows with.
     pub accent: String,
     pub experimental: bool,
+    /// Tagged as sponsored where sources are picked.
+    pub sponsored: bool,
     pub fields: Vec<FieldSpec>,
 }
 
@@ -467,4 +469,15 @@ pub struct TrackUpload {
     pub source_id: String,
     pub filename: String,
     pub content: Vec<u8>,
+    /// The id of an [`UploadAlbum`] to file the track into. `None` leaves
+    /// the album to what the file's own tags say.
+    pub album: Option<String>,
+}
+
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
 }

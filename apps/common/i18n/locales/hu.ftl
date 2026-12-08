@@ -188,6 +188,7 @@ playlist_name_input = Lejátszási lista neve
 browser_sign_in_needs_host = A böngészős bejelentkezéshez hozzáférés kell a gazdagéphez. Futtasd az alábbi parancsot, majd indítsd újra a kopuz alkalmazást.
 browser_playback_needs_host = A lejátszás a gazdagép egyik böngészőjében fut, amelyet ez a Flatpak még nem ér el. Futtasd az alábbi parancsot, majd indítsd újra a kopuz alkalmazást.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Médiaszerver
 saved_servers = Mentett szerverek
@@ -1050,6 +1051,16 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music

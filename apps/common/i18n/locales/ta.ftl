@@ -279,6 +279,7 @@ playlist_name_input = பிளேலிஸ்ட் பெயர்
 browser_sign_in_needs_host = உலாவி உள்நுழைவுக்கு ஹோஸ்டை அணுகும் அனுமதி தேவை. கீழே உள்ள கட்டளையை இயக்கி kopuz-ஐ மீண்டும் தொடங்கவும்.
 browser_playback_needs_host = இயக்கம் ஹோஸ்டில் உள்ள உலாவியில் நடைபெறுகிறது, அதை இந்த Flatpak இன்னும் அணுக முடியாது. கீழே உள்ள கட்டளையை இயக்கி kopuz-ஐ மீண்டும் தொடங்கவும்.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = மீடியா சேவையகம்
 saved_servers = சேமிக்கப்பட்ட சேவையகங்கள்
@@ -1088,6 +1089,16 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music

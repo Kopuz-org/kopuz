@@ -209,6 +209,7 @@ pub fn service_info_to_proto(value: &api::ServiceInfo) -> ServiceInfo {
         icon: Some(icon_to_proto(&value.icon)),
         accent: value.accent.clone(),
         experimental: value.experimental,
+        sponsored: value.sponsored,
         fields: value.fields.iter().map(field_spec_to_proto).collect(),
     }
 }
@@ -225,6 +226,7 @@ pub fn service_info_from_proto(value: &ServiceInfo) -> api::ServiceInfo {
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
         accent: value.accent.clone(),
         experimental: value.experimental,
+        sponsored: value.sponsored,
         fields: value.fields.iter().map(field_spec_from_proto).collect(),
     }
 }
@@ -744,6 +746,7 @@ mod tests {
             icon: api::Icon::Svg("M0 0h24v24H0z".into()),
             accent: "#aa5cc3".into(),
             experimental: false,
+            sponsored: true,
             fields: vec![
                 url_field(),
                 api::FieldSpec {

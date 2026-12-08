@@ -340,9 +340,22 @@ impl SourceService {
             .map_err(|_| ApiError::internal("uploads have stopped"))?;
         let (_, source) = self.resolve(&upload.source_id).await?;
         source
-            .upload_track(upload.filename, upload.content)
+            .upload_track(upload.filename, upload.content, upload.album)
             .await
             .map_err(source_error)
+    }
+
+    pub async fn upload_albums(&self, id: &str) -> Result<Vec<api::UploadAlbum>, ApiError> {
+        let (_, source) = self.resolve(id).await?;
+        let albums = source.upload_albums().await.map_err(source_error)?;
+        Ok(albums
+            .into_iter()
+            .map(|album| api::UploadAlbum {
+                id: album.id,
+                title: album.title,
+                artist: album.artist,
+            })
+            .collect())
     }
 
     pub fn new(

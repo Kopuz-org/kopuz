@@ -114,6 +114,7 @@ service Kopuz {
   rpc UploadArtwork(ArtworkUpload) returns (Unit);
   rpc GetStorageQuota(SourceId) returns (StorageQuota);
   rpc UploadTrack(stream TrackUploadChunk) returns (Unit);
+  rpc GetUploadAlbums(SourceId) returns (UploadAlbums);
   rpc RemoveArtwork(ArtworkTarget) returns (Unit);
   rpc StartJob(StartJobRequest) returns (JobRef);
   rpc CancelJob(JobId) returns (CancelJobResponse);
@@ -1158,6 +1159,8 @@ message ServiceInfo {
   repeated FieldSpec fields = 6;
   // One plain line on what it plays from, for a picker.
   Text summary = 7;
+  // Tagged as sponsored where sources are picked.
+  bool sponsored = 8;
 }
 
 // Which service a configured source speaks: what to call it, how to draw it.
@@ -3045,6 +3048,17 @@ message TrackUploadChunk {
   string filename = 2;
   uint64 total_bytes = 3;
   bytes content = 4;
+  optional string album = 5;
+}
+
+message UploadAlbum {
+  string id = 1;
+  string title = 2;
+  optional string artist = 3;
+}
+
+message UploadAlbums {
+  repeated UploadAlbum albums = 1;
 }
 
 message RipAudioRequest {

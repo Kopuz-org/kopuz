@@ -4,6 +4,7 @@ interface source {
     use types.{
         auth-outcome, auth-session, check, connection, library-snapshot,
         playlist-entry, playlist-meta, remote-play-queue, source-error, storage-quota,
+        upload-album,
         search-results, stream-info, stream-quality, track, track-page, artist-listing,
         artist-info, mix-seed, radio-station,
     };
@@ -44,7 +45,10 @@ interface source {
 
         resolve-stream: func(item-id: string, quality: stream-quality) -> result<stream-info, source-error>;
         download-track: func(item-id: string) -> result<list<u8>, source-error>;
-        upload-track: func(filename: string, content: list<u8>) -> result<_, source-error>;
+        /// `album` is the id of one of `upload-albums`; none leaves the album to the file's tags.
+        upload-track: func(filename: string, content: list<u8>, album: option<string>) -> result<_, source-error>;
+        /// The albums an upload can join.
+        upload-albums: func() -> result<list<upload-album>, source-error>;
         storage-quota: func() -> result<storage-quota, source-error>;
 
         start-radio: func(seed-ref: string) -> result<track-page, source-error>;

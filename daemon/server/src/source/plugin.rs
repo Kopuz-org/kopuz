@@ -15,7 +15,8 @@ use super::{
     AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
     FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
     Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
-    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, mirror_added, mirror_created,
+    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, mirror_added,
+    mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -548,11 +549,31 @@ impl MediaSource for PluginSource {
         })
     }
 
-    async fn upload_track(&self, filename: String, content: Vec<u8>) -> Result<(), SourceError> {
-        let uploaded = self.session.upload_track(&filename, &content).await;
+    async fn upload_track(
+        &self,
+        filename: String,
+        content: Vec<u8>,
+        album: Option<String>,
+    ) -> Result<(), SourceError> {
+        let uploaded = self
+            .session
+            .upload_track(&filename, &content, album.as_deref())
+            .await;
         drop(content);
         self.session.release_idle().await;
         answer(uploaded)
+    }
+
+    async fn upload_albums(&self) -> Result<Vec<UploadAlbum>, SourceError> {
+        let albums = answer(self.session.upload_albums().await)?;
+        Ok(albums
+            .into_iter()
+            .map(|album| UploadAlbum {
+                id: album.id,
+                title: album.title,
+                artist: album.artist,
+            })
+            .collect())
     }
 
     /// Without favorites of its own, the remote set is kopuz's, so a

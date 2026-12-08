@@ -176,6 +176,12 @@ interface types {
         remaining-bytes: u64,
     }
 
+    record upload-album {
+        id: string,
+        title: string,
+        artist: option<string>,
+    }
+
     enum check-step {
         reach,
         session,

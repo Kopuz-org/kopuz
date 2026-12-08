@@ -26,7 +26,7 @@ pub use bindings::kopuz::plugin::types::{
     Album, ArtistCredit, ArtistInfo, ArtistListing, AuthOutcome, AuthSession, Check, CheckOutcome,
     CheckStep, Connection, LibrarySnapshot, MixBasis, MixSeed, PlaylistEntry, PlaylistMeta,
     RadioStation, RemotePlayQueue, ReplayGain, SearchResults, SourceError, StorageQuota,
-    StreamInfo, StreamQuality, Track, TrackPage,
+    StreamInfo, StreamQuality, Track, TrackPage, UploadAlbum,
 };
 
 pub type Result<T, E = SourceError> = std::result::Result<T, E>;
@@ -357,9 +357,16 @@ pub trait Source: Sized + 'static {
 
     /// `content` is the plugin's to keep, so a request body can be built in
     /// place: a large upload held twice would not fit in the sandbox.
-    fn upload_track(&self, filename: &str, content: Vec<u8>) -> Result<()> {
-        let _ = (filename, content);
+    /// `album` is the id of one of [`Self::upload_albums`]; `None` leaves
+    /// the album to the file's own tags.
+    fn upload_track(&self, filename: &str, content: Vec<u8>, album: Option<&str>) -> Result<()> {
+        let _ = (filename, content, album);
         Err(SourceError::unsupported("music uploads"))
+    }
+
+    /// The albums an upload can join.
+    fn upload_albums(&self) -> Result<Vec<UploadAlbum>> {
+        Ok(Vec::new())
     }
 
     fn storage_quota(&self) -> Result<StorageQuota> {
@@ -594,8 +601,12 @@ macro_rules! export_source {
                 &self,
                 filename: ::std::string::String,
                 content: ::std::vec::Vec<u8>,
+                album: ::std::option::Option<::std::string::String>,
             ) -> $crate::Result<()> {
-                $crate::Source::upload_track(&self.0, &filename, content)
+                $crate::Source::upload_track(&self.0, &filename, content, album.as_deref())
+            }
+            fn upload_albums(&self) -> $crate::Result<::std::vec::Vec<$crate::UploadAlbum>> {
+                $crate::Source::upload_albums(&self.0)
             }
             fn storage_quota(&self) -> $crate::Result<$crate::StorageQuota> {
                 $crate::Source::storage_quota(&self.0)

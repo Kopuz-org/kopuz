@@ -13,6 +13,7 @@ mod schedule;
 mod source_tools;
 mod sources;
 pub mod ui;
+mod upload;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;

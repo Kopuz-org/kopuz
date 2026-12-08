@@ -1648,6 +1648,7 @@ impl api::SourceApi for GrpcApi {
             filename: upload.filename,
             total_bytes: upload.content.len() as u64,
             content: Vec::new(),
+            album: upload.album,
         };
         let mut bytes = upload.content.into_iter();
         let chunks = std::iter::from_fn(move || {
@@ -1663,6 +1664,24 @@ impl api::SourceApi for GrpcApi {
             .await
             .map_err(wire_error)?;
         Ok(())
+    }
+
+    async fn upload_albums(&self, id: String) -> Result<Vec<api::UploadAlbum>, ApiError> {
+        let albums = self
+            .client()
+            .get_upload_albums(Request::new(proto::SourceId { id }))
+            .await
+            .map_err(wire_error)?
+            .into_inner()
+            .albums;
+        Ok(albums
+            .into_iter()
+            .map(|album| api::UploadAlbum {
+                id: album.id,
+                title: album.title,
+                artist: album.artist,
+            })
+            .collect())
     }
 
     async fn sources(&self) -> Result<Vec<api::SourceInfo>, ApiError> {

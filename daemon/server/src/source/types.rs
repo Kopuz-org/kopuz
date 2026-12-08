@@ -584,6 +584,14 @@ pub struct StorageQuota {
     pub remaining_bytes: u64,
 }
 
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+}
+
 pub struct RemotePlayQueue {
     pub tracks: Vec<reader::Track>,
     /// The playing track's item id, matched against `tracks[i].id.key()`.

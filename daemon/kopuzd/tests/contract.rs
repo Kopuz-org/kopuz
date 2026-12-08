@@ -291,6 +291,9 @@ async fn spawn_pair() -> Pair {
     }
 }
 
+/// How many times the mock locker was asked to add track 5 to album 7.
+static CLIPPSLY_ALBUM_ADDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 async fn clippsly_pair() -> (Pair, String, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let pair = spawn_pair().await;
@@ -357,6 +360,12 @@ async fn clippsly_pair() -> (Pair, String, tokio::task::JoinHandle<()>) {
                 r#"{"track_count":1,"used_bytes":10,"quota_bytes":10000000,"quota_remaining_bytes":9999990}"#
             } else if headers.starts_with("POST /v1/upload ") {
                 assert!(length > 4 * 1024 * 1024);
+                r#"{"success":true,"track_id":5}"#
+            } else if headers.starts_with("GET /v1/library/albums ") {
+                r#"{"albums":[{"id":7,"title":"Hits","artist":"Ada"},{"id":"singles","title":"Singles"}]}"#
+            } else if headers.starts_with("POST /v1/albums/7/tracks ") {
+                assert_eq!(&data[end..end + length], br#"{"track_ids":[5]}"#);
+                CLIPPSLY_ALBUM_ADDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 r#"{"success":true}"#
             } else {
                 panic!("unexpected mock request: {headers}")
@@ -388,14 +397,37 @@ async fn clippsly_quota_and_large_uploads_agree_across_transports() {
             source_id: id.clone(),
             filename: "song.flac".into(),
             content: vec![b'a'; 5 * 1024 * 1024],
+            album: None,
         })
         .await
         .unwrap();
+        assert_eq!(
+            api.upload_albums(id.clone()).await.unwrap(),
+            [api::UploadAlbum {
+                id: "7".into(),
+                title: "Hits".into(),
+                artist: Some("Ada".into()),
+            }]
+        );
+        let added = CLIPPSLY_ALBUM_ADDS.load(std::sync::atomic::Ordering::SeqCst);
+        api.upload_track(api::TrackUpload {
+            source_id: id.clone(),
+            filename: "song.flac".into(),
+            content: vec![b'a'; 5 * 1024 * 1024],
+            album: Some("7".into()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            CLIPPSLY_ALBUM_ADDS.load(std::sync::atomic::Ordering::SeqCst),
+            added + 1
+        );
         let error = api
             .upload_track(api::TrackUpload {
                 source_id: id.clone(),
                 filename: "song.flac".into(),
                 content: vec![],
+                album: None,
             })
             .await
             .unwrap_err();
@@ -424,6 +456,7 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
         filename: "song.flac".into(),
         total_bytes: 4,
         content: Vec::new(),
+        album: None,
     };
     for chunks in [
         vec![],
@@ -447,6 +480,18 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
                 ..Default::default()
             },
         ],
+        vec![
+            header.clone(),
+            proto::TrackUploadChunk {
+                album: Some("7".into()),
+                content: vec![0; 4],
+                ..Default::default()
+            },
+        ],
+        vec![proto::TrackUploadChunk {
+            album: Some(String::new()),
+            ..header.clone()
+        }],
     ] {
         let request = tonic::Request::new(tokio_stream::iter(chunks));
         let error = client.upload_track(request).await.unwrap_err();

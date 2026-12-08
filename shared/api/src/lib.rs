@@ -26,7 +26,7 @@ pub mod schema;
 mod sources;
 mod updates;
 
-pub use sources::{MAX_MUSIC_UPLOAD_BYTES, StorageQuota, TrackUpload};
+pub use sources::{MAX_MUSIC_UPLOAD_BYTES, StorageQuota, TrackUpload, UploadAlbum};
 
 pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkTarget};
 pub use catalog::{
@@ -541,6 +541,9 @@ pub trait SourceApi: Send + Sync {
 
     /// Upload one audio file. Refresh the library after a batch has finished.
     async fn upload_track(&self, upload: TrackUpload) -> Result<(), ApiError>;
+
+    /// The albums an upload to this source can join; empty when it has none to offer.
+    async fn upload_albums(&self, id: String) -> Result<Vec<UploadAlbum>, ApiError>;
 
     async fn sources(&self) -> Result<Vec<SourceInfo>, ApiError>;
 

@@ -1870,6 +1870,7 @@ impl Kopuz for KopuzGrpc {
             || header.source_id.is_empty()
             || header.filename.is_empty()
             || !header.content.is_empty()
+            || header.album.as_deref().is_some_and(str::is_empty)
         {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
@@ -1901,6 +1902,7 @@ impl Kopuz for KopuzGrpc {
             if !chunk.source_id.is_empty()
                 || !chunk.filename.is_empty()
                 || chunk.total_bytes != 0
+                || chunk.album.is_some()
                 || chunk.content.is_empty()
                 || chunk.content.len() > 256 * 1024
                 || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
@@ -1918,10 +1920,33 @@ impl Kopuz for KopuzGrpc {
                 source_id: header.source_id,
                 filename: header.filename,
                 content,
+                album: header.album,
             })
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn get_upload_albums(
+        &self,
+        request: Request<proto::SourceId>,
+    ) -> Result<Response<proto::UploadAlbums>, Status> {
+        let albums = self
+            .0
+            .api
+            .upload_albums(request.into_inner().id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::UploadAlbums {
+            albums: albums
+                .into_iter()
+                .map(|album| proto::UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+        }))
     }
 
     async fn check_source_draft(
