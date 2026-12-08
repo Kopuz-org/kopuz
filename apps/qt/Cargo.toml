@@ -1,0 +1,27 @@
+[workspace]
+
+[package]
+name = "kopuz-qt"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "EUPL-1.2"
+publish = false
+
+[[bin]]
+name = "kopuz-qt"
+path = "src/main.rs"
+
+[dependencies]
+api = { package = "kopuz-api", path = "../../shared/api" }
+client = { package = "kopuz-client", path = "../common/client" }
+cxx = "1"
+cxx-qt = "0.10"
+cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
