@@ -28,24 +28,29 @@ struct InspectorPane: View {
     }
 }
 
-private struct QueuePane: View {
+/// Now playing, then what comes next: drag to reorder, delete or the context menu to remove, and
+/// the footer clears or shuffles everything after the current song.
+struct QueuePane: View {
     private var daemon: Daemon { .shared }
     @State private var items: [Kopuz_V1_QueueItem] = []
+    @State private var selection: Set<UInt32> = []
 
     private var current: UInt32? { daemon.state.queue.hasIndex ? daemon.state.queue.index : nil }
 
     var body: some View {
-        List {
+        let upcoming = items.filter { $0.index != current }
+        List(selection: $selection) {
             if let track = daemon.track {
                 Section("Now Playing") {
                     QueueRow(track: track, current: true)
+                        .selectionDisabled()
                 }
             }
-            let upcoming = items.filter { $0.index != current }
-            Section("Up Next") {
+            Section {
                 if upcoming.isEmpty {
                     Text("Nothing queued")
                         .foregroundStyle(.secondary)
+                        .selectionDisabled()
                 }
                 ForEach(upcoming, id: \.index) { item in
                     QueueRow(track: item.track, current: false)
@@ -53,22 +58,76 @@ private struct QueuePane: View {
                         .onTapGesture(count: 2) { daemon.jump(to: item.index) }
                         .contextMenu {
                             Button("Play", systemImage: "play") { daemon.jump(to: item.index) }
+                            Button("Remove from Queue", systemImage: "minus.circle") { remove([item.index]) }
+                            Divider()
+                            TrackMenu(track: item.track) { daemon.jump(to: item.index) }
                         }
+                }
+                .onMove { from, to in move(upcoming, from: from, to: to) }
+                .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
+            } header: {
+                HStack {
+                    Text("Up Next")
+                    Spacer()
+                    if !upcoming.isEmpty {
+                        Menu {
+                            Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
+                            if daemon.capabilities.mixRadio {
+                                Button("Start a Mix from the Queue", systemImage: "dot.radiowaves.left.and.right") {
+                                    daemon.play(.with { $0.mixRadio = .with { $0.keys = items.map(\.track.key) } })
+                                }
+                            }
+                            Divider()
+                            Button("Clear Up Next", systemImage: "xmark.circle", role: .destructive) { daemon.editQueue(.clearUpcoming_p(.init())) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Queue actions")
+                    }
                 }
             }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .onDeleteCommand { remove(Array(selection)) }
         .task(id: "\(daemon.queueRevision)-\(current ?? 0)") {
             guard let api = daemon.api else { return }
             let start = current ?? 0
             if let window = try? await api.getQueue(.with {
                 $0.offset = start
-                $0.limit = 100
+                $0.limit = 200
             }) {
                 items = window.items
             }
         }
+    }
+
+    /// Remove from the end first, so the indexes still to go stay put.
+    private func remove(_ indexes: [UInt32]) {
+        for index in indexes.sorted(by: >) {
+            daemon.editQueue(.remove(.with { $0.index = index }))
+        }
+        items.removeAll { indexes.contains($0.index) }
+        selection = []
+    }
+
+    private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
+        guard let first = offsets.first else { return }
+        let from = upcoming[first].index
+        let to: UInt32 = destination >= upcoming.count
+            ? (upcoming.last?.index ?? from)
+            : upcoming[destination > first ? destination - 1 : destination].index
+        guard from != to else { return }
+        daemon.editQueue(.move(.with {
+            $0.from = from
+            $0.to = to
+        }))
+        var reordered = upcoming
+        reordered.move(fromOffsets: offsets, toOffset: destination)
+        items = items.filter { $0.index == current } + reordered
     }
 }
 
@@ -100,8 +159,9 @@ private struct QueueRow: View {
 
 /// Synced lyrics follow the playhead and scroll the current line to the middle; a click on a line
 /// seeks there. Plain lyrics show as text.
-private struct LyricsPane: View {
+struct LyricsPane: View {
     private var daemon: Daemon { .shared }
+    var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
     @State private var loading = false
 
@@ -142,16 +202,22 @@ private struct LyricsPane: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            Text(line.text.isEmpty ? "♪" : line.text)
-                                .font(.title2.weight(.bold))
-                                .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                                .blur(radius: index == active ? 0 : 0.6)
-                                .scaleEffect(index == active ? 1 : 0.97, anchor: .leading)
-                                .animation(.smooth(duration: 0.35), value: active)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
-                                .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000) }
-                                .id(index)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(line.text.isEmpty ? "♪" : line.text)
+                                    .font(large ? .system(size: 30, weight: .bold) : .title2.weight(.bold))
+                                if line.hasRomanized, !line.romanized.isEmpty {
+                                    Text(line.romanized)
+                                        .font(large ? .title3 : .callout)
+                                }
+                            }
+                            .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                            .blur(radius: index == active ? 0 : 0.6)
+                            .scaleEffect(index == active ? 1 : 0.97, anchor: .leading)
+                            .animation(.smooth(duration: 0.35), value: active)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                            .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000) }
+                            .id(index)
                         }
                     }
                     .padding(20)

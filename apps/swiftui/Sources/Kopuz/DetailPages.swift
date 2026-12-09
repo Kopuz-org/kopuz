@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
@@ -248,6 +249,18 @@ struct PlaylistPage: View {
     @State private var error: String?
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
+    private var editable: Bool { daemon.capabilities.playlists != .none }
+
+    private func remove(at index: Int) {
+        tracks?.remove(at: index)
+        Task {
+            _ = await daemon.perform { [id] in try await $0.removePlaylistTrack(.with {
+                $0.id = id
+                $0.index = UInt32(index)
+            }) }
+            await daemon.loadPlaylists()
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -266,13 +279,22 @@ struct PlaylistPage: View {
                     daemon.play(.playlist(id), shuffle: true)
                 }
                 Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("This Playlist Is Empty", "music.note.list")) { tracks in
-                    TrackRows(tracks: tracks) { daemon.play(.playlist(id), at: $0) }
-                        .padding(.horizontal, 18)
+                    TrackRows(tracks: tracks, remove: editable ? { remove(at: $0) } : nil) {
+                        daemon.play(.playlist(id), at: $0)
+                    }
+                    .padding(.horizontal, 18)
                 }
             }
             .padding(.bottom, 24)
         }
         .navigationTitle(playlist?.name ?? "")
+        .toolbar {
+            if let playlist {
+                ToolbarItem {
+                    PlaylistMenu(playlist: playlist)
+                }
+            }
+        }
         .task(id: playlist?.trackKeys) {
             guard let api = daemon.api, let playlist else { return }
             do {
@@ -283,6 +305,47 @@ struct PlaylistPage: View {
             } catch {
                 if tracks == nil { self.error = String(describing: error) }
             }
+        }
+    }
+}
+
+/// Play, rename and delete for a playlist, in the toolbar and the sidebar's context menu.
+struct PlaylistMenu: View {
+    let playlist: Playlist
+
+    var body: some View {
+        Menu {
+            PlaylistActions(playlist: playlist)
+        } label: {
+            Label("Playlist", systemImage: "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+    }
+}
+
+struct PlaylistActions: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    let playlist: Playlist
+
+    var body: some View {
+        Button("Play", systemImage: "play") { daemon.play(.playlist(playlist.id)) }
+        Button("Shuffle", systemImage: "shuffle") { daemon.play(.playlist(playlist.id), shuffle: true) }
+        if daemon.capabilities.playlistRadio {
+            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
+        }
+        Divider()
+        Button("Rename…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
+        Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
+            alert.informativeText = String(localized: "The songs stay in your library.")
+            alert.addButton(withTitle: String(localized: "Delete"))
+            alert.addButton(withTitle: String(localized: "Cancel"))
+            alert.buttons.first?.hasDestructiveAction = true
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            if shell.section == .playlist(playlist.id) { shell.section = .playlists }
+            daemon.delete(playlist)
         }
     }
 }

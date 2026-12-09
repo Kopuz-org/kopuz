@@ -25,6 +25,8 @@ struct KopuzApp: App {
         .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unified)
         .commands {
+            SidebarCommands()
+            InspectorCommands()
             CommandMenu("Controls") {
                 Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
                     .keyboardShortcut(.space, modifiers: [])
@@ -35,18 +37,37 @@ struct KopuzApp: App {
                 Divider()
                 Button(daemon.shuffle ? "Turn Off Shuffle" : "Shuffle") { daemon.toggleShuffle() }
                 Button("Repeat") { daemon.cycleLoop() }
+                    .keyboardShortcut("r", modifiers: .command)
+                if let track = daemon.track {
+                    Divider()
+                    Button("Go to Current Song") { shell.openAlbum(of: track) }
+                        .keyboardShortcut("l", modifiers: .command)
+                    Button("Start Station from Song") { daemon.play(.trackRadio(track.key)) }
+                        .disabled(!daemon.capabilities.trackRadio)
+                }
                 Divider()
                 Button("Increase Volume") { daemon.setVolume(min(1, daemon.state.volume + 0.1)) }
                     .keyboardShortcut(.upArrow, modifiers: .command)
                 Button("Decrease Volume") { daemon.setVolume(max(0, daemon.state.volume - 0.1)) }
                     .keyboardShortcut(.downArrow, modifiers: .command)
             }
+            CommandGroup(after: .newItem) {
+                Button("New Playlist…") { shell.prompt = .newPlaylist([]) }
+                    .keyboardShortcut("n", modifiers: .command)
+            }
             CommandGroup(after: .sidebar) {
+                Button("Now Playing") { shell.fullPlayer.toggle() }
+                    .keyboardShortcut("f", modifiers: [.command, .control])
+                Divider()
                 Button("Show Up Next") { shell.show(.queue) }
                     .keyboardShortcut("u", modifiers: [.command, .option])
                 Button("Show Lyrics") { shell.show(.lyrics) }
                     .keyboardShortcut("l", modifiers: [.command, .option])
             }
+        }
+
+        Settings {
+            SettingsView()
         }
     }
 }

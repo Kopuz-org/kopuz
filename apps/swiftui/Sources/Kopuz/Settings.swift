@@ -1,0 +1,837 @@
+import KopuzProto
+import SwiftUI
+
+/// The daemon's settings as it last reported them, and the one way to change them: a typed
+/// edit, applied here at once and then replaced by what the daemon says it stored.
+@MainActor
+@Observable
+final class Preferences {
+    static let shared = Preferences()
+
+    private(set) var view: Kopuz_V1_ConfigView?
+    private(set) var error: String?
+    private var daemon: Daemon { .shared }
+
+    var config: Kopuz_V1_Config { view?.config ?? .init() }
+
+    func load() async {
+        guard let api = daemon.api else { return }
+        do {
+            view = try await api.getConfig(.init())
+            error = nil
+        } catch {
+            self.error = Daemon.describe(error)
+        }
+    }
+
+    /// Why `key` can't be changed here: the file or variable that pins it.
+    func lock(_ key: Kopuz_V1_SettingKey) -> String? {
+        guard let lock = view?.locks.first(where: { $0.key == key }) else { return nil }
+        return switch lock.by {
+        case .managedFile(let path): String(localized: "Set in \(path), which Kopuz can't write")
+        case .dropIn(let path): String(localized: "Set by the drop-in \(path)")
+        case .envVar(let name): String(localized: "Set by the \(name) environment variable")
+        case nil: String(localized: "Locked")
+        }
+    }
+
+    func edit(_ edit: Kopuz_V1_ConfigEdit.OneOf_Edit, apply: (inout Kopuz_V1_Config) -> Void = { _ in }) {
+        if view != nil { apply(&view!.config) }
+        Task {
+            let report = await daemon.perform { api in
+                try await api.editConfig(.with { $0.edits = [.with { $0.edit = edit }] })
+            }
+            guard let report else {
+                await load()
+                return
+            }
+            view = report.view
+            for outcome in report.outcomes {
+                switch outcome.outcome {
+                case .locked:
+                    daemon.raise(.init(level: .warning, text: String(localized: "That setting is locked by a settings file.")))
+                case .invalid(let invalid):
+                    daemon.raise(.init(level: .error, text: invalid.reason))
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    /// A control's binding to one setting: reads the stored value, writes through `edit`.
+    func binding<Value>(
+        _ keyPath: WritableKeyPath<Kopuz_V1_Config, Value>,
+        _ edit: @escaping (Value) -> Kopuz_V1_ConfigEdit.OneOf_Edit
+    ) -> Binding<Value> {
+        Binding(
+            get: { self.config[keyPath: keyPath] },
+            set: { value in self.edit(edit(value)) { $0[keyPath: keyPath] = value } }
+        )
+    }
+}
+
+struct SettingsView: View {
+    private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
+    @AppStorage("settings.tab") private var tab = "general"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            Tab("General", systemImage: "gearshape", value: "general") { GeneralSettings() }
+            Tab("Playback", systemImage: "play.circle", value: "playback") { PlaybackSettings() }
+            Tab("Sound", systemImage: "slider.vertical.3", value: "sound") { SoundSettings() }
+            Tab("Lyrics", systemImage: "quote.bubble", value: "lyrics") { LyricsSettings() }
+            Tab("Sources", systemImage: "music.note.house", value: "sources") { SourcesSettings() }
+            Tab("Integrations", systemImage: "puzzlepiece.extension", value: "integrations") { IntegrationsSettings() }
+            Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
+        }
+        .frame(width: 640)
+        .overlay {
+            if !daemon.connected {
+                ContentUnavailableView("Kopuz Isn't Running", systemImage: "bolt.horizontal.circle", description: Text("Settings appear once the app connects to its music service."))
+                    .background(.windowBackground)
+            } else if preferences.view == nil, let error = preferences.error {
+                ContentUnavailableView("Couldn't Read Settings", systemImage: "exclamationmark.triangle", description: Text(error))
+                    .background(.windowBackground)
+            }
+        }
+        .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
+    }
+}
+
+/// A grouped form at the height its content needs, the shape every settings pane takes.
+struct SettingsForm<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form { content }
+            .formStyle(.grouped)
+            .frame(minHeight: 460, idealHeight: 560)
+    }
+}
+
+extension View {
+    /// Disable a control whose setting a file or variable pins, and say which one.
+    func setting(_ key: Kopuz_V1_SettingKey) -> some View {
+        modifier(SettingLockModifier(key: key))
+    }
+}
+
+private struct SettingLockModifier: ViewModifier {
+    let key: Kopuz_V1_SettingKey
+
+    func body(content: Content) -> some View {
+        let lock = Preferences.shared.lock(key)
+        VStack(alignment: .leading, spacing: 4) {
+            content.disabled(lock != nil)
+            if let lock {
+                LockNote(text: lock)
+            }
+        }
+    }
+}
+
+struct LockNote: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "lock.fill")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct GeneralSettings: View {
+    private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
+
+    var body: some View {
+        SettingsForm {
+            Section("Updates") {
+                Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
+                    .setting(.autoCheckUpdates)
+                UpdateRow()
+            }
+            Section {
+                Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
+                    .setting(.autoFetchCovers)
+                if daemon.capabilities.sync {
+                    Picker("Sync with the server", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
+                        Text("Never").tag(UInt32(0))
+                        Text("Every 15 minutes").tag(UInt32(15))
+                        Text("Every 30 minutes").tag(UInt32(30))
+                        Text("Every hour").tag(UInt32(60))
+                        Text("Every 6 hours").tag(UInt32(360))
+                        Text("Every day").tag(UInt32(1440))
+                    }
+                    .setting(.syncIntervalMinutes)
+                }
+                LabeledContent("Library") {
+                    HStack {
+                        if daemon.capabilities.scanFolders {
+                            Button("Rescan") { daemon.startJob(.scan) }
+                        }
+                        if daemon.capabilities.sync {
+                            Button("Sync Now") { daemon.startJob(.librarySync) }
+                        }
+                    }
+                    .disabled(!daemon.jobs.isEmpty)
+                }
+            } header: {
+                Text("Library")
+            } footer: {
+                if let job = daemon.jobs.values.first {
+                    JobProgressView(job: job)
+                }
+            }
+            Section {
+                Toggle("Work offline", isOn: Binding(
+                    get: { daemon.network.offlineMode == .requested },
+                    set: { daemon.setOffline($0) }
+                ))
+            } header: {
+                Text("Network")
+            } footer: {
+                Text(daemon.network.internetDown
+                    ? "The internet is unreachable. Kopuz plays what it has offline until it's back."
+                    : "Play only music that's on this Mac or saved for offline listening.")
+                    .foregroundStyle(.secondary)
+            }
+            OfflineSection()
+            Section("Motion") {
+                Toggle("Reduce animations", isOn: preferences.binding(\.reduceAnimations) { .reduceAnimations($0) })
+                    .setting(.reduceAnimations)
+            }
+        }
+    }
+}
+
+/// Songs kept on this Mac for listening without a connection, and how much room they may take.
+private struct OfflineSection: View {
+    private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
+    @State private var status: Kopuz_V1_OfflineCacheStatus?
+
+    var body: some View {
+        let config = preferences.config
+        Section {
+            Toggle(isOn: Binding(
+                get: { !config.hasOfflineCacheEnabled || config.offlineCacheEnabled },
+                set: { value in preferences.edit(.offlineCacheEnabled(value)) { $0.offlineCacheEnabled = value } }
+            )) {
+                Text("Keep recently played songs offline")
+                Text("Streamed songs stay on this Mac so they play without a connection.")
+            }
+            .setting(.offlineCacheEnabled)
+            Picker("Use up to", selection: Binding(
+                get: { config.offlineCacheMaxBytes },
+                set: { value in preferences.edit(.offlineCacheMaxBytes(value)) { $0.offlineCacheMaxBytes = value } }
+            )) {
+                ForEach([1, 2, 5, 10, 20, 50] as [UInt64], id: \.self) { gigabytes in
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(gigabytes << 30), countStyle: .file))
+                        .tag(gigabytes << 30)
+                }
+                if ![1, 2, 5, 10, 20, 50].map({ UInt64($0) << 30 }).contains(config.offlineCacheMaxBytes) {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .file))
+                        .tag(config.offlineCacheMaxBytes)
+                }
+            }
+            .setting(.offlineCacheMaxBytes)
+            Picker("Quality", selection: preferences.binding(\.offlineQuality) { .offlineQuality($0) }) {
+                Text("128 kbps").tag(Kopuz_V1_OfflineQuality.kbps128)
+                Text("160 kbps").tag(Kopuz_V1_OfflineQuality.kbps160)
+                Text("192 kbps").tag(Kopuz_V1_OfflineQuality.kbps192)
+                Text("256 kbps").tag(Kopuz_V1_OfflineQuality.kbps256)
+                Text("320 kbps").tag(Kopuz_V1_OfflineQuality.kbps320)
+                Text("Original").tag(Kopuz_V1_OfflineQuality.original)
+            }
+            .setting(.offlineQuality)
+            if let status {
+                LabeledContent {
+                    Button("Clear") {
+                        Task {
+                            _ = await daemon.perform { try await $0.clearOfflineCache(.init()) }
+                            await load()
+                        }
+                    }
+                    .disabled(status.tracks == 0)
+                } label: {
+                    Text("In use")
+                    Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file))")
+                }
+            }
+        } header: {
+            Text("Offline")
+        }
+        .task(id: daemon.configRevision) { await load() }
+    }
+
+    private func load() async {
+        status = await daemon.perform { try await $0.getOfflineCacheStatus(.init()) }
+    }
+}
+
+struct JobProgressView: View {
+    let job: Kopuz_V1_JobProgress
+
+    var body: some View {
+        if job.hasTotal, job.total > 0 {
+            ProgressView(value: Double(job.current), total: Double(job.total)) {
+                Text(job.kind.title)
+            } currentValueLabel: {
+                Text(job.hasMessage ? job.message : "\(job.current) of \(job.total)")
+            }
+        } else {
+            ProgressView {
+                Text(job.kind.title)
+            }
+            .progressViewStyle(.linear)
+        }
+    }
+}
+
+private struct UpdateRow: View {
+    private var daemon: Daemon { .shared }
+    @State private var version = ""
+    @State private var checking = false
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                switch daemon.update?.state {
+                case .available(let update) where update.installable:
+                    Button("Install \(update.version)") { install() }
+                case .available(let update):
+                    Link("Get \(update.version)", destination: URL(string: update.releaseURL) ?? URL(string: "https://github.com/Kopuz-org/kopuz/releases")!)
+                case .downloading(let download):
+                    ProgressView(value: Double(download.done), total: Double(max(download.total, download.done, 1)))
+                        .frame(width: 120)
+                case .ready:
+                    Button("Restart to Update") { install() }
+                default:
+                    if checking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Check Now") { check() }
+                    }
+                }
+            }
+        } label: {
+            Text(version.isEmpty ? "Kopuz" : "Kopuz \(version)")
+            Text(statusText)
+        }
+        .task {
+            if let status = await daemon.perform({ try await $0.getStatus(.init()) }) {
+                version = status.version
+            }
+        }
+    }
+
+    private var statusText: String {
+        switch daemon.update?.state {
+        case .current: String(localized: "Up to date")
+        case .available(let update): String(localized: "Version \(update.version) is available")
+        case .downloading(let download): String(localized: "Downloading \(download.version)…")
+        case .ready: String(localized: "Ready to install")
+        case .failed(let update): String(localized: "Couldn't update to \(update.version)")
+        case nil: ""
+        }
+    }
+
+    private func check() {
+        checking = true
+        Task {
+            _ = await daemon.perform { try await $0.checkForUpdate(.init()) }
+            checking = false
+        }
+    }
+
+    private func install() {
+        Task { _ = await daemon.perform { try await $0.installUpdate(.init()) } }
+    }
+}
+
+private struct PlaybackSettings: View {
+    private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
+    @State private var devices: [Kopuz_V1_OutputDevice] = []
+
+    var body: some View {
+        let config = preferences.config
+        SettingsForm {
+            Section("Output") {
+                Picker("Output device", selection: Binding(
+                    get: { config.hasOutputDevice ? config.outputDevice : "" },
+                    set: { id in
+                        preferences.edit(.outputDevice(.with { if !id.isEmpty { $0.value = id } })) {
+                            if id.isEmpty { $0.clearOutputDevice() } else { $0.outputDevice = id }
+                        }
+                    }
+                )) {
+                    Text("System Default").tag("")
+                    Divider()
+                    ForEach(devices, id: \.id) { device in
+                        Text(device.name).tag(device.id)
+                    }
+                }
+                .setting(.outputDevice)
+                Toggle(isOn: preferences.binding(\.exclusiveOutput) { .exclusiveOutput($0) }) {
+                    Text("Exclusive access")
+                    Text("Take the device for Kopuz alone, so nothing else mixes into the signal.")
+                }
+                .setting(.exclusiveOutput)
+                Picker("Sample rate", selection: preferences.binding(\.sampleRateMode) { .sampleRateMode($0) }) {
+                    Text("Follow the system").tag(Kopuz_V1_SampleRateMode.system)
+                    Text("Match each track").tag(Kopuz_V1_SampleRateMode.source)
+                }
+                .setting(.sampleRateMode)
+                Picker("When the output device changes", selection: preferences.binding(\.deviceChangeBehavior) { .deviceChangeBehavior($0) }) {
+                    Text("Keep playing").tag(Kopuz_V1_DeviceChangeBehavior.resume)
+                    Text("Pause").tag(Kopuz_V1_DeviceChangeBehavior.pause)
+                }
+                .setting(.deviceChangeBehavior)
+                Picker("Channels", selection: preferences.binding(\.channelMode) { .channelMode($0) }) {
+                    Text("Stereo").tag(Kopuz_V1_ChannelMode.stereo)
+                    Text("Mono").tag(Kopuz_V1_ChannelMode.mono)
+                    Text("Left only").tag(Kopuz_V1_ChannelMode.leftOnly)
+                    Text("Right only").tag(Kopuz_V1_ChannelMode.rightOnly)
+                    Text("Swap left and right").tag(Kopuz_V1_ChannelMode.swapLeftRight)
+                }
+                .setting(.channelMode)
+            }
+            Section("Transitions") {
+                CrossfadeRow()
+                Toggle(isOn: Binding(
+                    get: { config.smartCrossfade },
+                    set: { value in preferences.edit(.smartCrossfade(value)) { $0.smartCrossfade = value } }
+                )) {
+                    Text("Smart crossfade")
+                    Text("Skip the fade inside an album and over silence.")
+                }
+                .setting(.smartCrossfade)
+                .disabled(config.crossfadeSeconds == 0)
+                Picker("Previous button", selection: preferences.binding(\.backBehavior) { .backBehavior($0) }) {
+                    Text("Rewind, then go back").tag(Kopuz_V1_BackBehavior.rewindThenPrev)
+                    Text("Always go back").tag(Kopuz_V1_BackBehavior.alwaysPrev)
+                }
+                .setting(.backBehavior)
+            }
+            Section("Streaming") {
+                if daemon.capabilities.streamQuality {
+                    Picker("Quality", selection: preferences.binding(\.streamQuality) { .streamQuality($0) }) {
+                        Text("Low").tag(Kopuz_V1_StreamQuality.low)
+                        Text("Normal").tag(Kopuz_V1_StreamQuality.normal)
+                        Text("High").tag(Kopuz_V1_StreamQuality.high)
+                    }
+                    .setting(.streamQuality)
+                }
+                Toggle(isOn: preferences.binding(\.autoplayRadio) { .autoplayRadio($0) }) {
+                    Text("Autoplay")
+                    Text("Keep playing similar music when the queue ends.")
+                }
+                .setting(.autoplayRadio)
+                if daemon.capabilities.explicitFlags {
+                    Toggle("Skip explicit songs", isOn: preferences.binding(\.skipExplicit) { .skipExplicit($0) })
+                        .setting(.skipExplicit)
+                }
+                if daemon.capabilities.watchHistory {
+                    Toggle(isOn: preferences.binding(\.pauseWatchHistory) { .pauseWatchHistory($0) }) {
+                        Text("Pause listening history")
+                        Text("Don't add what you play to your history on the service.")
+                    }
+                    .setting(.pauseWatchHistory)
+                }
+            }
+        }
+        .task {
+            if let list = await daemon.perform({ try await $0.getOutputDevices(.init()) }) {
+                devices = list.devices
+            }
+        }
+    }
+}
+
+private struct CrossfadeRow: View {
+    private var preferences: Preferences { .shared }
+    @State private var seconds: Double?
+
+    var body: some View {
+        let stored = Double(preferences.config.crossfadeSeconds)
+        let shown = seconds ?? stored
+        LabeledContent {
+            HStack {
+                Slider(value: Binding(get: { shown }, set: { seconds = $0 }), in: 0...12, step: 1) { editing in
+                    guard !editing, let value = seconds else { return }
+                    let whole = UInt32(value.rounded())
+                    preferences.edit(.crossfadeSeconds(whole)) { $0.crossfadeSeconds = whole }
+                    seconds = nil
+                }
+                .frame(width: 200)
+                Text(shown == 0 ? "Off" : "\(Int(shown)) s")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+            }
+        } label: {
+            Text("Crossfade")
+            Text("Overlap the end of one song with the start of the next.")
+        }
+        .setting(.crossfadeSeconds)
+    }
+}
+
+private struct SoundSettings: View {
+    private var preferences: Preferences { .shared }
+
+    var body: some View {
+        let gain = preferences.config.replayGain
+        let equalizer = preferences.config.equalizer
+        let gainLock = preferences.lock(.replayGain)
+        let equalizerLock = preferences.lock(.equalizer)
+        SettingsForm {
+            Section {
+                Picker("Use", selection: replayGain(\.mode)) {
+                    Text("Off").tag(Kopuz_V1_ReplayGainMode.off)
+                    Text("Track gain").tag(Kopuz_V1_ReplayGainMode.track)
+                    Text("Album gain").tag(Kopuz_V1_ReplayGainMode.album)
+                    Text("Album gain for albums, track gain otherwise").tag(Kopuz_V1_ReplayGainMode.auto)
+                }
+                Toggle("Prevent clipping", isOn: replayGain(\.preventClipping))
+                    .disabled(gain.mode == .off)
+                Toggle(isOn: Binding(
+                    get: { !gain.hasNormalizeLoudness || gain.normalizeLoudness },
+                    set: { value in
+                        var settings = gain
+                        settings.normalizeLoudness = value
+                        preferences.edit(.replayGain(settings)) { $0.replayGain = settings }
+                    }
+                )) {
+                    Text("Normalize streamed music")
+                    Text("Level songs from streaming services by their loudness, even without tags.")
+                }
+                DecibelSlider(title: "Pre-amp", value: gain.preampDb, range: -15...15) { value in
+                    var settings = gain
+                    settings.preampDb = value
+                    return .replayGain(settings)
+                }
+                .disabled(gain.mode == .off)
+                DecibelSlider(title: "Gain for untagged songs", value: gain.fallbackGainDb, range: -15...15) { value in
+                    var settings = gain
+                    settings.fallbackGainDb = value
+                    return .replayGain(settings)
+                }
+                .disabled(gain.mode == .off)
+            } header: {
+                Text("Volume normalization")
+            } footer: {
+                if let gainLock { LockNote(text: gainLock) }
+            }
+            .disabled(gainLock != nil)
+            Section {
+                Toggle("Equalizer", isOn: equalizerBinding(\.enabled))
+                Picker("Preset", selection: Binding(
+                    get: { equalizer.preset },
+                    set: { preset in
+                        var settings = equalizer
+                        settings.preset = preset
+                        if let preamp = preset.preamp { settings.preampDb = preamp }
+                        preferences.edit(.equalizer(settings)) { $0.equalizer = settings }
+                    }
+                )) {
+                    ForEach(Kopuz_V1_EqPreset.choices, id: \.self) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+                DecibelSlider(title: "Pre-amp", value: equalizer.preampDb, range: -12...6) { value in
+                    var settings = equalizer
+                    settings.preampDb = value
+                    return .equalizer(settings)
+                }
+                EqualizerBands(settings: equalizer)
+            } header: {
+                Text("Equalizer")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(equalizer.enabled ? "Moving a band switches the preset to Custom." : "Turn the equalizer on to hear these changes.")
+                        .foregroundStyle(.secondary)
+                    if let equalizerLock { LockNote(text: equalizerLock) }
+                }
+            }
+            .disabled(equalizerLock != nil)
+        }
+    }
+
+    private func replayGain<Value>(_ keyPath: WritableKeyPath<Kopuz_V1_ReplayGainSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { preferences.config.replayGain[keyPath: keyPath] },
+            set: { value in
+                var settings = preferences.config.replayGain
+                settings[keyPath: keyPath] = value
+                preferences.edit(.replayGain(settings)) { $0.replayGain = settings }
+            }
+        )
+    }
+
+    private func equalizerBinding<Value>(_ keyPath: WritableKeyPath<Kopuz_V1_EqualizerSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { preferences.config.equalizer[keyPath: keyPath] },
+            set: { value in
+                var settings = preferences.config.equalizer
+                settings[keyPath: keyPath] = value
+                preferences.edit(.equalizer(settings)) { $0.equalizer = settings }
+            }
+        )
+    }
+}
+
+/// A gain in decibels that saves when the drag ends, not on every step.
+private struct DecibelSlider: View {
+    let title: LocalizedStringKey
+    let value: Float
+    let range: ClosedRange<Float>
+    let edit: (Float) -> Kopuz_V1_ConfigEdit.OneOf_Edit
+    @State private var dragging: Float?
+
+    var body: some View {
+        let shown = dragging ?? value
+        LabeledContent(title) {
+            HStack {
+                Slider(value: Binding(get: { shown }, set: { dragging = ($0 * 2).rounded() / 2 }), in: range) { editing in
+                    guard !editing, let final = dragging else { return }
+                    Preferences.shared.edit(edit(final)) { _ in }
+                    dragging = nil
+                }
+                .frame(width: 200)
+                Text(decibels(shown))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 58, alignment: .trailing)
+            }
+        }
+    }
+}
+
+func decibels(_ value: Float) -> String {
+    String(format: value > 0 ? "+%.1f dB" : "%.1f dB", value)
+}
+
+/// Ten vertical band sliders. Dragging previews through the daemon so the change is heard at once;
+/// releasing saves it as a custom curve.
+private struct EqualizerBands: View {
+    let settings: Kopuz_V1_EqualizerSettings
+    @State private var dragging: [Float]?
+    private static let frequencies = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+
+    var body: some View {
+        let bands = dragging ?? settings.resolvedBands
+        HStack(alignment: .bottom, spacing: 0) {
+            ForEach(Array(Self.frequencies.enumerated()), id: \.offset) { index, frequency in
+                VStack(spacing: 6) {
+                    Text(String(format: "%+.0f", bands[index]))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { bands[index] },
+                            set: { value in
+                                var next = dragging ?? settings.resolvedBands
+                                next[index] = (value * 2).rounded() / 2
+                                dragging = next
+                                preview(next)
+                            }
+                        ),
+                        in: -12...12
+                    ) { editing in
+                        guard !editing, let final = dragging else { return }
+                        var saved = settings
+                        saved.preset = .custom
+                        saved.bands = final
+                        Preferences.shared.edit(.equalizer(saved)) { $0.equalizer = saved }
+                        dragging = nil
+                    }
+                    .controlSize(.small)
+                    .frame(width: 120)
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 26, height: 120)
+                    Text(frequency)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 6)
+        .disabled(!settings.enabled)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Equalizer bands")
+    }
+
+    private func preview(_ bands: [Float]) {
+        var settings = settings
+        settings.preset = .custom
+        settings.bands = bands
+        let preview = settings
+        Task { _ = await Daemon.shared.perform { try await $0.previewEqualizer(preview) } }
+    }
+}
+
+extension Kopuz_V1_EqualizerSettings {
+    /// The curve the preset plays, as `EqPreset::gains` in the config crate spells it.
+    var resolvedBands: [Float] {
+        if preset == .custom {
+            return bands.count == 10 ? bands : Array(repeating: 0, count: 10)
+        }
+        return preset.gains
+    }
+}
+
+extension Kopuz_V1_EqPreset {
+    static let choices: [Self] = [.flat, .bassBoost, .trebleBoost, .vocalBoost, .loudness, .custom]
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .bassBoost: "Bass Boost"
+        case .trebleBoost: "Treble Boost"
+        case .vocalBoost: "Vocal Boost"
+        case .loudness: "Loudness"
+        case .custom: "Custom"
+        default: "Flat"
+        }
+    }
+
+    var gains: [Float] {
+        switch self {
+        case .bassBoost: [7.0, 6.5, 5.0, 3.5, 1.0, -0.5, -1.0, -1.5, -1.5, -1.5]
+        case .trebleBoost: [-1.5, -1.5, -1.0, -0.5, 0.0, 0.5, 2.0, 4.0, 6.0, 6.5]
+        case .vocalBoost: [-2.5, -2.0, -1.5, 0.0, 2.5, 3.5, 3.0, 2.5, 0.5, -0.5]
+        case .loudness: [5.0, 4.5, 3.0, 1.5, 0.5, 0.0, 1.0, 2.5, 4.0, 4.5]
+        default: Array(repeating: 0, count: 10)
+        }
+    }
+
+    var preamp: Float? {
+        switch self {
+        case .flat: 0
+        case .bassBoost: -4
+        case .trebleBoost: -2
+        case .vocalBoost: -1.5
+        case .loudness: -5
+        default: nil
+        }
+    }
+}
+
+private struct LyricsSettings: View {
+    private var preferences: Preferences { .shared }
+
+    var body: some View {
+        let config = preferences.config
+        SettingsForm {
+            Section("Sources") {
+                Toggle(isOn: preferences.binding(\.preferWordSyncedLyrics) { .preferWordSyncedLyrics($0) }) {
+                    Text("Prefer word-by-word lyrics")
+                    Text("Use lyrics timed per word when a provider has them.")
+                }
+                .setting(.preferWordSyncedLyrics)
+                Toggle(isOn: preferences.binding(\.preferLocalLyrics) { .preferLocalLyrics($0) }) {
+                    Text("Prefer lyrics in the music files")
+                    Text("Use embedded and .lrc lyrics before looking online.")
+                }
+                .setting(.preferLocalLyrics)
+                Toggle(isOn: preferences.binding(\.romanizeLyrics) { .romanizeLyrics($0) }) {
+                    Text("Romanize lyrics")
+                    Text("Show a Latin-script reading under Japanese, Korean, Chinese and Cyrillic lines.")
+                }
+                .setting(.romanizeLyrics)
+            }
+            Section("Timing") {
+                Toggle(isOn: preferences.binding(\.lyricsOffsetAuto) { .lyricsOffsetAuto($0) }) {
+                    Text("Adjust timing automatically")
+                    Text("Compensate for the output device's delay.")
+                }
+                .setting(.lyricsOffsetAuto)
+                LabeledContent("Offset") {
+                    Stepper(
+                        value: preferences.binding(\.lyricsOffsetMs) { .lyricsOffsetMs($0) },
+                        in: -5000...5000,
+                        step: 100
+                    ) {
+                        Text(config.lyricsOffsetMs == 0 ? "None" : String(format: "%+.1f s", Double(config.lyricsOffsetMs) / 1000))
+                            .monospacedDigit()
+                    }
+                }
+                .setting(.lyricsOffsetMs)
+            }
+        }
+    }
+}
+
+private struct AdvancedSettings: View {
+    private var daemon: Daemon { .shared }
+    private var preferences: Preferences { .shared }
+    @State private var listen = ""
+    @State private var hub = ""
+    @State private var status: Kopuz_V1_DaemonStatus?
+
+    var body: some View {
+        let config = preferences.config
+        SettingsForm {
+            Section {
+                LabeledContent("Address") {
+                    TextField("Address", text: $listen, prompt: Text("Off"))
+                        .labelsHidden()
+                        .frame(width: 220)
+                        .onSubmit { preferences.edit(.listenAddress(listen)) { $0.listenAddress = listen } }
+                }
+                .setting(.listenAddress)
+            } header: {
+                Text("Remote access")
+            } footer: {
+                Text("Let other devices reach this Mac's Kopuz at an address like 0.0.0.0:7878. Leave it empty to keep Kopuz on this Mac only.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Kopuz Hub") {
+                LabeledContent("Server") {
+                    TextField("Server", text: $hub, prompt: Text("https://hub.kopuz.moe"))
+                        .labelsHidden()
+                        .frame(width: 260)
+                        .onSubmit { preferences.edit(.hubURL(hub)) { $0.hubURL = hub } }
+                }
+                .setting(.hubURL)
+                Toggle("Sync favorites and playlists", isOn: Binding(
+                    get: { config.hubSyncEnabled },
+                    set: { value in preferences.edit(.hubSyncEnabled(value)) { $0.hubSyncEnabled = value } }
+                ))
+                .setting(.hubSyncEnabled)
+                Toggle("Allow remote control from other devices", isOn: Binding(
+                    get: { config.hubRemoteControlEnabled },
+                    set: { value in preferences.edit(.hubRemoteControlEnabled(value)) { $0.hubRemoteControlEnabled = value } }
+                ))
+                .setting(.hubRemoteControlEnabled)
+            }
+            Section("Diagnostics") {
+                Toggle(isOn: preferences.binding(\.tracingEnabled) { .tracingEnabled($0) }) {
+                    Text("Detailed logging")
+                    Text("Write a trace of what the music service does, for bug reports.")
+                }
+                .setting(.tracingEnabled)
+                if let status {
+                    LabeledContent("Version", value: status.version)
+                    LabeledContent("Running for", value: Duration.seconds(Int64(status.uptimeSecs)).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2)))
+                }
+                LabeledContent("Socket") {
+                    Text(Daemon.socketPath)
+                        .textSelection(.enabled)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task(id: preferences.view?.revision) {
+            listen = config.listenAddress
+            hub = config.hasHubURL ? config.hubURL : ""
+            status = await daemon.perform { try await $0.getStatus(.init()) }
+        }
+    }
+}
