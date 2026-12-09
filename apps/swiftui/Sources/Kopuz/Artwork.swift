@@ -3,38 +3,79 @@ import KopuzProto
 import SwiftUI
 
 /// Covers from `GetArtwork`, cached by target and version so a changed cover is fetched again and
-/// an unchanged one never is. Concurrent asks for one cover share a single request.
+/// an unchanged one never is. Concurrent asks for one cover share a single request. Each cover is
+/// resampled once to the exact pixel size it is drawn at, so small art stays sharp instead of
+/// being shrunk on the fly by the renderer.
 @MainActor
 final class ArtworkStore {
     static let shared = ArtworkStore()
 
-    private let cache = NSCache<NSString, NSImage>()
-    private var pending: [String: Task<NSImage?, Never>] = [:]
+    /// The daemon's thumbnail edge; a cover drawn larger than this asks for the original.
+    static let thumbnailPixels: CGFloat = 400
+
+    private let sources = NSCache<NSString, NSData>()
+    private let images = NSCache<NSString, NSImage>()
+    private var pending: [String: Task<Data?, Never>] = [:]
 
     init() {
-        cache.countLimit = 600
+        sources.countLimit = 400
+        images.countLimit = 800
     }
 
-    func image(for ref: Kopuz_V1_ArtworkRef, hq: Bool, api: KopuzClient?) async -> NSImage? {
-        guard let api, let request = Self.request(for: ref.target, hq: hq) else { return nil }
-        let key = "\(ref.target)|\(ref.version)|\(hq)" as NSString
-        if let image = cache.object(forKey: key) { return image }
-        if let task = pending[key as String] { return await task.value }
-        let task = Task<NSImage?, Never> {
-            let data = try? await api.getArtwork(request) { response in
+    func image(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat, api: KopuzClient?) async -> NSImage? {
+        let full = hq || pixels > Self.thumbnailPixels
+        let source = "\(ref.target)|\(ref.version)|\(full)"
+        let bucket = Int((pixels / 32).rounded(.up)) * 32
+        let key = "\(source)|\(bucket)|\(scale)" as NSString
+        if let image = images.object(forKey: key) { return image }
+        guard let data = await data(for: ref, full: full, key: source, api: api) else { return nil }
+        let image = await Task.detached(priority: .userInitiated) {
+            Self.resample(data, pixels: CGFloat(bucket), scale: scale)
+        }.value
+        if let image { images.setObject(image, forKey: key) }
+        return image
+    }
+
+    private func data(for ref: Kopuz_V1_ArtworkRef, full: Bool, key: String, api: KopuzClient?) async -> Data? {
+        if let data = sources.object(forKey: key as NSString) { return data as Data }
+        if let task = pending[key] { return await task.value }
+        guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
+        let task = Task<Data?, Never> {
+            try? await api.getArtwork(request) { response in
                 var data = Data()
                 for try await chunk in response.messages {
                     data.append(chunk.data)
                 }
                 return data
             }
-            return data.flatMap(NSImage.init(data:))
         }
-        pending[key as String] = task
-        let image = await task.value
-        pending[key as String] = nil
-        if let image { cache.setObject(image, forKey: key) }
-        return image
+        pending[key] = task
+        let data = await task.value
+        pending[key] = nil
+        if let data, !data.isEmpty { sources.setObject(data as NSData, forKey: key as NSString) }
+        return data
+    }
+
+    /// Decode and shrink with ImageIO so the short edge covers `pixels`, keeping the image's own
+    /// orientation, then hand SwiftUI a bitmap it can draw one to one.
+    private nonisolated static func resample(_ data: Data, pixels: CGFloat, scale: CGFloat) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = (properties?[kCGImagePropertyPixelWidth] as? CGFloat) ?? pixels
+        let height = (properties?[kCGImagePropertyPixelHeight] as? CGFloat) ?? pixels
+        let short = max(1, min(width, height))
+        let long = max(width, height)
+        let edge = min(long, ceil(pixels * long / short))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(edge),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return NSImage(data: data)
+        }
+        return NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
     }
 
     private static func request(for target: Kopuz_V1_ArtworkTarget, hq: Bool) -> Kopuz_V1_ArtworkRequest? {
@@ -57,35 +98,54 @@ final class ArtworkStore {
 /// A cover, or a tinted placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
     private var daemon: Daemon { .shared }
+    @Environment(\.displayScale) private var scale
     let ref: Kopuz_V1_ArtworkRef?
     var symbol = "music.note"
     var hq = false
     @State private var image: NSImage?
+    @State private var shown: Kopuz_V1_ArtworkRef?
+    @State private var pixels: CGFloat = 0
 
     var body: some View {
         Rectangle()
             .fill(.quaternary)
             .overlay {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    GeometryReader { proxy in
-                        Image(systemName: symbol)
-                            .font(.system(size: max(10, proxy.size.width * 0.3)))
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { proxy in
+                    Group {
+                        if let image, shown == ref {
+                            Image(nsImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .antialiased(true)
+                                .scaledToFill()
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                        } else {
+                            Image(systemName: symbol)
+                                .font(.system(size: max(10, proxy.size.width * 0.3)))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .onChange(of: proxy.size, initial: true) { _, size in
+                        let needed = max(size.width, size.height) * scale
+                        if needed > pixels { pixels = needed }
                     }
                 }
             }
             .clipped()
-            .task(id: ref) {
+            .task(id: "\(String(describing: ref))|\(Int(pixels / 32))|\(scale)") {
                 guard let ref else {
                     image = nil
+                    shown = nil
                     return
                 }
-                image = await ArtworkStore.shared.image(for: ref, hq: hq, api: daemon.api)
+                guard pixels > 0 else { return }
+                let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: pixels, scale: scale, api: daemon.api)
+                guard !Task.isCancelled else { return }
+                if loaded != nil || shown != ref {
+                    image = loaded
+                    shown = ref
+                }
             }
     }
 }
