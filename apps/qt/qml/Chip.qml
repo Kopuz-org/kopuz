@@ -1,0 +1,54 @@
+import QtQuick
+import QtQuick.Layouts
+
+/// A Material filter chip; selected, it fills with the secondary container and shows a check.
+Item {
+    id: chip
+    property string text
+    property bool selected: false
+    signal clicked
+
+    implicitHeight: 34
+    implicitWidth: row.implicitWidth + 28
+
+    Rectangle {
+        anchors.fill: parent
+        radius: chip.selected ? Theme.rounding.small : height / 2
+        color: chip.selected ? Theme.secondaryContainer : "transparent"
+        border.width: chip.selected ? 0 : 1
+        border.color: Theme.outlineVariant
+
+        Behavior on radius {
+            NumberAnimation {
+                duration: Theme.anim.fastSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.fastSpatial
+            }
+        }
+        Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+
+        StateLayer {
+            radius: parent.radius
+            color: chip.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+            onClicked: chip.clicked()
+        }
+    }
+
+    RowLayout {
+        id: row
+        anchors.centerIn: parent
+        spacing: 6
+        Icon {
+            name: "check"
+            size: 16
+            color: Theme.m3onSecondaryContainer
+            visible: chip.selected
+        }
+        Text {
+            text: chip.text
+            color: chip.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.normal
+            font.weight: Font.Medium
+        }
+    }
+}

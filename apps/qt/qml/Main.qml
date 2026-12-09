@@ -1,60 +1,224 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Kopuz
 
+/// The window: the rail at the side, the section's pages stacked in the middle, the queue or
+/// lyrics in a pane beside them, the player floating over the bottom, and the full player over all.
 ApplicationWindow {
     id: window
-    width: 1100
-    height: 720
-    minimumWidth: 640
-    minimumHeight: 420
+    width: 1280
+    height: 820
+    minimumWidth: 760
+    minimumHeight: 560
     visible: true
-    title: Daemon.loaded ? Daemon.title + " · Kopuz" : "Kopuz"
+    color: Theme.surfaceContainer
+    title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.bottomMargin: bar.height
-        spacing: 0
+    readonly property var sectionPages: ({
+        home: "HomePage.qml",
+        discover: "DiscoverPage.qml",
+        search: "SearchPage.qml",
+        library: "LibraryPage.qml",
+        radio: "RadioPage.qml",
+        settings: "SettingsPage.qml"
+    })
 
-        ListView {
-            id: sidebar
-            Layout.preferredWidth: 220
-            Layout.fillHeight: true
-            currentIndex: 0
-            model: [qsTr("Home"), qsTr("Library"), qsTr("Search"), qsTr("Radio"), qsTr("Playlists"), qsTr("Settings")]
-            delegate: ItemDelegate {
-                required property string modelData
-                required property int index
-                width: ListView.view.width
-                text: modelData
-                highlighted: ListView.isCurrentItem
-                onClicked: sidebar.currentIndex = index
-            }
-        }
+    /// A section starts a fresh stack: its page alone, easing up into place.
+    function showSection() {
+        stack.clear(StackView.Immediate)
+        stack.push(Qt.resolvedUrl(sectionPages[Nav.section] || "HomePage.qml"), {}, StackView.Immediate)
+        arrive.restart()
+    }
 
-        ToolSeparator {
-            orientation: Qt.Vertical
-            Layout.fillHeight: true
-        }
-
-        Pane {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            Label {
-                anchors.centerIn: parent
-                text: Daemon.connected ? sidebar.model[sidebar.currentIndex] : qsTr("Connecting to kopuzd…")
-                font.pixelSize: 22
-                opacity: 0.7
-            }
+    Connections {
+        target: Nav
+        function onSectionChanged() { window.showSection() }
+        function onPushRequested(page, properties) { stack.push(Qt.resolvedUrl(page + ".qml"), properties) }
+        function onBackRequested() { if (stack.depth > 1) stack.pop() }
+        function onMenuRequested(entries, point) {
+            menu.entries = entries
+            menu.x = Math.min(point.x, window.width - menu.width - 8)
+            menu.y = Math.min(point.y, window.height - menu.implicitHeight - 8)
+            menu.open()
         }
     }
 
-    PlayerBar {
-        id: bar
-        anchors.left: parent.left
-        anchors.right: parent.right
+    Component.onCompleted: {
+        const before = Nav.section
+        for (const part of Daemon.page.split(",").filter(part => !!part)) {
+            if (part === "nowplaying")
+                Nav.nowPlaying = true
+            else if (part === "queue" || part === "lyrics")
+                Nav.pane = part
+            else if (sectionPages[part])
+                Nav.section = part
+        }
+        if (Nav.section === before)
+            showSection()
+    }
+
+    Shortcut { sequence: "Space"; enabled: !(activeFocusItem instanceof TextInput) && !!Store.track; onActivated: Store.toggle() }
+    Shortcut { sequence: "Ctrl+Right"; onActivated: Store.next() }
+    Shortcut { sequence: "Ctrl+Left"; onActivated: Store.previous() }
+    Shortcut { sequence: "Ctrl+F"; onActivated: Nav.go("search") }
+    Shortcut { sequences: [StandardKey.Back, "Alt+Left", "Escape"]; onActivated: Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() }
+    Shortcut { sequence: "Ctrl+1"; onActivated: Nav.go("home") }
+    Shortcut { sequence: "Ctrl+2"; enabled: !!Store.capabilities.discover; onActivated: Nav.go("discover") }
+    Shortcut { sequence: "Ctrl+3"; onActivated: Nav.go("search") }
+    Shortcut { sequence: "Ctrl+4"; onActivated: Nav.go("library") }
+    Shortcut { sequence: "Ctrl+5"; onActivated: Nav.go("radio") }
+    Shortcut { sequence: "Ctrl+6"; onActivated: Nav.go("settings") }
+    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: Nav.nowPlaying = !Nav.nowPlaying }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            NavRail {
+                Layout.fillHeight: true
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.topMargin: 10
+                Layout.leftMargin: 10
+                Layout.rightMargin: 10
+                radius: 24
+                color: Theme.surface
+                clip: true
+
+                StackView {
+                    id: stack
+                    anchors.fill: parent
+
+                    pushEnter: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "x"; from: 60; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+                        }
+                    }
+                    pushExit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
+                    }
+                    popEnter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+                    }
+                    popExit: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "x"; from: 0; to: 60; duration: Theme.anim.small; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedAccel }
+                            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
+                        }
+                    }
+                }
+
+                ParallelAnimation {
+                    id: arrive
+                    NumberAnimation { target: stack; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard }
+                    NumberAnimation { target: stack; property: "anchors.topMargin"; from: 18; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                }
+
+                IconButton {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 14
+                    z: 2
+                    visible: stack.depth > 1
+                    icon: "back"
+                    kind: "tonal"
+                    tip: qsTr("Back")
+                    onClicked: Nav.back()
+                }
+            }
+
+            Item {
+                id: side
+                Layout.fillHeight: true
+                Layout.preferredWidth: Nav.pane ? 370 : 0
+                clip: true
+                Behavior on Layout.preferredWidth {
+                    NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                }
+
+                Rectangle {
+                    width: 360
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.topMargin: 10
+                    radius: 24
+                    color: Theme.surface
+                    clip: true
+
+                    Loader {
+                        anchors.fill: parent
+                        active: Nav.pane === "queue"
+                        sourceComponent: QueuePane {}
+                    }
+                    Loader {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        active: Nav.pane === "lyrics"
+                        sourceComponent: LyricsView { fontSize: Theme.font.title }
+                    }
+                }
+            }
+        }
+
+        PlayerBar {
+            id: bar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 92
+        }
+    }
+
+    Loader {
+        id: full
+        anchors.fill: parent
+        z: 10
+        active: Nav.nowPlaying || opacity > 0
+        opacity: Nav.nowPlaying ? 1 : 0
+        y: Nav.nowPlaying ? 0 : 60
+        sourceComponent: NowPlaying {}
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+    }
+
+    Toast {
         anchors.bottom: parent.bottom
+        anchors.bottomMargin: Nav.nowPlaying ? 24 : bar.height + 16
+        anchors.horizontalCenter: parent.horizontalCenter
+        z: 20
+    }
+
+    Menu {
+        id: menu
+        parent: Overlay.overlay
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        z: 30
+        color: Theme.surface
+        opacity: Store.connected ? 0 : 1
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }
+        MouseArea { anchors.fill: parent; hoverEnabled: true }
+        ColumnLayout {
+            anchors.centerIn: parent
+            spacing: 18
+            Loading { Layout.alignment: Qt.AlignHCenter; size: 64 }
+            Text {
+                Layout.alignment: Qt.AlignHCenter
+                text: Daemon.status || qsTr("Starting Kopuz")
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.larger
+            }
+        }
     }
 }

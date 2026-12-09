@@ -1,11 +1,27 @@
-use cxx_qt_build::{CxxQtBuilder, QmlModule};
+use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
 fn main() {
-    CxxQtBuilder::new_qml_module(
-        QmlModule::new("Kopuz").qml_files(["qml/Main.qml", "qml/PlayerBar.qml"]),
-    )
-    .qt_module("Quick")
-    .qt_module("QuickControls2")
-    .files(["src/daemon.rs"])
-    .build();
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir("qml")
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "qml"))
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
+    let files = paths.iter().map(|path| {
+        let singleton =
+            std::fs::read_to_string(path).is_ok_and(|text| text.contains("pragma Singleton"));
+        QmlFile::from(path).singleton(singleton)
+    });
+    println!("cargo:rerun-if-changed=qml");
+    CxxQtBuilder::new_qml_module(QmlModule::new("Kopuz").qml_files(files))
+        .qt_module("Quick")
+        .qt_module("QuickControls2")
+        .qt_module("QuickShapes")
+        .qt_module("Network")
+        .files(["src/daemon.rs"])
+        .build();
 }

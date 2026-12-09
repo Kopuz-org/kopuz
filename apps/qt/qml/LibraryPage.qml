@@ -1,0 +1,159 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+/// The library: songs, albums, artists and playlists, each a tab of chips under the title.
+Item {
+    id: page
+    property string tab: "songs"
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 16
+
+        PageHeader {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
+            Layout.topMargin: Theme.spacing.extraLarge
+            title: qsTr("Library")
+
+            SearchBar {
+                id: filterField
+                Layout.preferredWidth: 260
+                placeholder: qsTr("Filter")
+                onTextChanged: filterDelay.restart()
+            }
+        }
+
+        Row {
+            Layout.leftMargin: Theme.spacing.extraLarge
+            spacing: 8
+            Repeater {
+                model: [
+                    { id: "songs", label: qsTr("Songs") },
+                    { id: "albums", label: qsTr("Albums") },
+                    { id: "artists", label: qsTr("Artists") },
+                    { id: "playlists", label: qsTr("Playlists") }
+                ]
+                delegate: Chip {
+                    required property var modelData
+                    text: modelData.label
+                    selected: page.tab === modelData.id
+                    onClicked: page.tab = modelData.id
+                }
+            }
+        }
+
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sourceComponent: page.tab === "songs" ? songs : page.tab === "albums" ? albums : page.tab === "artists" ? artists : playlists
+        }
+    }
+
+    Timer {
+        id: filterDelay
+        interval: 250
+        onTriggered: page.search = filterField.text.trim()
+    }
+    property string search: ""
+
+    Component {
+        id: songs
+        PagedList {
+            call: "GetTracks"
+            request: { "filter": page.search ? { "search": page.search, "sort": "TRACK_SORT_TITLE" } : { "sort": "TRACK_SORT_TITLE" } }
+            items: reply => reply.items || []
+            stamp: Store.generation("TABLE_TRACKS")
+            delegate: TrackRow {
+                id: song
+                required property var modelData
+                required property int index
+                width: ListView.view.width - 2 * Theme.spacing.large
+                x: Theme.spacing.large
+                track: modelData
+                position: index
+                onPlay: Store.play({ filter: page.search ? { search: page.search, sort: "TRACK_SORT_TITLE" } : { sort: "TRACK_SORT_TITLE" } }, index)
+                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
+            }
+        }
+    }
+
+    Component {
+        id: albums
+        PagedGrid {
+            call: "GetAlbums"
+            request: { "query": page.search ? { "search": page.search, "sort": [{ "field": "ALBUM_ORDER_FIELD_ARTIST" }] } : { "sort": [{ "field": "ALBUM_ORDER_FIELD_ARTIST" }] } }
+            items: reply => reply.albums || []
+            stamp: Store.generation("TABLE_ALBUMS")
+            delegate: Item {
+                required property var modelData
+                width: GridView.view.cellWidth
+                height: GridView.view.cellHeight
+                AlbumTile {
+                    modelData: parent.modelData
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width - 18
+                }
+            }
+        }
+    }
+
+    Component {
+        id: artists
+        PagedGrid {
+            call: "GetArtists"
+            request: { "query": page.search ? { "search": page.search, "sort": [{ "field": "ARTIST_ORDER_FIELD_NAME" }] } : { "sort": [{ "field": "ARTIST_ORDER_FIELD_NAME" }] } }
+            items: reply => reply.artists || []
+            stamp: Store.generation("TABLE_ARTISTS")
+            delegate: Item {
+                required property var modelData
+                width: GridView.view.cellWidth
+                height: GridView.view.cellHeight
+                Tile {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width - 18
+                    title: modelData.name
+                    subtitle: modelData.albumCount ? qsTr("%n album(s)", "", modelData.albumCount) : qsTr("%n song(s)", "", modelData.trackCount)
+                    artwork: modelData.artwork || null
+                    round: true
+                    icon: "person"
+                    onOpen: Nav.openArtist(modelData.key, modelData.name)
+                    onPlay: Store.play({ artistKey: modelData.key })
+                }
+            }
+        }
+    }
+
+    Component {
+        id: playlists
+        GridView {
+            id: grid
+            readonly property var shown: page.search ? Store.playlists.filter(item => item.name.toLowerCase().indexOf(page.search.toLowerCase()) >= 0) : Store.playlists
+            model: shown
+            leftMargin: Theme.spacing.large
+            rightMargin: Theme.spacing.large
+            bottomMargin: 24
+            cellWidth: Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / 196)))
+            cellHeight: cellWidth + 54
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            delegate: Item {
+                required property var modelData
+                width: grid.cellWidth
+                height: grid.cellHeight
+                Tile {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: parent.width - 18
+                    title: modelData.name
+                    subtitle: qsTr("%n song(s)", "", (modelData.trackKeys || []).length)
+                    artwork: modelData.artwork || null
+                    icon: "playlist"
+                    onOpen: Nav.open("PlaylistPage", { playlistId: modelData.id, title: modelData.name })
+                    onPlay: Store.play({ playlist: { id: modelData.id } })
+                }
+            }
+        }
+    }
+}

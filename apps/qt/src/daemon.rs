@@ -1,14 +1,14 @@
-//! The one connection to kopuzd, as a QML singleton: the Rust client dials the socket (a named pipe
-//! on Windows), starts the daemon when nothing answers, and follows its event stream.
+//! The one connection to kopuzd, as a QML singleton. It starts the daemon when nothing answers,
+//! forwards every event as protobuf JSON, and tells QML where the local endpoint for calls and
+//! covers lives. All state is kept in QML (`Store.qml`); this side only moves bytes.
 
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
 
-use api::{ApiEvent, KopuzApi, Phase, PlayerCommand, PlayerState};
-use client::GrpcApi;
 use cxx_qt::{CxxQtThread, Threading as _};
 use cxx_qt_lib::QString;
 use futures_util::StreamExt as _;
+
+use crate::link::{Link, link, to_json};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -23,21 +23,17 @@ pub mod qobject {
         #[qml_singleton]
         #[qproperty(bool, connected)]
         #[qproperty(QString, status)]
-        #[qproperty(bool, playing)]
-        #[qproperty(bool, loaded)]
-        #[qproperty(QString, title)]
-        #[qproperty(QString, artist)]
-        #[qproperty(QString, album)]
+        #[qproperty(QString, base)]
+        #[qproperty(QString, page)]
         type Daemon = super::DaemonRust;
 
-        #[qinvokable]
-        fn toggle(self: &Daemon);
+        /// One event from the daemon's stream, as protobuf JSON.
+        #[qsignal]
+        fn received(self: Pin<&mut Daemon>, json: QString);
 
+        /// A label from the shared Fluent catalogs; `args` is a JSON object of its arguments.
         #[qinvokable]
-        fn next(self: &Daemon);
-
-        #[qinvokable]
-        fn previous(self: &Daemon);
+        fn t(self: &Daemon, key: &QString, args: &QString) -> QString;
     }
 
     impl cxx_qt::Threading for Daemon {}
@@ -48,144 +44,117 @@ pub mod qobject {
 pub struct DaemonRust {
     connected: bool,
     status: QString,
-    playing: bool,
-    loaded: bool,
-    title: QString,
-    artist: QString,
-    album: QString,
-}
-
-/// The client and the runtime tonic needs, shared by every call the UI makes.
-struct Link {
-    runtime: tokio::runtime::Runtime,
-    api: Arc<dyn KopuzApi>,
-    socket: std::path::PathBuf,
-}
-
-fn link() -> Option<&'static Link> {
-    static LINK: OnceLock<Option<Link>> = OnceLock::new();
-    LINK.get_or_init(|| {
-        let socket = client::default_socket_path()?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .inspect_err(|error| tracing::error!(%error, "could not start the client runtime"))
-            .ok()?;
-        let _context = runtime.enter();
-        let api = GrpcApi::new(socket.clone())
-            .inspect_err(|error| tracing::error!(%error, "could not build the client"))
-            .ok()?;
-        Some(Link {
-            runtime,
-            api: Arc::new(api),
-            socket,
-        })
-    })
-    .as_ref()
+    base: QString,
+    /// Where the window opens, from `--page`: a section, and optionally `nowplaying`, `queue` or
+    /// `lyrics`, comma separated.
+    page: QString,
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
+        let mut args = std::env::args().skip_while(|arg| arg != "--page").skip(1);
+        if let Some(page) = args.next() {
+            self.as_mut().set_page(QString::from(page));
+        }
         let Some(link) = link() else {
             return;
         };
         let thread = self.qt_thread();
-        link.runtime.spawn(follow(link, thread));
+        link.runtime.spawn(async move {
+            match crate::server::start(link).await {
+                Ok(base) => {
+                    let base = QString::from(base);
+                    queue(&thread, move |mut daemon| daemon.as_mut().set_base(base));
+                }
+                Err(error) => tracing::error!(%error, "could not open the local endpoint"),
+            }
+            follow(link, thread).await;
+        });
     }
 }
 
-/// Start kopuzd if it is not answering, read the player, then follow events until the stream ends; then again.
+fn queue(
+    thread: &CxxQtThread<qobject::Daemon>,
+    update: impl FnOnce(Pin<&mut qobject::Daemon>) + Send + 'static,
+) {
+    if thread.queue(update).is_err() {
+        tracing::debug!("the Daemon object is gone");
+    }
+}
+
+/// Start kopuzd if it is not answering, then forward events until the stream ends; then again.
 async fn follow(link: &'static Link, thread: CxxQtThread<qobject::Daemon>) {
     loop {
-        let api = link.api.clone();
-        let answers = move || {
-            let api = api.clone();
-            async move { api.player_state().await.is_ok() }
-        };
+        let answers = || async { link.call("GetStatus", "{}").await.is_ok() };
         if let Err(reason) = client::launch::start(link.socket.clone(), answers).await {
             report(&thread, false, &reason);
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             continue;
         }
-        match link.api.player_state().await {
-            Ok(state) => {
-                report(&thread, true, "");
-                show(&thread, &state);
-            }
-            Err(error) => {
-                report(&thread, false, &error.to_string());
+        let mut events = match link.stream("Subscribe", "{}").await {
+            Ok(events) => events,
+            Err(failure) => {
+                report(&thread, false, &failure.message);
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 continue;
             }
-        }
-        let mut events = link.api.events();
-        while let Some(event) = events.next().await {
-            match event {
-                ApiEvent::PlayerState(state) => show(&thread, &state),
-                ApiEvent::Resync => {
-                    if let Ok(state) = link.api.player_state().await {
-                        show(&thread, &state);
-                    }
+        };
+        report(&thread, true, "");
+        while let Some(envelope) = events.next().await {
+            match envelope {
+                Ok(envelope) => {
+                    let Some(event) = envelope.get_field_by_name("event") else {
+                        continue;
+                    };
+                    let prost_reflect::Value::Message(event) = event.as_ref() else {
+                        continue;
+                    };
+                    let json = QString::from(to_json(event));
+                    queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
-                _ => {}
+                Err(status) => {
+                    tracing::debug!(%status, "the event stream ended");
+                    break;
+                }
             }
         }
         report(&thread, false, "kopuzd closed the connection");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
 }
 
 fn report(thread: &CxxQtThread<qobject::Daemon>, connected: bool, status: &str) {
     let status = QString::from(status);
-    let queued = thread.queue(move |mut daemon| {
+    queue(thread, move |mut daemon| {
         daemon.as_mut().set_connected(connected);
         daemon.as_mut().set_status(status);
-    });
-    if queued.is_err() {
-        tracing::debug!("the Daemon object is gone");
-    }
-}
-
-fn show(thread: &CxxQtThread<qobject::Daemon>, state: &PlayerState) {
-    let playing = state.phase == Phase::Playing;
-    let track = state.track.as_ref();
-    let text =
-        |field: fn(&api::TrackInfo) -> &str| QString::from(track.map(field).unwrap_or_default());
-    let (title, artist, album) = (text(|t| &t.title), text(|t| &t.artist), text(|t| &t.album));
-    let loaded = track.is_some();
-    let queued = thread.queue(move |mut daemon| {
-        daemon.as_mut().set_playing(playing);
-        daemon.as_mut().set_loaded(loaded);
-        daemon.as_mut().set_title(title);
-        daemon.as_mut().set_artist(artist);
-        daemon.as_mut().set_album(album);
-    });
-    if queued.is_err() {
-        tracing::debug!("the Daemon object is gone");
-    }
-}
-
-fn send(command: PlayerCommand) {
-    let Some(link) = link() else {
-        return;
-    };
-    let api = link.api.clone();
-    link.runtime.spawn(async move {
-        if let Err(error) = api.player_command(command).await {
-            tracing::warn!(%error, "kopuzd refused a player command");
-        }
     });
 }
 
 impl qobject::Daemon {
-    fn toggle(&self) {
-        send(PlayerCommand::Toggle);
-    }
-
-    fn next(&self) {
-        send(PlayerCommand::Next);
-    }
-
-    fn previous(&self) {
-        send(PlayerCommand::Previous);
+    fn t(&self, key: &QString, args: &QString) -> QString {
+        let key = key.to_string();
+        let args = args.to_string();
+        let parsed = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&args)
+            .unwrap_or_default();
+        if parsed.is_empty() {
+            return QString::from(i18n::t(&key));
+        }
+        let values: Vec<(&str, fluent_bundle::FluentValue<'_>)> = parsed
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    serde_json::Value::Number(number) => {
+                        fluent_bundle::FluentValue::from(number.as_f64().unwrap_or_default())
+                    }
+                    serde_json::Value::String(text) => {
+                        fluent_bundle::FluentValue::from(text.as_str())
+                    }
+                    other => fluent_bundle::FluentValue::from(other.to_string()),
+                };
+                (name.as_str(), value)
+            })
+            .collect();
+        QString::from(i18n::t_with(&key, &values))
     }
 }
