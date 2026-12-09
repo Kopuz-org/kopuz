@@ -165,6 +165,8 @@ struct TrackMenu: View {
             Divider()
             Button("Edit Info…", systemImage: "info.circle") { shell.editing = track }
         }
+        TrackExtras(track: track)
+        PluginActionItems(place: .track, tracks: [track.key])
         Divider()
         Button("Copy Link", systemImage: "link") {
             let key = track.key

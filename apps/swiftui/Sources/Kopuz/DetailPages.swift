@@ -96,10 +96,44 @@ struct AlbumPage: View {
                     }
                     .padding(.horizontal, 18)
                 }
+                PluginPanels(place: .album, target: .albumID(id))
             }
             .padding(.bottom, 24)
         }
         .navigationTitle(album?.title ?? title)
+        .toolbar {
+            ToolbarItem {
+                Menu("More", systemImage: "ellipsis.circle") {
+                    let keys = (tracks ?? []).map(\.key)
+                    if daemon.capabilities.albumRadio {
+                        Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(id)) }
+                    }
+                    Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                        daemon.enqueue(tracks ?? [], next: false)
+                    }
+                    .disabled(keys.isEmpty)
+                    if daemon.capabilities.playlists != .none {
+                        Button("New Playlist from Album…", systemImage: "text.badge.plus") { shell.prompt = .newPlaylist(tracks ?? []) }
+                            .disabled(keys.isEmpty)
+                    }
+                    if daemon.capabilities.downloads {
+                        Divider()
+                        Button("Download Album", systemImage: "arrow.down.circle") { daemon.download(keys) }
+                            .disabled(keys.isEmpty)
+                    }
+                    if daemon.capabilities.ripAudio {
+                        Button("Save Audio To…", systemImage: "square.and.arrow.down") { daemon.ripAudio(keys) }
+                            .disabled(keys.isEmpty)
+                    }
+                    if Hub.shared.room != nil {
+                        Button("Add to Jam", systemImage: "person.2.wave.2") { Hub.shared.enqueue(keys) }
+                            .disabled(keys.isEmpty)
+                    }
+                    PluginActionItems(place: .album, tracks: keys, album: id)
+                }
+                .help("More")
+            }
+        }
         .task(id: "\(id)-\(daemon.generation(.tracks))") {
             guard let api = daemon.api else { return }
             do {
@@ -160,7 +194,10 @@ struct ArtistPage: View {
                     round: true,
                     facts: facts
                 ) {
-                    EmptyView()
+                    if daemon.capabilities.artistRadio {
+                        Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
+                            .buttonStyle(.bordered)
+                    }
                 } play: {
                     daemon.play(.artist(key))
                 } shuffle: {
@@ -200,10 +237,25 @@ struct ArtistPage: View {
                         }
                     }
                 }
+                ArtistAboutView(key: key, name: artist?.name ?? name)
+                PluginPanels(place: .artist, target: .artistKey(key))
             }
             .padding(.bottom, 24)
         }
         .navigationTitle(artist?.name ?? name)
+        .toolbar {
+            if !Plugins.shared.actions(for: .artist).isEmpty || daemon.capabilities.artistRadio {
+                ToolbarItem {
+                    Menu("More", systemImage: "ellipsis.circle") {
+                        if daemon.capabilities.artistRadio {
+                            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
+                        }
+                        PluginActionItems(place: .artist, tracks: (tracks ?? []).map(\.key), artist: key)
+                    }
+                    .help("More")
+                }
+            }
+        }
         .task(id: "\(key)-\(daemon.generation(.tracks))") {
             guard let api = daemon.api else { return }
             do {

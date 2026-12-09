@@ -50,6 +50,17 @@ struct KopuzApp: App {
                     .keyboardShortcut(.upArrow, modifiers: .command)
                 Button("Decrease Volume") { daemon.setVolume(max(0, daemon.state.volume - 0.1)) }
                     .keyboardShortcut(.downArrow, modifiers: .command)
+                let palette = Plugins.shared.actions(for: .palette)
+                if !palette.isEmpty {
+                    Divider()
+                    Menu("Plugin Actions") {
+                        ForEach(palette, id: \.id) { action in
+                            Button(action.hasAsk ? "\(action.label)…" : action.label) {
+                                Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
+                            }
+                        }
+                    }
+                }
             }
             CommandGroup(after: .newItem) {
                 Button("New Playlist…") { shell.prompt = .newPlaylist([]) }
