@@ -467,7 +467,7 @@ fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn mac_bundle_of(exe: &Path) -> Option<PathBuf> {
+pub(crate) fn mac_bundle_of(exe: &Path) -> Option<PathBuf> {
     let bundle = enclosing_app(exe, "MacOS")?;
     // kopuzd runs from a helper app inside the app; the install is the outer one.
     Some(enclosing_app(&bundle, "Helpers").unwrap_or(bundle))

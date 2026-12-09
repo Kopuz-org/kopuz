@@ -3,8 +3,9 @@ mod macos;
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    SystemEvent, init, park_main_loop_until, refresh_now_playing, register_helper_app,
-    set_background_handler, set_tokio_waker, update_now_playing, wake_run_loop,
+    HelperAppEvent, SystemEvent, init, park_main_loop_until, refresh_now_playing,
+    register_helper_app, set_background_handler, set_tokio_waker, update_now_playing,
+    wake_run_loop,
 };
 
 #[cfg(target_os = "linux")]

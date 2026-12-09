@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: macos-daemon-helper.sh <App.app> <daemon binary name>, before the bundle is signed.
 #
-# Moves kopuzd out of Contents/MacOS into a background-only helper app of its own,
+# Moves kopuzd out of Contents/MacOS into a helper app of its own, without a Dock icon,
 # Contents/Helpers/<app name>.app, with the app's name, icon and version and the
 # identifier <app identifier>.daemon. kopuzd plays the audio and owns Now Playing, and
 # macOS and apps reading Now Playing attribute both through the running application
@@ -34,7 +34,7 @@ helper_plist="$helper/Contents/Info.plist"
   -c "Add :CFBundleShortVersionString string $(read_key CFBundleShortVersionString)" \
   -c "Add :CFBundleVersion string $(read_key CFBundleVersion)" \
   -c "Add :LSMinimumSystemVersion string $(read_key LSMinimumSystemVersion)" \
-  -c "Add :LSBackgroundOnly bool true" \
+  -c "Add :LSUIElement bool true" \
   "$helper_plist" >/dev/null
 plutil -lint -s "$helper_plist"
 
