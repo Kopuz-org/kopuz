@@ -221,7 +221,7 @@ struct Tile: View {
                                 .frame(width: 40, height: 40)
                         }
                         .buttonStyle(.plain)
-                        .background(.regularMaterial, in: .circle)
+                        .glassCircle()
                         .padding(8)
                         .transition(.scale.combined(with: .opacity))
                     }

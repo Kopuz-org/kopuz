@@ -355,12 +355,12 @@ struct PlayButtons: View {
                 Label("Play", systemImage: "play.fill")
                     .padding(.horizontal, 6)
             }
-            .buttonStyle(.borderedProminent)
+            .glassButton(prominent: true)
             Button(action: shuffle) {
                 Label("Shuffle", systemImage: "shuffle")
                     .padding(.horizontal, 2)
             }
-            .buttonStyle(.bordered)
+            .glassButton()
         }
         .buttonBorderShape(.capsule)
         .controlSize(size)

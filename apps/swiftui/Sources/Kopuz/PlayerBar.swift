@@ -260,4 +260,44 @@ extension View {
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
         }
     }
+
+    /// A glass button, tinted when it is the main action or the selected choice.
+    @ViewBuilder
+    func glassButton(prominent: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+        } else {
+            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
+        }
+    }
+
+    /// Content pinned under a scroll view, which on macOS 26 fades what scrolls beneath it.
+    @ViewBuilder
+    func bottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(macOS 26.0, *) {
+            safeAreaBar(edge: .bottom, spacing: 0, content: bar)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) { bar().background(.bar) }
+        }
+    }
+
+    /// A round glass backing for an icon button that floats over content.
+    @ViewBuilder
+    func glassCircle() -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            background(.regularMaterial, in: .circle)
+        }
+    }
+
+    /// A pressable glass card, for tiles that act as buttons.
+    @ViewBuilder
+    func glassCard(radius: CGFloat) -> some View {
+        if #available(macOS 26.0, *) {
+            glassEffect(.regular.interactive(), in: .rect(cornerRadius: radius, style: .continuous))
+        } else {
+            background(.quaternary.opacity(0.6), in: .rect(cornerRadius: radius, style: .continuous))
+        }
+    }
 }

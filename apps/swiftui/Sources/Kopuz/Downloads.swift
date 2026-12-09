@@ -77,7 +77,7 @@ struct DownloadsPage: View {
     }
 
     private var fetch: some View {
-        GroupBox {
+        Group {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     TextField("Link", text: $url, prompt: Text("Paste a link to a song, video or playlist"))
@@ -104,8 +104,9 @@ struct DownloadsPage: View {
                         .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .padding(6)
+            .padding(14)
         }
+        .glassPanel(radius: 18)
         .padding(.horizontal, 28)
     }
 

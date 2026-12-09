@@ -141,7 +141,7 @@ private struct Hero: View {
                         Label("Play", systemImage: "play.fill")
                             .padding(.horizontal, 8)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassButton(prominent: true)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
                     Button {
@@ -149,7 +149,7 @@ private struct Hero: View {
                     } label: {
                         Label("Shuffle", systemImage: "shuffle")
                     }
-                    .buttonStyle(.bordered)
+                    .glassButton()
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
                 }
