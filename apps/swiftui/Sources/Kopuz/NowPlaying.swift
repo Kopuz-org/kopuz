@@ -84,27 +84,9 @@ struct NowPlayingView: View {
             .accessibilityHidden(true)
         }
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 8) {
-                Picker("Show", selection: $side) {
-                    Text("Lyrics").tag(Pane?.some(.lyrics))
-                    Text("Up Next").tag(Pane?.some(.queue))
-                    if !Plugins.shared.panels(for: .nowPlaying).isEmpty {
-                        Text("Plugins").tag(Pane?.some(.panels))
-                    }
-                    Text("Artwork Only").tag(Pane?.none)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Button("Close", systemImage: "chevron.down") { shell.fullPlayer = false }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .environment(\.colorScheme, .dark)
-            .padding(.top, 12)
-            .padding(.trailing, 16)
+            NowPlayingControls(side: $side)
+                .padding(.top, 14)
+                .padding(.trailing, 18)
         }
         .animation(.smooth, value: side)
     }
@@ -121,6 +103,84 @@ struct NowPlayingView: View {
         } else {
             ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
         }
+    }
+}
+
+/// Glass toggles for what sits beside the artwork, and the close button. Tapping the lit one
+/// again leaves the artwork alone.
+private struct NowPlayingControls: View {
+    private var shell: Shell { .shared }
+    @Binding var side: Pane?
+
+    var body: some View {
+        let panes: [Pane] = [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
+        Group {
+            if #available(macOS 26.0, *) {
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        HStack(spacing: 2) {
+                            ForEach(panes) { pane in
+                                toggle(pane)
+                                    .buttonStyle(.plain)
+                                    .frame(width: 38, height: 38)
+                                    .background {
+                                        if side == pane {
+                                            Circle().fill(.white.opacity(0.22))
+                                        }
+                                    }
+                                    .contentShape(.circle)
+                            }
+                        }
+                        .padding(3)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        close
+                            .buttonStyle(.plain)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                            .glassEffect(.regular.interactive(), in: .circle)
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    HStack(spacing: 2) {
+                        ForEach(panes) { pane in
+                            toggle(pane)
+                                .buttonStyle(.plain)
+                                .frame(width: 38, height: 38)
+                                .background {
+                                    if side == pane { Circle().fill(.white.opacity(0.22)) }
+                                }
+                                .contentShape(.circle)
+                        }
+                    }
+                    .padding(3)
+                    .background(.ultraThinMaterial, in: .capsule)
+                    close
+                        .buttonStyle(.plain)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: .circle)
+                }
+            }
+        }
+        .labelStyle(.iconOnly)
+        .font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .animation(.snappy(duration: 0.2), value: side)
+    }
+
+    private func toggle(_ pane: Pane) -> some View {
+        Button(pane.title, systemImage: pane == .lyrics ? "quote.bubble.fill" : pane.symbol) {
+            side = side == pane ? nil : pane
+        }
+        .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
+        .accessibilityAddTraits(side == pane ? .isSelected : [])
+    }
+
+    private var close: some View {
+        Button("Close", systemImage: "chevron.down") { shell.fullPlayer = false }
+            .keyboardShortcut(.cancelAction)
+            .help("Close Now Playing")
     }
 }
 

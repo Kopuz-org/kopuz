@@ -316,18 +316,18 @@ struct CatalogDetailPage: View {
                 }
             } else if detail.hasShuffleRadio {
                 Button("Shuffle", systemImage: "shuffle") { daemon.play(.playlistRadio(detail.shuffleRadio)) }
-                    .buttonStyle(.borderedProminent)
+                    .glassButton(prominent: true)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
             } else if detail.hasPlaybackID {
                 Button("Play", systemImage: "play.fill") { daemon.playCatalog(kind: .playlist, id: detail.playbackID) }
-                    .buttonStyle(.borderedProminent)
+                    .glassButton(prominent: true)
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
             }
             if detail.hasMixRadio {
                 Button("Radio", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
-                    .buttonStyle(.bordered)
+                    .glassButton()
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
             }
@@ -339,7 +339,7 @@ struct CatalogDetailPage: View {
                         $0.saved = !saved
                     }) }
                 }
-                .buttonStyle(.bordered)
+                .glassButton()
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
             }
@@ -351,7 +351,7 @@ struct CatalogDetailPage: View {
                         $0.follow = !followed
                     }) }
                 }
-                .buttonStyle(.bordered)
+                .glassButton()
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
             }
@@ -359,7 +359,7 @@ struct CatalogDetailPage: View {
                 ShareLink(item: url) {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .buttonStyle(.bordered)
+                .glassButton()
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
             }
@@ -372,9 +372,8 @@ struct CatalogDetailPage: View {
                 ForEach(chips, id: \.id) { item in
                     let selected = chip == item.id || (chip == nil && item.selected)
                     Button(item.label) { chip = item.id }
-                        .buttonStyle(.bordered)
+                        .glassButton(prominent: selected)
                         .buttonBorderShape(.capsule)
-                        .tint(selected ? .accentColor : nil)
                 }
             }
             .padding(.horizontal, 28)
