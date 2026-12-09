@@ -93,8 +93,14 @@ enum Pane: String, CaseIterable, Identifiable {
 final class Shell {
     static let shared = Shell()
 
+    /// Picking a page in the sidebar leaves search, the way Music does.
     var section: Destination? = .home {
-        didSet { if section != oldValue { path = [] } }
+        didSet {
+            if section != oldValue {
+                path = []
+                query = ""
+            }
+        }
     }
     var path: [Route] = []
     var query = ""
@@ -107,7 +113,9 @@ final class Shell {
     /// A song whose tags are open for editing.
     var editing: Track?
 
+    /// Push `route`, closing Now Playing first so the page it opens is not hidden under it.
     func open(_ route: Route) {
+        fullPlayer = false
         if path.last != route { path.append(route) }
     }
 

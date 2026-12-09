@@ -298,7 +298,7 @@ struct CatalogDetailPage: View {
             Button(loadingMore ? "Loading…" : "Load More") { Task { await more() } }
                 .disabled(loadingMore)
                 .frame(maxWidth: .infinity)
-                .onAppear { Task { await more() } }
+                .whileVisible(detail.continuation) { await more() }
         }
     }
 
@@ -414,7 +414,8 @@ struct CatalogDetailPage: View {
             $0.id = chip ?? id
             $0.continuation = current.continuation
         }
-        guard let next = await daemon.perform({ try await $0.getCatalogDetail(request) }) else { return }
+        guard let next = await daemon.perform({ try await $0.getCatalogDetail(request) }),
+              detail?.continuation == current.continuation else { return }
         detail?.tracks += next.tracks
         detail?.shelves += next.shelves
         if next.hasContinuation { detail?.continuation = next.continuation } else { detail?.clearContinuation() }
@@ -433,30 +434,54 @@ struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
     @State private var shelves: [CatalogShelf] = []
     @State private var continuation: String?
-    @State private var loading = false
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 34) {
             ForEach(Array(shelves.enumerated()), id: \.offset) { _, shelf in
                 CatalogShelfView(shelf: shelf)
             }
-            if continuation != nil {
+            if let continuation {
                 ProgressView()
                     .frame(maxWidth: .infinity)
-                    .onAppear { Task { await load(more: true) } }
+                    .whileVisible(continuation) { await load(after: continuation) }
             }
         }
-        .task(id: daemon.activeSource?.id) { await load(more: false) }
+        .task(id: daemon.activeSource?.id) {
+            shelves = []
+            continuation = nil
+            await load(after: nil)
+        }
     }
 
-    private func load(more: Bool) async {
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
-        let request = Kopuz_V1_CatalogRequest.with { if more, let continuation { $0.continuation = continuation } }
-        guard let page = await daemon.perform({ try await $0.getCatalog(request) }) else { return }
-        shelves = more ? shelves + page.shelves : page.shelves
+    /// The first page, or the one after `token` while it is still the next one to read.
+    private func load(after token: String?) async {
+        let request = Kopuz_V1_CatalogRequest.with { if let token { $0.continuation = token } }
+        guard let page = await daemon.perform({ try await $0.getCatalog(request) }),
+              !Task.isCancelled, token == continuation else { return }
+        shelves = token == nil ? page.shelves : shelves + page.shelves
         continuation = page.hasContinuation ? page.continuation : nil
+    }
+}
+
+extension View {
+    /// Run `load` while this view is on screen, again each time `token` changes; an end-of-list
+    /// marker uses it to read the next page for as long as the end stays in sight.
+    func whileVisible(_ token: String, _ load: @escaping @MainActor () async -> Void) -> some View {
+        modifier(WhileVisible(token: token, load: load))
+    }
+}
+
+private struct WhileVisible: ViewModifier {
+    let token: String
+    let load: @MainActor () async -> Void
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+            .task(id: "\(visible)|\(token)") {
+                if visible { await load() }
+            }
     }
 }
 

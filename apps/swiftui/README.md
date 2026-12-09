@@ -81,7 +81,7 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 - Album, artist, playlist and genre pages, and the source's catalog albums, playlists and artists
   with their shelves, chips, Save and Follow.
 - Search with the source's filters, suggestions as you type, its shelves and more results on
-  request. The player bar, a full-window Now Playing (Control-Command-F) with lyrics or the queue,
+  request. The player bar, a full-window Now Playing (Shift-Command-F) with lyrics or the queue,
   and the inspector with Up Next (reorder, remove, clear, shuffle) and synced, romanized lyrics.
 - Playlists: create, rename, delete, add from any song's menu or by dropping songs on the sidebar,
   remove from a playlist. Stations from a song, album or playlist. Tag editing where the source

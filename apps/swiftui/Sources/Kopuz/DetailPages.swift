@@ -298,13 +298,21 @@ struct PlaylistPage: View {
     private var daemon: Daemon { .shared }
     let id: String
     @State private var tracks: [Track]?
+    /// Where each shown song sits in the playlist, which differs from its row when a key in the
+    /// playlist no longer resolves to a song.
+    @State private var positions: [Int] = []
     @State private var error: String?
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
 
-    private func remove(at index: Int) {
-        tracks?.remove(at: index)
+    private func remove(at row: Int) {
+        guard positions.indices.contains(row) else { return }
+        let index = positions[row]
+        tracks?.remove(at: row)
+        positions = positions.enumerated().compactMap { offset, position in
+            offset == row ? nil : (position > index ? position - 1 : position)
+        }
         Task {
             _ = await daemon.perform { [id] in try await $0.removePlaylistTrack(.with {
                 $0.id = id
@@ -350,9 +358,13 @@ struct PlaylistPage: View {
         .task(id: playlist?.trackKeys) {
             guard let api = daemon.api, let playlist else { return }
             do {
-                let found = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
-                let byKey = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-                tracks = playlist.trackKeys.compactMap { byKey[$0] }
+                let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
+                let byKey = Dictionary(resolved.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                let found = playlist.trackKeys.enumerated().compactMap { position, key in
+                    byKey[key].map { (position, $0) }
+                }
+                positions = found.map(\.0)
+                tracks = found.map(\.1)
                 error = nil
             } catch {
                 if tracks == nil { self.error = String(describing: error) }

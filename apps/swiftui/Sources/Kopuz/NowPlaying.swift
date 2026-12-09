@@ -28,10 +28,7 @@ struct NowPlayingView: View {
                                     .font(.title2.bold())
                                     .lineLimit(1)
                                 if let track {
-                                    Button(track.artist) {
-                                        shell.fullPlayer = false
-                                        shell.openArtist(of: track)
-                                    }
+                                    Button(track.artist) { shell.openArtist(of: track) }
                                     .buttonStyle(.plain)
                                     .font(.title3)
                                     .foregroundStyle(.white.opacity(0.7))
@@ -113,51 +110,21 @@ private struct NowPlayingControls: View {
     @Binding var side: Pane?
 
     var body: some View {
-        let panes: [Pane] = [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
         Group {
             if #available(macOS 26.0, *) {
                 GlassEffectContainer(spacing: 10) {
                     HStack(spacing: 10) {
-                        HStack(spacing: 2) {
-                            ForEach(panes) { pane in
-                                toggle(pane)
-                                    .buttonStyle(.plain)
-                                    .frame(width: 38, height: 38)
-                                    .background {
-                                        if side == pane {
-                                            Circle().fill(.white.opacity(0.22))
-                                        }
-                                    }
-                                    .contentShape(.circle)
-                            }
-                        }
-                        .padding(3)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        toggles
+                            .glassEffect(.regular.interactive(), in: .capsule)
                         close
-                            .buttonStyle(.plain)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.circle)
                             .glassEffect(.regular.interactive(), in: .circle)
                     }
                 }
             } else {
                 HStack(spacing: 10) {
-                    HStack(spacing: 2) {
-                        ForEach(panes) { pane in
-                            toggle(pane)
-                                .buttonStyle(.plain)
-                                .frame(width: 38, height: 38)
-                                .background {
-                                    if side == pane { Circle().fill(.white.opacity(0.22)) }
-                                }
-                                .contentShape(.circle)
-                        }
-                    }
-                    .padding(3)
-                    .background(.ultraThinMaterial, in: .capsule)
+                    toggles
+                        .background(.ultraThinMaterial, in: .capsule)
                     close
-                        .buttonStyle(.plain)
-                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: .circle)
                 }
             }
@@ -167,6 +134,21 @@ private struct NowPlayingControls: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.2), value: side)
+    }
+
+    /// The pane toggles in one capsule, each glyph centered in its own circle.
+    private var toggles: some View {
+        HStack(spacing: 0) {
+            ForEach(panes) { pane in
+                toggle(pane)
+                    .buttonStyle(CircleButton(size: 38, lit: side == pane))
+            }
+        }
+        .padding(3)
+    }
+
+    private var panes: [Pane] {
+        [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
     }
 
     private func toggle(_ pane: Pane) -> some View {
@@ -179,6 +161,7 @@ private struct NowPlayingControls: View {
 
     private var close: some View {
         Button("Close", systemImage: "chevron.down") { shell.fullPlayer = false }
+            .buttonStyle(CircleButton(size: 44))
             .keyboardShortcut(.cancelAction)
             .help("Close Now Playing")
     }
@@ -189,7 +172,7 @@ private struct LargeSeekBar: View {
     @State private var scrub: Double?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        TimelineView(.animation(minimumInterval: 0.25, paused: !daemon.playing)) { _ in
             let duration = daemon.duration
             let position = scrub ?? daemon.position()
             VStack(spacing: 4) {
@@ -221,24 +204,27 @@ private struct LargeTransport: View {
     var body: some View {
         HStack {
             Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
+                .buttonStyle(CircleButton(size: 36))
                 .foregroundStyle(daemon.shuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.7)))
             Spacer()
             Button("Previous", systemImage: "backward.fill") { daemon.previous() }
+                .buttonStyle(CircleButton(size: 52))
                 .font(.system(size: 28))
             Spacer()
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
+                .buttonStyle(CircleButton(size: 64))
                 .font(.system(size: 42))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 56)
             Spacer()
             Button("Next", systemImage: "forward.fill") { daemon.next() }
+                .buttonStyle(CircleButton(size: 52))
                 .font(.system(size: 28))
             Spacer()
             Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
+                .buttonStyle(CircleButton(size: 36))
                 .foregroundStyle(daemon.loop == .queue || daemon.loop == .track ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.7)))
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.plain)
         .font(.title3)
         .disabled(daemon.track == nil)
     }

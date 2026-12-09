@@ -46,7 +46,7 @@ struct QueuePane: View {
     @State private var items: [Kopuz_V1_QueueItem] = []
     @State private var selection: Set<UInt32> = []
 
-    private var current: UInt32? { daemon.state.queue.hasIndex ? daemon.state.queue.index : nil }
+    private var current: UInt32? { daemon.queueIndex }
 
     var body: some View {
         let upcoming = items.filter { $0.index != current }
@@ -65,14 +65,6 @@ struct QueuePane: View {
                 }
                 ForEach(upcoming, id: \.index) { item in
                     QueueRow(track: item.track, current: false)
-                        .contentShape(.rect)
-                        .onTapGesture(count: 2) { daemon.jump(to: item.index) }
-                        .contextMenu {
-                            Button("Play", systemImage: "play") { daemon.jump(to: item.index) }
-                            Button("Remove from Queue", systemImage: "minus.circle") { remove([item.index]) }
-                            Divider()
-                            TrackMenu(track: item.track) { daemon.jump(to: item.index) }
-                        }
                 }
                 .onMove { from, to in move(upcoming, from: from, to: to) }
                 .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
@@ -103,8 +95,13 @@ struct QueuePane: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .contextMenu(forSelectionType: UInt32.self) { indexes in
+            menu(for: indexes)
+        } primaryAction: { indexes in
+            if let index = indexes.first { daemon.jump(to: index) }
+        }
         .onDeleteCommand { remove(Array(selection)) }
-        .task(id: "\(daemon.queueRevision)-\(current ?? 0)") {
+        .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")") {
             guard let api = daemon.api else { return }
             let start = current ?? 0
             if let window = try? await api.getQueue(.with {
@@ -116,11 +113,20 @@ struct QueuePane: View {
         }
     }
 
-    /// Remove from the end first, so the indexes still to go stay put.
-    private func remove(_ indexes: [UInt32]) {
-        for index in indexes.sorted(by: >) {
-            daemon.editQueue(.remove(.with { $0.index = index }))
+    @ViewBuilder
+    private func menu(for indexes: Set<UInt32>) -> some View {
+        if indexes.count == 1, let index = indexes.first, let item = items.first(where: { $0.index == index }) {
+            Button("Play", systemImage: "play") { daemon.jump(to: index) }
+            Button("Remove from Queue", systemImage: "minus.circle") { remove([index]) }
+            Divider()
+            TrackMenu(track: item.track) { daemon.jump(to: index) }
+        } else if indexes.count > 1 {
+            Button("Remove \(counted(indexes.count, "song")) from Queue", systemImage: "minus.circle") { remove(Array(indexes)) }
         }
+    }
+
+    private func remove(_ indexes: [UInt32]) {
+        daemon.removeFromQueue(indexes)
         items.removeAll { indexes.contains($0.index) }
         selection = []
     }
@@ -206,43 +212,59 @@ struct LyricsPane: View {
     }
 
     private func synced(_ lines: [Kopuz_V1_LyricLine]) -> some View {
+        SyncedLyrics(lines: lines, large: large)
+    }
+}
+
+/// The lines of synced lyrics. A tiny clock view follows the playhead and only moves `active`
+/// when the line changes, so the text itself is laid out once per line instead of every tick.
+private struct SyncedLyrics: View {
+    private var daemon: Daemon { .shared }
+    let lines: [Kopuz_V1_LyricLine]
+    let large: Bool
+    @State private var active: Int?
+
+    var body: some View {
         ScrollViewReader { proxy in
-            TimelineView(.periodic(from: .now, by: 0.2)) { _ in
-                let now = UInt64(daemon.position() * 1000)
-                let active = lines.lastIndex { $0.startMs <= now }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(line.text.isEmpty ? "♪" : line.text)
-                                    .font(large ? .system(size: 30, weight: .bold) : .title2.weight(.bold))
-                                if line.hasRomanized, !line.romanized.isEmpty {
-                                    Text(line.romanized)
-                                        .font(large ? .title3 : .callout)
-                                }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(line.text.isEmpty ? "\u{266A}" : line.text)
+                                .font(large ? .system(size: 30, weight: .bold) : .title2.weight(.bold))
+                            if line.hasRomanized, !line.romanized.isEmpty {
+                                Text(line.romanized)
+                                    .font(large ? .title3 : .callout)
                             }
-                            .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                            .blur(radius: index == active ? 0 : 0.6)
-                            .scaleEffect(index == active ? 1 : 0.97, anchor: .leading)
-                            .animation(.smooth(duration: 0.35), value: active)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                            .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000) }
-                            .id(index)
                         }
+                        .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                        .scaleEffect(index == active ? 1 : 0.97, anchor: .leading)
+                        .animation(.smooth(duration: 0.35), value: index == active)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000) }
+                        .id(index)
                     }
-                    .padding(20)
-                    .padding(.vertical, 120)
                 }
-                .scrollIndicators(.never)
-                .onChange(of: active, initial: true) { old, active in
-                    guard let active else { return }
-                    if old == nil {
+                .padding(20)
+                .padding(.vertical, 120)
+            }
+            .scrollIndicators(.never)
+            .background {
+                TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
+                    let now = UInt64(daemon.position() * 1000)
+                    let line = lines.lastIndex { $0.startMs <= now }
+                    Color.clear
+                        .onChange(of: line, initial: true) { _, line in active = line }
+                }
+            }
+            .onChange(of: active, initial: true) { old, active in
+                guard let active else { return }
+                if old == nil {
+                    proxy.scrollTo(active, anchor: .center)
+                } else {
+                    withAnimation(.smooth(duration: 0.5)) {
                         proxy.scrollTo(active, anchor: .center)
-                    } else {
-                        withAnimation(.smooth(duration: 0.5)) {
-                            proxy.scrollTo(active, anchor: .center)
-                        }
                     }
                 }
             }
