@@ -294,6 +294,42 @@ fn log_dir() -> Option<PathBuf> {
     )
 }
 
+/// A click on Now Playing opens the helper app kopuzd runs as, so it opens the
+/// app around it; a quit takes the same way out as SIGTERM.
+#[cfg(target_os = "macos")]
+fn helper_app_event(event: player::systemint::HelperAppEvent) {
+    use player::systemint::HelperAppEvent;
+    match event {
+        HelperAppEvent::Open => {
+            // Opening the bundle kopuzd itself runs from would deliver this event
+            // again, without end. Canonical, so a path that reaches the helper
+            // through `..` still resolves to the app around it.
+            let Some(app) = std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .ok()
+                .and_then(|exe| {
+                    let app = updates::mac_bundle_of(&exe)?;
+                    (!exe.starts_with(app.join("Contents/MacOS"))).then_some(app)
+                })
+            else {
+                return;
+            };
+            std::thread::spawn(move || {
+                if let Err(error) = std::process::Command::new("/usr/bin/open")
+                    .arg(&app)
+                    .status()
+                {
+                    tracing::warn!(%error, app = %app.display(), "could not open the app");
+                }
+            });
+        }
+        // SAFETY: raise only signals this process; run() handles SIGTERM.
+        HelperAppEvent::Quit => unsafe {
+            libc::raise(libc::SIGTERM);
+        },
+    }
+}
+
 /// Build a runtime and run the daemon to completion.
 ///
 /// macOS Now Playing and the media-key command center need the process main
@@ -312,6 +348,7 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         player::systemint::init();
+        player::systemint::register_helper_app(helper_app_event);
         let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::spawn(move || {
             let result = runtime.block_on(run(args)).map_err(|e| e.to_string());

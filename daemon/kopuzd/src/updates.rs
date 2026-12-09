@@ -467,11 +467,19 @@ fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn mac_bundle_of(exe: &Path) -> Option<PathBuf> {
-    let macos_dir = exe.parent()?;
-    let contents = macos_dir.parent()?;
+pub(crate) fn mac_bundle_of(exe: &Path) -> Option<PathBuf> {
+    let bundle = enclosing_app(exe, "MacOS")?;
+    // kopuzd runs from a helper app inside the app; the install is the outer one.
+    Some(enclosing_app(&bundle, "Helpers").unwrap_or(bundle))
+}
+
+/// The `.app` holding `path` directly inside its `Contents/<dir>`.
+#[cfg(any(target_os = "macos", test))]
+fn enclosing_app(path: &Path, dir: &str) -> Option<PathBuf> {
+    let inner = path.parent()?;
+    let contents = inner.parent()?;
     let bundle = contents.parent()?;
-    let is_bundle = macos_dir.file_name()? == "MacOS"
+    let is_bundle = inner.file_name()? == dir
         && contents.file_name()? == "Contents"
         && bundle.extension()? == "app";
     is_bundle.then(|| bundle.to_path_buf())
@@ -932,6 +940,12 @@ mod tests {
     fn mac_bundle_is_found_only_inside_an_app() {
         assert_eq!(
             mac_bundle_of(Path::new("/Applications/Kopuz.app/Contents/MacOS/kopuzd")),
+            Some(PathBuf::from("/Applications/Kopuz.app"))
+        );
+        assert_eq!(
+            mac_bundle_of(Path::new(
+                "/Applications/Kopuz.app/Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd"
+            )),
             Some(PathBuf::from("/Applications/Kopuz.app"))
         );
         assert_eq!(mac_bundle_of(Path::new("/usr/local/bin/kopuzd")), None);
