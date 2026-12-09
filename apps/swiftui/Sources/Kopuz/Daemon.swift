@@ -22,7 +22,17 @@ final class Daemon {
 
     private(set) var connected = false
     private(set) var status = ""
-    private(set) var state = Kopuz_V1_PlayerState()
+    /// The daemon's last player state. Views read the fields below instead, which change only
+    /// when their own value does, so a volume step does not redraw every song row.
+    @ObservationIgnored private(set) var state = Kopuz_V1_PlayerState()
+    private(set) var track: Track?
+    /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
+    private(set) var playing = false
+    private(set) var volume: Float = 0
+    private(set) var muted = false
+    private(set) var shuffle = false
+    private(set) var loop: Kopuz_V1_LoopMode = .none
+    private(set) var queueIndex: UInt32?
     private(set) var favorites: Set<String> = []
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
@@ -30,6 +40,8 @@ final class Daemon {
     /// Bumped per table when the daemon says its rows changed, so pages reload with `.task(id:)`.
     private(set) var generations: [Kopuz_V1_Table: Int] = [:]
     private(set) var queueRevision: UInt64 = 0
+    /// Bumped when everything is reread, so the queue reloads even if its revision is unchanged.
+    private(set) var queueEpoch = 0
     /// Bumped when the settings files change, so the settings window rereads them.
     private(set) var configRevision = 0
     /// Jobs running now, by id: library scans and syncs, downloads.
@@ -43,18 +55,8 @@ final class Daemon {
     @ObservationIgnored private var clockOffset: Double = 0
     @ObservationIgnored private(set) var api: KopuzClient?
 
-    var track: Track? { state.hasRow ? state.row : nil }
     var activeSource: Source? { sources.first(where: \.active) }
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
-    var shuffle: Bool { state.queue.shuffle }
-    var loop: Kopuz_V1_LoopMode { state.queue.loop }
-
-    /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
-    var playing: Bool {
-        if case .loading = state.intent.kind { return true }
-        return state.phase == .playing
-    }
-
     var duration: TimeInterval {
         guard let track, track.hasDurationMs else { return 0 }
         return Double(track.durationMs) / 1000
@@ -66,7 +68,8 @@ final class Daemon {
     func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
         var ms = Double(anchor.ms)
         if anchor.playing {
-            ms += max(0, uptime * 1000 + clockOffset - Double(anchor.atMs))
+            let speed = state.speed > 0 ? Double(state.speed) : 1
+            ms += max(0, uptime * 1000 + clockOffset - Double(anchor.atMs)) * speed
         }
         let seconds = ms / 1000
         return duration > 0 ? min(seconds, duration) : seconds
@@ -148,7 +151,7 @@ final class Daemon {
                 $0.playing = position.playing
             }
         case .queueChanged(let change):
-            queueRevision = change.rev
+            if change.rev != queueRevision { queueRevision = change.rev }
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
             switch invalidated.table {
@@ -191,10 +194,20 @@ final class Daemon {
     private func show(_ state: Kopuz_V1_PlayerState) {
         self.state = state
         clockOffset = Double(state.nowMs) - ProcessInfo.processInfo.systemUptime * 1000
-        anchor = state.hasPosition ? state.position : .init()
-        if state.queue.rev != queueRevision {
-            queueRevision = state.queue.rev
-        }
+        let anchor = state.hasPosition ? state.position : .init()
+        if anchor != self.anchor { self.anchor = anchor }
+        let track = state.hasRow ? state.row : nil
+        if track != self.track { self.track = track }
+        var playing = state.phase == .playing
+        if case .loading = state.intent.kind { playing = true }
+        if playing != self.playing { self.playing = playing }
+        if state.volume != volume { volume = state.volume }
+        if state.muted != muted { muted = state.muted }
+        if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
+        if state.queue.loop != loop { loop = state.queue.loop }
+        let index = state.queue.hasIndex ? state.queue.index : nil
+        if index != queueIndex { queueIndex = index }
+        if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
     }
 
     private func reloadEverything() async {
@@ -210,7 +223,7 @@ final class Daemon {
         for table in Kopuz_V1_Table.allCases {
             generations[table, default: 0] += 1
         }
-        queueRevision &+= 1
+        queueEpoch += 1
     }
 
     private func loadFavorites() async {
@@ -228,14 +241,22 @@ final class Daemon {
     }
 
     /// Run `call`, and show what went wrong as a notice instead of dropping it.
+    /// A call the caller gave up on, such as a page's load when it closes, is not an error.
     func perform<Value: Sendable>(_ call: @escaping @Sendable (KopuzClient) async throws -> Value) async -> Value? {
         guard let api else { return nil }
         do {
             return try await call(api)
         } catch {
-            raise(.init(level: .error, text: Self.describe(error)))
+            if !Task.isCancelled, !Self.cancelled(error) {
+                raise(.init(level: .error, text: Self.describe(error)))
+            }
             return nil
         }
+    }
+
+    nonisolated static func cancelled(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        return (error as? RPCError)?.code == .cancelled
     }
 
     /// The daemon's own message for a failed call, without the transport's framing.
@@ -293,29 +314,29 @@ final class Daemon {
     }
 
     func setVolume(_ volume: Float) {
-        state.volume = volume
+        self.volume = volume
         send { try await $0.setVolume(.with { $0.volume = volume }) }
     }
 
     func toggleMute() {
-        let muted = !state.muted
-        state.muted = muted
+        let muted = !muted
+        self.muted = muted
         send { try await $0.setMuted(.with { $0.muted = muted }) }
     }
 
     func toggleShuffle() {
-        let shuffle = !state.queue.shuffle
-        state.queue.shuffle = shuffle
+        let shuffle = !shuffle
+        self.shuffle = shuffle
         send { try await $0.setMode(.with { $0.shuffle = shuffle }) }
     }
 
     func cycleLoop() {
-        let loop: Kopuz_V1_LoopMode = switch state.queue.loop {
+        let loop: Kopuz_V1_LoopMode = switch loop {
         case .queue: .track
         case .track: .none
         default: .queue
         }
-        state.queue.loop = loop
+        self.loop = loop
         send { try await $0.setMode(.with { $0.loop = loop }) }
     }
 
@@ -377,6 +398,17 @@ final class Daemon {
 
     func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) {
         send { try await $0.editQueue(.with { $0.op = op }) }
+    }
+
+    /// Remove queue entries one call after another, highest index first, so each index still
+    /// names the entry it did when the person chose it.
+    func removeFromQueue(_ indexes: [UInt32]) {
+        guard let api, !indexes.isEmpty else { return }
+        Task {
+            for index in Set(indexes).sorted(by: >) {
+                _ = try? await api.editQueue(.with { $0.remove = .with { $0.index = index } })
+            }
+        }
     }
 
     func startJob(_ kind: Kopuz_V1_JobKind) {

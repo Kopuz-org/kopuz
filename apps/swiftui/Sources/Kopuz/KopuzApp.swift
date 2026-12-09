@@ -46,15 +46,15 @@ struct KopuzApp: App {
                         .disabled(!daemon.capabilities.trackRadio)
                 }
                 Divider()
-                Button("Increase Volume") { daemon.setVolume(min(1, daemon.state.volume + 0.1)) }
+                Button("Increase Volume") { daemon.setVolume(min(1, daemon.volume + 0.1)) }
                     .keyboardShortcut(.upArrow, modifiers: .command)
-                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.state.volume - 0.1)) }
+                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.volume - 0.1)) }
                     .keyboardShortcut(.downArrow, modifiers: .command)
                 let palette = Plugins.shared.actions(for: .palette)
                 if !palette.isEmpty {
                     Divider()
                     Menu("Plugin Actions") {
-                        ForEach(palette, id: \.id) { action in
+                        ForEach(palette, id: \.self) { action in
                             Button(action.hasAsk ? "\(action.label)…" : action.label) {
                                 Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
                             }
@@ -68,7 +68,7 @@ struct KopuzApp: App {
             }
             CommandGroup(after: .sidebar) {
                 Button("Now Playing") { shell.fullPlayer.toggle() }
-                    .keyboardShortcut("f", modifiers: [.command, .control])
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
                 Divider()
                 Button("Show Up Next") { shell.show(.queue) }
                     .keyboardShortcut("u", modifiers: [.command, .option])

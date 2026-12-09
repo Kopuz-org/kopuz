@@ -97,6 +97,13 @@ final class ArtworkStore {
 
 /// A cover, or a tinted placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
+    /// What a load depends on; hashing the ref directly is far cheaper than describing it.
+    private struct Load: Hashable {
+        let ref: Kopuz_V1_ArtworkRef?
+        let bucket: Int
+        let scale: CGFloat
+    }
+
     private var daemon: Daemon { .shared }
     @Environment(\.displayScale) private var scale
     let ref: Kopuz_V1_ArtworkRef?
@@ -133,7 +140,7 @@ struct Artwork: View {
                 }
             }
             .clipped()
-            .task(id: "\(String(describing: ref))|\(Int(pixels / 32))|\(scale)") {
+            .task(id: Load(ref: ref, bucket: Int(pixels / 32), scale: scale)) {
                 guard let ref else {
                     image = nil
                     shown = nil

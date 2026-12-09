@@ -82,7 +82,7 @@ struct PluginActionItems: View {
         let actions = plugins.actions(for: place)
         if !actions.isEmpty {
             Divider()
-            ForEach(actions, id: \.id) { action in
+            ForEach(actions, id: \.self) { action in
                 Button(action.hasAsk ? "\(action.label)…" : action.label, systemImage: "puzzlepiece.extension") {
                     plugins.run(action, tracks: tracks, album: album, artist: artist)
                 }
@@ -98,7 +98,7 @@ struct PluginPanels: View {
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
 
     var body: some View {
-        ForEach(plugins.panels(for: place), id: \.id) { panel in
+        ForEach(plugins.panels(for: place), id: \.self) { panel in
             PluginPanelView(panel: panel, target: target)
         }
     }
