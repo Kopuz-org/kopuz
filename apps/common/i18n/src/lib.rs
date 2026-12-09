@@ -121,15 +121,33 @@ pub fn is_rtl() -> bool {
     t("is_rtl") == "true"
 }
 
-/// The locale the session asks for, by POSIX precedence.
+/// The session locale, using POSIX variables first and the Windows user locale as a fallback.
 pub fn session_locale() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
+    let posix = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.trim().is_empty())
+        .find(|value| !value.trim().is_empty());
+    session_locale_with_windows(posix, windows_locale)
 }
 
-/// The Kopuz language a POSIX locale such as `pt_BR.UTF-8` names, among those `available`.
+fn session_locale_with_windows(
+    posix: Option<String>,
+    windows: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    posix.or_else(windows)
+}
+
+#[cfg(windows)]
+fn windows_locale() -> Option<String> {
+    utils::collation::system_locale()
+}
+
+#[cfg(not(windows))]
+fn windows_locale() -> Option<String> {
+    None
+}
+
+/// The Kopuz language a POSIX or BCP 47 locale such as `pt_BR.UTF-8` names, among those `available`.
 pub fn language_for(locale: &str, available: &[&str]) -> Option<String> {
     let bare = locale.split(['.', '@']).next()?.trim();
     if bare.is_empty() || bare == "C" || bare == "POSIX" {
@@ -176,12 +194,16 @@ fn resolve_language(saved: &str) -> String {
         return saved.to_string();
     }
 
+    resolve_system_language(session_locale())
+}
+
+fn resolve_system_language(locale: Option<String>) -> String {
     let codes: Vec<&str> = available_languages()
         .iter()
         .map(|(code, _)| *code)
         .collect();
 
-    session_locale()
+    locale
         .and_then(|locale| language_for(&locale, &codes))
         .unwrap_or_else(|| "en".to_string())
 }
@@ -278,6 +300,15 @@ mod tests {
         assert_eq!(language_for("", LANGUAGES), None);
         assert_eq!(language_for("fi_FI.UTF-8", LANGUAGES), None);
         assert_eq!(language_for("zh_TW.UTF-8", LANGUAGES), None);
+    }
+
+    #[test]
+    fn a_windows_locale_is_used_when_no_posix_locale_is_set() {
+        let german = session_locale_with_windows(None, || Some("de-DE".to_string()));
+        assert_eq!(resolve_system_language(german), "de");
+
+        let unsupported = session_locale_with_windows(None, || Some("fi-FI".to_string()));
+        assert_eq!(resolve_system_language(unsupported), "en");
     }
 
     #[test]
