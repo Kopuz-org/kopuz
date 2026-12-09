@@ -1,3 +1,4 @@
+import AppKit
 import KopuzProto
 import SwiftUI
 
@@ -9,12 +10,19 @@ struct TrackRows: View {
     let tracks: [Track]
     var numbered = false
     var showsAlbum = true
+    var remove: ((Int) -> Void)?
     var play: (Int) -> Void
 
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                TrackRow(track: track, index: index, numbered: numbered, showsAlbum: showsAlbum) {
+                TrackRow(
+                    track: track,
+                    index: index,
+                    numbered: numbered,
+                    showsAlbum: showsAlbum,
+                    remove: remove.map { remove in { remove(index) } }
+                ) {
                     play(index)
                 }
             }
@@ -29,6 +37,7 @@ struct TrackRow: View {
     let index: Int
     var numbered = false
     var showsAlbum = true
+    var remove: (() -> Void)?
     var play: () -> Void
     @State private var hovering = false
 
@@ -70,7 +79,7 @@ struct TrackRow: View {
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .onTapGesture(count: 2, perform: play)
-        .contextMenu { TrackMenu(track: track, play: play) }
+        .contextMenu { TrackMenu(track: track, play: play, remove: remove) }
     }
 
     @ViewBuilder
@@ -112,6 +121,8 @@ struct TrackMenu: View {
     private var shell: Shell { .shared }
     let track: Track
     var play: () -> Void
+    /// Set inside a playlist the source lets you edit, to offer removing the song from it.
+    var remove: (() -> Void)?
 
     var body: some View {
         Button("Play", systemImage: "play", action: play)
@@ -121,10 +132,27 @@ struct TrackMenu: View {
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
             daemon.enqueue([track], next: false)
         }
+        if daemon.capabilities.trackRadio {
+            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") {
+                daemon.play(.trackRadio(track.key))
+            }
+        }
         Divider()
         let favorite = daemon.isFavorite(track.key)
         Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "heart.slash" : "heart") {
             daemon.setFavorite(track.key, !favorite)
+        }
+        if daemon.capabilities.playlists != .none {
+            Menu("Add to Playlist", systemImage: "text.badge.plus") {
+                Button("New Playlist…", systemImage: "plus") { shell.prompt = .newPlaylist([track]) }
+                if !daemon.playlists.isEmpty { Divider() }
+                ForEach(daemon.playlists, id: \.id) { playlist in
+                    Button(playlist.name) { daemon.add([track], to: playlist) }
+                }
+            }
+        }
+        if let remove {
+            Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive, action: remove)
         }
         Divider()
         if !track.albumID.isEmpty {
@@ -132,6 +160,19 @@ struct TrackMenu: View {
         }
         if track.credits.contains(where: { !$0.key.isEmpty }) {
             Button("Go to Artist", systemImage: "music.microphone") { shell.openArtist(of: track) }
+        }
+        if daemon.capabilities.editTags {
+            Divider()
+            Button("Edit Info…", systemImage: "info.circle") { shell.editing = track }
+        }
+        Divider()
+        Button("Copy Link", systemImage: "link") {
+            let key = track.key
+            Task {
+                guard let link = await daemon.perform({ try await $0.getTrackWebUrl(.with { $0.key = key }) }) else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link.hasURL ? link.url : "\(track.artist) - \(track.title)", forType: .string)
+            }
         }
     }
 }

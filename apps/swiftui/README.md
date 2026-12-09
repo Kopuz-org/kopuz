@@ -31,14 +31,21 @@ flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bun
 ```
 apps/swiftui/
   Package.swift
+  bundle.sh             builds Kopuz.app with the native build system and the Fluent catalogs
   Sources/KopuzProto/   the contract: a symlink to kopuz.proto plus the generator config
   Sources/Kopuz/
-    Daemon.swift        the connection: socket, event stream, player state, commands
-    Shell.swift         window state: sidebar selection, navigation path, search, inspector
-    ContentView.swift   NavigationSplitView, toolbar search, source menu, inspector
+    Daemon.swift        the connection: socket, event stream, player state, notices, commands
+    Shell.swift         window state: sidebar selection, navigation path, search, prompts
+    Strings.swift       reads the shared Fluent catalogs, for the labels the daemon sends as keys
+    ContentView.swift   NavigationSplitView, sidebar, source menu, inspector, overlays
     PlayerBar.swift     the floating glass player bar
+    NowPlaying.swift    the full-window player, the playlist prompt, the tag editor, the toast
     HomePage.swift, LibraryPage.swift, DetailPages.swift, SearchPage.swift, InspectorPane.swift
-    Artwork.swift, Components.swift   covers, track rows, tiles, shelves
+    CatalogPages.swift  a source's own feed, pages, albums, playlists and artists; Discover
+    MorePages.swift     Radio, Genres and Listening stats
+    Settings.swift      the Settings scene: every daemon setting as a typed ConfigEdit
+    SourcesSettings.swift, SchemaForm.swift   sources and integrations from the daemon's FieldSpecs
+    Artwork.swift, Components.swift   covers, track rows, tiles, shelves, menus
 ```
 
 ## Look
@@ -62,28 +69,35 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
   everything), `Notice`, job progress, `ConfigChanged`, `SourceStatus`, `NetworkStatus`. When it
   ends, reconnect and re-read.
 
-## Pages, in order
+## What it covers
 
-1. Shell: window, sidebar, toolbar search, source menu, player bar, Controls menu. *(done)*
-2. Library: songs table, albums, artists and playlists, and album, artist and playlist pages.
-   *(done; whole tables are read up front, paging comes with large libraries)*
-3. Playback: seek, volume, shuffle and repeat, Up Next and synced lyrics in the inspector.
-   *(done; queue editing, drag to the queue and media keys are next)*
-4. Search, with filters from the source's capabilities. *(songs and albums done; filters next)*
-5. Now Playing: a full-window player.
-6. Discover and Radio, gated on `SourceCapabilities`, never on a service name.
-7. Sources: one generic form for each service's `FieldSpec`s, then check, probe, save and sign in.
-8. Settings as a Settings scene: typed `ConfigEdit`s, locked keys shown as locked with their source.
-9. Plugin panels: one renderer for `PanelBlock`s.
-10. The long tail: downloads and offline, jobs, playlist editing, the metadata editor, stats,
-    Hub/Jam and themes.
+- Home (the library's recents plus the source's own feed), Library (songs table, albums,
+  artists, playlists), Favorites, Genres, Radio, Listening stats, and Discover and the source's
+  pages (Explore, Charts, Moods and so on) where `SourceCapabilities` says it has them.
+- Album, artist, playlist and genre pages, and the source's catalog albums, playlists and artists
+  with their shelves, chips, Save and Follow.
+- Search, the player bar, a full-window Now Playing (Control-Command-F) with lyrics or the queue,
+  and the inspector with Up Next (reorder, remove, clear, shuffle) and synced, romanized lyrics.
+- Playlists: create, rename, delete, add from any song's menu or by dropping songs on the sidebar,
+  remove from a playlist. Stations from a song, album or playlist. Tag editing where the source
+  allows it.
+- Settings (Command-comma): updates, library sync, offline mode and the offline cache, output
+  device, crossfade, ReplayGain, the equalizer with live preview, lyrics, sources (add with the
+  service's own form, sign in, test, edit, remove), integrations, Discord, remote access, Hub
+  sync and logging. A setting a managed file, drop-in or environment variable pins shows as locked
+  with the file or variable that pins it.
+- Daemon notices as a toast, running jobs and offline state under the sidebar, and a first-run
+  screen when there is no source yet. Media keys and Now Playing in Control Center come from
+  kopuzd itself, so the app does not register them a second time.
+
+Not yet: plugin panels, downloads, the Hub account sign-in and Jam, and search filters.
 
 ## i18n
 
-Translations live in `apps/common/i18n/locales/*.ftl`. The daemon also sends `Text` values that
-are a key or a literal, so keys must resolve at runtime. The plan is to generate a String Catalog
-from the Fluent files at build time (the same generator Android needs) rather than hand-maintain a
-second set of strings.
+Labels the daemon sends (`Text` values, form fields, notices, job names) are looked up in
+`apps/common/i18n/locales/*.ftl` at runtime, in the user's preferred language, so they read the
+same as in the other frontends. The app's own strings are English for now; the plan is to
+generate a String Catalog from the same Fluent files at build time.
 
 ## Open questions
 

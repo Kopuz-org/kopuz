@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
         @Bindable var shell = shell
@@ -20,6 +21,8 @@ struct ContentView: View {
                             case .album(let id, let title): AlbumPage(id: id, title: title)
                             case .artist(let key, let name): ArtistPage(key: key, name: name)
                             case .playlist(let id): PlaylistPage(id: id)
+                            case .genre(let name): GenrePage(genre: name)
+                            case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
                             }
                         }
                         .withPlayerBar()
@@ -27,16 +30,47 @@ struct ContentView: View {
             }
         }
         .toolbar(removing: .title)
+        .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
         .inspector(isPresented: $shell.inspector) {
             InspectorPane()
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
         }
+        .overlay(alignment: .bottom) {
+            if let notice = daemon.notice {
+                NoticeToast(notice: notice)
+                    .padding(.bottom, PlayerBar.clearance + 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onTapGesture { daemon.notice = nil }
+            }
+        }
+        .overlay {
+            if shell.fullPlayer {
+                NowPlayingView()
+                    .ignoresSafeArea()
+                    .transition(.move(edge: .bottom))
+            }
+        }
         .overlay {
             if !daemon.connected {
                 Connecting()
+            } else if daemon.sources.isEmpty {
+                Welcome()
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: shell.fullPlayer)
+        .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        .sheet(item: $shell.prompt) { prompt in
+            PlaylistNamePrompt(prompt: prompt)
+        }
+        .sheet(item: $shell.editing) { track in
+            MetadataEditor(track: track)
+        }
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 
     @ViewBuilder
@@ -49,7 +83,12 @@ struct ContentView: View {
             case .library: LibraryPage()
             case .favorites: FavoritesPage()
             case .playlists: PlaylistsPage()
+            case .discover: DiscoverPage()
+            case .radio: RadioPage()
+            case .genres: GenresPage()
+            case .stats: StatsPage()
             case .playlist(let id): PlaylistPage(id: id)
+            case .catalog(let id, let title, _): CatalogDetailPage(kind: .page, id: id, title: title)
             }
         }
     }
@@ -64,31 +103,130 @@ struct Sidebar: View {
         List(selection: $shell.section) {
             SourceMenu()
                 .padding(.bottom, 4)
-            ForEach([Destination.home, .library, .favorites, .playlists], id: \.self) { section in
-                Label(section.title, systemImage: section.symbol)
-                    .tag(section)
+            ForEach(primary, id: \.self) { destination in
+                Label(destination.title, systemImage: destination.symbol)
+                    .tag(destination)
             }
-            if !daemon.playlists.isEmpty {
-                Section("Playlists") {
-                    ForEach(daemon.playlists, id: \.id) { playlist in
-                        Label {
-                            Text(playlist.name)
-                        } icon: {
-                            Artwork(ref: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list")
-                                .cover(18, radius: 4)
+            let pages = catalogPages
+            if !pages.isEmpty {
+                Section("Browse") {
+                    ForEach(pages, id: \.self) { destination in
+                        Label(destination.title, systemImage: destination.symbol)
+                            .tag(destination)
+                    }
+                }
+            }
+            Section {
+                ForEach(daemon.playlists, id: \.id) { playlist in
+                    Label {
+                        Text(playlist.name)
+                    } icon: {
+                        Artwork(ref: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list")
+                            .cover(18, radius: 4)
+                    }
+                    .tag(Destination.playlist(playlist.id))
+                    .contextMenu { PlaylistActions(playlist: playlist) }
+                    .dropDestination(for: String.self) { keys, _ in
+                        Task {
+                            guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
+                            daemon.add(found.items, to: playlist)
                         }
-                        .tag(Destination.playlist(playlist.id))
+                        return true
+                    }
+                }
+            } header: {
+                HStack {
+                    Text("Playlists")
+                    Spacer()
+                    if daemon.capabilities.playlists != .none {
+                        Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("New Playlist")
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SidebarStatus()
+        }
+    }
+
+    private var primary: [Destination] {
+        var destinations: [Destination] = [.home]
+        if daemon.capabilities.discover { destinations.append(.discover) }
+        destinations += [.library, .favorites, .playlists, .genres]
+        destinations.append(.radio)
+        destinations.append(.stats)
+        return destinations
+    }
+
+    /// The pages the active source publishes past its home feed, which Home already shows.
+    private var catalogPages: [Destination] {
+        daemon.capabilities.pages
+            .filter { $0.label.value != "home" }
+            .map { .catalog(id: $0.id, title: $0.label.string, symbol: $0.icon.symbol) }
+    }
+}
+
+/// Jobs running now and the offline state, under the sidebar list.
+private struct SidebarStatus: View {
+    private var daemon: Daemon { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let job = daemon.jobs.values.first {
+                JobProgressView(job: job)
+                    .controlSize(.small)
+                    .font(.caption)
+            }
+            if daemon.network.offlineMode != .off || daemon.network.internetDown {
+                Button {
+                    daemon.setOffline(false)
+                } label: {
+                    Label(daemon.network.offlineMode == .requested ? "Working Offline" : "No Internet", systemImage: "wifi.slash")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
+                .disabled(daemon.network.offlineMode != .requested)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, daemon.jobs.isEmpty && daemon.network.offlineMode == .off && !daemon.network.internetDown ? 0 : 12)
+    }
+}
+
+extension Kopuz_V1_Icon {
+    /// The SF Symbol closest to a Font Awesome class a source names for one of its pages.
+    var symbol: String {
+        let name = value.split(separator: " ").last.map(String.init) ?? ""
+        return switch name {
+        case "fa-house": "house"
+        case "fa-compass": "safari"
+        case "fa-compact-disc": "opticaldisc"
+        case "fa-chart-simple", "fa-chart-line": "chart.line.uptrend.xyaxis"
+        case "fa-masks-theater": "theatermasks"
+        case "fa-podcast": "mic"
+        case "fa-music": "music.note"
+        case "fa-heart": "heart"
+        case "fa-clock-rotate-left": "clock.arrow.circlepath"
+        case "fa-user", "fa-users": "person.2"
+        case "fa-list", "fa-list-ul": "music.note.list"
+        case "fa-star": "star"
+        case "fa-fire": "flame"
+        default: "square.grid.2x2"
+        }
     }
 }
 
 /// The active source and a switch to any other, where the current app keeps its source switcher.
 struct SourceMenu: View {
     private var daemon: Daemon { .shared }
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Menu {
@@ -102,8 +240,9 @@ struct SourceMenu: View {
             }
             .pickerStyle(.inline)
             Divider()
-            SettingsLink {
-                Text("Manage Sources…")
+            Button("Manage Sources…") {
+                UserDefaults.standard.set("sources", forKey: "settings.tab")
+                openSettings()
             }
         } label: {
             HStack(spacing: 8) {
@@ -165,5 +304,27 @@ private struct Connecting: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.windowBackground)
+    }
+}
+
+/// First run: nothing to play from until a source is added.
+private struct Welcome: View {
+    @State private var adding = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Welcome to Kopuz", systemImage: "music.note.house")
+        } description: {
+            Text("Add your music to get started: folders on this Mac, a server like Jellyfin or Navidrome, or a streaming service.")
+        } actions: {
+            Button("Add Music…") { adding = true }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.windowBackground)
+        .sheet(isPresented: $adding) {
+            AddSourceSheet { _ in }
+        }
     }
 }

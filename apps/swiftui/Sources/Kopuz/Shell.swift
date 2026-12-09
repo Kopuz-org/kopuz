@@ -2,8 +2,10 @@ import KopuzProto
 import SwiftUI
 
 enum Destination: Hashable {
-    case home, library, favorites, playlists
+    case home, library, favorites, playlists, discover, radio, genres, stats
     case playlist(String)
+    /// One of the pages a streaming source publishes, such as its charts or new releases.
+    case catalog(id: String, title: String, symbol: String)
 
     var title: LocalizedStringKey {
         switch self {
@@ -11,7 +13,12 @@ enum Destination: Hashable {
         case .library: "Library"
         case .favorites: "Favorites"
         case .playlists: "Playlists"
+        case .discover: "Discover"
+        case .radio: "Radio"
+        case .genres: "Genres"
+        case .stats: "Listening"
         case .playlist: "Playlist"
+        case .catalog(_, let title, _): LocalizedStringKey(title)
         }
     }
 
@@ -21,7 +28,12 @@ enum Destination: Hashable {
         case .library: "books.vertical"
         case .favorites: "heart"
         case .playlists: "music.note.list"
+        case .discover: "sparkles"
+        case .radio: "dot.radiowaves.left.and.right"
+        case .genres: "guitars"
+        case .stats: "chart.bar"
         case .playlist: "music.note.list"
+        case .catalog(_, _, let symbol): symbol
         }
     }
 }
@@ -30,6 +42,22 @@ enum Route: Hashable {
     case album(id: String, title: String)
     case artist(key: String, name: String)
     case playlist(String)
+    case genre(String)
+    /// A source's own album, playlist, artist or page, which only it can list.
+    case catalog(kind: Kopuz_V1_CatalogItemKind, id: String, title: String)
+}
+
+/// A small question the window asks over its content.
+enum Prompt: Identifiable {
+    case newPlaylist([Track])
+    case rename(Playlist)
+
+    var id: String {
+        switch self {
+        case .newPlaylist: "new"
+        case .rename(let playlist): "rename-\(playlist.id)"
+        }
+    }
 }
 
 enum Pane: String, CaseIterable, Identifiable {
@@ -66,6 +94,11 @@ final class Shell {
     var query = ""
     var inspector = false
     var pane: Pane = .queue
+    var prompt: Prompt?
+    /// The full-window Now Playing view, over everything else.
+    var fullPlayer = false
+    /// A song whose tags are open for editing.
+    var editing: Track?
 
     func open(_ route: Route) {
         if path.last != route { path.append(route) }
@@ -83,6 +116,15 @@ final class Shell {
     func openAlbum(of track: Track) {
         guard !track.albumID.isEmpty else { return }
         open(.album(id: track.albumID, title: track.album))
+    }
+
+    func open(_ item: Kopuz_V1_CatalogItem) {
+        switch item.kind {
+        case .track, .episode, .video:
+            if item.hasTrack { Daemon.shared.play(tracks: [item.track]) }
+        default:
+            open(.catalog(kind: item.kind, id: item.id, title: item.title))
+        }
     }
 
     func openArtist(of track: Track) {

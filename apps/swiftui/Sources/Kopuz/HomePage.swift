@@ -41,6 +41,9 @@ struct HomePage: View {
                     if !feed.recents.isEmpty {
                         RecentlyPlayed(tracks: Array(feed.recents.prefix(12)))
                     }
+                    if !daemon.capabilities.pages.isEmpty {
+                        CatalogFeed()
+                    }
                     if !daemon.playlists.isEmpty {
                         Shelf(title: "Playlists") {
                             ForEach(daemon.playlists, id: \.id) { playlist in

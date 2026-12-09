@@ -45,7 +45,9 @@ private struct NowPlaying: View {
             let track = daemon.track
             Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
                 .cover(52, radius: PlayerBar.radius - PlayerBar.inset)
-                .onTapGesture { shell.show(.lyrics) }
+                .onTapGesture { shell.fullPlayer = true }
+                .help("Now Playing")
+                .accessibilityAddTraits(.isButton)
             VStack(alignment: .leading, spacing: 2) {
                 Text(track?.title ?? String(localized: "Not Playing"))
                     .font(.body.weight(.semibold))
