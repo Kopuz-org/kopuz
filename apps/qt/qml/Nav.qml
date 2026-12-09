@@ -9,12 +9,21 @@ QtObject {
     property string query: ""
     /// "queue", "lyrics" or "" for none.
     property string pane: ""
+    property string settings: "general"
     property bool nowPlaying: false
 
     signal pushRequested(string page, var properties)
     signal backRequested
     /// Show `entries` as a context menu at `point`, in window coordinates.
     signal menuRequested(var entries, point point)
+    /// Put `text` on the clipboard; the window owns the text field that does it.
+    signal copyRequested(string text)
+
+    function copy(text, notice) {
+        copyRequested(text)
+        if (notice)
+            Store.raise(notice)
+    }
 
     function menu(entries, item, x, y) {
         menuRequested(entries, item.mapToItem(null, x, y))

@@ -51,7 +51,7 @@ ScrollPage {
         icon: "playlist"
         kicker: qsTr("Playlist")
         title: page.playlist ? page.playlist.name : page.title
-        detail: [page.tracks.length > 0 ? qsTr("%n song(s)", "", page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
+        detail: [page.tracks.length > 0 ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
             .filter(part => !!part).join("  ·  ")
 
         TextButton {

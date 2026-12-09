@@ -29,8 +29,8 @@ ScrollPage {
         icon: "person"
         kicker: qsTr("Artist")
         title: page.info ? page.info.name : page.name
-        detail: page.info ? [page.info.albumCount ? qsTr("%n album(s)", "", page.info.albumCount) : "",
-            page.info.trackCount ? qsTr("%n song(s)", "", page.info.trackCount) : ""].filter(part => !!part).join("  ·  ") : ""
+        detail: page.info ? [page.info.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), page.info.albumCount) : "",
+            page.info.trackCount ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.info.trackCount) : ""].filter(part => !!part).join("  ·  ") : ""
 
         TextButton {
             text: qsTr("Play")

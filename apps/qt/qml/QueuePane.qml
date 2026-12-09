@@ -50,7 +50,7 @@ Item {
                 font.weight: Font.Bold
             }
             Text {
-                text: qsTr("%n song(s)", "", pane.total)
+                text: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), pane.total)
                 color: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.smaller
             }

@@ -36,6 +36,12 @@ ApplicationWindow {
         function onSectionChanged() { window.showSection() }
         function onPushRequested(page, properties) { stack.push(Qt.resolvedUrl(page + ".qml"), properties) }
         function onBackRequested() { if (stack.depth > 1) stack.pop() }
+        function onCopyRequested(text) {
+            clipboard.text = text
+            clipboard.selectAll()
+            clipboard.copy()
+            clipboard.text = ""
+        }
         function onMenuRequested(entries, point) {
             menu.entries = entries
             menu.x = Math.min(point.x, window.width - menu.width - 8)
@@ -53,6 +59,10 @@ ApplicationWindow {
                 Nav.pane = part
             else if (sectionPages[part])
                 Nav.section = part
+            else if (part.startsWith("settings:")) {
+                Nav.settings = part.slice(9)
+                Nav.section = "settings"
+            }
         }
         if (Nav.section === before)
             showSection()
@@ -199,6 +209,49 @@ ApplicationWindow {
     Menu {
         id: menu
         parent: Overlay.overlay
+    }
+
+    TextEdit {
+        id: clipboard
+        visible: false
+    }
+
+    Connections {
+        target: Plugins
+        function onAskRequested(action, target) {
+            ask.action = action
+            ask.target = target
+            answer.text = ""
+            ask.open()
+        }
+    }
+
+    Dialog {
+        id: ask
+        property var action: null
+        property var target: null
+        icon: "extension"
+        title: ask.action ? ask.action.label : ""
+        TextInputField {
+            id: answer
+            Layout.fillWidth: true
+            placeholder: ask.action && ask.action.ask ? ask.action.ask : ""
+            onCommitted: send.clicked()
+        }
+        actions: [
+            TextButton { kind: "text"; text: qsTr("Cancel"); onClicked: ask.close() },
+            TextButton {
+                id: send
+                text: qsTr("Run")
+                disabled: answer.text.length === 0
+                onClicked: {
+                    if (answer.text.length === 0)
+                        return
+                    ask.close()
+                    Plugins.run(ask.action, ask.target, answer.text)
+                }
+            }
+        ]
     }
 
     Rectangle {

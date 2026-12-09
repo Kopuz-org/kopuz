@@ -29,7 +29,9 @@ Item {
     property var generations: ({})
     property var network: ({})
     property var jobs: ({})
-    property var config: ({})
+    property var configView: ({})
+    readonly property var config: configView.config || ({})
+    property var update: ({})
 
     property real anchorMs: 0
     property real anchorAt: 0
@@ -124,6 +126,8 @@ Item {
         } else if (event.notice) {
             const label = Api.t(event.notice.code)
             raise(event.notice.message ? label + ": " + event.notice.message : label, event.notice.level)
+        } else if (event.update) {
+            update = event.update
         } else if (event.networkStatus) {
             network = event.networkStatus
         } else if (event.resync !== undefined) {
@@ -177,6 +181,7 @@ Item {
         loadFavorites()
         loadConfig()
         Api.call("GetNetworkStatus", {}, reply => network = reply, () => {})
+        Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
         bump(["TABLE_TRACKS", "TABLE_ALBUMS", "TABLE_ARTISTS", "TABLE_PLAYLISTS", "TABLE_FAVORITES", "TABLE_RECENTS", "TABLE_STATIONS"])
         queueEpoch += 1
     }
@@ -204,7 +209,50 @@ Item {
     }
 
     function loadConfig() {
-        Api.call("GetConfig", {}, reply => config = reply.config || {}, () => {})
+        Api.call("GetConfig", {}, reply => configView = reply, () => {})
+    }
+
+    /// Change one setting by its name in `Config`, such as `crossfadeSeconds`. The window shows the
+    /// new value at once, then whatever the daemon reports it stored.
+    function setConfig(name, value) {
+        const view = Object.assign({}, configView)
+        view.config = Object.assign({}, config)
+        view.config[name] = value
+        configView = view
+        const edit = {}
+        edit[name] = value
+        Api.call("EditConfig", { edits: [edit] }, report => {
+            if (report.view)
+                configView = report.view
+            for (const outcome of report.outcomes || []) {
+                if (outcome.locked !== undefined)
+                    raise(qsTr("That setting is locked by a settings file."), "NOTICE_LEVEL_WARNING")
+                else if (outcome.invalid)
+                    raise(outcome.invalid.reason, "NOTICE_LEVEL_ERROR")
+            }
+        }, error => {
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+            loadConfig()
+        })
+    }
+
+    /// Why the setting `name` can't be changed here, or "" when it can.
+    function lockFor(name) {
+        const key = "SETTING_KEY_" + name.replace(/([A-Z])/g, "_$1").toUpperCase()
+        const lock = (configView.locks || []).find(item => item.key === key)
+        if (!lock)
+            return ""
+        if (lock.managedFile)
+            return qsTr("Set in %1, which Kopuz can't write").arg(lock.managedFile)
+        if (lock.dropIn)
+            return qsTr("Set by the drop-in %1").arg(lock.dropIn)
+        if (lock.envVar)
+            return qsTr("Set by the %1 environment variable").arg(lock.envVar)
+        return qsTr("Locked")
+    }
+
+    function startJob(kind) {
+        Api.call("StartJob", { kind: kind })
     }
 
     function toggle() { Api.call("Toggle", {}) }

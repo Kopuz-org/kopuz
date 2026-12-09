@@ -1,88 +1,96 @@
 import QtQuick
 import QtQuick.Layouts
 
-/// Settings: the sources to play from, going offline, and what this daemon is.
-ScrollPage {
+/// Settings: the categories down the side as a list of pills, the chosen one's cards beside them.
+Item {
     id: page
-    property var status: null
+    property string category: Nav.settings
+    onCategoryChanged: Nav.settings = category
 
-    Component.onCompleted: Api.call("GetStatus", {}, reply => page.status = reply, () => {})
+    readonly property var categories: [
+        { id: "general", icon: "settings", label: qsTr("General"), page: "SettingsGeneral.qml" },
+        { id: "playback", icon: "play", label: qsTr("Playback"), page: "SettingsPlayback.qml" },
+        { id: "sound", icon: "tune", label: qsTr("Sound"), page: "SettingsSound.qml" },
+        { id: "lyrics", icon: "lyrics", label: qsTr("Lyrics"), page: "SettingsLyrics.qml" },
+        { id: "sources", icon: "library", label: qsTr("Sources"), page: "SettingsSources.qml" },
+        { id: "account", icon: "person", label: qsTr("Account"), page: "SettingsAccount.qml" },
+        { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
+        { id: "plugins", icon: "extension", label: qsTr("Plugins"), page: "SettingsPlugins.qml" },
+        { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
+    ]
 
-    Text {
-        Layout.leftMargin: Theme.spacing.extraLarge
-        text: qsTr("Settings")
-        color: Theme.m3onSurface
-        font.pixelSize: Theme.font.display
-        font.weight: Font.Bold
-    }
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
 
-    Section {
-        title: qsTr("Sources")
-        Repeater {
-            model: Store.sources
-            delegate: ListItem {
-                required property var modelData
-                Layout.fillWidth: true
-                icon: modelData.active ? "check" : "library"
-                highlighted: modelData.active
-                title: modelData.name
-                subtitle: modelData.detail || (modelData.authenticated || modelData.anonymous ? qsTr("Ready") : qsTr("Not signed in"))
-                onClicked: if (!modelData.active) Store.selectSource(modelData.id)
+        ColumnLayout {
+            Layout.preferredWidth: 232
+            Layout.maximumWidth: 232
+            Layout.fillWidth: false
+            Layout.fillHeight: true
+            Layout.leftMargin: 16
+            Layout.topMargin: Theme.spacing.extraLarge
+            spacing: 2
+
+            Text {
+                Layout.leftMargin: 12
+                Layout.bottomMargin: 18
+                text: qsTr("Settings")
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.headline
+                font.weight: Font.Bold
             }
-        }
-    }
 
-    Section {
-        title: qsTr("Network")
-        ListItem {
-            Layout.fillWidth: true
-            icon: "wifi_off"
-            title: qsTr("Work offline")
-            subtitle: Store.network.internetDown ? qsTr("The internet is down; downloaded music still plays") : qsTr("Play only what is downloaded or local")
-            trailing: Switch {
-                checked: Store.network.offlineMode === "OFFLINE_MODE_REQUESTED"
-                onToggled: value => Api.call("SetOffline", { offline: value }, reply => Store.network = reply)
+            Repeater {
+                model: page.categories
+                delegate: Item {
+                    id: entry
+                    required property var modelData
+                    readonly property bool selected: page.category === modelData.id
+                    Layout.fillWidth: true
+                    implicitHeight: 48
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: height / 2
+                        color: entry.selected ? Theme.secondaryContainer : "transparent"
+                        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                        StateLayer {
+                            radius: parent.radius
+                            color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                            onClicked: page.category = entry.modelData.id
+                        }
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        spacing: 12
+                        Icon {
+                            name: entry.modelData.icon
+                            size: 20
+                            color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: entry.modelData.label
+                            color: entry.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                            font.pixelSize: 14
+                            font.weight: entry.selected ? Font.Bold : Font.Medium
+                        }
+                    }
+                }
             }
-        }
-    }
 
-    Section {
-        title: qsTr("About")
-        ListItem {
-            Layout.fillWidth: true
-            icon: "note"
-            title: page.status && page.status.version ? qsTr("Kopuz %1").arg(page.status.version) : qsTr("Kopuz")
-            subtitle: page.status ? qsTr("Daemon running for %1").arg(Api.clock(page.status.uptimeSecs * 1000)) : ""
+            Item { Layout.fillHeight: true }
         }
-    }
 
-    component Section: ColumnLayout {
-        id: section
-        property string title
-        default property alias rows: card.data
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        Layout.maximumWidth: 820
-        spacing: 10
-        Text {
-            text: section.title
-            color: Theme.primary
-            font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
-        }
-        Rectangle {
+        Loader {
+            id: pane
             Layout.fillWidth: true
-            implicitHeight: card.implicitHeight + 12
-            radius: Theme.rounding.large
-            color: Theme.surfaceContainerLow
-            ColumnLayout {
-                id: card
-                x: 6
-                y: 6
-                width: parent.width - 12
-                spacing: 2
-            }
+            Layout.fillHeight: true
+            source: (page.categories.find(item => item.id === page.category) || page.categories[0]).page
+            onLoaded: fade.restart()
+            NumberAnimation { id: fade; target: pane; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard }
         }
     }
 }

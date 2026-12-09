@@ -115,7 +115,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     title: modelData.name
-                    subtitle: modelData.albumCount ? qsTr("%n album(s)", "", modelData.albumCount) : qsTr("%n song(s)", "", modelData.trackCount)
+                    subtitle: modelData.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), modelData.albumCount) : Api.plural(qsTr("%1 song"), qsTr("%1 songs"), modelData.trackCount)
                     artwork: modelData.artwork || null
                     round: true
                     icon: "person"
@@ -147,7 +147,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     title: modelData.name
-                    subtitle: qsTr("%n song(s)", "", (modelData.trackKeys || []).length)
+                    subtitle: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), (modelData.trackKeys || []).length)
                     artwork: modelData.artwork || null
                     icon: "playlist"
                     onOpen: Nav.open("PlaylistPage", { playlistId: modelData.id, title: modelData.name })

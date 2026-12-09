@@ -10,6 +10,20 @@ QtObject {
     /// Raised for a failed call nobody handled, so it surfaces as a toast instead of vanishing.
     signal failed(string message)
 
+    /// Calls made before the endpoint is up, sent as soon as it is.
+    property var waiting: []
+    property Connections endpoint: Connections {
+        target: Daemon
+        function onBaseChanged() {
+            if (!Daemon.base)
+                return
+            const calls = api.waiting
+            api.waiting = []
+            for (const queued of calls)
+                api.call(queued.name, queued.request, queued.done, queued.fail)
+        }
+    }
+
     /// Run a reply's callback. A page closed while its call was out finds its own ids gone, which
     /// is not an error worth a toast.
     function settle(callback, value) {
@@ -27,8 +41,7 @@ QtObject {
 
     function call(name, request, done, fail) {
         if (!Daemon.base) {
-            if (fail)
-                fail({ code: 14, message: qsTr("Kopuz is still starting") })
+            waiting.push({ name: name, request: request, done: done, fail: fail })
             return
         }
         const xhr = new XMLHttpRequest()
@@ -122,6 +135,81 @@ QtObject {
         if (!value)
             return ""
         return value.kind === "TEXT_KIND_KEY" ? t(value.value) : value.value
+    }
+
+    /// The starting answers of a form the daemon describes: each field's filled-in value by key.
+    function formAnswers(fields) {
+        const answers = {}
+        for (const field of fields || []) {
+            if (field.value !== undefined)
+                answers[field.key] = field.value
+        }
+        return answers
+    }
+
+    function formVisible(field, answers) {
+        return !field.showWhen || (answers[field.showWhen.key] || "") === field.showWhen.value
+    }
+
+    /// The answers as the daemon takes them, leaving out fields a condition hides; `secrets`
+    /// picks the secret fields or the rest.
+    function formValues(fields, answers, secrets) {
+        return (fields || [])
+            .filter(field => formVisible(field, answers)
+                && (field.kind.tag === "FIELD_KIND_TAG_SECRET") === secrets
+                && field.kind.tag !== "FIELD_KIND_TAG_NOTE"
+                && answers[field.key] !== undefined)
+            .map(field => ({ key: field.key, value: answers[field.key] }))
+    }
+
+    function sameAnswers(a, b) {
+        return JSON.stringify(a) === JSON.stringify(b)
+    }
+
+    /// A service's SVG icon as an image source, or "" when it ships none.
+    function svg(icon) {
+        if (!icon || icon.kind !== "ICON_KIND_SVG" || !icon.value)
+            return ""
+        return "data:image/svg+xml;utf8," + encodeURIComponent(icon.value)
+    }
+
+    /// How long ago a Unix time in seconds was, in words.
+    function ago(unix) {
+        const seconds = Math.max(0, Date.now() / 1000 - unix)
+        if (seconds < 60)
+            return qsTr("just now")
+        if (seconds < 3600)
+            return api.plural(qsTr("%1 minute ago"), qsTr("%1 minutes ago"), Math.floor(seconds / 60))
+        if (seconds < 86400)
+            return api.plural(qsTr("%1 hour ago"), qsTr("%1 hours ago"), Math.floor(seconds / 3600))
+        return api.plural(qsTr("%1 day ago"), qsTr("%1 days ago"), Math.floor(seconds / 86400))
+    }
+
+    /// `one` or `many` with the count in place of %1, by whether it is one.
+    function plural(one, many, count) {
+        return (count === 1 ? one : many).arg(count)
+    }
+
+    function bytes(count) {
+        const units = ["B", "KB", "MB", "GB", "TB"]
+        let value = count || 0
+        let unit = 0
+        while (value >= 1000 && unit < units.length - 1) {
+            value /= 1000
+            unit += 1
+        }
+        return (unit === 0 || value >= 10 ? Math.round(value) : value.toFixed(1)) + " " + units[unit]
+    }
+
+    function duration(seconds) {
+        const days = Math.floor(seconds / 86400)
+        const hours = Math.floor((seconds % 86400) / 3600)
+        const minutes = Math.floor((seconds % 3600) / 60)
+        if (days > 0)
+            return api.plural(qsTr("%1 day"), qsTr("%1 days"), days) + " " + api.plural(qsTr("%1 hour"), qsTr("%1 hours"), hours)
+        if (hours > 0)
+            return api.plural(qsTr("%1 hour"), qsTr("%1 hours"), hours) + " " + api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes)
+        return api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes)
     }
 
     function clock(ms) {
