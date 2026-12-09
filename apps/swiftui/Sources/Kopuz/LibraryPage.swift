@@ -57,7 +57,7 @@ struct SongsTable: View {
 
     var body: some View {
         Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { _ in
-            Table(rows, selection: $selection, sortOrder: $order) {
+            Table(of: Track.self, selection: $selection, sortOrder: $order) {
                 TableColumn("Title", value: \.title) { track in
                     HStack(spacing: 10) {
                         Artwork(ref: track.hasArtwork ? track.artwork : nil)
@@ -83,6 +83,10 @@ struct SongsTable: View {
                         .opacity(daemon.isFavorite(track.key) ? 1 : 0.35)
                 }
                 .width(24)
+            } rows: {
+                ForEach(rows) { track in
+                    TableRow(track).draggable(track.key)
+                }
             }
             .contextMenu(forSelectionType: String.self) { keys in
                 if let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {

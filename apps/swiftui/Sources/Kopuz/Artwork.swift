@@ -16,6 +16,8 @@ final class ArtworkStore {
     private let sources = NSCache<NSString, NSData>()
     private let images = NSCache<NSString, NSImage>()
     private var pending: [String: Task<Data?, Never>] = [:]
+    /// Covers that came back empty, and when, so scrolling past them does not ask again at once.
+    private var missing: [String: ContinuousClock.Instant] = [:]
 
     init() {
         sources.countLimit = 400
@@ -39,6 +41,7 @@ final class ArtworkStore {
     private func data(for ref: Kopuz_V1_ArtworkRef, full: Bool, key: String, api: KopuzClient?) async -> Data? {
         if let data = sources.object(forKey: key as NSString) { return data as Data }
         if let task = pending[key] { return await task.value }
+        if let since = missing[key], since.duration(to: .now) < .seconds(120) { return nil }
         guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
         let task = Task<Data?, Never> {
             try? await api.getArtwork(request) { response in
@@ -52,7 +55,12 @@ final class ArtworkStore {
         pending[key] = task
         let data = await task.value
         pending[key] = nil
-        if let data, !data.isEmpty { sources.setObject(data as NSData, forKey: key as NSString) }
+        if let data, !data.isEmpty {
+            sources.setObject(data as NSData, forKey: key as NSString)
+            missing[key] = nil
+        } else {
+            missing[key] = .now
+        }
         return data
     }
 
