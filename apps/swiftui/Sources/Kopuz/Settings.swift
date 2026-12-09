@@ -83,7 +83,9 @@ struct SettingsView: View {
             Tab("Sound", systemImage: "slider.vertical.3", value: "sound") { SoundSettings() }
             Tab("Lyrics", systemImage: "quote.bubble", value: "lyrics") { LyricsSettings() }
             Tab("Sources", systemImage: "music.note.house", value: "sources") { SourcesSettings() }
-            Tab("Integrations", systemImage: "puzzlepiece.extension", value: "integrations") { IntegrationsSettings() }
+            Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
+            Tab("Integrations", systemImage: "link", value: "integrations") { IntegrationsSettings() }
+            Tab("Plugins", systemImage: "puzzlepiece.extension", value: "plugins") { PluginsSettings() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
         }
         .frame(width: 640)

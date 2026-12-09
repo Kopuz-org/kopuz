@@ -8,7 +8,7 @@ struct InspectorPane: View {
         @Bindable var shell = shell
         VStack(spacing: 0) {
             Picker("Pane", selection: $shell.pane) {
-                ForEach(Pane.allCases) { pane in
+                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
                     Text(pane.title).tag(pane)
                 }
             }
@@ -21,6 +21,17 @@ struct InspectorPane: View {
                 switch shell.pane {
                 case .queue: QueuePane()
                 case .lyrics: LyricsPane()
+                case .panels:
+                    if let key = Daemon.shared.track?.key {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 18) {
+                                PluginPanels(place: .nowPlaying, target: .trackKey(key))
+                            }
+                            .padding(.vertical, 12)
+                        }
+                    } else {
+                        ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

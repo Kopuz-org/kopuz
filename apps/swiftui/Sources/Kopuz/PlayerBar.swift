@@ -133,6 +133,9 @@ private struct Extras: View {
 
     var body: some View {
         HStack(spacing: 4) {
+            if daemon.capabilities.externalDevices {
+                ExternalDevicesMenu()
+            }
             paneButton(.lyrics)
             paneButton(.queue)
             Button(daemon.state.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }

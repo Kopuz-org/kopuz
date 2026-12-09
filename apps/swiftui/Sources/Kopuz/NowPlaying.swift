@@ -57,6 +57,7 @@ struct NowPlayingView: View {
                         switch side {
                         case .lyrics: LyricsPane(large: true)
                         case .queue: QueuePane()
+                        case .panels: panels(track)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -87,6 +88,9 @@ struct NowPlayingView: View {
                 Picker("Show", selection: $side) {
                     Text("Lyrics").tag(Pane?.some(.lyrics))
                     Text("Up Next").tag(Pane?.some(.queue))
+                    if !Plugins.shared.panels(for: .nowPlaying).isEmpty {
+                        Text("Plugins").tag(Pane?.some(.panels))
+                    }
                     Text("Artwork Only").tag(Pane?.none)
                 }
                 .pickerStyle(.segmented)
@@ -103,6 +107,20 @@ struct NowPlayingView: View {
             .padding(.trailing, 16)
         }
         .animation(.smooth, value: side)
+    }
+
+    @ViewBuilder
+    private func panels(_ track: Track?) -> some View {
+        if let track {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    PluginPanels(place: .nowPlaying, target: .trackKey(track.key))
+                }
+                .padding(.vertical, 20)
+            }
+        } else {
+            ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+        }
     }
 }
 

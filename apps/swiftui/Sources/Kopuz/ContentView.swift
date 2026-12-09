@@ -32,6 +32,8 @@ struct ContentView: View {
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
+        .searchSuggestions { SearchSuggestionList() }
+        .task(id: shell.query) { await shell.loadSuggestions() }
         .inspector(isPresented: $shell.inspector) {
             InspectorPane()
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
@@ -67,6 +69,10 @@ struct ContentView: View {
         .sheet(item: $shell.editing) { track in
             MetadataEditor(track: track)
         }
+        .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
+            await Plugins.shared.load()
+            await Hub.shared.load()
+        }
     }
 
     private var reduceMotion: Bool {
@@ -87,6 +93,8 @@ struct ContentView: View {
             case .radio: RadioPage()
             case .genres: GenresPage()
             case .stats: StatsPage()
+            case .downloads: DownloadsPage()
+            case .folders: FoldersPage()
             case .playlist(let id): PlaylistPage(id: id)
             case .catalog(let id, let title, _): CatalogDetailPage(kind: .page, id: id, title: title)
             }
@@ -157,8 +165,8 @@ struct Sidebar: View {
         var destinations: [Destination] = [.home]
         if daemon.capabilities.discover { destinations.append(.discover) }
         destinations += [.library, .favorites, .playlists, .genres]
-        destinations.append(.radio)
-        destinations.append(.stats)
+        if daemon.capabilities.scanFolders { destinations.append(.folders) }
+        destinations += [.radio, .stats, .downloads]
         return destinations
     }
 
@@ -239,6 +247,7 @@ struct SourceMenu: View {
                 }
             }
             .pickerStyle(.inline)
+            SourceAccounts()
             Divider()
             Button("Manage Sources…") {
                 UserDefaults.standard.set("sources", forKey: "settings.tab")

@@ -43,6 +43,10 @@ apps/swiftui/
     HomePage.swift, LibraryPage.swift, DetailPages.swift, SearchPage.swift, InspectorPane.swift
     CatalogPages.swift  a source's own feed, pages, albums, playlists and artists; Discover
     MorePages.swift     Radio, Genres and Listening stats
+    Downloads.swift     downloads from a link or a search, kept songs, history, downloader options
+    Plugins.swift       plugin actions in menus, plugin panels, the plugin catalog
+    Hub.swift           the Hub account (sign-in, sync, account key, devices) and Jam
+    Extras.swift        folders, account switching, external devices, ratings, artist info
     Settings.swift      the Settings scene: every daemon setting as a typed ConfigEdit
     SourcesSettings.swift, SchemaForm.swift   sources and integrations from the daemon's FieldSpecs
     Artwork.swift, Components.swift   covers, track rows, tiles, shelves, menus
@@ -76,7 +80,8 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
   pages (Explore, Charts, Moods and so on) where `SourceCapabilities` says it has them.
 - Album, artist, playlist and genre pages, and the source's catalog albums, playlists and artists
   with their shelves, chips, Save and Follow.
-- Search, the player bar, a full-window Now Playing (Control-Command-F) with lyrics or the queue,
+- Search with the source's filters, suggestions as you type, its shelves and more results on
+  request. The player bar, a full-window Now Playing (Control-Command-F) with lyrics or the queue,
   and the inspector with Up Next (reorder, remove, clear, shuffle) and synced, romanized lyrics.
 - Playlists: create, rename, delete, add from any song's menu or by dropping songs on the sidebar,
   remove from a playlist. Stations from a song, album or playlist. Tag editing where the source
@@ -90,7 +95,17 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
   screen when there is no source yet. Media keys and Now Playing in Control Center come from
   kopuzd itself, so the app does not register them a second time.
 
-Not yet: plugin panels, downloads, the Hub account sign-in and Jam, and search filters.
+- Plugins: install, update and uninstall from the catalog (asking before a plugin goes online),
+  their actions in song, album and artist menus and the Controls menu, and their panels on album
+  and artist pages and beside Now Playing.
+- Downloads: a page for links and searches with the downloader's formats and options, the songs
+  the source keeps on this Mac, history, and Download or Save Audio in song and album menus.
+- The Hub account in Settings: sign in or create an account (email or Apple, Google, Facebook),
+  sync status, the account key and its recovery code, devices. Jam: start or join a room, share
+  the invite, see who is in it and its queue, and add songs from any menu.
+- Where the source has them: a Folders page, switching between its accounts, playing on its
+  external devices, star ratings, likes and dislikes, Don't Recommend, Remove from History,
+  artist stations, and an artist's biography and similar artists.
 
 ## i18n
 
