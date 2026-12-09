@@ -102,7 +102,7 @@ private struct SeekBar: View {
     @State private var scrub: Double?
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+        TimelineView(.animation(minimumInterval: 0.25, paused: !daemon.playing)) { _ in
             let duration = daemon.duration
             let position = scrub ?? daemon.position()
             HStack(spacing: 10) {
@@ -138,12 +138,12 @@ private struct Extras: View {
             }
             paneButton(.lyrics)
             paneButton(.queue)
-            Button(daemon.state.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }
+            Button(daemon.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }
                 .buttonStyle(BarButton(size: 30))
                 .contentTransition(.symbolEffect(.replace))
             Scrubber(
                 label: "Volume",
-                value: Double(daemon.state.muted ? 0 : daemon.state.volume),
+                value: Double(daemon.muted ? 0 : daemon.volume),
                 change: { daemon.setVolume(Float($0)) },
                 commit: { daemon.setVolume(Float($0)) }
             )
@@ -161,8 +161,8 @@ private struct Extras: View {
     }
 
     private var volumeSymbol: String {
-        let volume = daemon.state.volume
-        if daemon.state.muted || volume == 0 { return "speaker.slash.fill" }
+        let volume = daemon.volume
+        if daemon.muted || volume == 0 { return "speaker.slash.fill" }
         if volume < 0.34 { return "speaker.wave.1.fill" }
         if volume < 0.67 { return "speaker.wave.2.fill" }
         return "speaker.wave.3.fill"
@@ -192,6 +192,25 @@ private struct BarButton: ButtonStyle {
             .onHover { hovering = $0 }
             .animation(.snappy(duration: 0.15), value: configuration.isPressed)
             .animation(.snappy(duration: 0.15), value: hovering)
+    }
+}
+
+/// An icon button whose whole circle takes the click, not just the glyph: the frame and hit
+/// shape sit inside the style, so glass or a highlight drawn around it stays clickable too.
+struct CircleButton: ButtonStyle {
+    var size: CGFloat
+    /// A soft fill behind the glyph, for the selected one of a set of toggles.
+    var lit = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .frame(width: size, height: size, alignment: .center)
+            .background {
+                if lit { Circle().fill(.white.opacity(0.22)) }
+            }
+            .contentShape(.circle)
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 

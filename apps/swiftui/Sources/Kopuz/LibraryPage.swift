@@ -52,13 +52,10 @@ struct SongsTable: View {
     @State private var error: String?
     @State private var selection: Set<String> = []
     @State private var order = [KeyPathComparator(\Track.album)]
-
-    private var shown: [Track] {
-        (tracks ?? []).sorted(using: order)
-    }
+    /// `tracks` in `order`, sorted once per load or click on a column rather than per redraw.
+    @State private var rows: [Track] = []
 
     var body: some View {
-        let rows = shown
         Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { _ in
             Table(rows, selection: $selection, sortOrder: $order) {
                 TableColumn("Title", value: \.title) { track in
@@ -98,6 +95,7 @@ struct SongsTable: View {
             }
             .alternatingRowBackgrounds()
         }
+        .onChange(of: order) { resort() }
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Text(counted(rows.count, "song"))
@@ -121,10 +119,15 @@ struct SongsTable: View {
                     return (answer.items, answer.total)
                 }
                 error = nil
+                resort()
             } catch {
                 if tracks == nil { self.error = String(describing: error) }
             }
         }
+    }
+
+    private func resort() {
+        rows = (tracks ?? []).sorted(using: order)
     }
 }
 

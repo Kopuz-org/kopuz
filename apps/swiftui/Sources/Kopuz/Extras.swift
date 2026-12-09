@@ -7,6 +7,8 @@ import SwiftUI
 struct FoldersPage: View {
     private var daemon: Daemon { .shared }
     @State private var path: String?
+    /// The subfolders of `path`, read off the main thread when it changes.
+    @State private var children: [String] = []
     @State private var tracks: [Track]?
     @State private var error: String?
 
@@ -23,7 +25,7 @@ struct FoldersPage: View {
                         breadcrumbs(path)
                     }
                 }
-                let folders = path.map(subfolders) ?? roots
+                let folders = path == nil ? roots : children
                 if !folders.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 10)], alignment: .leading, spacing: 10) {
                         ForEach(folders, id: \.self) { folder in
@@ -34,6 +36,7 @@ struct FoldersPage: View {
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
+                                    .contentShape(.rect(cornerRadius: 12))
                                     .glassCard(radius: 12)
                             }
                             .buttonStyle(.plain)
@@ -69,6 +72,12 @@ struct FoldersPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(path.map { ($0 as NSString).lastPathComponent } ?? String(localized: "Folders"))
+        .task(id: path) {
+            guard let path else { return }
+            children = []
+            let read = await Task.detached(priority: .userInitiated) { Self.subfolders(path) }.value
+            if !Task.isCancelled { children = read }
+        }
         .task(id: "\(path ?? "")-\(daemon.generation(.tracks))") { await load() }
         .onChange(of: daemon.activeSource?.id) { path = nil }
     }
@@ -95,7 +104,7 @@ struct FoldersPage: View {
         }
     }
 
-    private func subfolders(_ path: String) -> [String] {
+    private nonisolated static func subfolders(_ path: String) -> [String] {
         let url = URL(fileURLWithPath: path)
         let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
         return entries
@@ -189,6 +198,8 @@ struct ExternalDevicesMenu: View {
         } label: {
             Image(systemName: devices.contains(where: \.active) ? "hifispeaker.fill" : "hifispeaker")
                 .foregroundStyle(devices.contains(where: \.active) ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 30, height: 30)
+                .contentShape(.circle)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

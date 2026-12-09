@@ -91,8 +91,12 @@ struct TrackRow: View {
                         .symbolEffect(.variableColor.iterative)
                         .foregroundStyle(.tint)
                 } else if hovering {
-                    Button(action: play) { Image(systemName: "play.fill") }
-                        .buttonStyle(.plain)
+                    Button(action: play) {
+                        Image(systemName: "play.fill")
+                            .frame(width: 28, height: 28)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
                 } else {
                     Text(track.hasTrackNumber ? "\(track.trackNumber)" : "\(index + 1)")
                         .foregroundStyle(.secondary)
@@ -191,6 +195,8 @@ struct FavoriteButton: View {
             Image(systemName: favorite ? "heart.fill" : "heart")
                 .foregroundStyle(favorite ? AnyShapeStyle(.pink) : AnyShapeStyle(.secondary))
                 .contentTransition(.symbolEffect(.replace))
+                .frame(minWidth: 22, minHeight: 22)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(favorite ? "Remove from Favorites" : "Add to Favorites")
@@ -219,6 +225,7 @@ struct Tile: View {
                             Image(systemName: "play.fill")
                                 .font(.title3)
                                 .frame(width: 40, height: 40)
+                                .contentShape(.circle)
                         }
                         .buttonStyle(.plain)
                         .glassCircle()

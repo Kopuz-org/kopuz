@@ -94,7 +94,7 @@ private struct SchemaField: View {
     }
 
     private var label: String {
-        field.label.string + (field.required ? "" : "")
+        field.label.string
     }
 
     private var placeholder: Text? {
@@ -241,7 +241,7 @@ struct ServiceIcon: View {
 
     var body: some View {
         Group {
-            if icon.kind == .svg, let image = NSImage(data: Data(icon.value.utf8)) {
+            if icon.kind == .svg, let image = Self.image(icon.value) {
                 Image(nsImage: image)
                     .resizable()
                     .renderingMode(.template)
@@ -253,5 +253,15 @@ struct ServiceIcon: View {
             }
         }
         .frame(width: size, height: size)
+    }
+
+    private static let decoded = NSCache<NSString, NSImage>()
+
+    /// The SVG decoded once, instead of on every redraw of the row that shows it.
+    private static func image(_ svg: String) -> NSImage? {
+        if let image = decoded.object(forKey: svg as NSString) { return image }
+        guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
+        decoded.setObject(image, forKey: svg as NSString)
+        return image
     }
 }
