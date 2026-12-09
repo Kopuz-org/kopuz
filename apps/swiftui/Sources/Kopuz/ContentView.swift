@@ -178,12 +178,15 @@ struct Sidebar: View {
     }
 }
 
-/// Jobs running now and the offline state, under the sidebar list.
+/// The foot of the sidebar: running jobs and the offline state when there are any, then the
+/// Hub account and Settings, so neither hides in the app menu.
 private struct SidebarStatus: View {
     private var daemon: Daemon { .shared }
+    private var hub: Hub { .shared }
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if let job = daemon.jobs.values.first {
                 JobProgressView(job: job)
                     .controlSize(.small)
@@ -201,10 +204,71 @@ private struct SidebarStatus: View {
                 .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
                 .disabled(daemon.network.offlineMode != .requested)
             }
+            HStack(spacing: 8) {
+                Button {
+                    open("account")
+                } label: {
+                    HStack(spacing: 8) {
+                        avatar
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(accountName)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Text(hub.signedIn ? "Kopuz Hub" : "Sync and Jam")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(hub.signedIn ? "Account" : "Sign in to Kopuz Hub")
+                Button("Settings", systemImage: "gearshape") { open(nil) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .font(.title3)
+                    .help("Settings (\u{2318},)")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.bottom, daemon.jobs.isEmpty && daemon.network.offlineMode == .off && !daemon.network.internetDown ? 0 : 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(alignment: .top) {
+            Rectangle()
+                .fill(.background.opacity(0.0001))
+                .background(.thinMaterial)
+                .overlay(alignment: .top) { Divider() }
+        }
+    }
+
+    private var accountName: String {
+        guard let status = hub.status, status.signedIn else { return String(localized: "Sign In") }
+        return status.user.displayName.isEmpty ? status.user.email : status.user.displayName
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let status = hub.status, status.signedIn, let url = URL(string: status.user.avatarURL), !status.user.avatarURL.isEmpty {
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Image(systemName: "person.crop.circle.fill").resizable()
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(.circle)
+        } else {
+            Image(systemName: "person.crop.circle.fill")
+                .resizable()
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+        }
+    }
+
+    private func open(_ tab: String?) {
+        if let tab { UserDefaults.standard.set(tab, forKey: "settings.tab") }
+        openSettings()
     }
 }
 
@@ -249,10 +313,11 @@ struct SourceMenu: View {
             .pickerStyle(.inline)
             SourceAccounts()
             Divider()
-            Button("Manage Sources…") {
+            Button("Add or Manage Sources…") {
                 UserDefaults.standard.set("sources", forKey: "settings.tab")
                 openSettings()
             }
+            Button("Settings…") { openSettings() }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "circle.fill")
