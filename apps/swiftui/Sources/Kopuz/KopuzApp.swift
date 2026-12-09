@@ -3,9 +3,27 @@ import SwiftUI
 
 /// Run as a regular app with a Dock icon and menu bar even when started as a bare binary.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var spaceMonitor: Any?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            Self.playPause(on: event) ? nil : event
+        }
+    }
+
+    /// Space plays and pauses, like Music, unless a text field has the focus: as a menu key
+    /// equivalent it would also take the spaces typed into search.
+    @MainActor
+    private static func playPause(on event: NSEvent) -> Bool {
+        guard event.keyCode == 49,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
+              let window = event.window, window.attachedSheet == nil,
+              !(window.firstResponder is NSText),
+              Daemon.shared.track != nil else { return false }
+        Daemon.shared.toggle()
+        return true
     }
 }
 
@@ -29,7 +47,6 @@ struct KopuzApp: App {
             InspectorCommands()
             CommandMenu("Controls") {
                 Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
-                    .keyboardShortcut(.space, modifiers: [])
                 Button("Next") { daemon.next() }
                     .keyboardShortcut(.rightArrow, modifiers: .command)
                 Button("Previous") { daemon.previous() }
