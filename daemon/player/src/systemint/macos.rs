@@ -72,6 +72,28 @@ pub fn wake_run_loop() {
     unsafe { CFRunLoopWakeUp(CFRunLoopGetMain()) }
 }
 
+/// Check in with LaunchServices when this process is the executable of a
+/// background-only helper app, as kopuzd is inside the Kopuz bundle. Call it
+/// from the main thread. Apps that draw a live waveform look the Now Playing
+/// client up among the running applications by bundle identifier and tap that
+/// process's audio; without the check-in they find none, or the window
+/// process, which plays nothing.
+pub fn register_helper_app() {
+    unsafe {
+        let bundle: *mut AnyObject = objc2::msg_send![objc2::class!(NSBundle), mainBundle];
+        let key = NSString::from_str("LSBackgroundOnly");
+        let value: *mut AnyObject = objc2::msg_send![bundle, objectForInfoDictionaryKey: &*key];
+        if value.is_null() {
+            return;
+        }
+        let background_only: bool = objc2::msg_send![value, boolValue];
+        if background_only {
+            let _: *mut AnyObject =
+                objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum SystemEvent {
     Play,

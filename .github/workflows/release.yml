@@ -455,7 +455,7 @@ jobs:
           fi
 
       # Inside-out: the helpers first, then the bundle that seals them, never --deep.
-      - name: Apply ad-hoc signature
+      - name: Move the daemon into its helper app and apply ad-hoc signature
         shell: bash
         env:
           PRODUCT: ${{ steps.version.outputs.product }}
@@ -463,7 +463,9 @@ jobs:
         run: |
           app="dist/${PRODUCT}.app"
           test -x "$app/Contents/MacOS/kopuzd${SUFFIX}"
-          for binary in kopuzd kopuzctl kopuz; do
+          helper="$(bash scripts/macos-daemon-helper.sh "$app" "kopuzd${SUFFIX}")"
+          codesign --force --sign - "$helper"
+          for binary in kopuzctl kopuz; do
             codesign --force --sign - "$app/Contents/MacOS/${binary}${SUFFIX}"
           done
           codesign --verify --deep --strict --verbose=2 "$app"

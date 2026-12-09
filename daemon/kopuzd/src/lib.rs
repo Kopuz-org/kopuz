@@ -312,6 +312,7 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         player::systemint::init();
+        player::systemint::register_helper_app();
         let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::spawn(move || {
             let result = runtime.block_on(run(args)).map_err(|e| e.to_string());
