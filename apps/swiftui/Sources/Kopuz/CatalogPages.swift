@@ -119,6 +119,7 @@ struct CatalogItemMenu: View {
     var body: some View {
         if item.hasTrack {
             TrackMenu(track: item.track) { daemon.play(tracks: [item.track]) }
+            CatalogItemExtras(item: item)
         } else {
             if item.kind.playable {
                 Button("Play", systemImage: "play") { daemon.playCatalog(kind: item.kind, id: item.id) }
@@ -139,6 +140,7 @@ struct CatalogItemMenu: View {
                     NSPasteboard.general.setString(url.absoluteString, forType: .string)
                 }
             }
+            CatalogItemExtras(item: item)
         }
     }
 }

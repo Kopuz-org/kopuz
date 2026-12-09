@@ -2,7 +2,7 @@ import KopuzProto
 import SwiftUI
 
 enum Destination: Hashable {
-    case home, library, favorites, playlists, discover, radio, genres, stats
+    case home, library, favorites, playlists, discover, radio, genres, stats, downloads, folders
     case playlist(String)
     /// One of the pages a streaming source publishes, such as its charts or new releases.
     case catalog(id: String, title: String, symbol: String)
@@ -17,6 +17,8 @@ enum Destination: Hashable {
         case .radio: "Radio"
         case .genres: "Genres"
         case .stats: "Listening"
+        case .downloads: "Downloads"
+        case .folders: "Folders"
         case .playlist: "Playlist"
         case .catalog(_, let title, _): LocalizedStringKey(title)
         }
@@ -32,6 +34,8 @@ enum Destination: Hashable {
         case .radio: "dot.radiowaves.left.and.right"
         case .genres: "guitars"
         case .stats: "chart.bar"
+        case .downloads: "arrow.down.circle"
+        case .folders: "folder"
         case .playlist: "music.note.list"
         case .catalog(_, _, let symbol): symbol
         }
@@ -61,7 +65,7 @@ enum Prompt: Identifiable {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case queue, lyrics
+    case queue, lyrics, panels
 
     var id: Self { self }
 
@@ -69,6 +73,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .queue: "Up Next"
         case .lyrics: "Lyrics"
+        case .panels: "Plugins"
         }
     }
 
@@ -76,6 +81,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .queue: "list.bullet"
         case .lyrics: "quote.bubble"
+        case .panels: "puzzlepiece.extension"
         }
     }
 }
@@ -92,6 +98,7 @@ final class Shell {
     }
     var path: [Route] = []
     var query = ""
+    var suggestions: [Kopuz_V1_SearchSuggestion] = []
     var inspector = false
     var pane: Pane = .queue
     var prompt: Prompt?
