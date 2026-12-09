@@ -224,6 +224,15 @@ private struct SyncedLyrics: View {
     let large: Bool
     @State private var active: Int?
 
+    /// How far the speakers lag the daemon's clock, as the lyrics settings say to count it.
+    private var delay: TimeInterval {
+        let config = Preferences.shared.config
+        if config.lyricsOffsetAuto {
+            return daemon.state.hasOutputLatencyMs ? Double(daemon.state.outputLatencyMs) / 1000 : 0
+        }
+        return Double(config.lyricsOffsetMs) / 1000
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -242,7 +251,7 @@ private struct SyncedLyrics: View {
                         .animation(.smooth(duration: 0.35), value: index == active)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
-                        .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000) }
+                        .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000 + delay) }
                         .id(index)
                     }
                 }
@@ -252,7 +261,7 @@ private struct SyncedLyrics: View {
             .scrollIndicators(.never)
             .background {
                 TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
-                    let now = UInt64(daemon.position() * 1000)
+                    let now = UInt64(max(0, daemon.position() - delay) * 1000)
                     let line = lines.lastIndex { $0.startMs <= now }
                     Color.clear
                         .onChange(of: line, initial: true) { _, line in active = line }

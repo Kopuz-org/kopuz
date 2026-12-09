@@ -70,6 +70,7 @@ struct ContentView: View {
             MetadataEditor(track: track)
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
+            await Preferences.shared.load()
             await Plugins.shared.load()
             await Hub.shared.load()
         }
