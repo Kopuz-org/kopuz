@@ -30,6 +30,14 @@ final class Daemon {
     /// Bumped per table when the daemon says its rows changed, so pages reload with `.task(id:)`.
     private(set) var generations: [Kopuz_V1_Table: Int] = [:]
     private(set) var queueRevision: UInt64 = 0
+    /// Bumped when the settings files change, so the settings window rereads them.
+    private(set) var configRevision = 0
+    /// Jobs running now, by id: library scans and syncs, downloads.
+    private(set) var jobs: [String: Kopuz_V1_JobProgress] = [:]
+    private(set) var network = Kopuz_V1_NetworkStatus()
+    private(set) var update: Kopuz_V1_UpdateStatus?
+    /// The latest notice the daemon raised, shown until it times out or the next one arrives.
+    var notice: Notice?
 
     private var anchor = Kopuz_V1_PositionAnchor()
     @ObservationIgnored private var clockOffset: Double = 0
@@ -148,8 +156,28 @@ final class Daemon {
             case .playlists: await loadPlaylists()
             default: break
             }
-        case .sourceStatus, .configChanged:
+        case .sourceStatus:
             await loadSources()
+        case .configChanged:
+            configRevision += 1
+            await loadSources()
+        case .jobProgress(let progress):
+            jobs[progress.id] = progress
+        case .jobFinished(let finished):
+            jobs[finished.id] = nil
+            if !finished.ok, !finished.automatic {
+                let failed = fluent("job_failed", ["job": finished.kind.title])
+                raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.message)" : failed))
+            }
+        case .notice(let notice):
+            let text = notice.hasMessage && !notice.message.isEmpty
+                ? "\(fluent(notice.code)): \(notice.message)"
+                : fluent(notice.code)
+            raise(.init(level: notice.level, text: text))
+        case .networkStatus(let status):
+            network = status
+        case .update(let status):
+            update = status
         case .resync:
             if let state = try? await api?.getPlayerState(.init()) {
                 show(state)
@@ -174,6 +202,11 @@ final class Daemon {
         async let sources: Void = loadSources()
         async let playlists: Void = loadPlaylists()
         _ = await (favorites, sources, playlists)
+        if let api {
+            network = (try? await api.getNetworkStatus(.init())) ?? network
+            update = try? await api.getUpdateStatus(.init())
+        }
+        configRevision += 1
         for table in Kopuz_V1_Table.allCases {
             generations[table, default: 0] += 1
         }
@@ -185,12 +218,38 @@ final class Daemon {
         favorites = Set(answer.refs)
     }
 
-    private func loadSources() async {
+    /// Show `notice`, and clear it after a few seconds unless a newer one replaced it.
+    func raise(_ notice: Notice) {
+        self.notice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(notice.level == .error ? 8 : 4))
+            if self.notice?.id == notice.id { self.notice = nil }
+        }
+    }
+
+    /// Run `call`, and show what went wrong as a notice instead of dropping it.
+    func perform<Value: Sendable>(_ call: @escaping @Sendable (KopuzClient) async throws -> Value) async -> Value? {
+        guard let api else { return nil }
+        do {
+            return try await call(api)
+        } catch {
+            raise(.init(level: .error, text: Self.describe(error)))
+            return nil
+        }
+    }
+
+    /// The daemon's own message for a failed call, without the transport's framing.
+    nonisolated static func describe(_ error: any Error) -> String {
+        if let rpc = error as? RPCError { return rpc.message }
+        return error.localizedDescription
+    }
+
+    func loadSources() async {
         guard let api, let answer = try? await api.getSources(.init()) else { return }
         sources = answer.sources
     }
 
-    private func loadPlaylists() async {
+    func loadPlaylists() async {
         guard let api, let answer = try? await api.getPlaylists(.init()) else { return }
         playlists = answer.playlists
         folders = answer.folders
@@ -316,16 +375,106 @@ final class Daemon {
         }
     }
 
+    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) {
+        send { try await $0.editQueue(.with { $0.op = op }) }
+    }
+
+    func startJob(_ kind: Kopuz_V1_JobKind) {
+        Task { _ = await perform { try await $0.startJob(.with { $0.kind = kind }) } }
+    }
+
+    func setOffline(_ offline: Bool) {
+        Task {
+            if let status = await perform({ try await $0.setOffline(.with { $0.offline = offline }) }) {
+                network = status
+            }
+        }
+    }
+
+    func createPlaylist(_ name: String, with tracks: [Track] = []) {
+        Task {
+            _ = await perform { try await $0.createPlaylist(.with {
+                $0.name = name
+                $0.keys = tracks.map(\.key)
+            }) }
+            await loadPlaylists()
+        }
+    }
+
+    func add(_ tracks: [Track], to playlist: Playlist) {
+        Task {
+            if await perform({ try await $0.addPlaylistTracks(.with {
+                $0.id = playlist.id
+                $0.keys = tracks.map(\.key)
+            }) }) != nil {
+                raise(.init(level: .info, text: fluent("playlist_tracks_added", [
+                    "count": "\(tracks.count)", "playlist": playlist.name,
+                ])))
+            }
+            await loadPlaylists()
+        }
+    }
+
+    func rename(_ playlist: Playlist, to name: String) {
+        Task {
+            _ = await perform { try await $0.renamePlaylist(.with {
+                $0.id = playlist.id
+                $0.name = name
+            }) }
+            await loadPlaylists()
+        }
+    }
+
+    func delete(_ playlist: Playlist) {
+        Task {
+            _ = await perform { try await $0.deletePlaylist(.with { $0.id = playlist.id }) }
+            await loadPlaylists()
+        }
+    }
+
     private func send(_ command: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_MutationResult) {
         guard let api else { return }
         Task { _ = try? await command(api) }
     }
 }
 
+extension Kopuz_V1_JobKind {
+    var title: String {
+        switch self {
+        case .scan: fluent("job_scan")
+        case .librarySync: fluent("job_library_sync")
+        case .favoritesSync: fluent("job_favorites_sync")
+        case .playlistSync: fluent("job_playlist_sync")
+        case .download: fluent("job_download")
+        case .urlDownload: fluent("job_url_download")
+        case .audioRip: fluent("job_audio_rip")
+        default: ""
+        }
+    }
+}
+
+/// A message for the toast over the player bar.
+struct Notice: Identifiable, Equatable {
+    let id = UUID()
+    var level: Kopuz_V1_NoticeLevel
+    var text: String
+}
+
 extension Kopuz_V1_QueueContext {
     static func album(_ id: String) -> Self { .with { $0.album = .with { $0.id = id } } }
     static func playlist(_ id: String) -> Self { .with { $0.playlist = .with { $0.id = id } } }
     static func artist(_ key: String) -> Self { .with { $0.artistKey = key } }
+    static func genre(_ name: String) -> Self { .with { $0.genre = .with { $0.name = name } } }
+    static func trackRadio(_ key: String) -> Self { .with { $0.trackRadio = .with { $0.key = key } } }
+    static func albumRadio(_ id: String) -> Self { .with { $0.albumRadio = .with { $0.id = id } } }
+    static func artistRadio(_ key: String) -> Self { .with { $0.artistRadio = .with { $0.key = key } } }
+    static func playlistRadio(_ id: String) -> Self { .with { $0.playlistRadio = .with { $0.id = id } } }
+    static func station(_ id: String, stream: String = "") -> Self {
+        .with { $0.radio = .with {
+            $0.stationID = id
+            $0.streamID = stream
+        } }
+    }
 }
 
 extension Track {

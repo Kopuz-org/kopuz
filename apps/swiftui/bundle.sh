@@ -9,6 +9,7 @@ app="build/Kopuz.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp ".build-native/$configuration/Kopuz" "$app/Contents/MacOS/Kopuz"
+cp -R ../common/i18n/locales "$app/Contents/Resources/locales"
 if [[ -n "${KOPUZD:-}" ]]; then
   cp "$KOPUZD" "$app/Contents/MacOS/kopuzd"
 fi
