@@ -147,7 +147,7 @@ private struct PluginPanelView: View {
             }
         case .action(let button):
             Button(button.label) { runAction(button.action) }
-                .buttonStyle(.bordered)
+                .glassButton()
                 .padding(.horizontal, 28)
         case nil:
             EmptyView()
@@ -277,7 +277,7 @@ struct PluginsSettings: View {
             VStack(alignment: .trailing, spacing: 6) {
                 if plugin.hasUpdate {
                     Button("Update") { install(plugin, network: plugin.update.network, added: plugin.update.addedHosts) }
-                        .buttonStyle(.borderedProminent)
+                        .glassButton(prominent: true)
                 }
                 if !plugin.system {
                     Button("Uninstall", role: .destructive) { uninstall(plugin) }

@@ -33,8 +33,8 @@ struct FoldersPage: View {
                                 Label((folder as NSString).lastPathComponent, systemImage: "folder.fill")
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(10)
-                                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+                                    .padding(12)
+                                    .glassCard(radius: 12)
                             }
                             .buttonStyle(.plain)
                             .help(folder)
@@ -377,7 +377,7 @@ private struct FlowChips: View {
             HStack(spacing: 8) {
                 ForEach(Array(names.prefix(20).enumerated()), id: \.offset) { index, name in
                     Button(name) { open(index) }
-                        .buttonStyle(.bordered)
+                        .glassButton()
                         .buttonBorderShape(.capsule)
                 }
             }

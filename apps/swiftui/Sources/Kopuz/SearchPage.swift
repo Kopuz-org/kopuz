@@ -106,13 +106,10 @@ struct SearchPage: View {
 
     private func chip(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .capsule)
-                .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            Text(title).padding(.horizontal, 4)
         }
-        .buttonStyle(.plain)
+        .glassButton(prominent: selected)
+        .buttonBorderShape(.capsule)
     }
 
     private func more() {

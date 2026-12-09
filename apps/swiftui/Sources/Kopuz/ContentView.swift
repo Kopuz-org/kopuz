@@ -156,9 +156,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            SidebarStatus()
-        }
+        .bottomBar { SidebarStatus() }
     }
 
     private var primary: [Destination] {
@@ -208,21 +206,15 @@ private struct SidebarStatus: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+            .glassButton()
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
             .help("Settings (\u{2318},)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(alignment: .top) {
-            Rectangle()
-                .fill(.background.opacity(0.0001))
-                .background(.thinMaterial)
-                .overlay(alignment: .top) { Divider() }
-        }
     }
 }
 
@@ -346,7 +338,7 @@ private struct Welcome: View {
             Text("Add your music to get started: folders on this Mac, a server like Jellyfin or Navidrome, or a streaming service.")
         } actions: {
             Button("Add Music…") { adding = true }
-                .buttonStyle(.borderedProminent)
+                .glassButton(prominent: true)
                 .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
