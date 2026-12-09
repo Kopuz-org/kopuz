@@ -9,8 +9,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            Self.playPause(on: event) ? nil : event
+            Self.keepForText(event) || Self.playPause(on: event) ? nil : event
         }
+    }
+
+    /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
+    /// for next, previous and volume, and as key equivalents they would win over the field.
+    @MainActor
+    private static func keepForText(_ event: NSEvent) -> Bool {
+        let arrows: Set<UInt16> = [123, 124, 125, 126]
+        guard arrows.contains(event.keyCode), event.modifierFlags.contains(.command),
+              let text = event.window?.firstResponder as? NSText else { return false }
+        text.keyDown(with: event)
+        return true
     }
 
     /// Space plays and pauses, like Music, unless a text field has the focus: as a menu key

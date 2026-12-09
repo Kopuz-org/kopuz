@@ -79,6 +79,7 @@ struct TrackRow: View {
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .onTapGesture(count: 2, perform: play)
+        .draggable(track.key)
         .contextMenu { TrackMenu(track: track, play: play, remove: remove) }
     }
 
