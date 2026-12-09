@@ -178,11 +178,10 @@ struct Sidebar: View {
     }
 }
 
-/// The foot of the sidebar: running jobs and the offline state when there are any, then the
-/// Hub account and Settings, so neither hides in the app menu.
+/// The foot of the sidebar: running jobs and the offline state when there are any, then
+/// Settings, so it does not hide in the app menu.
 private struct SidebarStatus: View {
     private var daemon: Daemon { .shared }
-    private var hub: Hub { .shared }
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
@@ -204,33 +203,16 @@ private struct SidebarStatus: View {
                 .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
                 .disabled(daemon.network.offlineMode != .requested)
             }
-            HStack(spacing: 8) {
-                Button {
-                    open("account")
-                } label: {
-                    HStack(spacing: 8) {
-                        avatar
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(accountName)
-                                .font(.callout.weight(.medium))
-                                .lineLimit(1)
-                            Text(hub.signedIn ? "Kopuz Hub" : "Sync and Jam")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
+            Button {
+                openSettings()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .help(hub.signedIn ? "Account" : "Sign in to Kopuz Hub")
-                Button("Settings", systemImage: "gearshape") { open(nil) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.title3)
-                    .help("Settings (\u{2318},)")
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Settings (\u{2318},)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
@@ -241,34 +223,6 @@ private struct SidebarStatus: View {
                 .background(.thinMaterial)
                 .overlay(alignment: .top) { Divider() }
         }
-    }
-
-    private var accountName: String {
-        guard let status = hub.status, status.signedIn else { return String(localized: "Sign In") }
-        return status.user.displayName.isEmpty ? status.user.email : status.user.displayName
-    }
-
-    @ViewBuilder
-    private var avatar: some View {
-        if let status = hub.status, status.signedIn, let url = URL(string: status.user.avatarURL), !status.user.avatarURL.isEmpty {
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Image(systemName: "person.crop.circle.fill").resizable()
-            }
-            .frame(width: 28, height: 28)
-            .clipShape(.circle)
-        } else {
-            Image(systemName: "person.crop.circle.fill")
-                .resizable()
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-        }
-    }
-
-    private func open(_ tab: String?) {
-        if let tab { UserDefaults.standard.set(tab, forKey: "settings.tab") }
-        openSettings()
     }
 }
 
