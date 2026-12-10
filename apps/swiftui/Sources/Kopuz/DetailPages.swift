@@ -417,10 +417,7 @@ struct ArtistPage: View {
                         }
                         if daemon.capabilities.artistRadio {
                             Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
-                                .labelStyle(.iconOnly)
-                                .glassButton()
-                                .buttonBorderShape(.circle)
-                                .controlSize(.large)
+                                .buttonStyle(ActionButtonStyle(circle: true))
                                 .help("Start Station")
                         }
                     }

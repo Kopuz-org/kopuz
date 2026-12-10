@@ -4,6 +4,7 @@ import GRPCCore
 import GRPCNIOTransportHTTP2
 import KopuzProto
 import Observation
+import SwiftUI
 
 typealias KopuzClient = Kopuz_V1_Kopuz.Client<HTTP2ClientTransport.Posix>
 typealias Track = Kopuz_V1_TrackInfo
@@ -57,6 +58,8 @@ final class Daemon {
 
     var activeSource: Source? { sources.first(where: \.active) }
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
+    /// Seconds of the song per second of playback.
+    var speed: Double { state.speed > 0 ? Double(state.speed) : 1 }
     var duration: TimeInterval {
         guard let track, track.hasDurationMs else { return 0 }
         return Double(track.durationMs) / 1000
@@ -145,11 +148,12 @@ final class Daemon {
         case .playerState(let state):
             show(state)
         case .position(let position):
-            anchor = .with {
+            let anchor = Kopuz_V1_PositionAnchor.with {
                 $0.ms = position.positionMs
                 $0.atMs = position.atMs
                 $0.playing = position.playing
             }
+            if anchor != self.anchor { self.anchor = anchor }
         case .queueChanged(let change):
             if change.rev != queueRevision { queueRevision = change.rev }
         case .libraryInvalidated(let invalidated):
@@ -506,6 +510,131 @@ extension Kopuz_V1_QueueContext {
             $0.stationID = id
             $0.streamID = stream
         } }
+    }
+}
+
+/// The redraws a view that shows the playhead needs: every `interval` seconds, or none while
+/// paused. An animation schedule with a minimum interval still wakes on every display frame and
+/// lays the window out for it; this one is timer driven.
+struct PlayheadSchedule: TimelineSchedule {
+    var interval: TimeInterval = 0.25
+    let paused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next: Date? = start
+        let interval = paused ? nil : interval
+        return AnyIterator {
+            guard let date = next else { return nil }
+            next = interval.map { date.addingTimeInterval($0) }
+            return date
+        }
+    }
+}
+
+/// The played part of a seek bar, advancing on its own in Core Animation at `rate` (fractions
+/// of the bar per second) from `value`. Any SwiftUI redraw of a seek bar lays the whole window
+/// out again, several percent of a core at four ticks a second; this one is set up again only
+/// when the playhead jumps, pauses or the bar resizes. It fills its frame as a capsule, white
+/// when `dark`, else black, at `opacity`. The scheme comes in as an input because
+/// `context.environment` here and this view's own appearance both still hold the previous
+/// scheme when SwiftUI updates it after an appearance switch.
+struct PlayheadFill: NSViewRepresentable {
+    let value: Double
+    let rate: Double
+    let opacity: Double
+    let dark: Bool
+
+    func makeNSView(context: Context) -> FillView { FillView() }
+
+    func updateNSView(_ view: FillView, context: Context) {
+        view.update(value: value, rate: rate, color: CGColor(gray: dark ? 1 : 0, alpha: opacity))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FillView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    final class FillView: NSView {
+        private let fill = CALayer()
+        private var value = 0.0
+        private var rate = 0.0
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            fill.anchorPoint = .zero
+            layer?.addSublayer(fill)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            restart()
+        }
+
+        func update(value: Double, rate: Double, color: CGColor) {
+            self.value = value
+            self.rate = rate
+            fill.backgroundColor = color
+            restart()
+        }
+
+        private func restart() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let size = bounds.size
+            let start = min(max(value, 0), 1)
+            layer?.cornerRadius = size.height / 2
+            fill.cornerRadius = size.height / 2
+            fill.bounds = CGRect(origin: .zero, size: size)
+            fill.position = CGPoint(x: -size.width * (1 - start), y: 0)
+            fill.removeAnimation(forKey: "advance")
+            if rate > 0, start < 1, size.width > 0 {
+                let advance = CABasicAnimation(keyPath: "position.x")
+                advance.fromValue = -size.width * (1 - start)
+                advance.toValue = 0
+                advance.duration = (1 - start) / rate
+                advance.fillMode = .forwards
+                advance.isRemovedOnCompletion = false
+                fill.add(advance, forKey: "advance")
+            }
+            CATransaction.commit()
+        }
+    }
+}
+
+/// Draws a view that redraws on its own clock (a drifting wash) in a hosting view of its own.
+/// In the window's hosting view each frame lays out the whole window, sidebar and page
+/// included; in its own it only redraws itself. It takes the size it is offered and never
+/// asks its content, so the window never measures through it.
+struct IsolatedHost<Content: View>: NSViewRepresentable {
+    @ViewBuilder var content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        // A nested host insets its content by the window toolbar on its own; the frame it is
+        // given already says where to draw.
+        host.safeAreaRegions = []
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<Content>, context: Context) {
+        host.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<Content>, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+}
+
+extension TimelineSchedule where Self == PlayheadSchedule {
+    static func playhead(every interval: TimeInterval = 0.25, paused: Bool) -> PlayheadSchedule {
+        PlayheadSchedule(interval: interval, paused: paused)
     }
 }
 

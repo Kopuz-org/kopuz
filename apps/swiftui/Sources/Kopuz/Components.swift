@@ -1,6 +1,7 @@
 import AppKit
 import KopuzProto
 import SwiftUI
+import Synchronization
 
 /// A list of tracks as rows: cover or number, title and artist, album, favorite and length.
 /// Double-click or Return plays from the row; the context menu queues, favorites and navigates.
@@ -542,6 +543,56 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
+/// Every button of a page's action row: one height, type, glyph size and padding. Play is the
+/// one accent fill and the rest sit on glass. Prominent and tinted glass both lose their tint and
+/// grey their label while the window is not key, which made Play read as disabled, so it takes a
+/// solid fill and the label colours are set here.
+struct ActionButtonStyle: ButtonStyle {
+    static let height: CGFloat = 32
+    static let spacing: CGFloat = 10
+    var prominent = false
+    /// An icon-only button: a circle of the row's height.
+    var circle = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(ActionLabelStyle(iconOnly: circle))
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, circle ? 0 : 16)
+            .frame(width: circle ? Self.height : nil, height: Self.height)
+            .modifier(ActionButtonBacking(prominent: prominent))
+            .contentShape(.capsule)
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+    }
+}
+
+private struct ActionLabelStyle: LabelStyle {
+    let iconOnly: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+            if !iconOnly { configuration.title }
+        }
+    }
+}
+
+private struct ActionButtonBacking: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent {
+            content.background(Color.accentColor, in: .capsule)
+        } else if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background(.quaternary, in: .capsule)
+        }
+    }
+}
+
 /// Loading, failed and empty states shared by every page.
 struct Loadable<Value, Content: View>: View {
     let value: Value?
@@ -609,10 +660,18 @@ func readAll<Item>(
 }
 
 /// "1 song", "12 songs": the count with its noun inflected for the user's language.
+/// Inflecting takes about a millisecond, which a grid of tiles pays on every redraw, so each
+/// phrase is made once.
 func counted(_ count: some BinaryInteger, _ noun: String) -> String {
     let n = Int(count)
-    return String(AttributedString(localized: "^[\(n) \(noun)](inflect: true)").characters)
+    let key = "\(n) \(noun)"
+    if let phrase = countedPhrases.withLock({ $0[key] }) { return phrase }
+    let phrase = String(AttributedString(localized: "^[\(n) \(noun)](inflect: true)").characters)
+    countedPhrases.withLock { $0[key] = phrase }
+    return phrase
 }
+
+private let countedPhrases = Mutex<[String: String]>([:])
 
 extension View {
     /// Let a header wash run under the toolbar and on under a floating sidebar and inspector. The

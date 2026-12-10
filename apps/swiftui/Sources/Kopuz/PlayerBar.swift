@@ -31,10 +31,6 @@ struct PlayerBar: View {
         .disabled(!daemon.connected)
     }
 
-    /// A wash of the window's own colour inside the glass. macOS 27 draws plain glass nearly
-    /// clear, so bright covers under the bar would take the contrast from the title and scrubber.
-    static let glassTint = Color(nsColor: .windowBackgroundColor).opacity(0.5)
-
     fileprivate enum Density {
         case full, noSlider, essential, compact
     }
@@ -83,7 +79,7 @@ private struct NowPlaying: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Clock(scrub: scrub)
+                        Clock(scrub: scrub, visible: hovering || scrub != nil)
                             .opacity(hovering || scrub != nil ? 1 : 0)
                     }
                     SeekLine(scrub: $scrub, expanded: hovering)
@@ -112,9 +108,11 @@ private struct NowPlaying: View {
 private struct Clock: View {
     private var daemon: Daemon { .shared }
     let scrub: Double?
+    /// Hidden until the pointer is over the song, and only ticking while shown.
+    let visible: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.25, paused: !daemon.playing)) { _ in
+        TimelineView(.playhead(every: 0.5, paused: !visible || !daemon.playing || !Shell.shared.barInView)) { _ in
             let duration = daemon.duration
             let position = scrub ?? daemon.position()
             Text(duration > 0
@@ -133,23 +131,22 @@ private struct SeekLine: View {
     let expanded: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.25, paused: !daemon.playing)) { _ in
-            let duration = daemon.duration
-            let position = scrub ?? daemon.position()
-            Scrubber(
-                label: "Position",
-                value: duration > 0 ? position / duration : 0,
-                thickness: 2.5,
-                expanded: expanded,
-                change: { scrub = $0 * duration },
-                commit: {
-                    daemon.seek(to: $0 * duration)
-                    scrub = nil
-                }
-            )
-            .frame(height: 8)
-            .disabled(duration <= 0 || daemon.track?.seekable == false)
-        }
+        let duration = daemon.duration
+        let position = scrub ?? daemon.position()
+        Scrubber(
+            label: "Position",
+            value: duration > 0 ? position / duration : 0,
+            rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
+            thickness: 2.5,
+            expanded: expanded,
+            change: { scrub = $0 * duration },
+            commit: {
+                daemon.seek(to: $0 * duration)
+                scrub = nil
+            }
+        )
+        .frame(height: 8)
+        .disabled(duration <= 0 || daemon.track?.seekable == false)
     }
 }
 
@@ -252,23 +249,6 @@ private struct TrailingEdge: Shape {
     }
 }
 
-/// Fades the page into the window background behind the bar, from a little above its top edge
-/// to its middle, and holds it solid below, so covers and rows do not show at full colour through
-/// the glass. It paints rather than masks: a mask on the page does not reach its scroll view's
-/// content on macOS 27. Tables take no scroll edge effect, so they rely on this too.
-private struct PlayerBarFade: View {
-    var body: some View {
-        let base = Color(nsColor: .windowBackgroundColor)
-        VStack(spacing: 0) {
-            LinearGradient(colors: [base.opacity(0), base.opacity(0.9), base], startPoint: .top, endPoint: .bottom)
-                .frame(height: PlayerBar.height * 0.5 + 20)
-            base.frame(height: PlayerBar.height * 0.5 + PlayerBar.bottomInset)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// A borderless symbol button for the bar: secondary until hovered or pressed, the accent when
 /// it is on, with the hover highlight the system gives toolbar items.
 private struct BarButton: ButtonStyle {
@@ -324,6 +304,9 @@ struct CircleButton: ButtonStyle {
 struct Scrubber: View {
     let label: LocalizedStringKey
     let value: Double
+    /// For a playhead: how far `value` moves on its own per second. The fill then advances in
+    /// Core Animation instead of the view redrawing with the clock.
+    var rate: Double?
     /// The track's resting height; it grows by half under the pointer.
     var thickness: CGFloat = 4
     /// Thicken as if hovered, for a scrubber whose whole surrounding area counts as over it.
@@ -333,6 +316,7 @@ struct Scrubber: View {
     @State private var hovering = false
     @State private var dragging = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { proxy in
@@ -340,9 +324,15 @@ struct Scrubber: View {
             let active = (hovering || dragging || expanded) && enabled
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(0.2))
-                Capsule()
-                    .fill(.primary.opacity(active ? 0.95 : 0.75))
-                    .frame(width: width * min(max(value, 0), 1))
+                if let rate {
+                    PlayheadFill(
+                        value: value, rate: rate, opacity: active ? 0.95 : 0.75, dark: scheme == .dark
+                    )
+                } else {
+                    Capsule()
+                        .fill(.primary.opacity(active ? 0.95 : 0.75))
+                        .frame(width: width * min(max(value, 0), 1))
+                }
             }
             .frame(height: active ? (thickness * 1.7).rounded() : thickness)
             .frame(maxHeight: .infinity)
@@ -373,14 +363,11 @@ struct Scrubber: View {
 extension View {
     /// Float the player bar over a page, with room left under its scrolling content to clear it.
     /// Each page carries its own, since a pushed page covers anything attached to the stack.
-    /// The bar is an overlay rather than a `safeAreaBar`: with a safe-area bar, leaving the Songs
-    /// table crashes in SwiftUI's table coordinator (AGGraphGetAttributeSubgraph precondition).
+    /// The bar itself is an overlay: as a `safeAreaBar`'s content, leaving the Songs table crashed
+    /// in SwiftUI's table coordinator (AGGraphGetAttributeSubgraph precondition). An empty bar of
+    /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
-        contentMargins(.bottom, PlayerBar.clearance, for: .scrollContent)
-            .overlay(alignment: .bottom) {
-                PlayerBarFade()
-                    .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
-            }
+        playerBarClearance()
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
             .clipShape(TrailingEdge())
@@ -394,12 +381,23 @@ extension View {
     @ViewBuilder
     func glassCapsule() -> some View {
         if #available(macOS 26.0, *) {
-            background(PlayerBar.glassTint, in: .capsule)
-                .glassEffect(.regular, in: .capsule)
+            glassEffect(.regular, in: .capsule)
         } else {
             background(.bar, in: .capsule)
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
                 .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+        }
+    }
+
+    @ViewBuilder
+    fileprivate func playerBarClearance() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .bottom)
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: PlayerBar.clearance).allowsHitTesting(false).accessibilityHidden(true)
+                }
+        } else {
+            contentMargins(.bottom, PlayerBar.clearance, for: .scrollContent)
         }
     }
 

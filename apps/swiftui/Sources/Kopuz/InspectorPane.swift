@@ -60,7 +60,8 @@ private struct LyricsWash: View {
         let track = daemon.track
         CoverWash(
             ref: track?.hasArtwork == true ? track?.artwork : nil,
-            animate: daemon.playing && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
+            animate: daemon.playing && Shell.shared.inspector && Shell.shared.barInView
+                && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
         )
         // Deeper than the full-window wash: the pane sits beside a page, not over the whole window.
         .overlay(Color.black.opacity(0.2))
@@ -288,6 +289,14 @@ struct LyricsPane: View {
     }
 }
 
+/// Large lyrics live in Now Playing; the others in the inspector, whose content stays alive
+/// while it is closed and so has to stop following the playhead on its own.
+@MainActor
+private func lyricsInView(large: Bool) -> Bool {
+    let shell = Shell.shared
+    return large ? shell.onScreen : shell.inspector && shell.barInView
+}
+
 private enum LyricsType {
     static func font(large: Bool) -> Font {
         .system(size: large ? 34 : 22, weight: .bold)
@@ -338,6 +347,8 @@ private struct SyncedLyrics: View {
         return Double(config.lyricsOffsetMs) / 1000
     }
 
+    private var inView: Bool { lyricsInView(large: large) }
+
     /// The song opens on a gap long enough to show the waiting dots above the first line.
     private var intro: Bool { (lines.first?.startMs ?? 0) >= 3000 }
 
@@ -372,22 +383,23 @@ private struct SyncedLyrics: View {
                 }
                 .scrollIndicators(.never)
                 .lyricsEdgeFade()
-                .onHover { hovering = $0 }
+                .onHover { inside in
+                    hovering = inside
+                    if inside { browsing = true }
+                }
                 .onScrollPhaseChange { _, phase in
                     scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if scrolling { browsing = true }
                 }
                 .task(id: hovering || scrolling) {
-                    if hovering || scrolling {
-                        browsing = true
-                    } else if browsing {
-                        try? await Task.sleep(for: .seconds(1.6))
-                        guard !Task.isCancelled else { return }
-                        browsing = false
-                        follow(proxy, animated: true)
-                    }
+                    guard !hovering, !scrolling, browsing else { return }
+                    try? await Task.sleep(for: .seconds(0.6))
+                    guard !Task.isCancelled else { return }
+                    browsing = false
+                    follow(proxy, animated: true)
                 }
                 .background {
-                    TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
+                    TimelineView(.playhead(every: 0.2, paused: !daemon.playing || !inView)) { _ in
                         let now = UInt64(max(0, daemon.position() - delay) * 1000)
                         let line = lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
                         Color.clear
@@ -411,7 +423,7 @@ private struct SyncedLyrics: View {
         if !animated || reduceMotion {
             proxy.scrollTo(active, anchor: target)
         } else {
-            withAnimation(.spring(duration: 0.7, bounce: 0.12)) {
+            withAnimation(.smooth(duration: 0.45)) {
                 proxy.scrollTo(active, anchor: target)
             }
         }
@@ -425,24 +437,23 @@ private struct SyncedLyrics: View {
     /// and blurred about a point per line of distance, passed lines dimmer than coming ones.
     private func style(_ index: Int) -> LyricLineView.Style {
         guard let active else {
-            return .init(current: false, opacity: 0.42, blur: 0, delay: 0)
+            return .init(current: false, browsing: browsing, opacity: 0.42, blur: 0)
         }
-        if index == active { return .init(current: true, opacity: 1, blur: 0, delay: 0) }
+        if index == active { return .init(current: true, browsing: browsing, opacity: 1, blur: 0) }
         let distance = abs(index - active)
         let passed = index < active
         let opacity = browsing ? (passed ? 0.5 : 0.6) : (passed ? 0.22 : max(0.42 - Double(distance - 1) * 0.04, 0.24))
         let blur = browsing || reduceMotion ? 0 : min(CGFloat(distance), large ? 7 : 5) * (large ? 1 : 0.8)
-        return .init(current: false, opacity: opacity, blur: blur, delay: min(Double(distance) * 0.035, 0.2))
+        return .init(current: false, browsing: browsing, opacity: opacity, blur: blur)
     }
 }
 
 private struct LyricLineView: View {
     struct Style: Equatable {
         var current: Bool
+        var browsing: Bool
         var opacity: Double
         var blur: CGFloat
-        /// Lines further from the current one start their change a little later.
-        var delay: Double
     }
 
     /// The line, or nil for the gap before the first one.
@@ -469,6 +480,10 @@ private struct LyricLineView: View {
         }
         .foregroundStyle(.primary.opacity(style.opacity))
         .blur(radius: style.blur)
+        // Inside the line-change animation so that, when both change at once, browsing's
+        // timing wins: sharpening for reading has to start the moment the pointer arrives.
+        .animation(reduceMotion ? nil : style.browsing ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3), value: style.browsing)
+        .animation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.3), value: style)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -480,13 +495,11 @@ private struct LyricLineView: View {
         .contentShape(.rect(cornerRadius: 12, style: .continuous))
         .onTapGesture(perform: seek)
         .onHover { hovering = $0 }
-        .animation(motion, value: style)
         .animation(.snappy(duration: 0.15), value: hovering)
     }
 
-    private var motion: Animation? {
+    private var reduceMotion: Bool {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
-            ? nil : .smooth(duration: 0.5).delay(style.delay)
     }
 }
 
@@ -515,6 +528,6 @@ private struct PulsingDots: View {
     }
 
     private var pulsing: Bool {
-        active && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
+        active && lyricsInView(large: large) && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
     }
 }
