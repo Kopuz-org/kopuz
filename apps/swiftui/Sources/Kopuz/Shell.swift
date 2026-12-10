@@ -2,7 +2,8 @@ import KopuzProto
 import SwiftUI
 
 enum Destination: Hashable {
-    case home, library, favorites, playlists, discover, radio, genres, stats, downloads, folders
+    /// `library` is the Songs page.
+    case home, artists, albums, library, favorites, playlists, discover, radio, genres, stats, downloads, folders
     case playlist(String)
     /// One of the pages a streaming source publishes, such as its charts or new releases.
     case catalog(id: String, title: String, symbol: String)
@@ -10,9 +11,11 @@ enum Destination: Hashable {
     var title: LocalizedStringKey {
         switch self {
         case .home: "Home"
-        case .library: "Library"
+        case .artists: "Artists"
+        case .albums: "Albums"
+        case .library: "Songs"
         case .favorites: "Favorites"
-        case .playlists: "Playlists"
+        case .playlists: "All Playlists"
         case .discover: "Discover"
         case .radio: "Radio"
         case .genres: "Genres"
@@ -27,13 +30,15 @@ enum Destination: Hashable {
     var symbol: String {
         switch self {
         case .home: "house"
-        case .library: "books.vertical"
+        case .artists: "music.microphone"
+        case .albums: "square.stack"
+        case .library: "music.note"
         case .favorites: "heart"
-        case .playlists: "music.note.list"
+        case .playlists: "square.grid.2x2"
         case .discover: "sparkles"
         case .radio: "dot.radiowaves.left.and.right"
-        case .genres: "guitars"
-        case .stats: "chart.bar"
+        case .genres: "music.quarternote.3"
+        case .stats: "chart.bar.xaxis"
         case .downloads: "arrow.down.circle"
         case .folders: "folder"
         case .playlist: "music.note.list"

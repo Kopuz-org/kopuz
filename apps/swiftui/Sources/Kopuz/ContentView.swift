@@ -28,6 +28,15 @@ struct ContentView: View {
                         .withPlayerBar()
                     }
             }
+            .overlay(alignment: .bottom) {
+                if let notice = daemon.notice {
+                    NoticeToast(notice: notice)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, PlayerBar.clearance + 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { daemon.notice = nil }
+                }
+            }
         }
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
@@ -36,15 +45,7 @@ struct ContentView: View {
         .task(id: shell.query) { await shell.loadSuggestions() }
         .inspector(isPresented: $shell.inspector) {
             InspectorPane()
-                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
-        }
-        .overlay(alignment: .bottom) {
-            if let notice = daemon.notice {
-                NoticeToast(notice: notice)
-                    .padding(.bottom, PlayerBar.clearance + 4)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { daemon.notice = nil }
-            }
+                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
         }
         .overlay {
             if shell.fullPlayer {
@@ -87,7 +88,9 @@ struct ContentView: View {
         } else {
             switch shell.section ?? .home {
             case .home: HomePage()
-            case .library: LibraryPage()
+            case .artists: ArtistsPage()
+            case .albums: AlbumsPage()
+            case .library: SongsPage()
             case .favorites: FavoritesPage()
             case .playlists: PlaylistsPage()
             case .discover: DiscoverPage()
@@ -111,37 +114,34 @@ struct Sidebar: View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
             SourceMenu()
-                .padding(.bottom, 4)
-            ForEach(primary, id: \.self) { destination in
-                Label(destination.title, systemImage: destination.symbol)
-                    .tag(destination)
+            Section {
+                rows(listen)
             }
             let pages = catalogPages
             if !pages.isEmpty {
                 Section("Browse") {
-                    ForEach(pages, id: \.self) { destination in
-                        Label(destination.title, systemImage: destination.symbol)
-                            .tag(destination)
-                    }
+                    rows(pages)
                 }
             }
+            Section("Library") {
+                rows(library)
+            }
             Section {
-                ForEach(daemon.playlists, id: \.id) { playlist in
-                    Label {
-                        Text(playlist.name)
-                    } icon: {
-                        Artwork(ref: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list")
-                            .cover(18, radius: 4)
-                    }
-                    .tag(Destination.playlist(playlist.id))
-                    .contextMenu { PlaylistActions(playlist: playlist) }
-                    .dropDestination(for: String.self) { keys, _ in
-                        Task {
-                            guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
-                            daemon.add(found.items, to: playlist)
+                rows([.playlists])
+                let filed = Set(daemon.folders.flatMap(\.playlistIds))
+                ForEach(daemon.folders, id: \.id) { folder in
+                    let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
+                    if !members.isEmpty {
+                        DisclosureGroup {
+                            ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
+                        } label: {
+                            Label(folder.name, systemImage: "folder")
+                                .lineLimit(1)
                         }
-                        return true
                     }
+                }
+                ForEach(daemon.playlists.filter { !filed.contains($0.id) }, id: \.id) { playlist in
+                    PlaylistRow(playlist: playlist)
                 }
             } header: {
                 HStack {
@@ -157,15 +157,29 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .background(SidebarBackdropRemover())
         .bottomBar { SidebarStatus() }
     }
 
-    private var primary: [Destination] {
+    private func rows(_ destinations: [Destination]) -> some View {
+        ForEach(destinations, id: \.self) { destination in
+            Label(destination.title, systemImage: destination.symbol)
+                .lineLimit(1)
+                .tag(destination)
+        }
+    }
+
+    private var listen: [Destination] {
         var destinations: [Destination] = [.home]
         if daemon.capabilities.discover { destinations.append(.discover) }
-        destinations += [.library, .favorites, .playlists, .genres]
+        destinations += [.radio, .stats]
+        return destinations
+    }
+
+    private var library: [Destination] {
+        var destinations: [Destination] = [.artists, .albums, .library, .favorites, .genres]
         if daemon.capabilities.scanFolders { destinations.append(.folders) }
-        destinations += [.radio, .stats, .downloads]
+        destinations.append(.downloads)
         return destinations
     }
 
@@ -177,6 +191,87 @@ struct Sidebar: View {
     }
 }
 
+/// Hides the backdrop blur AppKit keeps behind the floating sidebar's column (the private
+/// `NSBlurryAlleywayView`, from macOS 26). Its trailing edge draws a 2pt dark and blue fringe
+/// where the toolbar strip shows above the sidebar, a visible seam over a detail page's wash.
+/// No public API turns it off: hiding the sidebar's scroll edge effects, its toolbar background
+/// or the window's titlebar separator leaves it in place. The probe sits in the sidebar column,
+/// so the walk up its ancestors reaches the column's wrapper, and it runs again on every layout
+/// in case AppKit rebuilds the column.
+private struct SidebarBackdropRemover: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            hideBackdrop()
+        }
+
+        override func layout() {
+            super.layout()
+            hideBackdrop()
+        }
+
+        private func hideBackdrop() {
+            var ancestor = superview
+            while let view = ancestor {
+                for sibling in view.subviews where !sibling.isHidden && NSStringFromClass(type(of: sibling)) == "NSBlurryAlleywayView" {
+                    sibling.isHidden = true
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+}
+
+/// A playlist with its cover, or its first song's when it has none of its own, so streaming
+/// playlists without artwork still read as playlists. Only an empty one shows a glyph.
+private struct PlaylistRow: View {
+    private var daemon: Daemon { .shared }
+    let playlist: Playlist
+
+    var body: some View {
+        Label {
+            Text(playlist.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        } icon: {
+            if let ref {
+                Artwork(ref: ref, symbol: "music.note.list")
+                    .cover(18, radius: 4)
+            } else {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(.tint.opacity(0.16))
+                    .frame(width: 18, height: 18)
+                    .overlay {
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tint)
+                    }
+            }
+        }
+        .tag(Destination.playlist(playlist.id))
+        .help(playlist.name)
+        .contextMenu { PlaylistActions(playlist: playlist) }
+        .dropDestination(for: String.self) { keys, _ in
+            Task {
+                guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
+                daemon.add(found.items, to: playlist)
+            }
+            return true
+        }
+    }
+
+    private var ref: Kopuz_V1_ArtworkRef? {
+        if playlist.hasArtwork { return playlist.artwork }
+        guard let first = playlist.trackKeys.first else { return nil }
+        return .with { $0.target = .with { $0.track = first } }
+    }
+}
+
 /// The foot of the sidebar: running jobs and the offline state when there are any, then
 /// Settings, so it does not hide in the app menu.
 private struct SidebarStatus: View {
@@ -184,21 +279,21 @@ private struct SidebarStatus: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
             if let job = daemon.jobs.values.first {
                 JobProgressView(job: job)
                     .controlSize(.small)
                     .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
             }
             if daemon.network.offlineMode != .off || daemon.network.internetDown {
                 Button {
                     daemon.setOffline(false)
                 } label: {
                     Label(daemon.network.offlineMode == .requested ? "Working Offline" : "No Internet", systemImage: "wifi.slash")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FooterRowStyle())
                 .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
                 .disabled(daemon.network.offlineMode != .requested)
             }
@@ -206,16 +301,44 @@ private struct SidebarStatus: View {
                 openSettings()
             } label: {
                 Label("Settings", systemImage: "gearshape")
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .glassButton()
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
+            .buttonStyle(FooterRowStyle())
             .help("Settings (\u{2318},)")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+}
+
+/// A quiet sidebar row for the footer: secondary until hovered, a grey fill while pressed.
+private struct FooterRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(FooterLabelStyle())
+            .lineLimit(1)
+            .foregroundStyle(enabled && hovering ? .primary : .secondary)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, 8)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary.opacity(configuration.isPressed ? 1 : enabled && hovering ? 0.6 : 0))
+            }
+            .contentShape(.rect(cornerRadius: 8, style: .continuous))
+            .onHover { hovering = $0 }
+    }
+}
+
+private struct FooterLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon
+                .frame(width: 20)
+            configuration.title
+        }
     }
 }
 
@@ -226,15 +349,15 @@ extension Kopuz_V1_Icon {
         return switch name {
         case "fa-house": "house"
         case "fa-compass": "safari"
-        case "fa-compact-disc": "opticaldisc"
+        case "fa-compact-disc": "square.stack"
         case "fa-chart-simple", "fa-chart-line": "chart.line.uptrend.xyaxis"
         case "fa-masks-theater": "theatermasks"
         case "fa-podcast": "mic"
         case "fa-music": "music.note"
         case "fa-heart": "heart"
-        case "fa-clock-rotate-left": "clock.arrow.circlepath"
-        case "fa-user", "fa-users": "person.2"
-        case "fa-list", "fa-list-ul": "music.note.list"
+        case "fa-clock-rotate-left": "clock"
+        case "fa-user", "fa-users": "music.mic"
+        case "fa-list", "fa-list-ul": "list.bullet.rectangle"
         case "fa-star": "star"
         case "fa-fire": "flame"
         default: "square.grid.2x2"
@@ -266,10 +389,12 @@ struct SourceMenu: View {
             }
             Button("Settings…") { openSettings() }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(stateColor)
+                    .frame(width: 20)
+                    .padding(.leading, 3)
                 Text(daemon.activeSource?.name ?? String(localized: "No Source"))
                     .font(.headline)
                     .lineLimit(1)

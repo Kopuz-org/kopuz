@@ -52,15 +52,19 @@ struct QueuePane: View {
         let upcoming = items.filter { $0.index != current }
         List(selection: $selection) {
             if let track = daemon.track {
-                Section("Now Playing") {
+                Section {
                     QueueRow(track: track, current: true)
                         .selectionDisabled()
+                } header: {
+                    header("Now Playing")
                 }
             }
             Section {
                 if upcoming.isEmpty {
-                    Text("Nothing queued")
+                    Text("No Songs Up Next")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
                         .selectionDisabled()
                 }
                 ForEach(upcoming, id: \.index) { item in
@@ -69,10 +73,14 @@ struct QueuePane: View {
                 .onMove { from, to in move(upcoming, from: from, to: to) }
                 .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
             } header: {
-                HStack {
-                    Text("Up Next")
+                HStack(spacing: 6) {
+                    header("Playing Next")
                     Spacer()
                     if !upcoming.isEmpty {
+                        Button("Clear") { daemon.editQueue(.clearUpcoming_p(.init())) }
+                            .buttonStyle(.borderless)
+                            .font(.callout)
+                            .help("Clear Up Next")
                         Menu {
                             Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
                             if daemon.capabilities.mixRadio {
@@ -83,18 +91,30 @@ struct QueuePane: View {
                             Divider()
                             Button("Clear Up Next", systemImage: "xmark.circle", role: .destructive) { daemon.editQueue(.clearUpcoming_p(.init())) }
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Image(systemName: "ellipsis")
+                                .font(.callout.weight(.medium))
+                                .frame(width: 22, height: 22)
+                                .contentShape(.rect)
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .help("Queue actions")
+                        .help("Queue Actions")
                     }
                 }
             }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .overlay {
+            if daemon.track == nil && upcoming.isEmpty {
+                ContentUnavailableView(
+                    "Nothing Playing",
+                    systemImage: "list.bullet",
+                    description: Text("Songs you play or add to the queue show up here.")
+                )
+            }
+        }
         .contextMenu(forSelectionType: UInt32.self) { indexes in
             menu(for: indexes)
         } primaryAction: { indexes in
@@ -111,6 +131,13 @@ struct QueuePane: View {
                 items = window.items
             }
         }
+    }
+
+    private func header(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .textCase(nil)
     }
 
     @ViewBuilder
@@ -151,11 +178,12 @@ struct QueuePane: View {
 private struct QueueRow: View {
     let track: Track
     let current: Bool
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
             Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                .cover(36, radius: 5)
+                .cover(40, radius: 5)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
                     .fontWeight(current ? .semibold : .regular)
@@ -165,12 +193,19 @@ private struct QueueRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
-            Text(track.durationText)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("\(track.title)\n\(track.artist)")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
+        .contentShape(.rect)
+        .background {
+            // Bleeds into the list's row inset so it lines up with the selection highlight.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(.quaternary.opacity(hovering ? 1 : 0))
+                .padding(.horizontal, -6)
+                .padding(.vertical, -2)
+        }
+        .onHover { hovering = $0 }
     }
 }
 
@@ -189,17 +224,26 @@ struct LyricsPane: View {
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
                 ScrollView {
                     Text(lyrics.plain)
-                        .font(.title3.weight(.medium))
-                        .lineSpacing(6)
+                        .font(.system(size: large ? 26 : 17, weight: .semibold))
+                        .lineSpacing(large ? 10 : 7)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20)
+                        .padding(.horizontal, large ? 24 : 20)
+                        .padding(.vertical, 28)
                 }
+                .scrollIndicators(.never)
             } else if loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView("No Lyrics", systemImage: "quote.bubble")
+                ContentUnavailableView(
+                    "No Lyrics",
+                    systemImage: "quote.bubble",
+                    description: daemon.track == nil
+                        ? Text("Play a song to see its lyrics.")
+                        : Text("Lyrics aren't available for this song.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: daemon.track?.key) {
@@ -223,6 +267,7 @@ private struct SyncedLyrics: View {
     let lines: [Kopuz_V1_LyricLine]
     let large: Bool
     @State private var active: Int?
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     /// How far the speakers lag the daemon's clock, as the lyrics settings say to count it.
     private var delay: TimeInterval {
@@ -234,49 +279,73 @@ private struct SyncedLyrics: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(line.text.isEmpty ? "\u{266A}" : line.text)
-                                .font(large ? .system(size: 30, weight: .bold) : .title2.weight(.bold))
-                            if line.hasRomanized, !line.romanized.isEmpty {
-                                Text(line.romanized)
-                                    .font(large ? .title3 : .callout)
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: large ? 26 : 20) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(line.text.isEmpty ? "\u{266A}" : line.text)
+                                    .font(.system(size: large ? 32 : 22, weight: .bold))
+                                    .lineSpacing(2)
+                                if line.hasRomanized, !line.romanized.isEmpty {
+                                    Text(line.romanized)
+                                        .font(large ? .title3.weight(.medium) : .callout.weight(.medium))
+                                }
                             }
+                            .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.28)))
+                            .blur(radius: large && !reduceMotion ? blur(index) : 0)
+                            .scaleEffect(index == active || reduceMotion ? 1 : 0.97, anchor: .leading)
+                            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: active)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                            .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000 + delay) }
+                            .id(index)
                         }
-                        .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                        .scaleEffect(index == active ? 1 : 0.97, anchor: .leading)
-                        .animation(.smooth(duration: 0.35), value: index == active)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000 + delay) }
-                        .id(index)
+                    }
+                    .padding(.horizontal, large ? 24 : 20)
+                    // Enough room above the first line and below the last for either to reach the middle.
+                    .padding(.vertical, max(geometry.size.height / 2 - 40, 40))
+                }
+                .scrollIndicators(.never)
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 56)
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 72)
                     }
                 }
-                .padding(20)
-                .padding(.vertical, 120)
-            }
-            .scrollIndicators(.never)
-            .background {
-                TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
-                    let now = UInt64(max(0, daemon.position() - delay) * 1000)
-                    let line = lines.lastIndex { $0.startMs <= now }
-                    Color.clear
-                        .onChange(of: line, initial: true) { _, line in active = line }
+                .background {
+                    TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
+                        let now = UInt64(max(0, daemon.position() - delay) * 1000)
+                        let line = lines.lastIndex { $0.startMs <= now }
+                        Color.clear
+                            .onChange(of: line, initial: true) { _, line in active = line }
+                    }
                 }
-            }
-            .onChange(of: active, initial: true) { old, active in
-                guard let active else { return }
-                if old == nil {
-                    proxy.scrollTo(active, anchor: .center)
-                } else {
-                    withAnimation(.smooth(duration: 0.5)) {
+                .onChange(of: active, initial: true) { old, active in
+                    guard let active else { return }
+                    if old == nil || reduceMotion {
                         proxy.scrollTo(active, anchor: .center)
+                    } else {
+                        withAnimation(.smooth(duration: 0.5)) {
+                            proxy.scrollTo(active, anchor: .center)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    /// Lines further from the current one soften, the way Music's full-screen lyrics fall off.
+    private func blur(_ index: Int) -> CGFloat {
+        guard let active else { return 0 }
+        return CGFloat(min(abs(index - active), 4)) * 0.6
     }
 }

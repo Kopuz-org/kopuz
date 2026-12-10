@@ -17,7 +17,7 @@ struct CatalogShelfView: View {
         let mixed = shelf.layout == .list || shelf.layout == .trackGrid
         switch rows ? .list : (mixed ? .carousel : shelf.layout) {
         case .list:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 heading
                     .padding(.horizontal, 28)
                 LazyVGrid(columns: shelf.layout == .trackGrid
@@ -35,7 +35,7 @@ struct CatalogShelfView: View {
             VStack(alignment: .leading, spacing: 10) {
                 heading
                     .padding(.horizontal, 28)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 20)], spacing: 22) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 18)], alignment: .leading, spacing: 24) {
                     ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
                         tile(item, index: index, tracks: tracks)
                     }
@@ -53,33 +53,32 @@ struct CatalogShelfView: View {
                                 .frame(width: shelf.layout == .hero ? 300 : 170)
                         }
                     }
-                    .padding(.horizontal, 28)
                     .padding(.bottom, 6)
                 }
                 .scrollIndicators(.never)
+                .shelfOverflow()
             }
         }
     }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if shelf.hasStrapline {
+            if shelf.hasStrapline, !shelf.strapline.isEmpty {
                 Text(shelf.strapline)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
+                    .lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline) {
-                Text(shelf.title)
-                    .font(.title2.bold())
-                Spacer()
-                if shelf.hasMoreRef, !shelf.moreRef.isEmpty {
-                    Button("See All") {
-                        shell.open(.catalog(kind: shelf.moreKind == .unknown ? .page : shelf.moreKind, id: shelf.moreRef, title: shelf.title))
-                    }
-                    .buttonStyle(.link)
-                }
-            }
+            SectionHeading(verbatim: shelf.title, more: more)
+                .lineLimit(1)
+        }
+    }
+
+    private var more: (() -> Void)? {
+        guard shelf.hasMoreRef, !shelf.moreRef.isEmpty else { return nil }
+        return {
+            shell.open(.catalog(kind: shelf.moreKind == .unknown ? .page : shelf.moreKind, id: shelf.moreRef, title: shelf.title))
         }
     }
 
@@ -90,16 +89,16 @@ struct CatalogShelfView: View {
             artwork: item.hasArtwork ? item.artwork : nil,
             symbol: item.kind.symbol,
             round: item.kind == .artist,
-            play: item.kind.playable ? { play(item, tracks: tracks) } : nil
+            play: item.kind.playable ? { play(item, tracks: tracks) } : nil,
+            open: {
+                if item.hasTrack, let at = tracks.firstIndex(where: { $0.key == item.track.key }) {
+                    daemon.play(tracks: tracks, at: at)
+                } else {
+                    shell.open(item)
+                }
+            },
+            menu: AnyView(CatalogItemMenu(item: item))
         )
-        .onTapGesture {
-            if item.hasTrack, let at = tracks.firstIndex(where: { $0.key == item.track.key }) {
-                daemon.play(tracks: tracks, at: at)
-            } else {
-                shell.open(item)
-            }
-        }
-        .contextMenu { CatalogItemMenu(item: item) }
     }
 
     private func play(_ item: CatalogItem, tracks: [Track]) {
@@ -216,7 +215,7 @@ struct CatalogDetailPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 34) {
                 header
                 if let detail, !detail.chips.isEmpty {
                     chips(detail.chips)
@@ -227,43 +226,45 @@ struct CatalogDetailPage: View {
             }
             .padding(.bottom, 24)
         }
+        .washedToolbar()
         .navigationTitle(detail?.title ?? title)
         .task(id: chip ?? id) { await load() }
     }
 
     @ViewBuilder
     private var header: some View {
-        if let detail, detail.header == .detail || detail.header == .artist {
+        if let detail, detail.header == .artist {
+            ArtistHeader(
+                name: detail.title,
+                artwork: detail.hasArtwork ? detail.artwork : nil,
+                facts: facts(detail),
+                summary: detail.hasDescription_p ? detail.description_p : ""
+            ) {
+                actions(detail)
+            }
+        } else if let detail, detail.header == .detail {
             DetailHeader(
-                kind: kind.title,
                 title: detail.title,
                 artwork: detail.hasArtwork ? detail.artwork : nil,
+                mosaic: detail.hasArtwork ? [] : distinctCovers(detail.tracks),
                 symbol: kind.symbol,
-                round: detail.header == .artist,
-                facts: facts(detail)
+                facts: facts(detail),
+                summary: detail.hasDescription_p ? detail.description_p : ""
             ) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if detail.hasSubtitle {
-                        if detail.hasArtistKey, !detail.artistKey.isEmpty {
-                            Button(detail.subtitle) {
-                                shell.open(.catalog(kind: .artist, id: detail.artistKey, title: detail.subtitle))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.tint)
-                        } else {
-                            Text(detail.subtitle).foregroundStyle(.secondary)
+                if detail.hasSubtitle {
+                    if detail.hasArtistKey, !detail.artistKey.isEmpty {
+                        Button(detail.subtitle) {
+                            shell.open(.catalog(kind: .artist, id: detail.artistKey, title: detail.subtitle))
                         }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tint)
+                        .help("Go to Artist")
+                    } else {
+                        Text(detail.subtitle).foregroundStyle(.secondary)
                     }
-                    if detail.hasDescription_p, !detail.description_p.isEmpty {
-                        Text(detail.description_p)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .help(detail.description_p)
-                    }
-                    actions(detail)
-                        .padding(.top, 8)
                 }
+            } actions: {
+                actions(detail)
             }
         } else {
             PageHeader(title: LocalizedStringKey(detail?.title ?? title)) {
@@ -286,10 +287,18 @@ struct CatalogDetailPage: View {
     private func content(_ detail: Kopuz_V1_CatalogDetail) -> some View {
         if !detail.tracks.isEmpty {
             let album = kind == Kopuz_V1_CatalogItemKind.album
-            TrackRows(tracks: detail.tracks, numbered: album, showsAlbum: !album) {
-                daemon.play(tracks: detail.tracks, at: $0)
+            VStack(alignment: .leading, spacing: 14) {
+                TrackRows(tracks: detail.tracks, numbered: album, showsAlbum: !album) {
+                    daemon.play(tracks: detail.tracks, at: $0)
+                }
+                .padding(.horizontal, 18)
+                if detail.header == .detail, !detail.hasContinuation {
+                    Text(songsAndLength(detail.tracks))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 28)
+                }
             }
-            .padding(.horizontal, 18)
         }
         ForEach(Array(detail.shelves.enumerated()), id: \.offset) { _, shelf in
             CatalogShelfView(shelf: shelf)
@@ -376,15 +385,15 @@ struct CatalogDetailPage: View {
                         .buttonBorderShape(.capsule)
                 }
             }
-            .padding(.horizontal, 28)
         }
         .scrollIndicators(.never)
+        .shelfOverflow()
     }
 
     private func facts(_ detail: Kopuz_V1_CatalogDetail) -> String {
         var facts: [String] = []
         if detail.hasYear { facts.append(detail.year) }
-        if !detail.tracks.isEmpty { facts.append(counted(detail.tracks.count, "song")) }
+        if detail.header != .detail, !detail.tracks.isEmpty { facts.append(counted(detail.tracks.count, "song")) }
         if detail.hasMonthlyListeners { facts.append(detail.monthlyListeners) }
         if detail.hasPlays { facts.append(detail.plays) }
         if detail.hasOwner { facts.append(detail.owner) }
@@ -516,18 +525,24 @@ struct DiscoverPage: View {
                     if !rows.neverPlayed.isEmpty {
                         Shelf(title: "Never Played") {
                             ForEach(rows.neverPlayed, id: \.id) { album in
-                                Tile(title: album.title, subtitle: album.artist, artwork: album.hasArtwork ? album.artwork : nil) {
-                                    daemon.play(.album(album.id))
-                                }
+                                Tile(
+                                    title: album.title,
+                                    subtitle: album.artist,
+                                    artwork: album.hasArtwork ? album.artwork : nil,
+                                    play: { daemon.play(.album(album.id)) },
+                                    open: { shell.open(.album(id: album.id, title: album.title)) },
+                                    menu: AnyView(PlayShuffleMenu(
+                                        play: { daemon.play(.album(album.id)) },
+                                        shuffle: { daemon.play(.album(album.id), shuffle: true) }
+                                    ))
+                                )
                                 .frame(width: 170)
-                                .onTapGesture { shell.open(.album(id: album.id, title: album.title)) }
                             }
                         }
                     }
                     if !rows.forgottenFavorites.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Forgotten Favorites")
-                                .font(.title2.bold())
+                        VStack(alignment: .leading, spacing: 10) {
+                            SectionHeading(title: "Forgotten Favorites")
                                 .padding(.horizontal, 28)
                             TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
                                 daemon.play(tracks: rows.forgottenFavorites, at: $0)
@@ -571,7 +586,7 @@ private struct ForYouCard: View {
             ZStack {
                 ForEach(Array(tracks.prefix(3).enumerated().reversed()), id: \.offset) { index, track in
                     Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                        .cover(120, radius: 10)
+                        .cover(120, radius: 8)
                         .rotationEffect(.degrees(Double(index) * 6 - 6))
                         .offset(x: CGFloat(index) * 14)
                         .shadow(radius: 4, y: 2)
@@ -593,7 +608,7 @@ private struct ForYouCard: View {
             Spacer()
         }
         .padding(22)
-        .background(.background.secondary, in: .rect(cornerRadius: 18, style: .continuous))
+        .background(.quinary, in: .rect(cornerRadius: 14, style: .continuous))
         .padding(.horizontal, 28)
     }
 }

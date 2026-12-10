@@ -42,19 +42,21 @@ struct DownloadsPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                PageHeader(title: "Downloads") {
-                    Text("Save music from a link or a search, and keep your source's songs on this Mac.")
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 34) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        PageHeader("Downloads")
+                        Text("Save music from a link or a search, and keep your source's songs on this Mac.")
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 28)
+                    }
+                    fetch
                 }
-                .padding(.bottom, -12)
-                fetch
                 if let candidates { results(candidates) }
                 if !active.isEmpty { activeList }
                 if !kept.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("On This Mac")
-                            .font(.title2.bold())
+                    VStack(alignment: .leading, spacing: 10) {
+                        SectionHeading(title: "On This Mac")
                             .padding(.horizontal, 28)
                         TrackRows(tracks: kept) { daemon.play(tracks: kept, at: $0) }
                             .padding(.horizontal, 18)
@@ -106,21 +108,21 @@ struct DownloadsPage: View {
             }
             .padding(14)
         }
-        .glassPanel(radius: 18)
+        .glassPanel(radius: 14)
         .padding(.horizontal, 28)
     }
 
     private func results(_ candidates: [Kopuz_V1_DownloadCandidate]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Results").font(.title2.bold())
+            HStack(alignment: .firstTextBaseline) {
+                SectionHeading(title: "Results")
                 Spacer()
                 Button("Clear") { self.candidates = nil }
                     .buttonStyle(.link)
             }
             .padding(.horizontal, 28)
             if candidates.isEmpty {
-                Text("Nothing found").foregroundStyle(.secondary).padding(.horizontal, 28)
+                Text("No Results").foregroundStyle(.secondary).padding(.horizontal, 28)
             }
             ForEach(candidates, id: \.url) { candidate in
                 HStack(spacing: 12) {
@@ -129,13 +131,13 @@ struct DownloadsPage: View {
                     } placeholder: {
                         Image(systemName: "music.note").foregroundStyle(.secondary)
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .background(.quaternary)
-                    .clipShape(.rect(cornerRadius: 6))
-                    VStack(alignment: .leading) {
+                    .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(candidate.title).lineLimit(1)
                         Text([candidate.artist, candidate.album].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -148,41 +150,43 @@ struct DownloadsPage: View {
                     Button("Download", systemImage: "arrow.down.circle") { start(candidate.url) }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
+                        .help("Download")
                 }
+                .padding(.vertical, 6)
                 .padding(.horizontal, 28)
             }
         }
     }
 
     private var activeList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("In Progress")
-                .font(.title2.bold())
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeading(title: "In Progress")
                 .padding(.horizontal, 28)
             ForEach(active, id: \.key) { item in
-                HStack {
+                HStack(spacing: 12) {
                     switch item.state {
                     case .downloadItemDownloading: ProgressView().controlSize(.small)
                     case .downloadItemFailed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     default: Image(systemName: "clock").foregroundStyle(.secondary)
                     }
                     let track = activeTracks[item.key]
-                    VStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(track?.title ?? item.key).lineLimit(1)
                         if let track {
-                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                            Text(track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                 }
+                .padding(.vertical, 6)
                 .padding(.horizontal, 28)
             }
         }
     }
 
     private var historyList: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("History").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionHeading(title: "History")
                 Spacer()
                 Button("Clear History") {
                     Task {
@@ -194,13 +198,13 @@ struct DownloadsPage: View {
             }
             .padding(.horizontal, 28)
             ForEach(Array(history.enumerated()), id: \.offset) { _, entry in
-                HStack(alignment: .top) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Image(systemName: entry.state == .failed ? "xmark.circle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(entry.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.green))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.title.isEmpty ? entry.url : entry.title).lineLimit(1)
                         Text(entry.hasError ? entry.error : entry.format.uppercased())
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -210,6 +214,7 @@ struct DownloadsPage: View {
                             .buttonStyle(.borderless)
                     }
                 }
+                .padding(.vertical, 6)
                 .padding(.horizontal, 28)
             }
         }

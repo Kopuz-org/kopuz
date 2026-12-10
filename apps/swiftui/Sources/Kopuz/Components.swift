@@ -10,6 +10,8 @@ struct TrackRows: View {
     let tracks: [Track]
     var numbered = false
     var showsAlbum = true
+    /// Hairlines between rows, inset from the number or cover column, as Music draws album lists.
+    var separators = false
     var remove: ((Int) -> Void)?
     var play: (Int) -> Void
 
@@ -21,6 +23,7 @@ struct TrackRows: View {
                     index: index,
                     numbered: numbered,
                     showsAlbum: showsAlbum,
+                    separator: separators && index < tracks.count - 1,
                     remove: remove.map { remove in { remove(index) } }
                 ) {
                     play(index)
@@ -37,18 +40,23 @@ struct TrackRow: View {
     let index: Int
     var numbered = false
     var showsAlbum = true
+    var separator = false
     var remove: (() -> Void)?
     var play: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     private var current: Bool { daemon.track?.key == track.key }
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    /// The number column and the cover share one width so both kinds of list line up.
+    private static let leadingWidth: CGFloat = 36
 
     var body: some View {
         HStack(spacing: 12) {
             leading
-            VStack(alignment: .leading, spacing: 2) {
+                .frame(width: Self.leadingWidth, height: Self.leadingWidth)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
-                    .fontWeight(current ? .semibold : .regular)
                     .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                 Text(track.artist)
@@ -59,16 +67,34 @@ struct TrackRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsAlbum {
                 Text(track.album)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            FavoriteButton(key: track.key)
+            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                 .opacity(hovering || daemon.isFavorite(track.key) ? 1 : 0)
+                .allowsHitTesting(hovering || daemon.isFavorite(track.key))
             Text(track.durationText)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .trailing)
+                .frame(minWidth: 40, alignment: .trailing)
+            Menu {
+                TrackMenu(track: track, play: play, remove: remove)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(.rect)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -76,47 +102,70 @@ struct TrackRow: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
         }
+        .overlay(alignment: .bottom) {
+            if separator && !hovering {
+                Rectangle()
+                    .fill(.separator)
+                    .frame(height: 0.5)
+                    .padding(.leading, 10 + Self.leadingWidth + 12)
+                    .padding(.trailing, 10)
+            }
+        }
         .contentShape(.rect)
         .onHover { hovering = $0 }
+        .onDisappear { hovering = false }
         .onTapGesture(count: 2, perform: play)
         .draggable(track.key)
         .contextMenu { TrackMenu(track: track, play: play, remove: remove) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Play", play)
+    }
+
+    private var playingNow: Bool { current && daemon.playing }
+
+    /// Bars while this song plays, still bars while it is paused, a play or pause button on hover.
+    @ViewBuilder
+    private func indicator(onCover: Bool) -> some View {
+        if hovering {
+            Button {
+                if current { daemon.toggle() } else { play() }
+            } label: {
+                Image(systemName: playingNow ? "pause.fill" : "play.fill")
+                    .font(.system(size: onCover ? 14 : 13))
+                    .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .frame(width: Self.leadingWidth, height: Self.leadingWidth)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(playingNow ? "Pause" : "Play")
+        } else if current {
+            Image(systemName: "waveform")
+                .font(.system(size: 13, weight: .semibold))
+                .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing, isActive: playingNow && !reduceMotion)
+                .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+        }
     }
 
     @ViewBuilder
     private var leading: some View {
         if numbered {
-            ZStack {
-                if current && daemon.playing {
-                    Image(systemName: "waveform")
-                        .symbolEffect(.variableColor.iterative)
-                        .foregroundStyle(.tint)
-                } else if hovering {
-                    Button(action: play) {
-                        Image(systemName: "play.fill")
-                            .frame(width: 28, height: 28)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(track.hasTrackNumber ? "\(track.trackNumber)" : "\(index + 1)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+            if hovering || current {
+                indicator(onCover: false)
+            } else {
+                Text(track.hasTrackNumber ? "\(track.trackNumber)" : "\(index + 1)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
             }
-            .frame(width: 28)
         } else {
             Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                .cover(36, radius: 5)
                 .overlay {
                     if hovering || current {
-                        RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.35))
-                        Image(systemName: current && daemon.playing ? "waveform" : "play.fill")
-                            .foregroundStyle(.white)
-                            .symbolEffect(.variableColor.iterative, isActive: current && daemon.playing)
+                        Color.black.opacity(0.35)
                     }
                 }
-                .onTapGesture(perform: play)
+                .cover(Self.leadingWidth, radius: 5)
+                .overlay { indicator(onCover: true) }
         }
     }
 }
@@ -184,12 +233,15 @@ struct TrackMenu: View {
     }
 }
 
+/// The caller passes `favorite` in rather than the button reading it from the daemon: a table
+/// cell that observes the daemon on its own crashes SwiftUI's table coordinator when the table
+/// is torn down during an update (AGGraphGetAttributeSubgraph precondition).
 struct FavoriteButton: View {
     private var daemon: Daemon { .shared }
     let key: String
+    let favorite: Bool
 
     var body: some View {
-        let favorite = daemon.isFavorite(key)
         Button {
             daemon.setFavorite(key, !favorite)
         } label: {
@@ -213,64 +265,255 @@ struct Tile: View {
     var symbol = "square.stack"
     var round = false
     var play: (() -> Void)?
+    /// What a click on the tile does. Given, the tile is a real button; left out, the caller's own
+    /// tap gesture opens it.
+    var open: (() -> Void)?
+    /// Items for the hover "more" button and the context menu.
+    var menu: AnyView?
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
-        VStack(alignment: round ? .center : .leading, spacing: 6) {
+        Group {
+            if let open {
+                Button(action: open) { card }
+                    .buttonStyle(TilePressStyle())
+            } else {
+                card
+                    .accessibilityAddTraits(.isButton)
+            }
+        }
+        .overlay(alignment: .top) { controls }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.16)) { self.hovering = hovering }
+        }
+        .onDisappear { hovering = false }
+        .modifier(TileMenu(menu: menu))
+        .help(title)
+    }
+
+    private var card: some View {
+        VStack(alignment: round ? .center : .leading, spacing: 2) {
             Artwork(ref: artwork, symbol: symbol)
-                .cover(radius: round ? 1000 : 10)
-                .shadow(color: .black.opacity(hovering ? 0.25 : 0.12), radius: hovering ? 10 : 4, y: hovering ? 6 : 2)
-                .overlay(alignment: .bottomTrailing) {
-                    if let play, hovering, !round {
-                        Button(action: play) {
-                            Image(systemName: "play.fill")
-                                .font(.title3)
-                                .frame(width: 40, height: 40)
-                                .contentShape(.circle)
-                        }
-                        .buttonStyle(.plain)
-                        .glassCircle()
-                        .padding(8)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .scaleEffect(hovering ? 1.02 : 1)
+                .overlay { Color.black.opacity(hovering ? 0.18 : 0) }
+                .cover(radius: round ? 1000 : 8)
+                .padding(.bottom, 6)
             Text(title)
-                .font(.headline)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         }
+        .multilineTextAlignment(round ? .center : .leading)
         .contentShape(.rect)
-        .onHover { hovering in
-            withAnimation(.snappy(duration: 0.18)) { self.hovering = hovering }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The round buttons Music floats over a hovered cover: play bottom left, more bottom right.
+    @ViewBuilder
+    private var controls: some View {
+        if hovering, !round, play != nil || menu != nil {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    if let play {
+                        Button(action: play) { CoverGlyph(symbol: "play.fill") }
+                            .buttonStyle(.plain)
+                            .help("Play")
+                            .padding(8)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let menu {
+                        Menu { menu } label: { CoverGlyph(symbol: "ellipsis") }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("More")
+                            .padding(8)
+                    }
+                }
+                .transition(.opacity)
         }
-        .help(title)
+    }
+}
+
+/// A white glyph on a dark translucent disc, legible over any cover.
+private struct CoverGlyph: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(.ultraThinMaterial, in: .circle)
+            .background(.black.opacity(0.25), in: .circle)
+            .environment(\.colorScheme, .dark)
+            .contentShape(.circle)
+    }
+}
+
+private struct TilePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+private struct TileMenu: ViewModifier {
+    let menu: AnyView?
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content.contextMenu { menu }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// Let a horizontal scroll view run on under the floating sidebar and inspector, the way
+    /// Music's shelves slide beneath the glass, while at rest its content starts `margin` inside
+    /// the column. Apply it to the ScrollView itself; it sets the horizontal content margins.
+    /// The scroll view stays inside the column and only stops clipping: extending it into the
+    /// side safe areas makes the page as wide as the window, and opening the inspector then
+    /// pushes the split view past the window's edges.
+    @ViewBuilder
+    func shelfOverflow(margin: CGFloat = 28) -> some View {
+        if #available(macOS 26.0, *) {
+            contentMargins(.horizontal, margin, for: .scrollContent)
+                .scrollClipDisabled()
+        } else {
+            contentMargins(.horizontal, margin, for: .scrollContent)
+        }
     }
 }
 
 /// A titled, horizontally scrolling row of content, the way Music lays out its shelves.
 struct Shelf<Content: View>: View {
     let title: LocalizedStringKey
+    /// Opens the shelf's full page; the title then shows a chevron and becomes a link.
+    var seeAll: (() -> Void)?
     @ViewBuilder var content: Content
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var metrics = Metrics()
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private struct Metrics: Equatable {
+        var offset: CGFloat = 0
+        var visible: CGFloat = 0
+        var content: CGFloat = 0
+        var leading: CGFloat = 0
+        var trailing: CGFloat = 0
+    }
+
+    private static var margin: CGFloat { 28 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.title2.bold())
-                .padding(.horizontal, 28)
+            header
+                .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     content
                 }
-                .padding(.horizontal, 28)
+                .scrollTargetLayout()
                 .padding(.bottom, 6)
             }
             .scrollIndicators(.never)
+            .scrollPosition($position)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
+            .onScrollGeometryChange(for: Metrics.self) { geometry in
+                Metrics(
+                    offset: geometry.contentOffset.x + geometry.contentInsets.leading,
+                    visible: geometry.containerSize.width,
+                    content: geometry.contentSize.width,
+                    leading: geometry.contentInsets.leading,
+                    trailing: geometry.contentInsets.trailing
+                )
+            } action: { _, new in
+                metrics = new
+            }
+            .shelfOverflow()
+            .overlay { pager }
+            .onHover { hovering = $0 }
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if let seeAll {
+            Button(action: seeAll) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(title)
+                    Image(systemName: "chevron.forward")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.title2.bold())
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            Text(title)
+                .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    /// Offsets count from the resting position, so 0 is the first tile at the page margin.
+    private var maxOffset: CGFloat { max(0, metrics.content + metrics.leading + metrics.trailing - metrics.visible) }
+    private var canPageBack: Bool { metrics.offset > 1 }
+    private var canPageForward: Bool { metrics.offset < maxOffset - 1 }
+
+    /// Paging arrows at the shelf's edges, centred on the covers rather than the captions.
+    private var pager: some View {
+        HStack {
+            pageButton("chevron.backward", label: "Previous Page", shown: canPageBack) { page(by: -1) }
+            Spacer()
+            pageButton("chevron.forward", label: "Next Page", shown: canPageForward) { page(by: 1) }
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 40)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: canPageBack)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: canPageForward)
+    }
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+
+    private func pageButton(_ symbol: String, label: LocalizedStringKey, shown: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 30, height: 30)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassCircle()
+        .help(label)
+        .accessibilityLabel(label)
+        .opacity(hovering && shown ? 1 : 0)
+        .allowsHitTesting(hovering && shown)
+    }
+
+    private func page(by direction: CGFloat) {
+        let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
+        let target = min(maxOffset, max(0, metrics.offset + direction * step))
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            position.scrollTo(x: target - metrics.leading)
         }
     }
 }
@@ -305,13 +548,18 @@ struct Loadable<Value, Content: View>: View {
     let error: String?
     var isEmpty: (Value) -> Bool = { _ in false }
     var empty: (title: LocalizedStringKey, symbol: String) = ("Nothing Here", "music.note")
+    var emptyDescription: LocalizedStringKey?
     @ViewBuilder var content: (Value) -> Content
 
     var body: some View {
         if let value {
             if isEmpty(value) {
-                ContentUnavailableView(empty.title, systemImage: empty.symbol)
-                    .frame(maxWidth: .infinity, minHeight: 320)
+                ContentUnavailableView {
+                    Label(empty.title, systemImage: empty.symbol)
+                } description: {
+                    if let emptyDescription { Text(emptyDescription) }
+                }
+                .modifier(FillsVisibleArea())
             } else {
                 content(value)
             }
@@ -321,12 +569,23 @@ struct Loadable<Value, Content: View>: View {
             } description: {
                 Text(error)
             }
-            .frame(maxWidth: .infinity, minHeight: 320)
+            .modifier(FillsVisibleArea())
         } else {
             ProgressView()
-                .controlSize(.large)
-                .frame(maxWidth: .infinity, minHeight: 320)
+                .controlSize(.regular)
+                .modifier(FillsVisibleArea())
         }
+    }
+}
+
+/// Fill what is left of the page around a state. A scroll view gives no height to fill, so the
+/// minimum keeps the state near the middle of the visible area above the player bar. Measuring
+/// the container instead (`containerRelativeFrame`) crashes AppKit layout around the Songs table.
+private struct FillsVisibleArea: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minHeight: 360)
     }
 }
 
@@ -356,15 +615,10 @@ func counted(_ count: some BinaryInteger, _ noun: String) -> String {
 }
 
 extension View {
-    /// Let header art run under the toolbar and, from macOS 26, mirror out under the floating
-    /// sidebar and inspector, the way the system's own media apps draw their headers.
-    @ViewBuilder
+    /// Let a header wash run under the toolbar and on under a floating sidebar and inspector. The
+    /// wash itself is drawn into those safe areas, so the strip above the sidebar shows the same
+    /// colours as the page rather than a mirrored copy.
     func extendedBehindChrome() -> some View {
-        if #available(macOS 26.0, *) {
-            backgroundExtensionEffect()
-                .ignoresSafeArea(edges: .top)
-        } else {
-            ignoresSafeArea(edges: .top)
-        }
+        ignoresSafeArea(.container, edges: [.top, .horizontal])
     }
 }
