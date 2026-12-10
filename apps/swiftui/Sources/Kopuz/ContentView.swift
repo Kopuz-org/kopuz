@@ -47,6 +47,8 @@ struct ContentView: View {
             InspectorPane()
                 .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
         }
+        .clearToolbar()
+        .overlayScrollers()
         .overlay {
             if shell.fullPlayer {
                 NowPlayingView()
@@ -135,8 +137,12 @@ struct Sidebar: View {
                         DisclosureGroup {
                             ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
                         } label: {
-                            Label(folder.name, systemImage: "folder")
-                                .lineLimit(1)
+                            Label {
+                                Text(folder.name)
+                            } icon: {
+                                SidebarIcon(symbol: "folder")
+                            }
+                            .lineLimit(1)
                         }
                     }
                 }
@@ -157,15 +163,18 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .background(SidebarBackdropRemover())
         .bottomBar { SidebarStatus() }
     }
 
     private func rows(_ destinations: [Destination]) -> some View {
         ForEach(destinations, id: \.self) { destination in
-            Label(destination.title, systemImage: destination.symbol)
-                .lineLimit(1)
-                .tag(destination)
+            Label {
+                Text(destination.title)
+            } icon: {
+                SidebarIcon(symbol: destination.symbol)
+            }
+            .lineLimit(1)
+            .tag(destination)
         }
     }
 
@@ -191,39 +200,17 @@ struct Sidebar: View {
     }
 }
 
-/// Hides the backdrop blur AppKit keeps behind the floating sidebar's column (the private
-/// `NSBlurryAlleywayView`, from macOS 26). Its trailing edge draws a 2pt dark and blue fringe
-/// where the toolbar strip shows above the sidebar, a visible seam over a detail page's wash.
-/// No public API turns it off: hiding the sidebar's scroll edge effects, its toolbar background
-/// or the window's titlebar separator leaves it in place. The probe sits in the sidebar column,
-/// so the walk up its ancestors reaches the column's wrapper, and it runs again on every layout
-/// in case AppKit rebuilds the column.
-private struct SidebarBackdropRemover: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Probe() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+/// A sidebar glyph fitted to one box, so wide symbols such as the theatre masks line up with
+/// the rest instead of drawing at their natural, larger width.
+private struct SidebarIcon: View {
+    let symbol: String
 
-    private final class Probe: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            hideBackdrop()
-        }
-
-        override func layout() {
-            super.layout()
-            hideBackdrop()
-        }
-
-        private func hideBackdrop() {
-            var ancestor = superview
-            while let view = ancestor {
-                for sibling in view.subviews where !sibling.isHidden && NSStringFromClass(type(of: sibling)) == "NSBlurryAlleywayView" {
-                    sibling.isHidden = true
-                }
-                ancestor = view.superview
-            }
-        }
+    var body: some View {
+        Image(systemName: symbol)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 17, maxHeight: 15)
+            .frame(width: 20, height: 18)
     }
 }
 
@@ -471,6 +458,78 @@ private struct Welcome: View {
         .background(.windowBackground)
         .sheet(isPresented: $adding) {
             AddSourceSheet { _ in }
+        }
+    }
+}
+
+extension View {
+    /// Content runs under the window toolbar behind a soft scroll edge, its controls on their own
+    /// glass. Set once on the window: a page that sets its own toolbar background loses it when
+    /// the inspector rebuilds the split view, and the toolbar falls back to an opaque band.
+    @ViewBuilder
+    func clearToolbar() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            self
+        }
+    }
+}
+
+extension View {
+    /// Keeps every scroll view in the window on overlay scrollers, also when the system setting
+    /// shows scroll bars always: a legacy scroller sits in an opaque track that cuts the page's
+    /// wash and the toolbar glass off at the window's trailing edge. SwiftUI offers no scroller
+    /// style, so a probe sets the AppKit one on each scroll view in its window when it lands in
+    /// one, when SwiftUI updates it, and when the system preference changes. Attach it where new
+    /// scroll views appear: the window's root and each page.
+    func overlayScrollers() -> some View {
+        background(OverlayScrollers())
+    }
+}
+
+private struct OverlayScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) { probe.schedule() }
+
+    final class Probe: NSView {
+        private var observer: NSObjectProtocol?
+        private var pending = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard window != nil else { return }
+            // AppKit resets each scroll view's style to the preferred one when the setting changes.
+            observer = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.schedule() }
+            }
+            schedule()
+        }
+
+        /// Runs after the current update, once the views SwiftUI is adding are in the window.
+        func schedule() {
+            guard !pending else { return }
+            pending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                pending = false
+                guard let root = window?.contentView?.superview ?? window?.contentView else { return }
+                Self.apply(in: root)
+            }
+        }
+
+        private static func apply(in view: NSView) {
+            if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+                scroll.scrollerStyle = .overlay
+            }
+            for subview in view.subviews { apply(in: subview) }
         }
     }
 }

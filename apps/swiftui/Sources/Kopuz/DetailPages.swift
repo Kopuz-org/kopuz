@@ -61,20 +61,6 @@ private struct HeaderWash: View {
     static let rise: CGFloat = 140
 }
 
-extension View {
-    /// Let a header wash show through the window toolbar, which keeps a soft scroll edge so its
-    /// controls stay legible once content scrolls under it.
-    @ViewBuilder
-    func washedToolbar() -> some View {
-        if #available(macOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else {
-            self
-        }
-    }
-}
-
 /// The cover edge for a header `width` points wide: 270 on wide windows, down to 170 on narrow.
 private func headerCoverSize(_ width: CGFloat) -> CGFloat {
     min(270, max(170, (width - 56) * 0.26))
@@ -301,7 +287,6 @@ struct AlbumPage: View {
             }
             .padding(.bottom, 24)
         }
-        .washedToolbar()
         .navigationTitle(album?.title ?? title)
         .toolbar {
             ToolbarItem {
@@ -470,7 +455,6 @@ struct ArtistPage: View {
             .padding(.bottom, 24)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
-        .washedToolbar()
         .navigationTitle(artist?.name ?? name)
         .toolbar {
             if !Plugins.shared.actions(for: .artist).isEmpty || daemon.capabilities.artistRadio {
@@ -620,7 +604,6 @@ struct PlaylistPage: View {
             }
             .padding(.bottom, 24)
         }
-        .washedToolbar()
         .navigationTitle(playlist?.name ?? "")
         .toolbar {
             if let playlist {

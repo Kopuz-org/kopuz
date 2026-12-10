@@ -9,22 +9,6 @@ struct SongsPage: View {
             SongsTable()
         }
         .navigationTitle("Songs")
-        .softTopEdge()
-    }
-}
-
-extension View {
-    /// Under a table the window toolbar keeps its background and a hairline under it that runs on
-    /// across the sidebar and inspector, and stays after leaving the page. Hiding it gives the
-    /// table the soft edge every other page has.
-    @ViewBuilder
-    func softTopEdge() -> some View {
-        if #available(macOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else {
-            self
-        }
     }
 }
 

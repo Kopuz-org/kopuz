@@ -226,7 +226,6 @@ struct CatalogDetailPage: View {
             }
             .padding(.bottom, 24)
         }
-        .washedToolbar()
         .navigationTitle(detail?.title ?? title)
         .task(id: chip ?? id) { await load() }
     }

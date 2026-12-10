@@ -381,7 +381,7 @@ private struct VolumeRow: View {
 /// its inner points wandering on slow, unrelated cycles. It stops when `animate` is off and
 /// picks up where it stopped. The colors are capped in brightness so white text holds contrast
 /// on a white cover.
-private struct CoverWash: View {
+struct CoverWash: View {
     let ref: Kopuz_V1_ArtworkRef?
     let animate: Bool
     @State private var colors: [Color]

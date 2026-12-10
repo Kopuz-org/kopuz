@@ -31,6 +31,10 @@ struct PlayerBar: View {
         .disabled(!daemon.connected)
     }
 
+    /// A wash of the window's own colour inside the glass. macOS 27 draws plain glass nearly
+    /// clear, so bright covers under the bar would take the contrast from the title and scrubber.
+    static let glassTint = Color(nsColor: .windowBackgroundColor).opacity(0.5)
+
     fileprivate enum Density {
         case full, noSlider, essential, compact
     }
@@ -238,6 +242,33 @@ private struct Extras: View {
     }
 }
 
+/// Clips a page at its trailing edge only. Shelves and header washes run on under the floating
+/// sidebar on purpose, but under the inspector a sliver of an overflowing tile smears into a
+/// blurred blob behind its content, so they stop at the inspector's edge (or the window's).
+private struct TrailingEdge: Shape {
+    func path(in rect: CGRect) -> Path {
+        let reach: CGFloat = 100_000
+        return Path(CGRect(x: rect.minX - reach, y: rect.minY - reach, width: rect.width + reach, height: rect.height + reach * 2))
+    }
+}
+
+/// Fades the page into the window background behind the bar, from a little above its top edge
+/// to its middle, and holds it solid below, so covers and rows do not show at full colour through
+/// the glass. It paints rather than masks: a mask on the page does not reach its scroll view's
+/// content on macOS 27. Tables take no scroll edge effect, so they rely on this too.
+private struct PlayerBarFade: View {
+    var body: some View {
+        let base = Color(nsColor: .windowBackgroundColor)
+        VStack(spacing: 0) {
+            LinearGradient(colors: [base.opacity(0), base.opacity(0.9), base], startPoint: .top, endPoint: .bottom)
+                .frame(height: PlayerBar.height * 0.5 + 20)
+            base.frame(height: PlayerBar.height * 0.5 + PlayerBar.bottomInset)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A borderless symbol button for the bar: secondary until hovered or pressed, the accent when
 /// it is on, with the hover highlight the system gives toolbar items.
 private struct BarButton: ButtonStyle {
@@ -346,36 +377,25 @@ extension View {
     /// table crashes in SwiftUI's table coordinator (AGGraphGetAttributeSubgraph precondition).
     func withPlayerBar() -> some View {
         contentMargins(.bottom, PlayerBar.clearance, for: .scrollContent)
-            .playerBarFade()
+            .overlay(alignment: .bottom) {
+                PlayerBarFade()
+                    .ignoresSafeArea(.container, edges: [.horizontal, .bottom])
+            }
             .overlay(alignment: .bottom) { PlayerBar() }
+            .overlayScrollers()
+            .clipShape(TrailingEdge())
             // The split view sizes the detail column from the page's ideal width when the
             // inspector opens; a shelf or a table reports its full content width there and
             // pushes the inspector past the window's edge.
             .frame(minWidth: 0, idealWidth: 420, maxWidth: .infinity)
     }
 
-    /// Fades the page out under the lower half of the bar and the gap beneath it. Tables take no
-    /// scroll edge effect, so without this their rows show plainly below the capsule. The mask
-    /// spans every safe area edge: a mask bounded by the safe area clips header washes and
-    /// scrolled content where they run under the toolbar and the floating sidebar.
-    private func playerBarFade() -> some View {
-        mask {
-            VStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: PlayerBar.height * 0.6)
-                Color.clear
-                    .frame(height: PlayerBar.bottomInset)
-            }
-            .ignoresSafeArea()
-        }
-    }
-
     /// The player bar's glass: a capsule, like the system's own floating bars.
     @ViewBuilder
     func glassCapsule() -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: .capsule)
+            background(PlayerBar.glassTint, in: .capsule)
+                .glassEffect(.regular, in: .capsule)
         } else {
             background(.bar, in: .capsule)
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
