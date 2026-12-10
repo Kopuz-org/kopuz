@@ -58,7 +58,7 @@ struct DownloadsPage: View {
                     VStack(alignment: .leading, spacing: 10) {
                         SectionHeading(title: "On This Mac")
                             .padding(.horizontal, 28)
-                        TrackRows(tracks: kept) { daemon.play(tracks: kept, at: $0) }
+                        TrackRows(tracks: kept) { Playback.shared.play(row: $0, of: kept, in: .songs("downloads")) }
                             .padding(.horizontal, 18)
                     }
                 }

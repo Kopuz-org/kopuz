@@ -28,6 +28,9 @@ struct ContentView: View {
                         .withPlayerBar()
                     }
             }
+            // Search swaps the whole stack, results for the pages that were open; sliding those
+            // off as a pop would show the page under them for a moment.
+            .transaction(value: shell.searching) { $0.disablesAnimations = true }
             .overlay(alignment: .bottom) {
                 if let notice = daemon.notice {
                     NoticeToast(notice: notice)
@@ -53,7 +56,7 @@ struct ContentView: View {
             if shell.fullPlayer {
                 NowPlayingView()
                     .ignoresSafeArea()
-                    .transition(.move(edge: .bottom))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
         }
         .overlay {
@@ -63,15 +66,17 @@ struct ContentView: View {
                 Welcome()
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: shell.fullPlayer)
         .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
+        .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
         .sheet(item: $shell.prompt) { prompt in
             PlaylistNamePrompt(prompt: prompt)
         }
         .sheet(item: $shell.editing) { track in
             MetadataEditor(track: track)
         }
+        .sheet(item: Bindable(TagSheets.shared).sheet) { $0 }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
             await Plugins.shared.load()
@@ -85,7 +90,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var page: some View {
-        if !shell.query.trimmingCharacters(in: .whitespaces).isEmpty {
+        if shell.searching {
             SearchPage(query: shell.query)
         } else {
             switch shell.section ?? .home {
@@ -125,6 +130,7 @@ struct Sidebar: View {
             Section("Library", isExpanded: $libraryExpanded) {
                 rows(library)
             }
+            PinnedSection()
             Section(isExpanded: $playlistsExpanded) {
                 rows([.playlists])
                 let filed = Set(daemon.folders.flatMap(\.playlistIds))
@@ -140,6 +146,7 @@ struct Sidebar: View {
                                 SidebarIcon(symbol: "folder")
                             }
                             .lineLimit(1)
+                            .contextMenu { FolderMenu(folder: folder) }
                         }
                     }
                 }
@@ -172,6 +179,7 @@ struct Sidebar: View {
             }
             .lineLimit(1)
             .tag(destination)
+            .reselectable(destination)
         }
     }
 
@@ -187,6 +195,14 @@ struct Sidebar: View {
         if daemon.capabilities.scanFolders { destinations.append(.folders) }
         destinations += [.downloads, .stats]
         return destinations
+    }
+}
+
+private extension View {
+    /// The list only reports a selection that changed, so a click on the row already selected
+    /// would not take it back to its root without this.
+    func reselectable(_ destination: Destination) -> some View {
+        simultaneousGesture(TapGesture().onEnded { Shell.shared.select(destination) })
     }
 }
 
@@ -231,6 +247,7 @@ private struct PlaylistRow: View {
             }
         }
         .tag(Destination.playlist(playlist.id))
+        .reselectable(.playlist(playlist.id))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
         .dropDestination(for: String.self) { keys, _ in
@@ -462,13 +479,12 @@ private struct Welcome: View {
 
 extension View {
     /// Content runs under the window toolbar behind a soft scroll edge, its controls on their own
-    /// glass. Set once on the window: a page that sets its own toolbar background loses it when
-    /// the inspector rebuilds the split view, and the toolbar falls back to an opaque band.
+    /// glass. The toolbar background stays the system's: hiding it also takes away the header
+    /// surface macOS 27 draws over the content.
     @ViewBuilder
     func clearToolbar() -> some View {
         if #available(macOS 26.0, *) {
             scrollEdgeEffectStyle(.soft, for: .top)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
             self
         }
@@ -476,12 +492,12 @@ extension View {
 }
 
 extension View {
-    /// Keeps every scroll view in the window on overlay scrollers, also when the system setting
-    /// shows scroll bars always: a legacy scroller sits in an opaque track that cuts the page's
-    /// wash and the toolbar glass off at the window's trailing edge. SwiftUI offers no scroller
-    /// style, so a probe sets the AppKit one on each scroll view in its window when it lands in
-    /// one, when SwiftUI updates it, and when the system preference changes. Attach it where new
-    /// scroll views appear: the window's root and each page.
+    /// Keeps the window's scroll views, other than lists and tables, on overlay scrollers, also
+    /// when the system setting shows scroll bars always: a legacy scroller sits in an opaque
+    /// track that cuts the page's wash and the toolbar glass off at the window's trailing edge.
+    /// SwiftUI offers no scroller style, so a probe sets the AppKit one on each scroll view in its
+    /// window when it lands in one, when SwiftUI updates it, and when the system preference
+    /// changes. Attach it where new scroll views appear: the window's root and each page.
     func overlayScrollers() -> some View {
         background(OverlayScrollers())
     }
@@ -529,7 +545,10 @@ private struct OverlayScrollers: NSViewRepresentable {
         }
 
         private static func apply(in view: NSView) {
-            if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+            // A List or Table puts the system style back on its next update, inside SwiftUI's
+            // graph update; with a legacy scroller showing, that resizes the table mid-update and
+            // lays out its row hosting views re-entrantly, which aborts on macOS 27.
+            if let scroll = view as? NSScrollView, !(scroll.documentView is NSTableView), scroll.scrollerStyle != .overlay {
                 scroll.scrollerStyle = .overlay
             }
             for subview in view.subviews { apply(in: subview) }

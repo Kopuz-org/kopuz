@@ -6,9 +6,16 @@ import SwiftUI
 struct NowPlayingView: View {
     private var daemon: Daemon { .shared }
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-    @State private var side: Pane? = .lyrics
+
+    /// How Now Playing opens and closes, and how what sits beside the artwork comes and goes, so
+    /// the lyrics travel with the cover: a plain fade when motion is reduced.
+    static func motion(reduced: Bool) -> Animation {
+        reduced ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)
+    }
 
     var body: some View {
+        @Bindable var shell = Shell.shared
+        let side = shell.nowPlayingSide
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
         GeometryReader { proxy in
@@ -16,16 +23,20 @@ struct NowPlayingView: View {
             HStack(spacing: metrics.gap) {
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
+                    .transaction { if reduceMotion { $0.animation = nil } }
                 if let side {
-                    Group {
+                    ZStack {
                         switch side {
-                        case .lyrics: LyricsPane(large: true)
-                        case .queue: QueuePane()
-                        case .panels: panels(track)
+                        case .lyrics: LyricsPane(large: true).transition(.opacity)
+                        case .queue: QueuePane().transition(.opacity)
+                        case .panels: panels(track).transition(.opacity)
                         }
                     }
+                    // Switching between lyrics and the queue crossfades in place; showing or
+                    // hiding the column slides it with the artwork's resize.
+                    .animation(.easeInOut(duration: 0.2), value: side)
                     .frame(width: metrics.column, height: metrics.height)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, metrics.margin)
@@ -40,11 +51,11 @@ struct NowPlayingView: View {
                 .accessibilityHidden(true)
         }
         .overlay(alignment: .topTrailing) {
-            NowPlayingControls(side: $side)
+            NowPlayingControls(side: $shell.nowPlayingSide)
                 .padding(.top, 14)
                 .padding(.trailing, 16)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: side)
+        .animation(Self.motion(reduced: reduceMotion), value: side)
     }
 
     private var reduceMotion: Bool {
@@ -113,6 +124,9 @@ private struct PlayerColumn: View {
         VStack(spacing: 0) {
             Artwork(ref: artwork, hq: true)
                 .cover(cover, radius: min(max(cover * 0.025, 10), 16))
+                .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
+                    if let track = daemon.track { TrackMenu(track: track, play: nil) }
+                }
                 .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
                 .scaleEffect(daemon.playing ? 1 : 0.95)
                 .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
@@ -156,10 +170,7 @@ private struct PlayerColumn: View {
                     .frame(width: 30, height: 30)
                     .background(.white.opacity(0.14), in: .circle)
                 Menu {
-                    TrackMenu(track: track) {
-                        daemon.seek(to: 0)
-                        if !daemon.playing { daemon.toggle() }
-                    }
+                    TrackMenu(track: track, play: nil)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))

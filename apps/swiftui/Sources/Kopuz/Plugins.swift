@@ -142,7 +142,7 @@ private struct PluginPanelView: View {
         case .tracks(let list):
             let found = tracks[list.keys.joined(separator: ",")] ?? []
             if !found.isEmpty {
-                TrackRows(tracks: found) { daemon.play(tracks: found, at: $0) }
+                TrackRows(tracks: found) { Playback.shared.play(row: $0, of: found, in: .songs("plugin")) }
                     .padding(.horizontal, 18)
             }
         case .action(let button):

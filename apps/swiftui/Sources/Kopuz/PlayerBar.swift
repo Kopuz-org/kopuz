@@ -59,12 +59,7 @@ private struct NowPlaying: View {
     var body: some View {
         let track = daemon.track
         HStack(spacing: 10) {
-            Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
-                .cover(40, radius: 5)
-                .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-                .onTapGesture { if track != nil { shell.fullPlayer = true } }
-                .help("Now Playing")
-                .accessibilityAddTraits(.isButton)
+            BarCover(track: track)
             if let track {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(track.title)
@@ -95,12 +90,53 @@ private struct NowPlaying: View {
             }
         }
         .contentShape(.rect)
+        .contextMenu {
+            if let track { TrackMenu(track: track, play: nil) }
+        }
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
     }
 
     private var reduceMotion: Bool {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+}
+
+/// The playing song's cover, which opens Now Playing: under the pointer it dims and shows the
+/// expand glyph, as Music's does.
+private struct BarCover: View {
+    let track: Track?
+    @State private var hovering = false
+
+    var body: some View {
+        let open = track != nil
+        Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
+            .cover(40, radius: 5)
+            .overlay {
+                if open && hovering {
+                    ZStack {
+                        Color.black.opacity(0.35)
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                    .transition(.opacity)
+                }
+            }
+            .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+            .contentShape(.rect(cornerRadius: 5, style: .continuous))
+            .onTapGesture { if open { Shell.shared.fullPlayer = true } }
+            .onHover { hovering = $0 }
+            .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
+                if let track { TrackMenu(track: track, play: nil) }
+            }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .help(open ? "Open Full Player" : "Not Playing")
+            .accessibilityElement()
+            .accessibilityLabel("Open full player")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if open { Shell.shared.fullPlayer = true } }
     }
 }
 
