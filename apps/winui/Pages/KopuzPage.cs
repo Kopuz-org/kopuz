@@ -1,0 +1,153 @@
+using Grpc.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
+
+namespace Kopuz.Pages;
+
+/// <summary>
+/// A page that reads from the daemon: it loads when shown, reloads when the library or source changes,
+/// keeps its rows' playing and favorite marks current, and cancels its reads when left.
+/// </summary>
+public class KopuzPage : Page
+{
+    private CancellationTokenSource? _visit;
+    private CancellationTokenSource? _load;
+    private readonly List<TrackSet> _sets = [];
+
+    protected object? Parameter { get; private set; }
+
+    /// <summary>The nav item this page belongs under, so the pane can mark it.</summary>
+    public virtual string? Section => null;
+
+    /// <summary>Pages that show playlists re-read when the playlist catalog changes.</summary>
+    protected virtual bool ReloadsOnPlaylists => false;
+
+    protected override void OnNavigatedTo(NavigationEventArgs args)
+    {
+        base.OnNavigatedTo(args);
+        var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
+        Parameter = args.Parameter;
+        _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+        Session.LibraryChanged += OnLibraryChanged;
+        Session.PlaylistsChanged += OnPlaylistsChanged;
+        Session.FavoritesChanged += RefreshRows;
+        Session.Daemon.TrackChanged += RefreshRows;
+        Session.Daemon.PropertyChanged += OnDaemonChanged;
+        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled)
+        {
+            RefreshRows();
+            return;
+        }
+        Reload();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs args)
+    {
+        base.OnNavigatedFrom(args);
+        Session.LibraryChanged -= OnLibraryChanged;
+        Session.PlaylistsChanged -= OnPlaylistsChanged;
+        Session.FavoritesChanged -= RefreshRows;
+        Session.Daemon.TrackChanged -= RefreshRows;
+        Session.Daemon.PropertyChanged -= OnDaemonChanged;
+        _visit?.Cancel();
+        _load?.Cancel();
+    }
+
+    private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(Daemon.Connected) && !Session.Daemon.Connected) ShowDisconnected();
+    }
+
+    private void OnLibraryChanged() => Reload();
+
+    private void OnPlaylistsChanged()
+    {
+        if (ReloadsOnPlaylists) Reload();
+    }
+
+    protected void Reload()
+    {
+        _load?.Cancel();
+        if (!Session.Daemon.Connected)
+        {
+            ShowDisconnected();
+            return;
+        }
+        var visit = _visit?.Token ?? Session.Lifetime;
+        var load = CancellationTokenSource.CreateLinkedTokenSource(visit);
+        _load = load;
+        _ = RunAsync(load);
+    }
+
+    private async Task RunAsync(CancellationTokenSource load)
+    {
+        try
+        {
+            _sets.Clear();
+            await LoadAsync(load.Token);
+        }
+        catch (RpcException error) when (!load.IsCancellationRequested)
+        {
+            ShowError(error);
+        }
+        catch (RpcException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Reads what the page shows; a failure lands in <see cref="ShowError"/>.</summary>
+    protected virtual Task LoadAsync(CancellationToken token) => Task.CompletedTask;
+
+    protected virtual void ShowDisconnected()
+    {
+    }
+
+    protected virtual void ShowError(RpcException error) => Session.Error(error);
+
+    /// <summary>Rows in this set get their playing and favorite marks updated while the page shows.</summary>
+    protected TrackSet Track(TrackSet set)
+    {
+        _sets.Add(set);
+        return set;
+    }
+
+    private void RefreshRows()
+    {
+        foreach (var set in _sets) set.Refresh();
+        OnRowsRefreshed();
+    }
+
+    protected virtual void OnRowsRefreshed()
+    {
+    }
+
+    /// <summary>The centered message pages show for empty, failed and disconnected states.</summary>
+    protected static StackPanel Message(string glyph, string title, string detail, params (string Label, Action Run, bool Accent)[] actions)
+    {
+        var panel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(24, 48, 24, 48) };
+        panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Margin = new Thickness(0, 0, 0, 8), Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] });
+        panel.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
+        if (detail.Length > 0)
+            panel.Children.Add(new TextBlock { Text = detail, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+        if (actions.Length > 0)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };
+            foreach (var (label, run, accent) in actions)
+            {
+                var button = new Button { Content = label };
+                if (accent) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                button.Click += (_, _) => run();
+                row.Children.Add(button);
+            }
+            panel.Children.Add(row);
+        }
+        return panel;
+    }
+
+    protected static StackPanel Disconnected() =>
+        Message("", "Connecting to Kopuz…", "Your music will appear as soon as the Kopuz service answers.");
+}

@@ -1,0 +1,74 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace Kopuz.Controls;
+
+/// <summary>A titled, horizontally scrolling row of tiles, paged by its arrow buttons like the Microsoft Store's.</summary>
+public sealed partial class Shelf : UserControl
+{
+    private ScrollViewer? _scroller;
+    private Action? _seeAll;
+
+    public Shelf()
+    {
+        InitializeComponent();
+    }
+
+    public Shelf(string title, IReadOnlyList<Tile> tiles, Action? seeAll = null, string? strapline = null) : this()
+    {
+        HeaderText.Text = title;
+        if (strapline is { Length: > 0 })
+        {
+            StraplineText.Text = strapline;
+            StraplineText.Visibility = Visibility.Visible;
+        }
+        Items.ItemsSource = tiles;
+        _seeAll = seeAll;
+        SeeAllButton.Visibility = seeAll is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnItemClick(object sender, ItemClickEventArgs args) => (args.ClickedItem as Tile)?.Open?.Invoke();
+
+    private void OnSeeAll(object sender, RoutedEventArgs args) => _seeAll?.Invoke();
+
+    private void OnItemsLoaded(object sender, RoutedEventArgs args)
+    {
+        _scroller ??= Find<ScrollViewer>(Items);
+        if (_scroller is null) return;
+        _scroller.ViewChanged += (_, _) => UpdateArrows();
+        _scroller.SizeChanged += (_, _) => UpdateArrows();
+        UpdateArrows();
+    }
+
+    private void UpdateArrows()
+    {
+        if (_scroller is null) return;
+        LeftButton.IsEnabled = _scroller.HorizontalOffset > 1;
+        RightButton.IsEnabled = _scroller.HorizontalOffset < _scroller.ScrollableWidth - 1;
+        var scrolls = _scroller.ScrollableWidth > 1;
+        LeftButton.Visibility = RightButton.Visibility = scrolls ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnLeft(object sender, RoutedEventArgs args) => Page(-1);
+
+    private void OnRight(object sender, RoutedEventArgs args) => Page(1);
+
+    private void Page(int direction)
+    {
+        if (_scroller is null) return;
+        var step = Math.Max(200, _scroller.ViewportWidth - 180);
+        _scroller.ChangeView(Math.Clamp(_scroller.HorizontalOffset + direction * step, 0, _scroller.ScrollableWidth), null, null);
+    }
+
+    private static T? Find<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is T found) return found;
+            if (Find<T>(child) is { } deeper) return deeper;
+        }
+        return null;
+    }
+}

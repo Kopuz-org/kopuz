@@ -1,0 +1,172 @@
+using Grpc.Core;
+using Kopuz.V1;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Kopuz;
+
+/// <summary>What every page can reach: the daemon, the active source, favorites, playlists, navigation and notices.</summary>
+internal static class Session
+{
+    private static DispatcherQueueTimer? _refresh;
+    private static CancellationTokenSource? _load;
+
+    public static Daemon Daemon { get; private set; } = null!;
+    public static MainWindow Window { get; private set; } = null!;
+    public static CancellationToken Lifetime => Window.Lifetime;
+    public static XamlRoot XamlRoot => Window.Content.XamlRoot;
+
+    public static SourceInfo? Source { get; private set; }
+    public static SourceCapabilities Capabilities => Source?.Capabilities ?? new SourceCapabilities();
+    public static IReadOnlyList<SourceInfo> Sources { get; private set; } = [];
+    public static HashSet<string> Favorites { get; private set; } = new(StringComparer.Ordinal);
+    public static bool FavoritesKnown { get; private set; }
+    public static PlaylistCatalog Playlists { get; private set; } = new();
+    public static NetworkStatus? Network { get; private set; }
+
+    public static bool CanEditPlaylists => Daemon.Connected &&
+        Capabilities.Playlists is PlaylistCapability.AddRemove or PlaylistCapability.Reorder;
+
+    /// <summary>The library or source changed: pages re-read what they show.</summary>
+    public static event Action? LibraryChanged;
+    public static event Action? SourceChanged;
+    public static event Action? FavoritesChanged;
+    public static event Action? PlaylistsChanged;
+    public static event Action? NetworkChanged;
+
+    public static void Start(MainWindow window, Daemon daemon)
+    {
+        Window = window;
+        Daemon = daemon;
+        _refresh = window.DispatcherQueue.CreateTimer();
+        _refresh.Interval = TimeSpan.FromMilliseconds(200);
+        _refresh.IsRepeating = false;
+        _refresh.Tick += (_, _) => _ = RefreshAsync();
+        daemon.CatalogChanged += () =>
+        {
+            _refresh.Stop();
+            _refresh.Start();
+        };
+        daemon.NetworkChanged += network =>
+        {
+            Network = network;
+            NetworkChanged?.Invoke();
+        };
+        daemon.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(Daemon.Connected) || daemon.Connected) return;
+            _load?.Cancel();
+            Source = null;
+            Sources = [];
+            FavoritesKnown = false;
+            SourceChanged?.Invoke();
+        };
+    }
+
+    public static async Task RefreshAsync()
+    {
+        if (!Daemon.Connected) return;
+        _load?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _load = request;
+        var token = request.Token;
+        try
+        {
+            var sources = await Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested) return;
+            Sources = sources.Sources;
+            Source = sources.Sources.FirstOrDefault(source => source.Active);
+            SourceChanged?.Invoke();
+            LibraryChanged?.Invoke();
+            await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token));
+        }
+        catch (RpcException error) when (!token.IsCancellationRequested)
+        {
+            Error(error);
+        }
+        catch (RpcException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_load, request)) _load = null;
+        }
+    }
+
+    public static async Task RefreshPlaylistsAsync(CancellationToken token = default)
+    {
+        try
+        {
+            var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(),
+                cancellationToken: token == default ? Lifetime : token);
+            Playlists = catalog;
+            PlaylistsChanged?.Invoke();
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private static async Task RefreshFavoritesAsync(CancellationToken token)
+    {
+        try
+        {
+            var favorites = await Daemon.Api.GetFavoritesAsync(new GetFavoritesRequest(), cancellationToken: token);
+            Favorites = new HashSet<string>(favorites.Refs, StringComparer.Ordinal);
+            FavoritesKnown = true;
+        }
+        catch (RpcException)
+        {
+            FavoritesKnown = false;
+        }
+        FavoritesChanged?.Invoke();
+    }
+
+    private static async Task RefreshNetworkAsync(CancellationToken token)
+    {
+        try
+        {
+            Network = await Daemon.Api.GetNetworkStatusAsync(new GetNetworkStatusRequest(), cancellationToken: token);
+            NetworkChanged?.Invoke();
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    public static bool IsFavorite(string key) => Favorites.Contains(key);
+
+    public static void SetFavorite(string key, bool favorite)
+    {
+        if (favorite) Favorites.Add(key);
+        else Favorites.Remove(key);
+        FavoritesChanged?.Invoke();
+        Daemon.SetFavorite(key, favorite);
+    }
+
+    public static void Navigate(Type page, object? parameter = null) => Window.Navigate(page, parameter);
+
+    public static void Notify(string message, InfoBarSeverity severity = InfoBarSeverity.Informational) =>
+        Window.ShowNotice(message, severity);
+
+    public static void Error(RpcException error)
+    {
+        if (error.StatusCode != StatusCode.Cancelled) Notify(error.Status.Detail, InfoBarSeverity.Error);
+    }
+
+    /// <summary>Runs a daemon call, reporting its failure as a notice; false when it failed.</summary>
+    public static async Task<bool> Try(Func<CancellationToken, Task> call)
+    {
+        try
+        {
+            await call(Lifetime);
+            return true;
+        }
+        catch (RpcException error)
+        {
+            Error(error);
+            return false;
+        }
+    }
+}

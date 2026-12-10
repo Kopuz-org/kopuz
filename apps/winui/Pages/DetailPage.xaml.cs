@@ -1,0 +1,405 @@
+using Grpc.Core;
+using Kopuz.Controls;
+using Kopuz.V1;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Page = Kopuz.V1.Page;
+
+namespace Kopuz.Pages;
+
+/// <summary>An album, playlist, genre or a source's own page: a hero with the cover and commands, then its songs.</summary>
+public sealed partial class DetailPage : KopuzPage
+{
+    private const uint PageSize = 200;
+    private TrackSet? _set;
+    private Func<QueueContext>? _context;
+    private Action<MenuFlyout>? _menu;
+    private string? _artistKey;
+    private string? _continuation;
+    private Func<Task>? _loadMore;
+    private PlaylistInfo? _playlist;
+
+    public DetailPage()
+    {
+        InitializeComponent();
+        SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
+        HeroContent.SizeChanged += (_, args) => Wash.Height = args.NewSize.Height;
+    }
+
+    private Detail? Target => Parameter as Detail;
+
+    public override string? Section => Target is Detail.Playlist playlist ? $"playlist:{playlist.Id}" : null;
+
+    protected override bool ReloadsOnPlaylists => Target is Detail.Playlist;
+
+    private void ApplyWidth(double width)
+    {
+        var narrow = width < 640;
+        CoverFrame.Width = CoverFrame.Height = narrow ? 140 : width < 900 ? 184 : 232;
+        HeroContent.Padding = new Thickness(narrow ? 20 : 36, 36, narrow ? 20 : 36, 24);
+        TitleText.Style = (Style)Application.Current.Resources[narrow ? "TitleTextBlockStyle" : "TitleLargeTextBlockStyle"];
+    }
+
+    protected override void ShowDisconnected()
+    {
+        List.ItemsSource = null;
+        State.Content = Disconnected();
+    }
+
+    protected override async Task LoadAsync(CancellationToken token)
+    {
+        Reset();
+        switch (Target)
+        {
+            case Detail.Album album:
+                await LoadAlbumAsync(album, token);
+                break;
+            case Detail.Playlist playlist:
+                await LoadPlaylistAsync(playlist, token);
+                break;
+            case Detail.Genre genre:
+                await LoadGenreAsync(genre, token);
+                break;
+            case Detail.Catalog catalog:
+                await LoadCatalogAsync(catalog, token);
+                break;
+        }
+        var empty = _set is null || _set.Items.Count == 0;
+        PlayButton.IsEnabled = ShuffleButton.IsEnabled = QueueButton.IsEnabled = !empty || _context is not null;
+        Header.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        if (empty && State.Content is null)
+            State.Content = Message(Target is Detail.Playlist ? "" : "",
+                Target is Detail.Playlist ? "This playlist is empty" : "Nothing here yet",
+                Target is Detail.Playlist ? "Add songs from any song's menu with “Add to playlist”." : "");
+    }
+
+    private void Reset()
+    {
+        State.Content = null;
+        Shelves.Children.Clear();
+        MoreRowsButton.Visibility = Visibility.Collapsed;
+        DescriptionText.Visibility = ArtistLink.Visibility = Visibility.Collapsed;
+        _artistKey = null;
+        _continuation = null;
+        _loadMore = null;
+        _menu = null;
+        _playlist = null;
+        List.CanReorderItems = List.CanDragItems = List.AllowDrop = false;
+    }
+
+    private void ShowHero(string kind, string title, string? artist, string? artistKey, string meta, string? art, string glyph, string? description = null)
+    {
+        KindText.Text = kind.ToUpperInvariant();
+        TitleText.Text = title;
+        ToolTipService.SetToolTip(TitleText, title);
+        ArtistText.Text = artist ?? "";
+        _artistKey = artistKey;
+        ArtistLink.Visibility = string.IsNullOrEmpty(artist) ? Visibility.Collapsed : Visibility.Visible;
+        ArtistLink.IsEnabled = artistKey is { Length: > 0 };
+        MetaText.Text = meta;
+        CoverGlyph.Glyph = glyph;
+        Art.SetKey(Cover, art);
+        Art.SetKey(Backdrop, art);
+        Wash.Visibility = art is null ? Visibility.Collapsed : Visibility.Visible;
+        DescriptionText.Text = description ?? "";
+        DescriptionText.Visibility = string.IsNullOrWhiteSpace(description) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ShowTracks(TrackSet set)
+    {
+        _set = Track(set);
+        Header.SetColumns(set.Columns);
+        List.ItemsSource = set.Items;
+    }
+
+    private static string Length(IEnumerable<TrackInfo> tracks) =>
+        Format.Length((ulong)tracks.Where(track => track.HasDurationMs).Sum(track => (decimal)track.DurationMs));
+
+    // ---- Album ----
+
+    private async Task LoadAlbumAsync(Detail.Album target, CancellationToken token)
+    {
+        var album = target.Info;
+        var tracksCall = Session.Daemon.Api.GetAlbumTracksAsync(new AlbumTracksRequest { Id = target.Id, Page = new Page { Limit = 1000 } },
+            cancellationToken: token).ResponseAsync;
+        if (album is null)
+            album = (await Session.Daemon.Api.GetAlbumAsync(new AlbumRef { Id = target.Id }, cancellationToken: token)).Album;
+        var tracks = await tracksCall;
+        token.ThrowIfCancellationRequested();
+        var title = album?.Title ?? tracks.Items.FirstOrDefault()?.Album ?? "Album";
+        var artist = album?.Artist ?? tracks.Items.FirstOrDefault()?.Artist;
+        var artistKey = album?.HasArtistKey == true ? album.ArtistKey : tracks.Items.FirstOrDefault()?.Credits.FirstOrDefault(credit => credit.HasKey)?.Key;
+        ShowHero("Album", title, artist, artistKey,
+            Format.Join(album?.Year > 0 ? album.Year.ToString() : null, album?.Genre, Format.Count(tracks.Total, "song"), Length(tracks.Items)),
+            album is not null ? Art.For(album) : Art.For(tracks.Items.FirstOrDefault()), "");
+        _context = () => new QueueContext { Album = new QueueContext.Types.Id { Id_ = target.Id } };
+        var multiDisc = tracks.Items.Select(track => track.HasDiscNumber ? track.DiscNumber : 1).Distinct().Count() > 1;
+        var set = new TrackSet(TrackColumns.AlbumTracks with { Artist = tracks.Items.Select(track => track.Artist).Distinct().Count() > 1 }, _context);
+        foreach (var track in tracks.Items) set.Add(track);
+        ShowTracks(set);
+        _menu = menu =>
+        {
+            if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, tracks.Items.ToArray());
+            if (Session.Capabilities.AlbumRadio)
+                Actions.Add(menu, "Start album radio", "", () => Session.Daemon.Play(new QueueContext
+                {
+                    AlbumRadio = new QueueContext.Types.Id { Id_ = target.Id },
+                }));
+            if (_artistKey is { } key)
+                Actions.Add(menu, "Go to artist", "", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
+        };
+        if (multiDisc) MetaText.Text += $" · {tracks.Items.Select(track => track.DiscNumber).Distinct().Count()} discs";
+
+        if (artistKey is { Length: > 0 })
+        {
+            try
+            {
+                var more = await Session.Daemon.Api.GetAlbumsAsync(new AlbumsRequest
+                {
+                    Query = new AlbumQuery { ArtistKey = artistKey, Sort = { new AlbumOrder { Field = AlbumOrderField.Year, Descending = true } } },
+                    Page = new Page { Limit = 24 },
+                }, cancellationToken: token);
+                var others = more.Albums.Where(other => other.Id != target.Id).Select(Tiles.Album).ToList();
+                if (others.Count > 0) Shelves.Children.Add(new Shelf($"More by {artist}", others));
+            }
+            catch (RpcException) when (!token.IsCancellationRequested)
+            {
+            }
+        }
+    }
+
+    // ---- Playlist ----
+
+    private async Task LoadPlaylistAsync(Detail.Playlist target, CancellationToken token)
+    {
+        var playlist = Session.Playlists.Playlists.FirstOrDefault(entry => entry.Id == target.Id);
+        if (playlist is null)
+        {
+            var catalog = await Session.Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: token);
+            playlist = catalog.Playlists.FirstOrDefault(entry => entry.Id == target.Id);
+        }
+        if (playlist is null)
+        {
+            ShowHero("Playlist", "Playlist not found", null, null, "", null, "");
+            List.ItemsSource = null;
+            State.Content = Message("", "This playlist is gone", "It may have been deleted or belong to another source.");
+            return;
+        }
+        _playlist = playlist;
+        var keys = playlist.TrackKeys.ToArray();
+        _context = () => new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } };
+        var editable = Session.CanEditPlaylists;
+        var reorder = editable && Session.Capabilities.Playlists == PlaylistCapability.Reorder;
+        var set = new TrackSet(TrackColumns.Library, _context)
+        {
+            ExtraActions = editable ? (menu, item) =>
+            {
+                if (item.PlaylistIndex is not uint index) return;
+                Actions.Separate(menu);
+                Actions.Add(menu, "Remove from this playlist", "", () => _ = EditPlaylistAsync(playlist, keys, index, null));
+            } : null,
+        };
+        ShowTracks(set);
+        var loaded = 0;
+        async Task LoadPage()
+        {
+            var request = new TracksByKeysRequest();
+            request.Keys.AddRange(keys.Skip(loaded).Take((int)PageSize));
+            if (request.Keys.Count == 0) return;
+            var result = await Session.Daemon.Api.GetTracksByKeysAsync(request, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            var positions = request.Keys.Select((key, at) => (key, at: (uint)(loaded + at)))
+                .GroupBy(entry => entry.key, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => new Queue<uint>(group.Select(entry => entry.at)), StringComparer.Ordinal);
+            foreach (var track in result.Items)
+                set.Add(track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? index : null);
+            loaded += request.Keys.Count;
+            MoreRowsButton.Visibility = loaded < keys.Length ? Visibility.Visible : Visibility.Collapsed;
+        }
+        await LoadPage();
+        _loadMore = LoadPage;
+        ShowHero("Playlist", playlist.Name, null, null,
+            Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(set.Items.Select(item => item.Track)) : null),
+            Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "");
+        List.CanReorderItems = List.CanDragItems = List.AllowDrop = reorder && loaded >= keys.Length;
+        _menu = menu =>
+        {
+            var tiles = new MenuFlyout();
+            Actions.PlaylistMenu(tiles, playlist);
+            foreach (var item in tiles.Items.Skip(2).ToList())
+            {
+                tiles.Items.Remove(item);
+                menu.Items.Add(item);
+            }
+        };
+    }
+
+    private async Task EditPlaylistAsync(PlaylistInfo playlist, string[] keys, uint index, uint? destination)
+    {
+        try
+        {
+            var catalog = await Session.Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: Session.Lifetime);
+            var actual = catalog.Playlists.FirstOrDefault(entry => entry.Id == playlist.Id);
+            if (actual is null || !actual.TrackKeys.SequenceEqual(keys, StringComparer.Ordinal))
+            {
+                Session.Notify("The playlist changed elsewhere, so here is its latest order.", InfoBarSeverity.Warning);
+                await Session.RefreshPlaylistsAsync();
+                return;
+            }
+            if (destination is uint to)
+                await Session.Daemon.Api.ReorderPlaylistAsync(new ReorderPlaylistRequest { Id = playlist.Id, From = index, To = to },
+                    cancellationToken: Session.Lifetime);
+            else
+                await Session.Daemon.Api.RemovePlaylistTrackAsync(new RemovePlaylistTrackRequest { Id = playlist.Id, Index = index },
+                    cancellationToken: Session.Lifetime);
+            await Session.RefreshPlaylistsAsync();
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            await Session.RefreshPlaylistsAsync();
+        }
+    }
+
+    private void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (_playlist is null || _set is null || args.Items.FirstOrDefault() is not TrackItem item || item.PlaylistIndex is not uint from) return;
+        var to = _set.Items.IndexOf(item);
+        if (to < 0 || to == from) return;
+        _ = EditPlaylistAsync(_playlist, _playlist.TrackKeys.ToArray(), from, (uint)to);
+    }
+
+    // ---- Genre ----
+
+    private async Task LoadGenreAsync(Detail.Genre target, CancellationToken token)
+    {
+        _context = () => new QueueContext { Genre = new QueueContext.Types.Name { Name_ = target.Name } };
+        var set = new TrackSet(TrackColumns.Library, _context);
+        ShowTracks(set);
+        uint total = 0;
+        async Task LoadPage()
+        {
+            var page = await Session.Daemon.Api.GetGenreTracksAsync(new GenreTracksRequest
+            {
+                Genre = target.Name, Page = new Page { Offset = (uint)set.Items.Count, Limit = PageSize },
+            }, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            total = page.Total;
+            foreach (var track in page.Items) set.Add(track);
+            MoreRowsButton.Visibility = set.Items.Count < total ? Visibility.Visible : Visibility.Collapsed;
+        }
+        await LoadPage();
+        _loadMore = LoadPage;
+        ShowHero("Genre", target.Name, null, null, Format.Count(total, "song"), Art.For(set.Items.FirstOrDefault()?.Track), "");
+    }
+
+    // ---- A source's own page ----
+
+    private async Task LoadCatalogAsync(Detail.Catalog target, CancellationToken token)
+    {
+        var detail = await Session.Daemon.Api.GetCatalogDetailAsync(new CatalogDetailRequest { Kind = target.Kind, Id = target.Id },
+            cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        var kind = target.Kind switch
+        {
+            CatalogItemKind.CatalogItemAlbum => "Album",
+            CatalogItemKind.CatalogItemPlaylist => "Playlist",
+            CatalogItemKind.CatalogItemArtist => "Artist",
+            CatalogItemKind.CatalogItemPodcast => "Podcast",
+            _ => "",
+        };
+        ShowHero(kind, detail.Title.Length > 0 ? detail.Title : target.Title, detail.Subtitle, detail.HasArtistKey ? detail.ArtistKey : null,
+            Format.Join(detail.HasYear ? detail.Year : null, detail.HasOwner ? detail.Owner : null,
+                detail.Tracks.Count > 0 ? Format.Count(detail.Tracks.Count, "song") : null, detail.HasPlays ? detail.Plays : null),
+            detail.Artwork is null ? null : $"catalog:{target.Id}",
+            target.Kind == CatalogItemKind.CatalogItemArtist ? "" : "", detail.HasDescription ? detail.Description : null);
+        _context = null;
+        var set = new TrackSet(TrackColumns.Library);
+        foreach (var track in detail.Tracks) set.Add(track);
+        ShowTracks(set);
+        AddShelves(detail.Shelves);
+        _continuation = detail.HasContinuation && detail.Continuation.Length > 0 ? detail.Continuation : null;
+        MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
+        _loadMore = async () =>
+        {
+            if (_continuation is null) return;
+            var next = await Session.Daemon.Api.GetCatalogDetailAsync(new CatalogDetailRequest
+            {
+                Kind = target.Kind, Id = target.Id, Continuation = _continuation,
+            }, cancellationToken: token);
+            foreach (var track in next.Tracks) set.Add(track);
+            AddShelves(next.Shelves);
+            _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
+            MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
+        };
+        PlayButton.IsEnabled = set.Items.Count > 0;
+    }
+
+    private void AddShelves(IEnumerable<CatalogShelf> shelves)
+    {
+        foreach (var shelf in shelves.Where(shelf => shelf.Items.Count > 0))
+            Shelves.Children.Add(new Shelf(shelf.Title, shelf.Items.Select(Tiles.Catalog).ToList(), strapline: shelf.HasStrapline ? shelf.Strapline : null));
+    }
+
+    // ---- Commands ----
+
+    private void OnPlay(object sender, RoutedEventArgs args) => Play(false);
+
+    private void OnShuffle(object sender, RoutedEventArgs args) => Play(true);
+
+    private void Play(bool shuffle)
+    {
+        _set?.Play(0, shuffle);
+    }
+
+    private void OnQueue(object sender, RoutedEventArgs args)
+    {
+        _set?.Enqueue(QueueMode.Append);
+        Session.Notify($"Added {TitleText.Text} to the queue");
+    }
+
+    private void OnMore(object sender, RoutedEventArgs args)
+    {
+        var menu = new MenuFlyout();
+        if (_set is not null)
+            Actions.Add(menu, "Play next", "", () => _set.Enqueue(QueueMode.PlayNext));
+        _menu?.Invoke(menu);
+        Actions.Show(menu, MoreButton);
+    }
+
+    private void OnArtist(object sender, RoutedEventArgs args)
+    {
+        if (_artistKey is { } key) Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = ArtistText.Text });
+    }
+
+    private async void OnLoadMore(object sender, RoutedEventArgs args)
+    {
+        if (_loadMore is null) return;
+        MoreRowsButton.IsEnabled = false;
+        try
+        {
+            await _loadMore();
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            MoreRowsButton.IsEnabled = true;
+        }
+    }
+
+    private void OnListKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == Windows.System.VirtualKey.Enter && List.SelectedItem is TrackItem item)
+        {
+            item.Owner.Play(item);
+            args.Handled = true;
+        }
+    }
+}

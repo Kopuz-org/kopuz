@@ -1,0 +1,14 @@
+<UserControl
+    x:Class="Kopuz.Controls.VolumeControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <StackPanel Orientation="Horizontal" Spacing="2">
+        <Button x:Name="MuteButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnMute"
+                AutomationProperties.Name="Mute" ToolTipService.ToolTip="Mute">
+            <FontIcon x:Name="VolumeGlyph" Glyph="&#xE767;" FontSize="16" />
+        </Button>
+        <Slider x:Name="VolumeSlider" Width="96" Maximum="100" VerticalAlignment="Center"
+                ValueChanged="OnVolumeChanged" AutomationProperties.Name="Volume" />
+    </StackPanel>
+</UserControl>

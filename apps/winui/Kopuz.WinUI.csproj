@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -21,6 +21,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\common\i18n\locales\en.ftl" LogicalName="Kopuz.en.ftl" />
     <None Include="$(ApplicationIcon)" Link="Kopuz.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\kopuz\assets\logo-128.png" Link="Kopuz.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(KopuzDaemonPath)" Link="kopuzd.exe" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" Condition="'$(KopuzDaemonPath)' != ''" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
@@ -36,7 +37,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Protobuf Include="$(KopuzProtoDir)kopuz.proto" ProtoRoot="$(KopuzProtoDir)" GrpcServices="Client" Access="Internal" />
+    <Protobuf Include="$(KopuzProtoDir)kopuz.proto" ProtoRoot="$(KopuzProtoDir)" GrpcServices="Client" Access="Public" />
   </ItemGroup>
 
   <Target Name="KopuzCompileProto" BeforeTargets="MarkupCompilePass1" DependsOnTargets="Protobuf_Compile" />
@@ -52,5 +53,4 @@
     <MakeDir Directories="$(KopuzProtoDir)" />
     <WriteLinesToFile File="$(KopuzProtoDir)kopuz.proto" Lines="$([MSBuild]::Escape('$(KopuzProtoText)'))" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
-
 </Project>

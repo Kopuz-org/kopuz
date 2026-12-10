@@ -1,0 +1,91 @@
+<UserControl
+    x:Class="Kopuz.Controls.NowPlayingView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
+    RequestedTheme="Dark">
+
+    <Grid x:Name="Root" Background="#FF0B0B0B">
+        <Image x:Name="Backdrop" Stretch="UniformToFill" local:Art.Size="96" Opacity="0.9" />
+        <Rectangle>
+            <Rectangle.Fill>
+                <AcrylicBrush TintColor="#000000" TintOpacity="0.45" TintLuminosityOpacity="0.35" FallbackColor="#E0101010" />
+            </Rectangle.Fill>
+        </Rectangle>
+        <Rectangle>
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#33000000" Offset="0" />
+                    <GradientStop Color="#99000000" Offset="1" />
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
+        <Grid Padding="32,12,32,24" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid>
+                <Button Style="{StaticResource SubtleButton}" Click="OnClose" Padding="10"
+                        AutomationProperties.Name="Close now playing" ToolTipService.ToolTip="Back (Esc)">
+                    <FontIcon Glyph="&#xE70D;" FontSize="16" />
+                </Button>
+                <SelectorBar x:Name="SideTabs" HorizontalAlignment="Right" SelectionChanged="OnSideChanged">
+                    <SelectorBarItem x:Name="LyricsTab" Text="Lyrics" Tag="Lyrics" />
+                    <SelectorBarItem x:Name="QueueTab" Text="Up next" Tag="Queue" />
+                    <SelectorBarItem x:Name="NoneTab" Text="Artwork" Tag="None" />
+                </SelectorBar>
+            </Grid>
+
+            <Grid x:Name="Stage" Grid.Row="1" ColumnSpacing="48">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="ArtColumn" Width="*" />
+                    <ColumnDefinition x:Name="SideColumn" Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel x:Name="ArtStack" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="20" MaxWidth="520">
+                    <Border x:Name="CoverFrame" CornerRadius="12" Background="#22FFFFFF" HorizontalAlignment="Center"
+                            Width="420" Height="420">
+                        <Grid>
+                            <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="#55FFFFFF" />
+                            <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="840" />
+                        </Grid>
+                    </Border>
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="TitleText" Style="{StaticResource TitleTextBlockStyle}" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist" Foreground="#CCFFFFFF">
+                            <TextBlock x:Name="ArtistText" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="Normal"
+                                       TextTrimming="CharacterEllipsis" />
+                        </HyperlinkButton>
+                        <HyperlinkButton x:Name="AlbumLink" Padding="0" Click="OnAlbum" Foreground="#99FFFFFF">
+                            <TextBlock x:Name="AlbumText" TextTrimming="CharacterEllipsis" />
+                        </HyperlinkButton>
+                        <TextBlock x:Name="QualityText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="#80FFFFFF" />
+                    </StackPanel>
+                </StackPanel>
+                <Grid x:Name="SideHost" Grid.Column="1" MaxWidth="640">
+                    <controls:LyricsView x:Name="Lyrics" LineSize="26" />
+                    <controls:SidePanel x:Name="Queue" Visibility="Collapsed" />
+                </Grid>
+            </Grid>
+
+            <Grid Grid.Row="2" ColumnSpacing="16" MaxWidth="1100">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="3*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="10" VerticalAlignment="Top"
+                              Margin="0,4,0,0" Click="OnFavorite" AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
+                    <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="18" />
+                </ToggleButton>
+                <controls:Transport Grid.Column="1" />
+                <controls:VolumeControl Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

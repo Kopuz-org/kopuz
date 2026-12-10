@@ -42,6 +42,9 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal event Action? StateChanged;
     internal event Action? JobsChanged;
     internal event Action<NetworkStatus>? NetworkChanged;
+    internal event Action<Notice>? Noticed;
+    internal event Action? ConfigChanged;
+    internal event Action? TrackChanged;
     public Daemon(DispatcherQueue ui)
     {
         _ui = ui;
@@ -122,6 +125,8 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     public string Title { get => _title; private set => Set(ref _title, value); }
 
     public string Artist { get => _artist; private set => Set(ref _artist, value); }
+
+    internal TrackInfo? Track { get; private set; }
 
     public string ToggleGlyph => Playing ? "\uE769" : "\uE768";
 
@@ -255,6 +260,13 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             case Event.KindOneofCase.JobFinished:
                 _ui.TryEnqueue(() => JobsChanged?.Invoke());
                 break;
+            case Event.KindOneofCase.Notice:
+                var notice = update.Notice;
+                _ui.TryEnqueue(() => Noticed?.Invoke(notice));
+                break;
+            case Event.KindOneofCase.ConfigChanged:
+                _ui.TryEnqueue(() => ConfigChanged?.Invoke());
+                break;
             case Event.KindOneofCase.NetworkStatus:
                 var network = update.NetworkStatus;
                 _ui.TryEnqueue(() => NetworkChanged?.Invoke(network));
@@ -278,6 +290,9 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             Loaded = row is not null;
             Title = row?.Title ?? "Nothing playing";
             Artist = row?.Artist ?? "";
+            var changed = Track?.Key != row?.Key || !Equals(Track?.Artwork, row?.Artwork);
+            Track = row;
+            if (changed) TrackChanged?.Invoke();
             StateChanged?.Invoke();
         });
     }
@@ -304,6 +319,11 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
             {
                 Debug.WriteLine(status);
                 _positionPlaying = false;
+                if (Track is not null)
+                {
+                    Track = null;
+                    TrackChanged?.Invoke();
+                }
             }
             Connected = connected;
         });
