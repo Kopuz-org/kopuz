@@ -60,6 +60,13 @@ struct ContentView: View {
             }
         }
         .overlay {
+            if Palette.shared.isOpen {
+                PaletteView()
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
+        .overlay {
             if !daemon.connected {
                 Connecting()
             } else if daemon.sources.isEmpty {
@@ -183,16 +190,20 @@ struct Sidebar: View {
         }
     }
 
-    private var listen: [Destination] {
+    private var listen: [Destination] { Self.listen(daemon.capabilities) }
+
+    private var library: [Destination] { Self.library(daemon.capabilities) }
+
+    static func listen(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
         var destinations: [Destination] = [.home]
-        if daemon.capabilities.discover || !daemon.capabilities.pages.isEmpty { destinations.append(.discover) }
+        if capabilities.discover || !capabilities.pages.isEmpty { destinations.append(.discover) }
         destinations.append(.radio)
         return destinations
     }
 
-    private var library: [Destination] {
+    static func library(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
         var destinations: [Destination] = [.artists, .albums, .library, .favorites, .genres]
-        if daemon.capabilities.scanFolders { destinations.append(.folders) }
+        if capabilities.scanFolders { destinations.append(.folders) }
         destinations += [.downloads, .stats]
         return destinations
     }

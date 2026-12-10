@@ -95,6 +95,9 @@ struct KopuzApp: App {
                     .keyboardShortcut("n", modifiers: .command)
             }
             CommandGroup(after: .sidebar) {
+                Button("Command Palette…") { Palette.shared.isOpen.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Divider()
                 Button("Now Playing") { shell.fullPlayer.toggle() }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                 Divider()
