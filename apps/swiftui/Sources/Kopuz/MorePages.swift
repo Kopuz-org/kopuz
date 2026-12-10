@@ -88,9 +88,10 @@ private struct StationCard: View {
     var changed: () async -> Void
     @State private var hovering = false
 
-    private var playing: Bool {
-        daemon.track?.title == station.name && daemon.playing
-    }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var state: Playback.State { Playback.shared.state(of: .station(station.id)) }
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -111,9 +112,16 @@ private struct StationCard: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
-            if playing {
+            let state = state
+            if state == .loading {
+                PlayGlyph(state: .loading)
+                    .foregroundStyle(.tint)
+            } else if hovering, state != .idle {
+                PlayGlyph(state: state)
+                    .foregroundStyle(.tint)
+            } else if state != .idle {
                 Image(systemName: "waveform")
-                    .symbolEffect(.variableColor.iterative)
+                    .symbolEffect(.variableColor.iterative, isActive: state == .playing && !reduceMotion)
                     .foregroundStyle(.tint)
             } else if hovering {
                 Image(systemName: "play.fill")
@@ -124,7 +132,9 @@ private struct StationCard: View {
         .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
         .onHover { hovering = $0 }
-        .onTapGesture { play(station.streams.first?.id ?? "") }
+        .onTapGesture {
+            Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
+        }
         .contextMenu {
             if station.streams.count > 1 {
                 ForEach(station.streams, id: \.id) { stream in
@@ -172,7 +182,7 @@ private struct StationCard: View {
     }
 
     private func play(_ stream: String) {
-        daemon.play(.station(station.id, stream: stream))
+        Playback.shared.play(.station(station.id), .station(station.id, stream: stream))
     }
 }
 
@@ -225,8 +235,8 @@ private struct GenreCard: View {
     var body: some View {
         CategoryCard(title: genre) { shell.open(.genre(genre)) }
             .contextMenu {
-                Button("Play", systemImage: "play") { daemon.play(.genre(genre)) }
-                Button("Shuffle", systemImage: "shuffle") { daemon.play(.genre(genre), shuffle: true) }
+                Button("Play", systemImage: "play") { Playback.shared.play(.genre(genre)) }
+                Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.genre(genre), shuffle: true) }
             }
     }
 }
@@ -270,7 +280,7 @@ struct CategoryCard: View {
                 .clipShape(.rect(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect(cornerRadius: 10, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TilePressStyle())
         .onHover { hovering = $0 }
         .help(title)
     }
@@ -286,14 +296,14 @@ struct GenrePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 PageHeader(title: LocalizedStringKey(genre)) {
-                    PlayButtons {
-                        daemon.play(.genre(genre))
+                    PlayButtons(target: .genre(genre)) {
+                        Playback.shared.play(.genre(genre))
                     } shuffle: {
-                        daemon.play(.genre(genre), shuffle: true)
+                        Playback.shared.play(.genre(genre), shuffle: true)
                     }
                 }
                 Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { tracks in
-                    TrackRows(tracks: tracks) { daemon.play(.genre(genre), at: $0) }
+                    TrackRows(tracks: tracks, deletable: true) { Playback.shared.play(row: $0, of: tracks, from: .genre(genre)) }
                         .padding(.horizontal, 18)
                 }
             }

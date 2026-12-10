@@ -140,7 +140,8 @@ struct SearchPage: View {
                         artwork: .with { $0.target.artistKey = artist.key },
                         symbol: "music.microphone",
                         round: true,
-                        open: { shell.open(.artist(key: artist.key, name: artist.name)) }
+                        open: { shell.open(.artist(key: artist.key, name: artist.name)) },
+                        menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
                     )
                     .frame(width: 150)
                 }
@@ -153,12 +154,10 @@ struct SearchPage: View {
                         title: album.title,
                         subtitle: album.artist,
                         artwork: album.hasArtwork ? album.artwork : nil,
-                        play: { daemon.play(.album(album.id)) },
+                        target: .album(album.id),
+                        play: { Playback.shared.play(.album(album.id)) },
                         open: { shell.open(.album(id: album.id, title: album.title)) },
-                        menu: AnyView(PlayShuffleMenu(
-                            play: { daemon.play(.album(album.id)) },
-                            shuffle: { daemon.play(.album(album.id), shuffle: true) }
-                        ))
+                        menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                     )
                     .frame(width: 170)
                 }
@@ -172,7 +171,8 @@ struct SearchPage: View {
                         subtitle: counted(playlist.trackKeys.count, "song"),
                         artwork: playlist.hasArtwork ? playlist.artwork : nil,
                         symbol: "music.note.list",
-                        play: { daemon.play(.playlist(playlist.id)) },
+                        target: .playlist(playlist.id),
+                        play: { Playback.shared.play(.playlist(playlist.id)) },
                         open: { shell.open(.playlist(playlist.id)) },
                         menu: AnyView(PlaylistActions(playlist: playlist))
                     )
@@ -205,7 +205,8 @@ struct SearchPage: View {
                 title: album.title,
                 detail: String(localized: "Album · \(album.artist)"),
                 artwork: album.hasArtwork ? album.artwork : nil,
-                play: { daemon.play(.album(album.id)) },
+                target: .album(album.id),
+                play: { Playback.shared.play(.album(album.id)) },
                 open: { shell.open(.album(id: album.id, title: album.title)) }
             )
         }
@@ -214,7 +215,8 @@ struct SearchPage: View {
             title: track.title,
             detail: String(localized: "Song · \(track.artist)"),
             artwork: track.hasArtwork ? track.artwork : nil,
-            play: { daemon.play(tracks: results.tracks, at: 0) },
+            target: .track(track.key),
+            play: { Playback.shared.play(.track(track.key), tracks: results.tracks, at: 0) },
             open: track.albumID.isEmpty ? nil : { shell.openAlbum(of: track) }
         )
     }
@@ -240,7 +242,7 @@ struct SearchPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     TrackRows(tracks: Array(shown.dropFirst(start).prefix(perColumn)), showsAlbum: columns == 1 && width >= 1300) {
-                        daemon.play(tracks: tracks, at: start + $0)
+                        Playback.shared.play(.track(tracks[start + $0].key), tracks: tracks, at: start + $0)
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
@@ -284,9 +286,11 @@ private struct TopResultCard: View {
     let title: String
     let detail: String
     let artwork: Kopuz_V1_ArtworkRef?
+    let target: PlayTarget
     let play: () -> Void
     var open: (() -> Void)?
     @State private var hovering = false
+    private var playback: Playback { .shared }
 
     var body: some View {
         HStack(spacing: 16) {
@@ -300,12 +304,12 @@ private struct TopResultCard: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Button(action: play) {
-                    Label("Play", systemImage: "play.fill")
-                        .padding(.horizontal, 4)
+                let state = playback.state(of: target)
+                Button(action: press) {
+                    PlayLabel(state: state)
                 }
-                .glassButton(prominent: true)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(ActionButtonStyle(prominent: true))
+                .help(state.help)
                 .padding(.top, 8)
             }
             Spacer(minLength: 0)
@@ -314,8 +318,12 @@ private struct TopResultCard: View {
         .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
         .contentShape(.rect(cornerRadius: 14))
         .onHover { hovering = $0 }
-        .onTapGesture(count: 2, perform: play)
+        .onTapGesture(count: 2) { if !playback.isCurrent(target) { play() } }
         .onTapGesture { open?() }
+    }
+
+    private func press() {
+        playback.press(target, start: play)
     }
 }
 

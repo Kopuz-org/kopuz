@@ -265,10 +265,13 @@ struct AlbumPage: View {
                         }
                     }
                 } actions: {
-                    PlayButtons {
-                        daemon.play(.album(id))
-                    } shuffle: {
-                        daemon.play(.album(id), shuffle: true)
+                    HStack(spacing: ActionButtonStyle.spacing) {
+                        PlayButtons(target: .album(id)) {
+                            Playback.shared.play(.album(id))
+                        } shuffle: {
+                            Playback.shared.play(.album(id), shuffle: true)
+                        }
+                        MoreActionsMenu { AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks, playback: false) }
                     }
                 }
                 Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
@@ -288,39 +291,6 @@ struct AlbumPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(album?.title ?? title)
-        .toolbar {
-            ToolbarItem {
-                Menu("More", systemImage: "ellipsis.circle") {
-                    let keys = (tracks ?? []).map(\.key)
-                    if daemon.capabilities.albumRadio {
-                        Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(id)) }
-                    }
-                    Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-                        daemon.enqueue(tracks ?? [], next: false)
-                    }
-                    .disabled(keys.isEmpty)
-                    if daemon.capabilities.playlists != .none {
-                        Button("New Playlist from Album…", systemImage: "text.badge.plus") { shell.prompt = .newPlaylist(tracks ?? []) }
-                            .disabled(keys.isEmpty)
-                    }
-                    if daemon.capabilities.downloads {
-                        Divider()
-                        Button("Download Album", systemImage: "arrow.down.circle") { daemon.download(keys) }
-                            .disabled(keys.isEmpty)
-                    }
-                    if daemon.capabilities.ripAudio {
-                        Button("Save Audio To…", systemImage: "square.and.arrow.down") { daemon.ripAudio(keys) }
-                            .disabled(keys.isEmpty)
-                    }
-                    if Hub.shared.room != nil {
-                        Button("Add to Jam", systemImage: "person.2.wave.2") { Hub.shared.enqueue(keys) }
-                            .disabled(keys.isEmpty)
-                    }
-                    PluginActionItems(place: .album, tracks: keys, album: id)
-                }
-                .help("More")
-            }
-        }
         .task(id: "\(id)-\(daemon.generation(.tracks))") {
             guard let api = daemon.api else { return }
             do {
@@ -354,18 +324,21 @@ struct AlbumPage: View {
                     .padding(.horizontal, 28)
                     .padding(.top, group.disc == groups.first?.disc ? 0 : 18)
                     .padding(.bottom, 4)
-                TrackRows(tracks: group.indices.map { tracks[$0] }, numbered: true, showsAlbum: false, separators: true) {
-                    daemon.play(.album(id), at: group.indices[$0])
+                TrackRows(tracks: group.indices.map { tracks[$0] }, numbered: true, showsAlbum: false, separators: true, deletable: deletable) {
+                    Playback.shared.play(row: group.indices[$0], of: tracks, from: .album(id))
                 }
                 .padding(.horizontal, 18)
             }
         } else {
-            TrackRows(tracks: tracks, numbered: true, showsAlbum: false, separators: true) {
-                daemon.play(.album(id), at: $0)
+            TrackRows(tracks: tracks, numbered: true, showsAlbum: false, separators: true, deletable: deletable) {
+                Playback.shared.play(row: $0, of: tracks, from: .album(id))
             }
             .padding(.horizontal, 18)
         }
     }
+
+    /// A source's own remote albums are not files on disk to delete.
+    private var deletable: Bool { daemon.capabilities.albums != .remote }
 
     private static func discGroups(_ tracks: [Track]) -> [(disc: UInt32, indices: [Int])] {
         var groups: [(disc: UInt32, indices: [Int])] = []
@@ -400,6 +373,7 @@ struct ArtistPage: View {
     @State private var error: String?
     @State private var allSongs = false
     @State private var width: CGFloat = 900
+    @State private var remote: Kopuz_V1_CatalogDetail?
 
     var body: some View {
         ScrollView {
@@ -409,17 +383,16 @@ struct ArtistPage: View {
                     artwork: artist?.hasArtwork == true ? artist?.artwork : nil,
                     facts: facts
                 ) {
-                    HStack(spacing: 10) {
-                        PlayButtons {
-                            daemon.play(.artist(key))
+                    HStack(spacing: ActionButtonStyle.spacing) {
+                        PlayButtons(target: .artist(key)) {
+                            Playback.shared.play(.artist(key))
                         } shuffle: {
-                            daemon.play(.artist(key), shuffle: true)
+                            Playback.shared.play(.artist(key), shuffle: true)
                         }
-                        if daemon.capabilities.artistRadio {
-                            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
-                                .buttonStyle(ActionButtonStyle(circle: true))
-                                .help("Start Station")
+                        if let remote, CatalogMarks.shared.offers(.follow, remote.actions) {
+                            CatalogMarkButton(mark: .follow, actions: remote.actions)
                         }
+                        MoreActionsMenu { ArtistMenu(key: key, name: artist?.name ?? name, tracks: tracks, remote: remote, playback: false) }
                     }
                 }
                 VStack(alignment: .leading, spacing: 34) {
@@ -433,12 +406,10 @@ struct ArtistPage: View {
                                     title: album.title,
                                     subtitle: album.year > 0 ? String(album.year) : "",
                                     artwork: album.hasArtwork ? album.artwork : nil,
-                                    play: { daemon.play(.album(album.id)) },
+                                    target: .album(album.id),
+                                    play: { Playback.shared.play(.album(album.id)) },
                                     open: { shell.open(.album(id: album.id, title: album.title)) },
-                                    menu: AnyView(PlayShuffleMenu(
-                                        play: { daemon.play(.album(album.id)) },
-                                        shuffle: { daemon.play(.album(album.id), shuffle: true) }
-                                    ))
+                                    menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                                 )
                                 .frame(width: 170)
                             }
@@ -453,18 +424,15 @@ struct ArtistPage: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         .navigationTitle(artist?.name ?? name)
-        .toolbar {
-            if !Plugins.shared.actions(for: .artist).isEmpty || daemon.capabilities.artistRadio {
-                ToolbarItem {
-                    Menu("More", systemImage: "ellipsis.circle") {
-                        if daemon.capabilities.artistRadio {
-                            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.artistRadio(key)) }
-                        }
-                        PluginActionItems(place: .artist, tracks: (tracks ?? []).map(\.key), artist: key)
-                    }
-                    .help("More")
-                }
-            }
+        .task(id: "\(key)-\(daemon.activeSource?.id ?? "")") {
+            // The source's own profile of the artist carries its subscribe ref, mix and page.
+            remote = nil
+            let capabilities = daemon.capabilities
+            guard capabilities.follow || capabilities.artists == .remote, let api = daemon.api else { return }
+            remote = try? await api.getCatalogDetail(.with {
+                $0.kind = .artist
+                $0.id = key
+            })
         }
         .task(id: "\(key)-\(daemon.generation(.tracks))") {
             guard let api = daemon.api else { return }
@@ -517,8 +485,8 @@ struct ArtistPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     let slice = Array(shown.dropFirst(start).prefix(perColumn))
-                    TrackRows(tracks: slice, showsAlbum: columns == 1) {
-                        daemon.play(.artist(key), at: start + $0)
+                    TrackRows(tracks: slice, showsAlbum: columns == 1, deletable: true) {
+                        Playback.shared.play(row: start + $0, of: tracks, from: .artist(key))
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
                 }
@@ -564,6 +532,20 @@ struct PlaylistPage: View {
         }
     }
 
+    private func move(from row: Int, to target: Int) {
+        guard positions.indices.contains(row), positions.indices.contains(target) else { return }
+        let from = positions[row], to = positions[target]
+        tracks?.swapAt(row, target)
+        Task {
+            _ = await daemon.perform { [id] in try await $0.reorderPlaylist(.with {
+                $0.id = id
+                $0.from = UInt32(from)
+                $0.to = UInt32(to)
+            }) }
+            await daemon.loadPlaylists()
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -576,12 +558,19 @@ struct PlaylistPage: View {
                 ) {
                     EmptyView()
                 } actions: {
-                    PlayButtons {
-                        daemon.play(.playlist(id))
-                    } shuffle: {
-                        daemon.play(.playlist(id), shuffle: true)
+                    HStack(spacing: ActionButtonStyle.spacing) {
+                        PlayButtons(target: .playlist(id)) {
+                            Playback.shared.play(.playlist(id))
+                        } shuffle: {
+                            Playback.shared.play(.playlist(id), shuffle: true)
+                        }
+                        .disabled(tracks?.isEmpty ?? true)
+                        if let playlist {
+                            MoreActionsMenu {
+                                PlaylistActions(playlist: playlist, tracks: tracks, playback: false)
+                            }
+                        }
                     }
-                    .disabled(tracks?.isEmpty ?? true)
                 }
                 Loadable(
                     value: tracks,
@@ -592,8 +581,13 @@ struct PlaylistPage: View {
                         ? "Add songs from their menu, or drag them onto the playlist in the sidebar."
                         : "Songs added to this playlist appear here."
                 ) { tracks in
-                    TrackRows(tracks: tracks, remove: editable ? { remove(at: $0) } : nil) {
-                        daemon.play(.playlist(id), at: $0)
+                    TrackRows(
+                        tracks: tracks,
+                        remove: editable ? { remove(at: $0) } : nil,
+                        move: daemon.capabilities.playlists == .reorder ? { move(from: $0, to: $1) } : nil,
+                        deletable: true
+                    ) {
+                        Playback.shared.play(row: $0, of: tracks, from: .playlist(id))
                     }
                     .padding(.horizontal, 18)
                 }
@@ -602,13 +596,6 @@ struct PlaylistPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(playlist?.name ?? "")
-        .toolbar {
-            if let playlist {
-                ToolbarItem {
-                    PlaylistMenu(playlist: playlist)
-                }
-            }
-        }
         .task(id: playlist?.trackKeys) {
             guard let api = daemon.api, let playlist else { return }
             do {
@@ -627,43 +614,155 @@ struct PlaylistPage: View {
     }
 }
 
-/// Play, rename and delete for a playlist, in the toolbar and the sidebar's context menu.
-struct PlaylistMenu: View {
-    let playlist: Playlist
-
-    var body: some View {
-        Menu {
-            PlaylistActions(playlist: playlist)
-        } label: {
-            Label("Playlist", systemImage: "ellipsis.circle")
-        }
-        .menuIndicator(.hidden)
-    }
-}
-
+/// Play, rename and delete for a playlist, in its page's action row and the sidebar's context menu.
 struct PlaylistActions: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let playlist: Playlist
+    /// The playlist's songs, when its page has them loaded; a tile or the sidebar leaves them out.
+    var tracks: [Track]?
+    /// Off where Play and Shuffle already sit beside the menu as buttons.
+    var playback = true
 
     var body: some View {
-        Button("Play", systemImage: "play") { daemon.play(.playlist(playlist.id)) }
-        Button("Shuffle", systemImage: "shuffle") { daemon.play(.playlist(playlist.id), shuffle: true) }
-        if daemon.capabilities.playlistRadio {
+        let capabilities = daemon.capabilities
+        let empty = playlist.trackKeys.isEmpty
+        let editable = capabilities.playlists != .none
+        let holder = daemon.folders.first { $0.playlistIds.contains(playlist.id) }
+        if playback {
+            Button("Play", systemImage: "play") { Playback.shared.play(.playlist(playlist.id)) }
+                .disabled(empty)
+            Button("Shuffle", systemImage: "shuffle") { Playback.shared.play(.playlist(playlist.id), shuffle: true) }
+                .disabled(empty)
+        }
+        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+            Task { daemon.enqueue(await songs(), next: false) }
+        }
+        .disabled(empty)
+        if capabilities.playlistRadio {
             Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
         }
-        Divider()
-        Button("Rename…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
-        Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
-            alert.informativeText = String(localized: "The songs stay in your library.")
-            alert.addButton(withTitle: String(localized: "Delete"))
-            alert.addButton(withTitle: String(localized: "Cancel"))
-            alert.buttons.first?.hasDestructiveAction = true
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            if shell.section == .playlist(playlist.id) { shell.section = .playlists }
-            daemon.delete(playlist)
+        PinItem(pin: .init(kind: .playlist, id: playlist.id, name: playlist.name))
+        if let tracks, capabilities.downloads, !tracks.isEmpty {
+            Divider()
+            DownloadItems(tracks: tracks, title: "Download Playlist")
+        }
+        if capabilities.folders || holder != nil || !empty || editable {
+            Divider()
+        }
+        if capabilities.folders {
+            Menu("Move to Folder", systemImage: "folder") {
+                ForEach(daemon.folders, id: \.id) { folder in
+                    Toggle(folder.name, isOn: .init(
+                        get: { folder.id == holder?.id },
+                        set: { _ in if folder.id != holder?.id { move(to: folder.id) } }
+                    ))
+                }
+                if !daemon.folders.isEmpty { Divider() }
+                Button("New Folder…", systemImage: "folder.badge.plus", action: newFolder)
+            }
+        }
+        if holder != nil {
+            Button("Remove from Folder", systemImage: "folder.badge.minus") { move(to: nil) }
+        }
+        if !empty {
+            Button("Export as M3U…", systemImage: "square.and.arrow.up") { exportM3U() }
+        }
+        if editable {
+            Button("Rename Playlist…", systemImage: "pencil") { shell.prompt = .rename(playlist) }
+            Divider()
+            Button("Delete Playlist…", systemImage: "trash", role: .destructive) {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Delete \u{201C}\(playlist.name)\u{201D}?")
+                alert.informativeText = String(localized: "The songs stay in your library.")
+                alert.addButton(withTitle: String(localized: "Delete"))
+                alert.addButton(withTitle: String(localized: "Cancel"))
+                alert.buttons.first?.hasDestructiveAction = true
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                if shell.section == .playlist(playlist.id) { shell.section = .playlists }
+                daemon.delete(playlist)
+            }
+        }
+    }
+
+    private func songs() async -> [Track] {
+        if let tracks { return tracks }
+        let keys = playlist.trackKeys
+        guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return [] }
+        let byKey = Dictionary(found.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return keys.compactMap { byKey[$0] }
+    }
+
+    /// Into `folder`, or out of every folder when it is nil.
+    private func move(to folder: String?) {
+        let id = playlist.id
+        Task {
+            _ = await daemon.perform { try await $0.movePlaylist(.with {
+                $0.playlistID = id
+                if let folder { $0.folderID = folder }
+            }) }
+            await daemon.loadPlaylists()
+        }
+    }
+
+    private func newFolder() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "New Folder")
+        alert.informativeText = String(localized: "\u{201C}\(playlist.name)\u{201D} moves into it.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = String(localized: "Folder Name")
+        alert.accessoryView = field
+        alert.addButton(withTitle: String(localized: "Create"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        createFolder(named: field.stringValue.trimmingCharacters(in: .whitespaces))
+    }
+
+    private func createFolder(named name: String) {
+        guard !name.isEmpty else { return }
+        let id = playlist.id
+        Task {
+            _ = await daemon.perform { api in
+                let folder = try await api.createPlaylistFolder(.with { $0.name = name })
+                return try await api.movePlaylist(.with {
+                    $0.playlistID = id
+                    $0.folderID = folder.id
+                })
+            }
+            await daemon.loadPlaylists()
+        }
+    }
+
+    /// An `.m3u8` of the playlist: a local song by its path, any other as a comment with its key.
+    private func exportM3U() {
+        let panel = NSSavePanel()
+        let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        let cleaned = playlist.name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()
+            .trimmingCharacters(in: .whitespaces)
+        panel.nameFieldStringValue = (cleaned.isEmpty ? "playlist" : cleaned) + ".m3u8"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        writeM3U(to: url)
+    }
+
+    private func writeM3U(to url: URL) {
+        let keys = playlist.trackKeys
+        Task {
+            guard let answer = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
+            var text = "#EXTM3U\n"
+            for track in answer.items {
+                let seconds = track.hasDurationMs ? Int64(track.durationMs / 1000) : -1
+                text += "#EXTINF:\(seconds),\(track.artist) - \(track.title)\n"
+                text += track.key.hasPrefix("/") ? track.key : "# \(track.key)"
+                text += "\n"
+            }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                daemon.raise(Notice(level: .info, text: String(localized: "Saved \(counted(answer.items.count, "song")) to the playlist file")))
+            } catch {
+                daemon.raise(Notice(level: .error, text: error.localizedDescription))
+            }
         }
     }
 }

@@ -17,7 +17,16 @@ struct HomePage: View {
 
     var body: some View {
         ScrollView {
-            Loadable(value: feed, error: error) { feed in
+            Loadable(
+                value: feed,
+                error: error,
+                isEmpty: { feed in
+                    feed.recents.isEmpty && feed.jumpBackIn.isEmpty && feed.added.isEmpty
+                        && daemon.playlists.isEmpty && daemon.capabilities.pages.isEmpty
+                },
+                empty: ("Nothing Here Yet", "music.note.house"),
+                emptyDescription: "Albums you add and songs you play show up here."
+            ) { feed in
                 VStack(alignment: .leading, spacing: 34) {
                     PageHeader("Home")
                         .padding(.bottom, -18)
@@ -52,12 +61,10 @@ struct HomePage: View {
                                     subtitle: counted(playlist.trackKeys.count, "song"),
                                     artwork: playlist.hasArtwork ? playlist.artwork : nil,
                                     symbol: "music.note.list",
-                                    play: { daemon.play(.playlist(playlist.id)) },
+                                    target: .playlist(playlist.id),
+                                    play: { Playback.shared.play(.playlist(playlist.id)) },
                                     open: { shell.open(.playlist(playlist.id)) },
-                                    menu: AnyView(PlayShuffleMenu(
-                                        play: { daemon.play(.playlist(playlist.id)) },
-                                        shuffle: { daemon.play(.playlist(playlist.id), shuffle: true) }
-                                    ))
+                                    menu: AnyView(PlaylistActions(playlist: playlist))
                                 )
                                 .frame(width: 170)
                             }
@@ -76,12 +83,10 @@ struct HomePage: View {
             title: album.title,
             subtitle: album.artist,
             artwork: album.hasArtwork ? album.artwork : nil,
-            play: { daemon.play(.album(album.id)) },
+            target: .album(album.id),
+            play: { Playback.shared.play(.album(album.id)) },
             open: { shell.open(.album(id: album.id, title: album.title)) },
-            menu: AnyView(PlayShuffleMenu(
-                play: { daemon.play(.album(album.id)) },
-                shuffle: { daemon.play(.album(album.id), shuffle: true) }
-            ))
+            menu: AnyView(AlbumMenu(id: album.id, title: album.title))
         )
         .frame(width: 170)
     }
@@ -191,18 +196,25 @@ private struct Hero: View {
     }
 
     private var buttons: some View {
-        HStack(spacing: 10) {
+        let target = PlayTarget.album(album.id)
+        let state = Playback.shared.state(of: target)
+        let shuffling = Playback.shared.state(of: target, shuffle: true) == .loading
+        return HStack(spacing: 10) {
             Button {
-                daemon.play(.album(album.id))
+                Playback.shared.press(target) { Playback.shared.play(target) }
             } label: {
-                Label("Play", systemImage: "play.fill")
+                PlayLabel(state: state)
             }
             .buttonStyle(HeroButtonStyle(filled: true))
-            .help("Play")
+            .help(state.help)
             Button {
-                daemon.play(.album(album.id), shuffle: true)
+                Playback.shared.play(target, shuffle: true)
             } label: {
-                Label("Shuffle", systemImage: "shuffle")
+                Label {
+                    Text("Shuffle")
+                } icon: {
+                    if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+                }
             }
             .buttonStyle(HeroButtonStyle(filled: false))
             .help("Shuffle")
@@ -216,14 +228,28 @@ private struct HeroButtonStyle: ButtonStyle {
     let filled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body.weight(.semibold))
-            .foregroundStyle(filled ? Color.black : Color.white)
-            .padding(.horizontal, 18)
-            .frame(height: 34)
-            .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.22)), in: .capsule)
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .contentShape(.capsule)
+        HeroButtonBody(configuration: configuration, filled: filled)
+    }
+
+    private struct HeroButtonBody: View {
+        let configuration: Configuration
+        let filled: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.body.weight(.semibold))
+                .foregroundStyle(filled ? Color.black : Color.white)
+                .padding(.horizontal, 18)
+                .frame(height: 34)
+                .background(
+                    filled ? AnyShapeStyle(.white.opacity(hovering ? 0.88 : 1)) : AnyShapeStyle(.white.opacity(hovering ? 0.3 : 0.22)),
+                    in: .capsule
+                )
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(.capsule)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -240,7 +266,7 @@ private struct RecentlyPlayed: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], spacing: 0) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track, index: index, showsAlbum: false) {
-                        daemon.play(tracks: tracks, at: index)
+                        Playback.shared.play(row: index, of: tracks, in: .songs("recent"))
                     }
                 }
             }

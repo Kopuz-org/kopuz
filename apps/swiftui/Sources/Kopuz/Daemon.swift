@@ -29,6 +29,10 @@ final class Daemon {
     private(set) var track: Track?
     /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
     private(set) var playing = false
+    /// The daemon is fetching or opening the current song and no sound has started yet.
+    private(set) var loading = false
+    /// The album, playlist, artist, genre or station the queue was built from; nil for a list of songs.
+    private(set) var context: Kopuz_V1_QueueContext?
     private(set) var volume: Float = 0
     private(set) var muted = false
     private(set) var shuffle = false
@@ -185,11 +189,16 @@ final class Daemon {
             network = status
         case .update(let status):
             update = status
+        case .frontendPrefsChanged(let changed):
+            if changed.frontend == Pins.frontend, changed.keys.isEmpty || changed.keys.contains(Pins.key) {
+                await Pins.shared.load()
+            }
         case .resync:
             if let state = try? await api?.getPlayerState(.init()) {
                 show(state)
             }
             await reloadEverything()
+            await Pins.shared.load()
         default:
             break
         }
@@ -202,9 +211,13 @@ final class Daemon {
         if anchor != self.anchor { self.anchor = anchor }
         let track = state.hasRow ? state.row : nil
         if track != self.track { self.track = track }
-        var playing = state.phase == .playing
-        if case .loading = state.intent.kind { playing = true }
+        var loading = false
+        if case .loading = state.intent.kind { loading = true }
+        let playing = loading || state.phase == .playing
         if playing != self.playing { self.playing = playing }
+        if loading != self.loading { self.loading = loading }
+        let context = state.queue.hasContext ? state.queue.context : nil
+        if context != self.context { self.context = context }
         if state.volume != volume { volume = state.volume }
         if state.muted != muted { muted = state.muted }
         if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
@@ -306,7 +319,10 @@ final class Daemon {
         try? process.run()
     }
 
-    func toggle() { send { try await $0.toggle(.init()) } }
+    func toggle() {
+        if track != nil { playing.toggle() }
+        send { try await $0.toggle(.init()) }
+    }
     func next() { send { try await $0.next(.init()) } }
     func previous() { send { try await $0.previous(.init()) } }
 
@@ -352,43 +368,56 @@ final class Daemon {
 
     func setFavorite(_ key: String, _ favorite: Bool) {
         if favorite { favorites.insert(key) } else { favorites.remove(key) }
-        guard let api else { return }
         Task {
-            do {
-                _ = try await api.setFavorite(.with {
-                    $0.key = key
-                    $0.favorite = favorite
-                })
-            } catch {
+            let done = await perform { try await $0.setFavorite(.with {
+                $0.key = key
+                $0.favorite = favorite
+            }) }
+            if done == nil {
+                if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
             }
         }
     }
 
-    /// Replace the queue with `context` and start at `index` of it.
+    /// Replace the queue with `context` and start at `index` of it. A station seeded by a song,
+    /// album, artist or playlist says it is starting, since the source can take a while to mix it.
     func play(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) {
-        guard let api else { return }
-        Task {
-            _ = try? await api.setQueue(.with {
-                $0.mode = .replace
-                $0.context = context
-                if let index { $0.startIndex = UInt32(index) }
-                if let shuffle { $0.shuffle = shuffle }
-            })
+        switch context.kind {
+        case .trackRadio, .albumRadio, .artistRadio, .playlistRadio, .mixRadio:
+            raise(Notice(level: .info, text: String(localized: "Starting Station…")))
+        default:
+            break
         }
+        Task { await start(context, at: index, shuffle: shuffle) }
     }
 
     func play(tracks: [Track], at index: Int = 0, shuffle: Bool? = nil) {
-        play(.with { $0.tracks = .with { $0.keys = tracks.map(\.key) } }, at: index, shuffle: shuffle)
+        play(.tracks(tracks), at: index, shuffle: shuffle)
+    }
+
+    /// Replace the queue and say whether the daemon took it; a refusal is shown as a notice.
+    @discardableResult
+    func start(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) async -> Bool {
+        await perform { try await $0.setQueue(.with {
+            $0.mode = .replace
+            $0.context = context
+            if let index { $0.startIndex = UInt32(index) }
+            if let shuffle { $0.shuffle = shuffle }
+        }) } != nil
     }
 
     func enqueue(_ tracks: [Track], next: Bool) {
-        guard let api else { return }
+        guard !tracks.isEmpty else { return }
         Task {
-            _ = try? await api.setQueue(.with {
+            guard await perform({ try await $0.setQueue(.with {
                 $0.mode = next ? .playNext : .append
-                $0.context = .with { $0.tracks = .with { $0.keys = tracks.map(\.key) } }
-            })
+                $0.context = .tracks(tracks)
+            }) }) != nil else { return }
+            let what = tracks.count == 1 ? tracks[0].title : counted(tracks.count, "song")
+            raise(Notice(level: .info, text: next
+                ? String(localized: "\(what) Plays Next")
+                : String(localized: "Added \(what) to Queue")))
         }
     }
 
@@ -468,9 +497,13 @@ final class Daemon {
         }
     }
 
+    /// Send a player command. Shuffle, repeat, volume and mute already show the new value, so a
+    /// refusal reads the player back to put them where the daemon left them.
     private func send(_ command: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_MutationResult) {
-        guard let api else { return }
-        Task { _ = try? await command(api) }
+        Task {
+            guard await perform(command) == nil, let state = try? await api?.getPlayerState(.init()) else { return }
+            show(state)
+        }
     }
 }
 
@@ -497,6 +530,7 @@ struct Notice: Identifiable, Equatable {
 }
 
 extension Kopuz_V1_QueueContext {
+    static func tracks(_ tracks: [Track]) -> Self { .with { $0.tracks = .with { $0.keys = tracks.map(\.key) } } }
     static func album(_ id: String) -> Self { .with { $0.album = .with { $0.id = id } } }
     static func playlist(_ id: String) -> Self { .with { $0.playlist = .with { $0.id = id } } }
     static func artist(_ key: String) -> Self { .with { $0.artistKey = key } }

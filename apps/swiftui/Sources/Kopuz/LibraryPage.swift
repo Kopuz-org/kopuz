@@ -23,16 +23,30 @@ struct SongsTable: View {
     @State private var order = [KeyPathComparator(\Track.album)]
     /// `tracks` in `order`, sorted once per load or click on a column rather than per redraw.
     @State private var rows: [Track] = []
+    private static let list = PlayTarget.songs("library")
+
+    private func playRow(_ index: Int) {
+        Playback.shared.play(.track(rows[index].key), tracks: rows, at: index, list: Self.list)
+    }
 
     var body: some View {
         // Read here and captured by the cells: see FavoriteButton.
         let playing = daemon.track?.key
+        let starting = Playback.shared.startingTrack
         let favorites = daemon.favorites
         Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { _ in
             Table(of: Track.self, selection: $selection, sortOrder: $order) {
                 TableColumn("Title", value: \.title) { track in
                     HStack(spacing: 10) {
                         Artwork(ref: track.hasArtwork ? track.artwork : nil)
+                            .overlay {
+                                if starting == track.key {
+                                    Color.black.opacity(0.35)
+                                    PlayGlyph(state: .loading)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
                             .cover(28, radius: 4)
                         Text(track.title)
                             .lineLimit(1)
@@ -62,12 +76,15 @@ struct SongsTable: View {
                 }
             }
             .contextMenu(forSelectionType: String.self) { keys in
-                if let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {
-                    TrackMenu(track: rows[index]) { daemon.play(tracks: rows, at: index) }
+                if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {
+                    TrackMenu(track: rows[index]) { playRow(index) }
+                } else if keys.count > 1 {
+                    let picked = rows.filter { keys.contains($0.key) }
+                    TrackMenu(tracks: picked) { Playback.shared.play(.songs("library-selection"), tracks: picked) }
                 }
             } primaryAction: { keys in
                 if let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {
-                    daemon.play(tracks: rows, at: index)
+                    playRow(index)
                 }
             }
             .alternatingRowBackgrounds()
@@ -79,8 +96,9 @@ struct SongsTable: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 PlayButtons(
-                    play: { daemon.play(tracks: rows) },
-                    shuffle: { daemon.play(tracks: rows, shuffle: true) }
+                    target: Self.list,
+                    play: { Playback.shared.play(Self.list, tracks: rows) },
+                    shuffle: { Playback.shared.play(Self.list, tracks: rows, shuffle: true) }
                 )
             }
             .padding(.horizontal, 28)
@@ -170,12 +188,10 @@ struct AlbumsPage: View {
                                 title: album.title,
                                 subtitle: album.artist,
                                 artwork: album.hasArtwork ? album.artwork : nil,
-                                play: { daemon.play(.album(album.id)) },
+                                target: .album(album.id),
+                                play: { Playback.shared.play(.album(album.id)) },
                                 open: { shell.open(.album(id: album.id, title: album.title)) },
-                                menu: AnyView(PlayShuffleMenu(
-                                    play: { daemon.play(.album(album.id)) },
-                                    shuffle: { daemon.play(.album(album.id), shuffle: true) }
-                                ))
+                                menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                             )
                         }
                     }
@@ -261,7 +277,8 @@ struct ArtistsPage: View {
                                 artwork: artist.hasArtwork ? artist.artwork : nil,
                                 symbol: "music.microphone",
                                 round: true,
-                                open: { shell.open(.artist(key: artist.key, name: artist.name)) }
+                                open: { shell.open(.artist(key: artist.key, name: artist.name)) },
+                                menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
                             )
                         }
                     }
@@ -307,12 +324,10 @@ struct PlaylistsPage: View {
                                 subtitle: counted(playlist.trackKeys.count, "song"),
                                 artwork: playlist.hasArtwork ? playlist.artwork : nil,
                                 symbol: "music.note.list",
-                                play: { daemon.play(.playlist(playlist.id)) },
+                                target: .playlist(playlist.id),
+                                play: { Playback.shared.play(.playlist(playlist.id)) },
                                 open: { shell.open(.playlist(playlist.id)) },
-                                menu: AnyView(PlayShuffleMenu(
-                                    play: { daemon.play(.playlist(playlist.id)) },
-                                    shuffle: { daemon.play(.playlist(playlist.id), shuffle: true) }
-                                ))
+                                menu: AnyView(PlaylistActions(playlist: playlist))
                             )
                         }
                     }
@@ -330,6 +345,7 @@ struct FavoritesPage: View {
     private var daemon: Daemon { .shared }
     @State private var tracks: [Track]?
     @State private var error: String?
+    private static let list = PlayTarget.songs("favorites")
 
     var body: some View {
         ScrollView {
@@ -337,13 +353,14 @@ struct FavoritesPage: View {
                 PageHeader(title: "Favorites") {
                     if let tracks, !tracks.isEmpty {
                         PlayButtons(
-                            play: { daemon.play(tracks: tracks) },
-                            shuffle: { daemon.play(tracks: tracks, shuffle: true) }
+                            target: Self.list,
+                            play: { Playback.shared.play(Self.list, tracks: tracks) },
+                            shuffle: { Playback.shared.play(Self.list, tracks: tracks, shuffle: true) }
                         )
                     }
                 }
                 Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Favorites", "heart")) { tracks in
-                    TrackRows(tracks: tracks, separators: true) { daemon.play(tracks: tracks, at: $0) }
+                    TrackRows(tracks: tracks, separators: true) { Playback.shared.play(row: $0, of: tracks, in: Self.list) }
                         .padding(.horizontal, 18)
                 }
             }
@@ -368,9 +385,13 @@ struct FavoritesPage: View {
     }
 }
 
+/// Play and Shuffle for a page's action row. Play becomes Pause while `target` plays, resumes it
+/// while it is paused, and both show a spinner from the click until the music starts.
 struct PlayButtons: View {
+    let target: PlayTarget
     var play: () -> Void
     var shuffle: () -> Void
+    private var playback: Playback { .shared }
 
     var body: some View {
         // Icons alone when the labels do not fit, so the pair never holds a narrow column (the
@@ -382,31 +403,34 @@ struct PlayButtons: View {
     }
 
     private func buttons(labelled: Bool) -> some View {
-        HStack(spacing: ActionButtonStyle.spacing) {
-            Button(action: play) {
-                if labelled { Label("Play", systemImage: "play.fill") } else { Image(systemName: "play.fill") }
+        let state = playback.state(of: target)
+        let shuffling = playback.state(of: target, shuffle: true) == .loading
+        return HStack(spacing: ActionButtonStyle.spacing) {
+            Button {
+                playback.press(target, start: play)
+            } label: {
+                if labelled { PlayLabel(state: state) } else { PlayGlyph(state: state) }
             }
             .buttonStyle(ActionButtonStyle(prominent: true, circle: !labelled))
-            .help("Play")
-            .accessibilityLabel("Play")
+            .help(state.help)
+            .accessibilityLabel(state.help)
             Button(action: shuffle) {
-                if labelled { Label("Shuffle", systemImage: "shuffle") } else { Image(systemName: "shuffle") }
+                if labelled {
+                    Label {
+                        Text("Shuffle")
+                    } icon: {
+                        if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+                    }
+                } else if shuffling {
+                    PlayGlyph(state: .loading)
+                } else {
+                    Image(systemName: "shuffle")
+                }
             }
             .buttonStyle(ActionButtonStyle(circle: !labelled))
             .help("Shuffle")
             .accessibilityLabel("Shuffle")
         }
-    }
-}
-
-/// The menu a collection tile offers from its "more" button and on a secondary click.
-struct PlayShuffleMenu: View {
-    var play: () -> Void
-    var shuffle: () -> Void
-
-    var body: some View {
-        Button("Play", systemImage: "play", action: play)
-        Button("Shuffle", systemImage: "shuffle", action: shuffle)
     }
 }
 

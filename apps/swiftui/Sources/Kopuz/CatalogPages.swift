@@ -64,8 +64,8 @@ struct CatalogShelfView: View {
                     ? [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)]
                     : [GridItem(.flexible())], spacing: 0) {
                     ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
-                        TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list) {
-                            daemon.play(tracks: tracks, at: index)
+                        TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
+                            Playback.shared.play(row: index, of: tracks, in: list)
                         }
                     }
                 }
@@ -129,10 +129,11 @@ struct CatalogShelfView: View {
             artwork: item.hasArtwork ? item.artwork : nil,
             symbol: item.kind.symbol,
             round: item.kind == .artist,
+            target: item.kind.playable ? Self.target(item) : nil,
             play: item.kind.playable ? { play(item, tracks: tracks) } : nil,
             open: {
-                if item.hasTrack, let at = tracks.firstIndex(where: { $0.key == item.track.key }) {
-                    daemon.play(tracks: tracks, at: at)
+                if item.hasTrack, tracks.contains(where: { $0.key == item.track.key }) {
+                    if !Playback.shared.isCurrent(Self.target(item)) { play(item, tracks: tracks) }
                 } else {
                     shell.open(item)
                 }
@@ -141,11 +142,18 @@ struct CatalogShelfView: View {
         )
     }
 
+    /// A shelf's songs play as one list, named by the shelf so its rows agree on what is playing.
+    private var list: PlayTarget { .songs("shelf\u{1F}\(shelf.title)") }
+
+    private static func target(_ item: CatalogItem) -> PlayTarget {
+        item.hasTrack ? .track(item.track.key) : .catalog(item.kind, item.id)
+    }
+
     private func play(_ item: CatalogItem, tracks: [Track]) {
         if item.hasTrack, let at = tracks.firstIndex(where: { $0.key == item.track.key }) {
-            daemon.play(tracks: tracks, at: at)
+            Playback.shared.play(row: at, of: tracks, in: list)
         } else {
-            daemon.playCatalog(kind: item.kind, id: item.id)
+            Playback.shared.playCatalog(kind: item.kind, id: item.id)
         }
     }
 }
@@ -157,12 +165,14 @@ struct CatalogItemMenu: View {
 
     var body: some View {
         if item.hasTrack {
-            TrackMenu(track: item.track) { daemon.play(tracks: [item.track]) }
-            CatalogItemExtras(item: item)
+            TrackMenu(track: item.track, play: { Playback.shared.play(.track(item.track.key), tracks: [item.track]) }, catalog: item)
         } else {
+            let marks = CatalogMarks.shared
             if item.kind.playable {
-                Button("Play", systemImage: "play") { daemon.playCatalog(kind: item.kind, id: item.id) }
-                Button("Shuffle", systemImage: "shuffle") { daemon.playCatalog(kind: item.kind, id: item.id, shuffle: true) }
+                Button("Play", systemImage: "play") { Playback.shared.playCatalog(kind: item.kind, id: item.id) }
+                Button("Shuffle", systemImage: "shuffle") { Playback.shared.playCatalog(kind: item.kind, id: item.id, shuffle: true) }
+            } else {
+                Button("Open", systemImage: "arrow.up.right") { shell.open(item) }
             }
             if item.kind == .playlist, daemon.capabilities.playlistRadio {
                 Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(item.id)) }
@@ -170,16 +180,20 @@ struct CatalogItemMenu: View {
             if item.kind == .album, daemon.capabilities.albumRadio {
                 Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(item.id)) }
             }
-            Button("Open", systemImage: "arrow.up.right") { shell.open(item) }
+            if marks.offers(.follow, item.actions) || marks.offers(.save, item.actions) || CatalogRateItems.offered(item.actions) {
+                Divider()
+                CatalogMarkItems(actions: item.actions)
+                CatalogRateItems(item: item)
+            }
             if item.hasWebURL, let url = URL(string: item.webURL) {
                 Divider()
                 ShareLink(item: url)
-                Button("Copy Link", systemImage: "link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
-                }
+                Button("Copy Link", systemImage: "link") { daemon.copyLink(url.absoluteString) }
             }
-            CatalogItemExtras(item: item)
+            if CatalogHistoryItem.offered(item) {
+                Divider()
+                CatalogHistoryItem(item: item)
+            }
         }
     }
 }
@@ -227,20 +241,6 @@ extension Kopuz_V1_CatalogItemKind {
     }
 }
 
-extension Daemon {
-    /// Play a catalog album or playlist: its songs as the source lists them.
-    func playCatalog(kind: Kopuz_V1_CatalogItemKind, id: String, shuffle: Bool = false) {
-        Task {
-            let detail = await perform { try await $0.getCatalogDetail(.with {
-                $0.kind = kind
-                $0.id = id
-            }) }
-            guard let detail, !detail.tracks.isEmpty else { return }
-            play(tracks: detail.tracks, shuffle: shuffle ? true : nil)
-        }
-    }
-}
-
 /// A source's album, playlist, artist or page, with its songs and the shelves under them.
 struct CatalogDetailPage: View {
     private var daemon: Daemon { .shared }
@@ -252,6 +252,7 @@ struct CatalogDetailPage: View {
     @State private var error: String?
     @State private var chip: String?
     @State private var loadingMore = false
+    @State private var editing = false
 
     var body: some View {
         ScrollView {
@@ -268,6 +269,17 @@ struct CatalogDetailPage: View {
         }
         .navigationTitle(detail?.title ?? title)
         .task(id: chip ?? id) { await load() }
+        .sheet(isPresented: $editing) {
+            if let detail {
+                PlaylistDetailsSheet(
+                    id: detail.id,
+                    description: detail.hasDescription_p ? detail.description_p : "",
+                    privacy: detail.privacy
+                ) {
+                    Task { await load() }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -308,15 +320,17 @@ struct CatalogDetailPage: View {
         } else {
             PageHeader(title: LocalizedStringKey(detail?.title ?? title)) {
                 if let detail, detail.hasPlaybackID {
-                    PlayButtons {
-                        daemon.playCatalog(kind: .playlist, id: detail.playbackID)
+                    PlayButtons(target: .catalog(.playlist, detail.playbackID)) {
+                        Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID)
                     } shuffle: {
-                        daemon.playCatalog(kind: .playlist, id: detail.playbackID, shuffle: true)
+                        Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID, shuffle: true)
                     }
                 }
             }
         }
     }
+
+    private var target: PlayTarget { .catalog(kind, id) }
 
     private static func isEmpty(_ detail: Kopuz_V1_CatalogDetail) -> Bool {
         detail.tracks.isEmpty && detail.shelves.isEmpty
@@ -328,7 +342,7 @@ struct CatalogDetailPage: View {
             let album = kind == Kopuz_V1_CatalogItemKind.album
             VStack(alignment: .leading, spacing: 14) {
                 TrackRows(tracks: detail.tracks, numbered: album, showsAlbum: !album) {
-                    daemon.play(tracks: detail.tracks, at: $0)
+                    Playback.shared.play(row: $0, of: detail.tracks, in: target)
                 }
                 .padding(.horizontal, 18)
                 if detail.header == .detail, !detail.hasContinuation {
@@ -353,53 +367,135 @@ struct CatalogDetailPage: View {
     private func actions(_ detail: Kopuz_V1_CatalogDetail) -> some View {
         HStack(spacing: 10) {
             if !detail.tracks.isEmpty {
-                PlayButtons {
-                    daemon.play(tracks: detail.tracks)
+                PlayButtons(target: target) {
+                    Playback.shared.play(target, tracks: detail.tracks)
                 } shuffle: {
                     if detail.hasShuffleRadio {
-                        daemon.play(.playlistRadio(detail.shuffleRadio))
+                        Playback.shared.shuffle(target, .playlistRadio(detail.shuffleRadio))
                     } else {
-                        daemon.play(tracks: detail.tracks, shuffle: true)
+                        Playback.shared.play(target, tracks: detail.tracks, shuffle: true)
                     }
                 }
             } else if detail.hasShuffleRadio {
-                Button("Shuffle", systemImage: "shuffle") { daemon.play(.playlistRadio(detail.shuffleRadio)) }
-                    .buttonStyle(ActionButtonStyle(prominent: true))
+                let shuffling = Playback.shared.state(of: target, shuffle: true) == .loading
+                Button {
+                    Playback.shared.shuffle(target, .playlistRadio(detail.shuffleRadio))
+                } label: {
+                    Label {
+                        Text("Shuffle")
+                    } icon: {
+                        if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
+                    }
+                }
+                .buttonStyle(ActionButtonStyle(prominent: true))
             } else if detail.hasPlaybackID {
-                Button("Play", systemImage: "play.fill") { daemon.playCatalog(kind: .playlist, id: detail.playbackID) }
-                    .buttonStyle(ActionButtonStyle(prominent: true))
-            }
-            if detail.hasMixRadio {
-                Button("Radio", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
-                    .buttonStyle(ActionButtonStyle())
-            }
-            if detail.actions.hasSaveRef, daemon.capabilities.save {
-                let saved = detail.actions.saved
-                Button(saved ? "Saved" : "Save", systemImage: saved ? "checkmark" : "plus") {
-                    act { try await $0.save(.with {
-                        $0.itemRef = detail.actions.saveRef
-                        $0.saved = !saved
-                    }) }
+                let playlist = PlayTarget.catalog(.playlist, detail.playbackID)
+                let state = Playback.shared.state(of: playlist)
+                Button {
+                    Playback.shared.press(playlist) { Playback.shared.playCatalog(kind: .playlist, id: detail.playbackID) }
+                } label: {
+                    PlayLabel(state: state)
                 }
-                .buttonStyle(ActionButtonStyle())
+                .buttonStyle(ActionButtonStyle(prominent: true))
+                .help(state.help)
             }
-            if detail.actions.hasFollowRef, daemon.capabilities.follow {
-                let followed = detail.actions.followed
-                Button(followed ? "Following" : "Follow", systemImage: followed ? "checkmark" : "person.badge.plus") {
-                    act { try await $0.follow(.with {
-                        $0.artistRef = detail.actions.followRef
-                        $0.follow = !followed
-                    }) }
+            if CatalogMarks.shared.offers(.follow, detail.actions) {
+                CatalogMarkButton(mark: .follow, actions: detail.actions)
+            } else if CatalogMarks.shared.offers(.save, detail.actions) {
+                CatalogMarkButton(mark: .save, actions: detail.actions)
+            }
+            MoreActionsMenu { more(detail) }
+        }
+    }
+
+    @ViewBuilder
+    private func more(_ detail: Kopuz_V1_CatalogDetail) -> some View {
+        let capabilities = daemon.capabilities
+        let item = CatalogItem.with { $0.actions = detail.actions }
+        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+            daemon.enqueue(detail.tracks, next: false)
+        }
+        .disabled(detail.tracks.isEmpty)
+        if detail.hasMixRadio {
+            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
+        } else if kind == .playlist, capabilities.playlistRadio {
+            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.id)) }
+        } else if kind == .album, capabilities.albumRadio {
+            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(detail.id)) }
+        }
+        if capabilities.playlists != .none, !detail.tracks.isEmpty {
+            Divider()
+            AddToPlaylistMenu { detail.tracks }
+        }
+        if capabilities.downloads, !detail.tracks.isEmpty {
+            Divider()
+            DownloadItems(tracks: detail.tracks, title: "Download All")
+        }
+        let marks = CatalogMarks.shared
+        let save = marks.offers(.follow, detail.actions) && marks.offers(.save, detail.actions)
+        if save || CatalogRateItems.offered(detail.actions) {
+            Divider()
+            if save {
+                CatalogMarkItems(actions: .with {
+                    $0.saveRef = detail.actions.saveRef
+                    if detail.actions.hasSaved { $0.saved = detail.actions.saved }
+                })
+            }
+            CatalogRateItems(item: item) {
+                Task { await load() }
+            }
+        }
+        if detail.hasWebURL, let url = URL(string: detail.webURL) {
+            Divider()
+            ShareLink(item: url)
+            Button("Copy Link", systemImage: "link") { daemon.copyLink(url.absoluteString) }
+        }
+        if CatalogHistoryItem.offered(item) {
+            Divider()
+            CatalogHistoryItem(item: item) {
+                Task { await load() }
+            }
+        }
+        if kind == .playlist {
+            // The source marks a playlist the account owns by giving it a privacy.
+            let owned = detail.hasPrivacy
+            if owned, capabilities.playlistDetails {
+                Divider()
+                Button("Edit Details…", systemImage: "pencil") { editing = true }
+            }
+            if capabilities.playlists != .none, owned || detail.actions.hasSaveRef {
+                if !(owned && capabilities.playlistDetails) { Divider() }
+                Button(owned ? "Delete Playlist…" : "Remove from Library…", systemImage: "trash", role: .destructive) {
+                    deleteAtSource(detail, owned: owned)
                 }
-                .buttonStyle(ActionButtonStyle())
             }
-            if detail.hasWebURL, let url = URL(string: detail.webURL) {
-                ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .buttonStyle(ActionButtonStyle(circle: true))
-                .help("Share")
-            }
+        }
+    }
+
+    private func deleteAtSource(_ detail: Kopuz_V1_CatalogDetail, owned: Bool) {
+        let service = daemon.activeSource?.service.name.string ?? ""
+        let alert = NSAlert()
+        if owned {
+            alert.messageText = String(localized: "Delete This Playlist?")
+            alert.informativeText = String(localized: "\u{201C}\(detail.title)\u{201D} will be deleted from \(service) for good.")
+            alert.addButton(withTitle: String(localized: "Delete"))
+        } else {
+            alert.messageText = String(localized: "Remove from Your Library?")
+            alert.informativeText = String(localized: "\u{201C}\(detail.title)\u{201D} leaves your \(service) library. The playlist itself stays on \(service).")
+            alert.addButton(withTitle: String(localized: "Remove"))
+        }
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard owned else {
+            CatalogMarks.shared.set(.save, detail.actions, on: false)
+            return
+        }
+        let playlist = detail.id
+        Task {
+            guard await daemon.perform({ try await $0.deletePlaylist(.with { $0.id = playlist }) }) != nil else { return }
+            await daemon.loadPlaylists()
+            if shell.path.last == .catalog(kind: kind, id: id, title: title) { shell.path.removeLast() }
         }
     }
 
@@ -457,11 +553,64 @@ struct CatalogDetailPage: View {
         detail?.shelves += next.shelves
         if next.hasContinuation { detail?.continuation = next.continuation } else { detail?.clearContinuation() }
     }
+}
 
-    private func act(_ call: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_Unit) {
+/// A source playlist's description and who can see it, sent to the source together.
+struct PlaylistDetailsSheet: View {
+    private var daemon: Daemon { .shared }
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @State var description: String
+    @State var privacy: Kopuz_V1_PlaylistPrivacy
+    var saved: () -> Void
+    @State private var saving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Edit Details")
+                .font(.headline)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Description")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                TextField("Description", text: $description, prompt: Text("Add a Description"), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .labelsHidden()
+                    .lineLimit(3...6)
+            }
+            Picker("Who Can See It", selection: $privacy) {
+                Text("Public").tag(Kopuz_V1_PlaylistPrivacy.public)
+                Text("Unlisted").tag(Kopuz_V1_PlaylistPrivacy.unlisted)
+                Text("Private").tag(Kopuz_V1_PlaylistPrivacy.private)
+            }
+            .pickerStyle(.radioGroup)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving)
+            }
+            .controlSize(.regular)
+        }
+        .padding(20)
+        .frame(minWidth: 360, idealWidth: 380)
+    }
+
+    private func save() {
+        saving = true
+        let (id, description, privacy) = (id, description, privacy)
         Task {
-            _ = await daemon.perform(call)
-            await load()
+            let done = await daemon.perform { try await $0.renamePlaylist(.with {
+                $0.id = id
+                $0.description_p = description
+                $0.privacy = privacy
+            }) }
+            saving = false
+            guard done != nil else { return }
+            saved()
+            dismiss()
         }
     }
 }
@@ -471,6 +620,10 @@ struct CatalogFeed: View {
     private var daemon: Daemon { .shared }
     @State private var shelves: [CatalogShelf] = []
     @State private var continuation: String?
+    @State private var phase = Phase.loading
+    @State private var attempt = 0
+
+    private enum Phase { case loading, loaded, failed }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 34) {
@@ -481,11 +634,22 @@ struct CatalogFeed: View {
                 ProgressView()
                     .frame(maxWidth: .infinity)
                     .whileVisible(continuation) { await load(after: continuation) }
+            } else if shelves.isEmpty, phase == .loading {
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else if shelves.isEmpty, phase == .failed {
+                ContentUnavailableView {
+                    Label("Couldn't Load", systemImage: "exclamationmark.triangle")
+                } actions: {
+                    Button("Try Again") { attempt += 1 }
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
             }
         }
-        .task(id: daemon.activeSource?.id) {
+        .task(id: "\(daemon.activeSource?.id ?? "")|\(attempt)") {
             shelves = []
             continuation = nil
+            phase = .loading
             await load(after: nil)
         }
     }
@@ -493,10 +657,15 @@ struct CatalogFeed: View {
     /// The first page, or the one after `token` while it is still the next one to read.
     private func load(after token: String?) async {
         let request = Kopuz_V1_CatalogRequest.with { if let token { $0.continuation = token } }
-        guard let page = await daemon.perform({ try await $0.getCatalog(request) }),
-              !Task.isCancelled, token == continuation else { return }
+        let page = await daemon.perform { try await $0.getCatalog(request) }
+        guard !Task.isCancelled, token == continuation else { return }
+        guard let page else {
+            if token == nil { phase = .failed }
+            return
+        }
         shelves = token == nil ? page.shelves : shelves + page.shelves
         continuation = page.hasContinuation ? page.continuation : nil
+        phase = .loaded
     }
 }
 
@@ -536,9 +705,16 @@ struct DiscoverPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 34) {
                 PageHeader(title: "Discover") {
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await refresh() } }
-                        .labelStyle(.iconOnly)
-                        .disabled(refreshing)
+                    Button { Task { await refresh() } } label: {
+                        Label {
+                            Text("Refresh")
+                        } icon: {
+                            if refreshing { PlayGlyph(state: .loading) } else { Image(systemName: "arrow.clockwise") }
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(refreshing)
+                    .help("Refresh")
                 }
                 .padding(.bottom, -18)
                 if !pages.isEmpty {
@@ -606,12 +782,10 @@ struct DiscoverPage: View {
                             title: album.title,
                             subtitle: album.artist,
                             artwork: album.hasArtwork ? album.artwork : nil,
-                            play: { daemon.play(.album(album.id)) },
+                            target: .album(album.id),
+                            play: { Playback.shared.play(.album(album.id)) },
                             open: { shell.open(.album(id: album.id, title: album.title)) },
-                            menu: AnyView(PlayShuffleMenu(
-                                play: { daemon.play(.album(album.id)) },
-                                shuffle: { daemon.play(.album(album.id), shuffle: true) }
-                            ))
+                            menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                         )
                         .frame(width: 170)
                     }
@@ -622,7 +796,7 @@ struct DiscoverPage: View {
                     SectionHeading(title: "Forgotten Favorites")
                         .padding(.horizontal, 28)
                     TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
-                        daemon.play(tracks: rows.forgottenFavorites, at: $0)
+                        Playback.shared.play(row: $0, of: rows.forgottenFavorites, in: .songs("forgotten"))
                     }
                     .padding(.horizontal, 18)
                 }
@@ -696,10 +870,10 @@ private struct ForYouCard: View {
                     .font(.title.bold())
                 Text("\(counted(tracks.count, "song")) picked from what you love.")
                     .foregroundStyle(.secondary)
-                PlayButtons {
-                    daemon.play(tracks: tracks)
+                PlayButtons(target: .songs("mix")) {
+                    Playback.shared.play(.songs("mix"), tracks: tracks)
                 } shuffle: {
-                    daemon.play(tracks: tracks, shuffle: true)
+                    Playback.shared.play(.songs("mix"), tracks: tracks, shuffle: true)
                 }
                 .padding(.top, 6)
             }
