@@ -20,6 +20,14 @@ Item {
         return list
     }
 
+    readonly property var extras: [
+        { id: "stats", icon: "stats", label: qsTr("Listening") },
+        { id: "downloads", icon: "download", label: qsTr("Downloads") }
+    ]
+    readonly property var browse: (Store.capabilities.pages || [])
+        .filter(page => !(page.label && page.label.value === "home"))
+        .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
+
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
@@ -45,31 +53,98 @@ Item {
             }
         }
 
-        Text {
-            Layout.topMargin: 18
-            Layout.leftMargin: 16
-            Layout.bottomMargin: 6
-            visible: Store.playlists.length > 0
-            text: qsTr("Playlists")
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.smaller
-            font.weight: Font.DemiBold
-        }
-
-        ListView {
+        Flickable {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: 10
             clip: true
-            model: Store.playlists
+            contentHeight: more.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
-            delegate: DrawerItem {
-                required property var modelData
-                width: ListView.view.width
-                height: 44
-                small: true
-                icon: "playlist"
-                label: modelData.name
-                onClicked: Nav.open("PlaylistPage", { playlistId: modelData.id, title: modelData.name })
+
+            Column {
+                id: more
+                width: parent.width
+                spacing: 2
+
+                Repeater {
+                    model: rail.extras.concat(rail.browse.length > 0 ? [{ heading: qsTr("Browse") }] : []).concat(rail.browse)
+                    delegate: Loader {
+                        required property var modelData
+                        width: more.width
+                        sourceComponent: modelData.heading ? heading : drawerEntry
+                        property var entryData: modelData
+                    }
+                }
+
+                Component {
+                    id: heading
+                    Item {
+                        height: 34
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 16
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: 6
+                            text: parent.parent.entryData.heading
+                            color: Theme.m3onSurfaceVariant
+                            font.pixelSize: Theme.font.smaller
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+
+                Component {
+                    id: drawerEntry
+                    DrawerItem {
+                        readonly property var modelData: parent.entryData
+                        small: true
+                        icon: modelData.icon
+                        label: modelData.label
+                        selected: Nav.section === modelData.id
+                        onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
+                    }
+                }
+
+                Item {
+                    width: more.width
+                    height: 40
+                    visible: Store.playlists.length > 0 || canCreate
+                    readonly property bool canCreate: !!Store.capabilities.playlists && Store.capabilities.playlists !== "PLAYLIST_CAPABILITY_NONE"
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 8
+                        text: qsTr("Playlists")
+                        color: Theme.m3onSurfaceVariant
+                        font.pixelSize: Theme.font.smaller
+                        font.weight: Font.DemiBold
+                    }
+                    IconButton {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        anchors.bottom: parent.bottom
+                        visible: parent.canCreate
+                        size: 32
+                        icon: "add"
+                        tip: qsTr("New playlist")
+                        onClicked: Nav.newPlaylist([])
+                    }
+                }
+
+                Repeater {
+                    model: Store.playlists
+                    delegate: DrawerItem {
+                        id: listed
+                        required property var modelData
+                        width: more.width
+                        small: true
+                        icon: "playlist"
+                        label: modelData.name
+                        onClicked: Nav.open("PlaylistPage", { playlistId: modelData.id, title: modelData.name })
+                        onMenu: (x, y) => Nav.menu(Nav.playlistMenu(modelData), listed, x, y)
+                    }
+                }
             }
         }
 
@@ -89,6 +164,7 @@ Item {
         property bool selected: false
         property bool small: false
         signal clicked
+        signal menu(real x, real y)
 
         implicitHeight: small ? 44 : 52
 
@@ -100,7 +176,8 @@ Item {
             StateLayer {
                 radius: parent.radius
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                onClicked: item.clicked()
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => mouse.button === Qt.RightButton ? item.menu(mouse.x, mouse.y) : item.clicked()
             }
         }
 

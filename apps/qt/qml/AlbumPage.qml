@@ -63,6 +63,11 @@ ScrollPage {
         showsAlbum: false
     }
 
+    PluginPanels {
+        place: "PANEL_PLACE_ALBUM"
+        target: page.albumId ? { albumId: page.albumId } : ({})
+    }
+
     Loading {
         Layout.alignment: Qt.AlignHCenter
         visible: !page.loaded

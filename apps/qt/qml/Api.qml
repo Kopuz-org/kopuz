@@ -173,6 +173,23 @@ QtObject {
         return "data:image/svg+xml;utf8," + encodeURIComponent(icon.value)
     }
 
+    readonly property var glyphs: ({
+        "fa-apple": "note", "fa-discord": "group", "fa-soundcloud": "cloud", "fa-spotify": "graphic_eq",
+        "fa-youtube": "play", "fa-chart-simple": "stats", "fa-clock-rotate-left": "history", "fa-cloud": "cloud",
+        "fa-compact-disc": "album", "fa-compass": "explore", "fa-computer": "speaker", "fa-folder-tree": "folder",
+        "fa-house": "home", "fa-masks-theater": "category", "fa-microphone": "person", "fa-mobile-screen": "speaker",
+        "fa-music": "note", "fa-podcast": "station", "fa-puzzle-piece": "extension", "fa-radio": "radio",
+        "fa-record-vinyl": "album", "fa-server": "library", "fa-tower-broadcast": "station", "fa-tv": "speaker",
+        "fa-upload": "open_new", "fa-user-check": "person", "fa-volume-high": "volume"
+    })
+    /// The Material glyph nearest to an `Icon` that names a Font Awesome class.
+    function glyph(icon, fallback) {
+        if (!icon || icon.kind !== "ICON_KIND_CLASS")
+            return fallback
+        const name = (icon.value || "").split(" ").find(part => glyphs[part] !== undefined)
+        return name ? glyphs[name] : fallback
+    }
+
     /// How long ago a Unix time in seconds was, in words.
     function ago(unix) {
         const seconds = Math.max(0, Date.now() / 1000 - unix)
@@ -206,10 +223,10 @@ QtObject {
         const hours = Math.floor((seconds % 86400) / 3600)
         const minutes = Math.floor((seconds % 3600) / 60)
         if (days > 0)
-            return api.plural(qsTr("%1 day"), qsTr("%1 days"), days) + " " + api.plural(qsTr("%1 hour"), qsTr("%1 hours"), hours)
+            return qsTr("%1 d %2 h").arg(days).arg(hours)
         if (hours > 0)
-            return api.plural(qsTr("%1 hour"), qsTr("%1 hours"), hours) + " " + api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes)
-        return api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes)
+            return qsTr("%1 h %2 min").arg(hours).arg(minutes)
+        return qsTr("%1 min").arg(minutes)
     }
 
     function clock(ms) {

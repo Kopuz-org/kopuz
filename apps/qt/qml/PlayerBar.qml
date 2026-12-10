@@ -165,6 +165,30 @@ Item {
             Item { Layout.fillWidth: true }
 
             IconButton {
+                id: devices
+                visible: !!Store.capabilities.externalDevices && !!Store.activeSource
+                icon: "speaker"
+                size: 38
+                tip: qsTr("Play on")
+                onClicked: Api.call("GetExternalDevices", { sourceId: Store.activeSource.id }, reply => {
+                    const list = reply.devices || []
+                    const pick = id => Api.call("SelectExternalDevice", id ? { sourceId: Store.activeSource.id, deviceId: id } : { sourceId: Store.activeSource.id })
+                    Nav.menu([{ label: qsTr("This computer"), icon: "speaker", checked: !list.some(device => device.active), action: () => pick(null) }]
+                        .concat(list.length > 0 ? [{ divider: true }] : [])
+                        .concat(list.map(device => ({ label: device.name, icon: Api.glyph(device.icon, "speaker"), checked: device.active, action: () => pick(device.id) }))),
+                        devices, 0, -8 - Math.min(10, list.length + 2) * 42)
+                })
+            }
+            IconButton {
+                visible: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
+                icon: "extension"
+                size: 38
+                toggle: true
+                checked: Nav.pane === "panels"
+                tip: qsTr("Plugins")
+                onClicked: Nav.togglePane("panels")
+            }
+            IconButton {
                 icon: "lyrics"
                 size: 38
                 toggle: true

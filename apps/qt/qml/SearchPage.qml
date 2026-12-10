@@ -7,6 +7,7 @@ ScrollPage {
     property var results: null
     property bool loading: false
     property int serial: 0
+    property var suggestions: []
 
     Component.onCompleted: {
         bar.text = Nav.query
@@ -19,6 +20,22 @@ ScrollPage {
         id: delay
         interval: 300
         onTriggered: page.run()
+    }
+
+    Timer {
+        id: suggestDelay
+        interval: 150
+        onTriggered: {
+            const query = bar.text.trim()
+            if (!query) {
+                page.suggestions = []
+                return
+            }
+            Api.call("GetSearchSuggestions", { query: query }, reply => {
+                if (bar.text.trim() === query)
+                    page.suggestions = (reply.suggestions || []).filter(item => item.text.toLowerCase() !== query.toLowerCase() || item.item).slice(0, 8)
+            }, () => page.suggestions = [])
+        }
     }
 
     function run() {
@@ -63,10 +80,37 @@ ScrollPage {
             Layout.maximumWidth: 720
             size: 56
             placeholder: qsTr("Songs, albums, artists")
-            onTextChanged: delay.restart()
+            onTextChanged: {
+                delay.restart()
+                suggestDelay.restart()
+            }
             onAccepted: {
                 delay.stop()
                 page.run()
+            }
+        }
+        Flow {
+            Layout.fillWidth: true
+            Layout.maximumWidth: 720
+            visible: page.suggestions.length > 0
+            spacing: 8
+            Repeater {
+                model: page.suggestions
+                delegate: Chip {
+                    required property var modelData
+                    text: modelData.item ? modelData.item.title : modelData.text
+                    icon: modelData.fromHistory ? "history" : modelData.item ? "open_new" : "search"
+                    onClicked: {
+                        if (modelData.item) {
+                            Nav.openItem(modelData.item)
+                            return
+                        }
+                        bar.text = modelData.text
+                        delay.stop()
+                        page.suggestions = []
+                        page.run()
+                    }
+                }
             }
         }
         Text {

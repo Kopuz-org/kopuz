@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 /// A Material menu: a rounded surface of entries that grows open from its corner. Each entry is
-/// `{ label, icon?, checked?, action }`, or `{ divider: true }`.
+/// `{ label, icon?, checked?, submenu?, action }`, or `{ divider: true }`.
 Popup {
     id: menu
     property var entries: []
@@ -69,9 +69,10 @@ Popup {
                 StateLayer {
                     radius: parent.radius
                     onClicked: {
+                        const run = option.action
                         menu.close()
-                        if (option.action)
-                            option.action()
+                        if (run)
+                            Qt.callLater(run)
                     }
                 }
             }
@@ -92,6 +93,12 @@ Popup {
                     color: option.checked ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     font.pixelSize: Theme.font.normal
                     elide: Text.ElideRight
+                }
+                Icon {
+                    visible: !!option.submenu
+                    name: "chevron_right"
+                    size: 18
+                    color: Theme.m3onSurfaceVariant
                 }
                 Icon {
                     visible: !!option.checked

@@ -11,21 +11,7 @@ Item {
     implicitHeight: size
 
     readonly property string url: Api.svg(source)
-    readonly property var glyphs: ({
-        "fa-apple": "note", "fa-discord": "group", "fa-soundcloud": "cloud", "fa-spotify": "graphic_eq",
-        "fa-youtube": "play", "fa-chart-simple": "stats", "fa-clock-rotate-left": "history", "fa-cloud": "cloud",
-        "fa-compact-disc": "album", "fa-compass": "explore", "fa-computer": "speaker", "fa-folder-tree": "folder",
-        "fa-house": "home", "fa-masks-theater": "category", "fa-microphone": "person", "fa-mobile-screen": "speaker",
-        "fa-music": "note", "fa-podcast": "station", "fa-puzzle-piece": "extension", "fa-radio": "radio",
-        "fa-record-vinyl": "album", "fa-server": "library", "fa-tower-broadcast": "station", "fa-tv": "speaker",
-        "fa-upload": "open_new", "fa-user-check": "person", "fa-volume-high": "volume"
-    })
-    readonly property string glyph: {
-        if (!source || source.kind !== "ICON_KIND_CLASS")
-            return "library"
-        const name = (source.value || "").split(" ").find(part => glyphs[part] !== undefined)
-        return name ? glyphs[name] : "library"
-    }
+    readonly property string glyph: Api.glyph(source, "library")
 
     Image {
         id: image

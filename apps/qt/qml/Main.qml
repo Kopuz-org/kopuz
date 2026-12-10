@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import Kopuz
 
 /// The window: the rail at the side, the section's pages stacked in the middle, the queue or
@@ -21,13 +22,18 @@ ApplicationWindow {
         search: "SearchPage.qml",
         library: "LibraryPage.qml",
         radio: "RadioPage.qml",
+        stats: "StatsPage.qml",
+        downloads: "DownloadsPage.qml",
         settings: "SettingsPage.qml"
     })
 
     /// A section starts a fresh stack: its page alone, easing up into place.
     function showSection() {
         stack.clear(StackView.Immediate)
-        stack.push(Qt.resolvedUrl(sectionPages[Nav.section] || "HomePage.qml"), {}, StackView.Immediate)
+        if (Nav.section.startsWith("page:") && Nav.sourcePage)
+            stack.push(Qt.resolvedUrl("CatalogPage.qml"), { kind: "CATALOG_ITEM_PAGE", itemId: Nav.sourcePage.id, title: Nav.sourcePage.title }, StackView.Immediate)
+        else
+            stack.push(Qt.resolvedUrl(sectionPages[Nav.section] || "HomePage.qml"), {}, StackView.Immediate)
         arrive.restart()
     }
 
@@ -45,8 +51,24 @@ ApplicationWindow {
         function onMenuRequested(entries, point) {
             menu.entries = entries
             menu.x = Math.min(point.x, window.width - menu.width - 8)
-            menu.y = Math.min(point.y, window.height - menu.implicitHeight - 8)
+            menu.y = Math.max(8, Math.min(point.y, window.height - menu.implicitHeight - 8))
             menu.open()
+        }
+    }
+
+    /// "artist" or "album": open the playing song's, once it is known.
+    property string opening: ""
+    Connections {
+        target: Store
+        enabled: window.opening.length > 0
+        function onTrackChanged() {
+            if (!Store.track)
+                return
+            if (window.opening === "artist")
+                Nav.openArtistOf(Store.track)
+            else
+                Nav.openAlbum(Store.track.albumId, Store.track.album)
+            window.opening = ""
         }
     }
 
@@ -55,11 +77,16 @@ ApplicationWindow {
         for (const part of Daemon.page.split(",").filter(part => !!part)) {
             if (part === "nowplaying")
                 Nav.nowPlaying = true
-            else if (part === "queue" || part === "lyrics")
+            else if (part === "queue" || part === "lyrics" || part === "panels")
                 Nav.pane = part
             else if (sectionPages[part])
                 Nav.section = part
-            else if (part.startsWith("settings:")) {
+            else if (part === "artist" || part === "album")
+                window.opening = part
+            else if (part.startsWith("library:")) {
+                Nav.libraryTab = part.slice(8)
+                Nav.section = "library"
+            } else if (part.startsWith("settings:")) {
                 Nav.settings = part.slice(9)
                 Nav.section = "settings"
             }
@@ -177,6 +204,19 @@ ApplicationWindow {
                         active: Nav.pane === "lyrics"
                         sourceComponent: LyricsView { fontSize: Theme.font.title }
                     }
+                    Loader {
+                        anchors.fill: parent
+                        active: Nav.pane === "panels"
+                        sourceComponent: ScrollPage {
+                            topPadding: 20
+                            PluginPanels {
+                                Layout.leftMargin: 12
+                                Layout.rightMargin: 12
+                                place: "PANEL_PLACE_NOW_PLAYING"
+                                target: Store.track ? { trackKey: Store.track.key } : ({})
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -214,6 +254,75 @@ ApplicationWindow {
     TextEdit {
         id: clipboard
         visible: false
+    }
+
+    Connections {
+        target: Nav
+        function onPromptRequested(spec) {
+            prompt.spec = spec
+            promptField.text = spec.value || ""
+            prompt.open()
+            if (spec.input)
+                promptField.forceActiveFocus()
+        }
+        function onEditRequested(track) { editor.edit(track) }
+        function onFolderRequested(done) {
+            folderPicker.done = done
+            folderPicker.open()
+        }
+    }
+
+    Dialog {
+        id: prompt
+        property var spec: ({})
+        icon: spec.icon || ""
+        title: spec.title || ""
+        function accept() {
+            if (spec.input && promptField.text.trim().length === 0)
+                return
+            const done = spec.done
+            const answer = promptField.text.trim()
+            prompt.close()
+            if (done)
+                done(answer)
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: !!prompt.spec.text
+            text: prompt.spec.text || ""
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.larger
+            wrapMode: Text.Wrap
+        }
+        TextInputField {
+            id: promptField
+            Layout.fillWidth: true
+            visible: !!prompt.spec.input
+            placeholder: prompt.spec.placeholder || ""
+            onCommitted: prompt.accept()
+        }
+        actions: [
+            TextButton { kind: "text"; text: qsTr("Cancel"); onClicked: prompt.close() },
+            TextButton {
+                text: prompt.spec.confirm || qsTr("OK")
+                disabled: !!prompt.spec.input && promptField.text.trim().length === 0
+                onClicked: prompt.accept()
+            }
+        ]
+    }
+
+    EditInfoDialog {
+        id: editor
+    }
+
+    FolderDialog {
+        id: folderPicker
+        property var done: null
+        onAccepted: {
+            const path = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
+            if (done)
+                done(path)
+        }
     }
 
     Connections {

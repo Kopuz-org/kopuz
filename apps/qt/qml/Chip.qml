@@ -6,6 +6,8 @@ Item {
     id: chip
     property string text
     property bool selected: false
+    /// A leading glyph, shown while the chip is not selected.
+    property string icon
     signal clicked
 
     implicitHeight: 34
@@ -43,6 +45,12 @@ Item {
             size: 16
             color: Theme.m3onSecondaryContainer
             visible: chip.selected
+        }
+        Icon {
+            name: chip.icon
+            size: 16
+            color: Theme.m3onSurfaceVariant
+            visible: !chip.selected && chip.icon.length > 0
         }
         Text {
             text: chip.text

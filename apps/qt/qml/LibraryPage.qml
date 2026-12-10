@@ -2,10 +2,12 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-/// The library: songs, albums, artists and playlists, each a tab of chips under the title.
+/// The library: songs, favorites, albums, artists, playlists, genres and folders, each a chip
+/// under the title.
 Item {
     id: page
-    property string tab: "songs"
+    property string tab: Nav.libraryTab
+    onTabChanged: Nav.libraryTab = tab
 
     ColumnLayout {
         anchors.fill: parent
@@ -32,10 +34,12 @@ Item {
             Repeater {
                 model: [
                     { id: "songs", label: qsTr("Songs") },
+                    { id: "favorites", label: qsTr("Favorites") },
                     { id: "albums", label: qsTr("Albums") },
                     { id: "artists", label: qsTr("Artists") },
-                    { id: "playlists", label: qsTr("Playlists") }
-                ]
+                    { id: "playlists", label: qsTr("Playlists") },
+                    { id: "genres", label: qsTr("Genres") }
+                ].concat(Store.capabilities.scanFolders ? [{ id: "folders", label: qsTr("Folders") }] : [])
                 delegate: Chip {
                     required property var modelData
                     text: modelData.label
@@ -48,7 +52,7 @@ Item {
         Loader {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: page.tab === "songs" ? songs : page.tab === "albums" ? albums : page.tab === "artists" ? artists : playlists
+            sourceComponent: ({ songs: songs, favorites: favorites, albums: albums, artists: artists, playlists: playlists, genres: genres, folders: folders })[page.tab] || songs
         }
     }
 
@@ -78,6 +82,40 @@ Item {
                 onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
             }
         }
+    }
+
+    Component {
+        id: favorites
+        PagedList {
+            readonly property var filter: page.search ? { search: page.search, favorite: true, sort: "TRACK_SORT_TITLE" } : { favorite: true, sort: "TRACK_SORT_TITLE" }
+            call: "GetTracks"
+            request: ({ filter: filter })
+            items: reply => reply.items || []
+            stamp: Store.generation("TABLE_TRACKS") + Store.generation("TABLE_FAVORITES")
+            delegate: TrackRow {
+                id: liked
+                required property var modelData
+                required property int index
+                width: ListView.view.width - 2 * Theme.spacing.large
+                x: Theme.spacing.large
+                track: modelData
+                position: index
+                onPlay: Store.play({ filter: liked.ListView.view.filter }, index)
+                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => liked.play()), liked, x, y)
+            }
+        }
+    }
+
+    Component {
+        id: genres
+        GenreGrid {
+            search: page.search
+        }
+    }
+
+    Component {
+        id: folders
+        FolderView {}
     }
 
     Component {
