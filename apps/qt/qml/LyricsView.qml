@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 
 /// Lyrics for the playing song. Synced lines light up as they are sung and keep the current one
@@ -59,6 +60,22 @@ Item {
         }
     }
 
+    Item {
+        id: fade
+        anchors.fill: parent
+        visible: false
+        layer.enabled: true
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.2; color: "white" }
+                GradientStop { position: 0.85; color: "white" }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+    }
+
     ListView {
         id: list
         anchors.fill: parent
@@ -66,6 +83,13 @@ Item {
         model: view.lines
         clip: true
         spacing: 14
+        layer.enabled: true
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: fade
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1
+        }
         topMargin: height / 3
         bottomMargin: height / 2
         highlightMoveDuration: Theme.anim.normal
