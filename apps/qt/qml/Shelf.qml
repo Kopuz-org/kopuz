@@ -41,6 +41,7 @@ ColumnLayout {
         rightMargin: Theme.spacing.extraLarge
         clip: false
         boundsBehavior: Flickable.StopAtBounds
+        property Wheel wheel: Wheel { flick: list; horizontal: true }
         cacheBuffer: 400
     }
 }

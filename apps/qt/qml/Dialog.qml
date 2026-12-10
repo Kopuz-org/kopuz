@@ -59,6 +59,8 @@ Popup {
             wrapMode: Text.Wrap
         }
         Flickable {
+            id: scroller
+            property Wheel wheel: Wheel { flick: scroller }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight

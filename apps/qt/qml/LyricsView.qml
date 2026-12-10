@@ -119,6 +119,8 @@ Item {
     }
 
     Flickable {
+        id: plainScroll
+        property Wheel wheel: Wheel { flick: plainScroll }
         anchors.fill: parent
         visible: !view.synced && !!(view.lyrics && view.lyrics.plain)
         contentHeight: plain.implicitHeight + 120

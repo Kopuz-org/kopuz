@@ -59,6 +59,7 @@ Item {
             cellHeight: cellWidth + 54
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: grid }
             delegate: Item {
                 id: cell
                 required property var modelData

@@ -23,6 +23,7 @@ GridView {
     cellWidth: Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / 196)))
     cellHeight: cellWidth + 54
     boundsBehavior: Flickable.StopAtBounds
+    property Wheel wheel: Wheel { flick: grid }
     reuseItems: true
     cacheBuffer: 800
     ScrollBar.vertical: ScrollBar {}

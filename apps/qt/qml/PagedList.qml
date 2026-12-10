@@ -20,6 +20,7 @@ ListView {
     clip: true
     bottomMargin: 24
     boundsBehavior: Flickable.StopAtBounds
+    property Wheel wheel: Wheel { flick: list }
     reuseItems: true
     cacheBuffer: 600
     ScrollBar.vertical: ScrollBar {}

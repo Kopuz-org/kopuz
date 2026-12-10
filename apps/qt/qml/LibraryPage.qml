@@ -177,6 +177,7 @@ Item {
             cellHeight: cellWidth + 54
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: grid }
             delegate: Item {
                 required property var modelData
                 width: grid.cellWidth

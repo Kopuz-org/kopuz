@@ -320,6 +320,20 @@ Item {
         Api.call("EditQueue", { jump: { index: index } })
     }
 
+    /// Move the entry at `from` so it lands at `to`, both play-order indexes.
+    function moveInQueue(from, to) {
+        if (from !== to && from >= 0 && to >= 0)
+            Api.call("EditQueue", { move: { from: from, to: to } })
+    }
+
+    function clearUpcoming() {
+        Api.call("EditQueue", { clearUpcoming: {} })
+    }
+
+    function shuffleUpcoming() {
+        Api.call("EditQueue", { shuffleUpcoming: {} })
+    }
+
     /// Remove queue entries one after another, highest index first, so each index still names
     /// the entry it did when it was chosen.
     function removeFromQueue(indexes) {

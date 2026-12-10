@@ -54,9 +54,11 @@ Item {
         }
 
         Flickable {
+            id: scroller
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: 10
+            property Wheel wheel: Wheel { flick: scroller }
             clip: true
             contentHeight: more.implicitHeight
             boundsBehavior: Flickable.StopAtBounds

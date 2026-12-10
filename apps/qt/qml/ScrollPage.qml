@@ -15,6 +15,7 @@ Flickable {
     flickDeceleration: 4000
     maximumFlickVelocity: 6000
     clip: true
+    property Wheel wheel: Wheel { flick: page }
 
     ScrollBar.vertical: ScrollBar {
         id: bar

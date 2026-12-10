@@ -23,6 +23,7 @@ GridView {
     cellHeight: 112
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    property Wheel wheel: Wheel { flick: grid }
 
     delegate: Item {
         id: cell
