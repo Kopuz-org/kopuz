@@ -97,17 +97,42 @@ final class Shell {
     /// Picking a page in the sidebar leaves search, the way Music does.
     var section: Destination? = .home {
         didSet {
-            if section != oldValue {
-                path = []
-                query = ""
+            if section != oldValue { toRoot() }
+        }
+    }
+    /// What the detail stack shows: the search results and what was opened from them while
+    /// searching, otherwise the section and the pages pushed on it. Each keeps its own pages, so
+    /// clearing the field returns to exactly the page that was open.
+    var path: [Route] {
+        get { searching ? searchPath : browsePath }
+        set {
+            if searching { searchPath = newValue } else { browsePath = newValue }
+        }
+    }
+    private var browsePath: [Route] = []
+    private var searchPath: [Route] = []
+    var query = "" {
+        didSet {
+            let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+            if searching != self.searching {
+                searchPath = []
+                self.searching = searching
             }
         }
     }
-    var path: [Route] = []
-    var query = ""
+    private(set) var searching = false
     var suggestions: [Kopuz_V1_SearchSuggestion] = []
-    var inspector = false
-    var pane: Pane = .queue
+    var inspector = UserDefaults.standard.bool(forKey: "shell.inspector") {
+        didSet { UserDefaults.standard.set(inspector, forKey: "shell.inspector") }
+    }
+    var pane = UserDefaults.standard.string(forKey: "shell.pane").flatMap(Pane.init) ?? .queue {
+        didSet { UserDefaults.standard.set(pane.rawValue, forKey: "shell.pane") }
+    }
+    /// What Now Playing shows beside the artwork, nil for the artwork alone. Kept apart from the
+    /// inspector's pane: each remembers its own choice.
+    var nowPlayingSide: Pane? = Shell.storedSide() {
+        didSet { UserDefaults.standard.set(nowPlayingSide?.rawValue ?? "none", forKey: "shell.nowPlayingSide") }
+    }
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.
     var fullPlayer = false
@@ -131,6 +156,26 @@ final class Shell {
                 MainActor.assumeIsolated { self?.updateOnScreen() }
             }
         }
+    }
+
+    private static func storedSide() -> Pane? {
+        switch UserDefaults.standard.string(forKey: "shell.nowPlayingSide") {
+        case nil: .lyrics
+        case "none": nil
+        case let raw?: Pane(rawValue: raw) ?? .lyrics
+        }
+    }
+
+    /// A click on a sidebar row, also on the one already selected: always lands on that
+    /// destination's root, leaving search and any pushed page.
+    func select(_ destination: Destination) {
+        if section == destination { toRoot() } else { section = destination }
+    }
+
+    private func toRoot() {
+        browsePath = []
+        searchPath = []
+        query = ""
     }
 
     private func updateOnScreen() {

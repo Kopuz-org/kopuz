@@ -172,14 +172,28 @@ struct QueuePane: View {
 
     @ViewBuilder
     private func menu(for indexes: Set<UInt32>) -> some View {
-        if indexes.count == 1, let index = indexes.first, let item = items.first(where: { $0.index == index }) {
-            Button("Play", systemImage: "play") { daemon.jump(to: index) }
-            Button("Remove from Queue", systemImage: "minus.circle") { remove([index]) }
-            Divider()
-            TrackMenu(track: item.track) { daemon.jump(to: index) }
-        } else if indexes.count > 1 {
-            Button("Remove \(counted(indexes.count, "song")) from Queue", systemImage: "minus.circle") { remove(Array(indexes)) }
+        let picked = items.filter { indexes.contains($0.index) }
+        if picked.count == 1, let index = picked.first?.index, let item = picked.first {
+            let last = items.map(\.index).max() ?? index
+            TrackMenu(track: item.track, play: { daemon.jump(to: index) }, edits: RowEdits(
+                moveUp: index > 0 ? { shift(index, to: index - 1) } : nil,
+                moveDown: index < last ? { shift(index, to: index + 1) } : nil,
+                remove: { remove([index]) },
+                removeTitle: "Remove from Queue"
+            ))
+        } else if !picked.isEmpty {
+            TrackMenu(tracks: picked.map(\.track), edits: RowEdits(
+                remove: { remove(picked.map(\.index)) },
+                removeTitle: "Remove from Queue"
+            ))
         }
+    }
+
+    private func shift(_ from: UInt32, to: UInt32) {
+        daemon.editQueue(.move(.with {
+            $0.from = from
+            $0.to = to
+        }))
     }
 
     private func remove(_ indexes: [UInt32]) {
@@ -248,6 +262,17 @@ struct LyricsPane: View {
     @State private var lyrics: Kopuz_V1_Lyrics?
     @State private var loading = false
 
+    /// The last song's lyrics, so a pane that opens shows them on its first frame and travels in
+    /// with Now Playing or the inspector instead of popping in after the fetch.
+    @MainActor private static var cache: (key: String, lyrics: Kopuz_V1_Lyrics?)?
+
+    init(large: Bool = false) {
+        self.large = large
+        if let cache = Self.cache, cache.key == Daemon.shared.track?.key {
+            _lyrics = State(initialValue: cache.lyrics)
+        }
+    }
+
     var body: some View {
         Group {
             if let lyrics, !lyrics.synced.isEmpty {
@@ -280,11 +305,21 @@ struct LyricsPane: View {
             }
         }
         .task(id: daemon.track?.key) {
+            guard let key = daemon.track?.key, let api = daemon.api else {
+                lyrics = nil
+                return
+            }
+            if let cache = Self.cache, cache.key == key {
+                lyrics = cache.lyrics
+                return
+            }
             lyrics = nil
-            guard let key = daemon.track?.key, let api = daemon.api else { return }
             loading = true
-            lyrics = try? await api.getLyrics(.with { $0.key = key })
+            let fetched = try? await api.getLyrics(.with { $0.key = key })
             loading = false
+            guard !Task.isCancelled else { return }
+            lyrics = fetched
+            if fetched != nil { Self.cache = (key, fetched) }
         }
     }
 }
@@ -331,6 +366,8 @@ private struct SyncedLyrics: View {
     let lines: [Kopuz_V1_LyricLine]
     let large: Bool
     @State private var active: Int?
+    /// Off until the column has scrolled to the current line, so it is never seen getting there.
+    @State private var placed = false
     @State private var hovering = false
     @State private var scrolling = false
     /// Stays on a moment after the pointer leaves or the scroll settles, so the blur does not
@@ -351,6 +388,17 @@ private struct SyncedLyrics: View {
 
     /// The song opens on a gap long enough to show the waiting dots above the first line.
     private var intro: Bool { (lines.first?.startMs ?? 0) >= 3000 }
+
+    init(lines: [Kopuz_V1_LyricLine], large: Bool) {
+        self.lines = lines
+        self.large = large
+        _active = State(initialValue: line(at: Daemon.shared.position()))
+    }
+
+    private func line(at position: TimeInterval) -> Int? {
+        let now = UInt64(max(0, position - delay) * 1000)
+        return lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -383,6 +431,15 @@ private struct SyncedLyrics: View {
                 }
                 .scrollIndicators(.never)
                 .lyricsEdgeFade()
+                .opacity(placed ? 1 : 0)
+                .onAppear {
+                    follow(proxy, animated: false)
+                    // The scroll lands on the next pass; the lines fade in with the opening
+                    // Now Playing or inspector once they sit where they belong.
+                    DispatchQueue.main.async {
+                        withAnimation(NowPlayingView.motion(reduced: reduceMotion)) { placed = true }
+                    }
+                }
                 .onHover { inside in
                     hovering = inside
                     if inside { browsing = true }
@@ -400,15 +457,17 @@ private struct SyncedLyrics: View {
                 }
                 .background {
                     TimelineView(.playhead(every: 0.2, paused: !daemon.playing || !inView)) { _ in
-                        let now = UInt64(max(0, daemon.position() - delay) * 1000)
-                        let line = lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
+                        let current = line(at: daemon.position())
                         Color.clear
-                            .onChange(of: line, initial: true) { _, line in active = line }
+                            .onChange(of: current, initial: true) { _, current in active = current }
                     }
                 }
-                .onChange(of: active, initial: true) { old, _ in
+                .onChange(of: active) { old, new in
                     guard !scrolling else { return }
-                    follow(proxy, animated: old != nil)
+                    // A line or two glides; a longer way (a seek, or a pane coming back after the
+                    // song moved on while it was hidden) lands at once.
+                    let near = old.flatMap { old in new.map { abs($0 - old) <= 2 } } ?? false
+                    follow(proxy, animated: near && inView)
                 }
             }
         }

@@ -13,7 +13,12 @@ struct TrackRows: View {
     var showsAlbum = true
     /// Hairlines between rows, inset from the number or cover column, as Music draws album lists.
     var separators = false
+    /// Set inside a playlist the source lets you edit, to offer removing a song from it.
     var remove: ((Int) -> Void)?
+    /// Set inside a playlist the source reorders: move the song at the first index to the second.
+    var move: ((Int, Int) -> Void)?
+    /// Offer deleting the songs' files, where the page's source deletes from disk.
+    var deletable = false
     var play: (Int) -> Void
 
     var body: some View {
@@ -25,12 +30,21 @@ struct TrackRows: View {
                     numbered: numbered,
                     showsAlbum: showsAlbum,
                     separator: separators && index < tracks.count - 1,
-                    remove: remove.map { remove in { remove(index) } }
+                    edits: edits(index)
                 ) {
                     play(index)
                 }
             }
         }
+    }
+
+    private func edits(_ index: Int) -> RowEdits {
+        RowEdits(
+            moveUp: move.flatMap { move in index > 0 ? { move(index, index - 1) } : nil },
+            moveDown: move.flatMap { move in index + 1 < tracks.count ? { move(index, index + 1) } : nil },
+            remove: remove.map { remove in { remove(index) } },
+            delete: deletable
+        )
     }
 }
 
@@ -42,7 +56,9 @@ struct TrackRow: View {
     var numbered = false
     var showsAlbum = true
     var separator = false
-    var remove: (() -> Void)?
+    var edits = RowEdits()
+    /// The catalog item the row stands for, when a source's listing handed one.
+    var catalog: CatalogItem?
     var play: () -> Void
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -81,7 +97,7 @@ struct TrackRow: View {
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 40, alignment: .trailing)
             Menu {
-                TrackMenu(track: track, play: play, remove: remove)
+                TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -117,17 +133,23 @@ struct TrackRow: View {
         .onDisappear { hovering = false }
         .onTapGesture(count: 2, perform: play)
         .draggable(track.key)
-        .contextMenu { TrackMenu(track: track, play: play, remove: remove) }
+        .contextMenu { TrackMenu(track: track, play: play, edits: edits, catalog: catalog) }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Play", play)
     }
 
     private var playingNow: Bool { current && daemon.playing }
+    private var loading: Bool { Playback.shared.state(of: .track(track.key)) == .loading }
 
-    /// Bars while this song plays, still bars while it is paused, a play or pause button on hover.
+    /// Bars while this song plays, still bars while it is paused, a play or pause button on hover,
+    /// and a spinner from the click until the song starts.
     @ViewBuilder
     private func indicator(onCover: Bool) -> some View {
-        if hovering {
+        if loading {
+            PlayGlyph(state: .loading)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(onCover ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
+        } else if hovering {
             Button {
                 if current { daemon.toggle() } else { play() }
             } label: {
@@ -150,7 +172,7 @@ struct TrackRow: View {
     @ViewBuilder
     private var leading: some View {
         if numbered {
-            if hovering || current {
+            if hovering || current || loading {
                 indicator(onCover: false)
             } else {
                 Text(track.hasTrackNumber ? "\(track.trackNumber)" : "\(index + 1)")
@@ -161,75 +183,15 @@ struct TrackRow: View {
         } else {
             Artwork(ref: track.hasArtwork ? track.artwork : nil)
                 .overlay {
-                    if hovering || current {
+                    if hovering || current || loading {
                         Color.black.opacity(0.35)
                     }
                 }
                 .cover(Self.leadingWidth, radius: 5)
                 .overlay { indicator(onCover: true) }
-        }
-    }
-}
-
-struct TrackMenu: View {
-    private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
-    let track: Track
-    var play: () -> Void
-    /// Set inside a playlist the source lets you edit, to offer removing the song from it.
-    var remove: (() -> Void)?
-
-    var body: some View {
-        Button("Play", systemImage: "play", action: play)
-        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-            daemon.enqueue([track], next: true)
-        }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
-            daemon.enqueue([track], next: false)
-        }
-        if daemon.capabilities.trackRadio {
-            Button("Start Station", systemImage: "dot.radiowaves.left.and.right") {
-                daemon.play(.trackRadio(track.key))
-            }
-        }
-        Divider()
-        let favorite = daemon.isFavorite(track.key)
-        Button(favorite ? "Remove from Favorites" : "Add to Favorites", systemImage: favorite ? "heart.slash" : "heart") {
-            daemon.setFavorite(track.key, !favorite)
-        }
-        if daemon.capabilities.playlists != .none {
-            Menu("Add to Playlist", systemImage: "text.badge.plus") {
-                Button("New Playlist…", systemImage: "plus") { shell.prompt = .newPlaylist([track]) }
-                if !daemon.playlists.isEmpty { Divider() }
-                ForEach(daemon.playlists, id: \.id) { playlist in
-                    Button(playlist.name) { daemon.add([track], to: playlist) }
+                .pictureMenu(track.hasArtwork ? track.artwork : nil, name: "\(track.artist) - \(track.title)") {
+                    TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
                 }
-            }
-        }
-        if let remove {
-            Button("Remove from Playlist", systemImage: "minus.circle", role: .destructive, action: remove)
-        }
-        Divider()
-        if !track.albumID.isEmpty {
-            Button("Go to Album", systemImage: "square.stack") { shell.openAlbum(of: track) }
-        }
-        if track.credits.contains(where: { !$0.key.isEmpty }) {
-            Button("Go to Artist", systemImage: "music.microphone") { shell.openArtist(of: track) }
-        }
-        if daemon.capabilities.editTags {
-            Divider()
-            Button("Edit Info…", systemImage: "info.circle") { shell.editing = track }
-        }
-        TrackExtras(track: track)
-        PluginActionItems(place: .track, tracks: [track.key])
-        Divider()
-        Button("Copy Link", systemImage: "link") {
-            let key = track.key
-            Task {
-                guard let link = await daemon.perform({ try await $0.getTrackWebUrl(.with { $0.key = key }) }) else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(link.hasURL ? link.url : "\(track.artist) - \(track.title)", forType: .string)
-            }
         }
     }
 }
@@ -265,6 +227,8 @@ struct Tile: View {
     let artwork: Kopuz_V1_ArtworkRef?
     var symbol = "square.stack"
     var round = false
+    /// What `play` plays, so the cover's button pauses and resumes it once the player is on it.
+    var target: PlayTarget?
     var play: (() -> Void)?
     /// What a click on the tile does. Given, the tile is a real button; left out, the caller's own
     /// tap gesture opens it.
@@ -300,6 +264,7 @@ struct Tile: View {
             Artwork(ref: artwork, symbol: symbol)
                 .overlay { Color.black.opacity(hovering ? 0.18 : 0) }
                 .cover(radius: round ? 1000 : 8)
+                .pictureMenu(artwork, name: title) { menu }
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
@@ -317,23 +282,35 @@ struct Tile: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var playState: Playback.State {
+        target.map { Playback.shared.state(of: $0) } ?? .idle
+    }
+
     /// The round buttons Music floats over a hovered cover: play bottom left, more bottom right.
+    /// The play button stays while its item starts or plays, so the cover shows what it is doing.
     @ViewBuilder
     private var controls: some View {
-        if hovering, !round, play != nil || menu != nil {
+        let state = playState
+        let active = state == .loading || state == .playing
+        if hovering || active, !round, play != nil || menu != nil {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay(alignment: .bottomLeading) {
                     if let play {
-                        Button(action: play) { CoverGlyph(symbol: "play.fill") }
-                            .buttonStyle(.plain)
-                            .help("Play")
-                            .padding(8)
+                        Button {
+                            if let target { Playback.shared.press(target, start: play) } else { play() }
+                        } label: {
+                            CoverGlyph { PlayGlyph(state: state) }
+                        }
+                        .buttonStyle(CoverGlyphStyle())
+                        .help(state.help)
+                        .accessibilityLabel(state.help)
+                        .padding(8)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if let menu {
-                        Menu { menu } label: { CoverGlyph(symbol: "ellipsis") }
+                    if let menu, hovering {
+                        Menu { menu } label: { CoverGlyph { Image(systemName: "ellipsis") } }
                             .menuStyle(.button)
                             .buttonStyle(.plain)
                             .menuIndicator(.hidden)
@@ -348,11 +325,11 @@ struct Tile: View {
 }
 
 /// A white glyph on a dark translucent disc, legible over any cover.
-private struct CoverGlyph: View {
-    let symbol: String
+private struct CoverGlyph<Glyph: View>: View {
+    @ViewBuilder var glyph: Glyph
 
     var body: some View {
-        Image(systemName: symbol)
+        glyph
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: 30, height: 30)
@@ -363,10 +340,33 @@ private struct CoverGlyph: View {
     }
 }
 
-private struct TilePressStyle: ButtonStyle {
+struct TilePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// A cover's round button: brighter under the pointer, dimmed while pressed.
+private struct CoverGlyphStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HoverBody(configuration: configuration)
+    }
+
+    private struct HoverBody: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+        var body: some View {
+            let reduceMotion = Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+            configuration.label
+                .brightness(hovering ? 0.12 : 0)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+                .opacity(configuration.isPressed ? 0.8 : 1)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: configuration.isPressed)
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -553,18 +553,32 @@ struct ActionButtonStyle: ButtonStyle {
     var prominent = false
     /// An icon-only button: a circle of the row's height.
     var circle = false
-    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
+        ActionButtonBody(configuration: configuration, prominent: prominent, circle: circle)
+    }
+}
+
+private struct ActionButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let prominent: Bool
+    let circle: Bool
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
         configuration.label
             .labelStyle(ActionLabelStyle(iconOnly: circle))
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .padding(.horizontal, circle ? 0 : 16)
-            .frame(width: circle ? Self.height : nil, height: Self.height)
+            .frame(width: circle ? ActionButtonStyle.height : nil, height: ActionButtonStyle.height)
             .modifier(ActionButtonBacking(prominent: prominent))
+            // Interactive glass lights up under the pointer on its own; the solid fill needs it here.
+            .brightness(prominent && hovering && enabled && !configuration.isPressed ? 0.06 : 0)
             .contentShape(.capsule)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -589,6 +603,225 @@ private struct ActionButtonBacking: ViewModifier {
             content.glassEffect(.regular.interactive(), in: .capsule)
         } else {
             content.background(.quaternary, in: .capsule)
+        }
+    }
+}
+
+/// The trailing circle of a page's action row, holding the actions used less than the buttons.
+struct MoreActionsMenu<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Menu(content: content) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: ActionButtonStyle.height, height: ActionButtonStyle.height)
+                .modifier(ActionButtonBacking(prominent: false))
+                .contentShape(.circle)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More")
+        .accessibilityLabel("More")
+    }
+}
+
+/// Subscribed artists and saved albums and playlists as this session changed them, over what the
+/// listings said, so a page and a menu showing the same item agree until the source is read again.
+/// Refs belong to the source that issued them, so each mark is kept under that source.
+@MainActor @Observable
+final class CatalogMarks {
+    enum Mark: Sendable { case follow, save }
+
+    static let shared = CatalogMarks()
+    private var taken: [String: Bool] = [:]
+    @ObservationIgnored private var sending: Set<String> = []
+    private var daemon: Daemon { .shared }
+
+    private func ref(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions) -> String? {
+        switch mark {
+        case .follow: actions.hasFollowRef && daemon.capabilities.follow ? actions.followRef : nil
+        case .save: actions.hasSaveRef && daemon.capabilities.save ? actions.saveRef : nil
+        }
+    }
+
+    private func slot(_ mark: Mark, _ ref: String) -> String {
+        "\(daemon.activeSource?.id ?? "")\u{1F}\(mark == .follow ? "f" : "s")\u{1F}\(ref)"
+    }
+
+    /// Whether the source lets `actions`' item take `mark`.
+    func offers(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions) -> Bool {
+        ref(mark, actions) != nil
+    }
+
+    func isOn(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions) -> Bool {
+        guard let ref = ref(mark, actions) else { return false }
+        return taken[slot(mark, ref)] ?? (mark == .follow ? actions.followed : actions.saved)
+    }
+
+    func toggle(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions) {
+        set(mark, actions, on: !isOn(mark, actions))
+    }
+
+    /// Show the mark at once, and put it back with the daemon's notice when the source refuses.
+    func set(_ mark: Mark, _ actions: Kopuz_V1_CatalogActions, on: Bool) {
+        guard let ref = ref(mark, actions) else { return }
+        let slot = slot(mark, ref)
+        guard !sending.contains(slot) else { return }
+        let before = isOn(mark, actions)
+        taken[slot] = on
+        sending.insert(slot)
+        Task {
+            let answer = await daemon.perform { api in
+                switch mark {
+                case .follow: try await api.follow(.with {
+                    $0.artistRef = ref
+                    $0.follow = on
+                })
+                case .save: try await api.save(.with {
+                    $0.itemRef = ref
+                    $0.saved = on
+                })
+                }
+            }
+            sending.remove(slot)
+            if answer == nil { taken[slot] = before }
+        }
+    }
+}
+
+/// The song a sonic path starts from, held between "Start Sonic Path Here" and "Sonic Path to Here".
+@MainActor @Observable
+final class SonicPathStart {
+    static let shared = SonicPathStart()
+    private(set) var from: String?
+
+    func mark(_ key: String) {
+        from = key
+        Daemon.shared.raise(Notice(level: .info, text: String(localized: "Sonic path starts here. Pick \u{201C}Sonic Path to Here\u{201D} on another song.")))
+    }
+
+    func finish(at to: String) {
+        guard let from else { return }
+        self.from = nil
+        let daemon = Daemon.shared
+        daemon.raise(Notice(level: .info, text: String(localized: "Starting radio…")))
+        Task {
+            _ = await daemon.perform { try await $0.setQueue(.with {
+                $0.mode = .replace
+                $0.context = .with { $0.sonicPath = .with {
+                    $0.from = from
+                    $0.to = to
+                } }
+                $0.startIndex = 0
+            }) }
+        }
+    }
+}
+
+/// Subscribe to an artist, or save an album or playlist, from a page's action row.
+struct CatalogMarkButton: View {
+    private var marks: CatalogMarks { .shared }
+    let mark: CatalogMarks.Mark
+    let actions: Kopuz_V1_CatalogActions
+
+    var body: some View {
+        let on = marks.isOn(mark, actions)
+        Button { marks.toggle(mark, actions) } label: {
+            Label(title, systemImage: on ? "checkmark" : "plus")
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(ActionButtonStyle())
+        .help(help)
+    }
+
+    private var title: LocalizedStringKey {
+        let on = marks.isOn(mark, actions)
+        return switch mark {
+        case .follow: on ? "Subscribed" : "Subscribe"
+        case .save: on ? "Saved" : "Save"
+        }
+    }
+
+    private var help: LocalizedStringKey {
+        let on = marks.isOn(mark, actions)
+        return switch mark {
+        case .follow: on ? "Unsubscribe" : "Subscribe"
+        case .save: on ? "Remove from Library" : "Save to Library"
+        }
+    }
+}
+
+/// The same marks as menu items, for a tile's or a page's menu.
+struct CatalogMarkItems: View {
+    private var marks: CatalogMarks { .shared }
+    let actions: Kopuz_V1_CatalogActions
+
+    var body: some View {
+        if marks.offers(.follow, actions) {
+            let on = marks.isOn(.follow, actions)
+            Button(on ? "Unsubscribe" : "Subscribe", systemImage: on ? "person.badge.minus" : "person.badge.plus") {
+                marks.toggle(.follow, actions)
+            }
+        }
+        if marks.offers(.save, actions) {
+            let on = marks.isOn(.save, actions)
+            Button(on ? "Remove from Library" : "Save to Library", systemImage: on ? "minus.circle" : "plus.circle") {
+                marks.toggle(.save, actions)
+            }
+        }
+    }
+}
+
+/// Keep a page's songs offline, and let go of the ones already kept, where the source downloads.
+struct DownloadItems: View {
+    private var daemon: Daemon { .shared }
+    let tracks: [Track]
+    let title: LocalizedStringKey
+
+    var body: some View {
+        if daemon.capabilities.downloads {
+            let missing = tracks.filter { !$0.offline }.map(\.key)
+            let kept = tracks.filter(\.offline).map(\.key)
+            if !missing.isEmpty {
+                Button(title, systemImage: "arrow.down.circle") { daemon.download(missing) }
+            }
+            if !kept.isEmpty {
+                Button("Remove Download", systemImage: "arrow.down.circle.dotted") {
+                    Task {
+                        for key in kept {
+                            guard await daemon.perform({ try await $0.removeDownload(.with { $0.key = key }) }) != nil else { return }
+                        }
+                        daemon.raise(Notice(level: .info, text: String(localized: "Removed \(counted(kept.count, "download"))")))
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension Daemon {
+    func copyLink(_ url: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
+        raise(Notice(level: .info, text: String(localized: "Link Copied")))
+    }
+
+    /// Copy the source's page for a library album, or for its first song when the album has none.
+    func copyAlbumLink(_ id: String, firstSong: String?) {
+        Task {
+            if let page = await perform({ try await $0.getAlbumWebUrl(.with { $0.id = id }) }), page.hasURL {
+                copyLink(page.url)
+            } else if let firstSong,
+                      let page = await perform({ try await $0.getTrackWebUrl(.with { $0.key = firstSong }) }),
+                      page.hasURL {
+                copyLink(page.url)
+            } else {
+                raise(Notice(level: .error, text: String(localized: "This album has no page to share")))
+            }
         }
     }
 }

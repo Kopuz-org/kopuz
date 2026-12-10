@@ -63,14 +63,15 @@ struct FoldersPage: View {
                             HStack(alignment: .center) {
                                 SectionHeading(title: "Songs")
                                 Spacer()
-                                PlayButtons {
-                                    daemon.play(tracks: tracks)
+                                let list = PlayTarget.songs("folder\u{1F}\(path ?? "")")
+                                PlayButtons(target: list) {
+                                    Playback.shared.play(list, tracks: tracks)
                                 } shuffle: {
-                                    daemon.play(tracks: tracks, shuffle: true)
+                                    Playback.shared.play(list, tracks: tracks, shuffle: true)
                                 }
                             }
                             .padding(.horizontal, 28)
-                            TrackRows(tracks: tracks) { daemon.play(tracks: tracks, at: $0) }
+                            TrackRows(tracks: tracks) { Playback.shared.play(row: $0, of: tracks, in: .songs("folder\u{1F}\(path ?? "")")) }
                                 .padding(.horizontal, 18)
                         }
                     }
@@ -229,103 +230,6 @@ struct ExternalDevicesMenu: View {
                 if let device { $0.deviceID = device }
             }) }
             await load()
-        }
-    }
-}
-
-/// Song menu items that only some sources offer: star ratings, keeping a song out of
-/// recommendations, downloads and saving its audio.
-struct TrackExtras: View {
-    private var daemon: Daemon { .shared }
-    private var hub: Hub { .shared }
-    let track: Track
-
-    var body: some View {
-        let capabilities = daemon.capabilities
-        if capabilities.ratings {
-            Menu("Rating", systemImage: "star") {
-                ForEach(0...5, id: \.self) { stars in
-                    Button(stars == 0 ? String(localized: "None") : String(repeating: "\u{2605}", count: stars)) {
-                        rate(UInt32(stars))
-                    }
-                }
-            }
-        }
-        if capabilities.dontRecommend {
-            Button("Don't Recommend", systemImage: "hand.thumbsdown") {
-                let key = track.key
-                Task {
-                    if await daemon.perform({ try await $0.dontRecommend(.with { $0.key = key }) }) != nil {
-                        daemon.raise(Notice(level: .info, text: String(localized: "You'll hear less like this")))
-                    }
-                }
-            }
-        }
-        if capabilities.downloads || capabilities.ripAudio || hub.room != nil {
-            Divider()
-        }
-        if capabilities.downloads {
-            if track.offline {
-                Button("Remove Download", systemImage: "trash") {
-                    let key = track.key
-                    Task { _ = await daemon.perform { try await $0.removeDownload(.with { $0.key = key }) } }
-                }
-            } else {
-                Button("Download", systemImage: "arrow.down.circle") { daemon.download([track.key]) }
-            }
-        }
-        if capabilities.ripAudio {
-            Button("Save Audio To…", systemImage: "square.and.arrow.down") { daemon.ripAudio([track.key]) }
-        }
-        if hub.room != nil {
-            Button("Add to Jam", systemImage: "person.2.wave.2") { hub.enqueue([track.key]) }
-        }
-    }
-
-    private func rate(_ stars: UInt32) {
-        let key = track.key
-        Task { _ = await daemon.perform { try await $0.setStarRating(.with {
-            $0.key = key
-            $0.stars = stars
-        }) } }
-    }
-}
-
-/// Like, dislike and remove-from-history for a source's own items, where it offers them.
-struct CatalogItemExtras: View {
-    private var daemon: Daemon { .shared }
-    let item: CatalogItem
-    var changed: () -> Void = {}
-
-    var body: some View {
-        let actions = item.actions
-        if actions.hasRateRef, daemon.capabilities.rate {
-            Divider()
-            let rating = actions.hasRating ? actions.rating : .none
-            Button(rating == .like ? "Remove Like" : "Like", systemImage: rating == .like ? "hand.thumbsup.fill" : "hand.thumbsup") {
-                rate(rating == .like ? .none : .like)
-            }
-            Button(rating == .dislike ? "Remove Dislike" : "Dislike", systemImage: rating == .dislike ? "hand.thumbsdown.fill" : "hand.thumbsdown") {
-                rate(rating == .dislike ? .none : .dislike)
-            }
-        }
-        if actions.hasHistoryToken, daemon.capabilities.removeFromHistory {
-            Button("Remove from History", systemImage: "clock.badge.xmark", role: .destructive) {
-                let token = actions.historyToken
-                Task {
-                    if await daemon.perform({ try await $0.removeFromHistory(.with { $0.token = token }) }) != nil { changed() }
-                }
-            }
-        }
-    }
-
-    private func rate(_ rating: Kopuz_V1_Rating) {
-        let ref = item.actions.rateRef
-        Task {
-            if await daemon.perform({ try await $0.rate(.with {
-                $0.itemRef = ref
-                $0.rating = rating
-            }) }) != nil { changed() }
         }
     }
 }
