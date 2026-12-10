@@ -948,6 +948,7 @@ pub struct Ui {
     #[serde(default)]
     #[garde(skip)]
     pub custom_themes: HashMap<String, CustomTheme>,
+    /// Language code; "auto" follows the system locale and falls back to English.
     #[serde(default = "default_language")]
     #[garde(skip)]
     pub language: String,
@@ -1407,7 +1408,7 @@ fn default_crossfade_seconds() -> u8 {
 }
 
 fn default_language() -> String {
-    "en".to_string()
+    "auto".to_string()
 }
 
 /// Slider bound for `lyrics_offset_ms`; also enforced here since config files

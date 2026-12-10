@@ -3600,6 +3600,7 @@ name = "kopuz-i18n"
 version = "1.2.0"
 dependencies = [
  "fluent-bundle",
+ "kopuz-utils",
  "unic-langid",
 ]
 

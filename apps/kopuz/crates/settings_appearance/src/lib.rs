@@ -531,10 +531,11 @@ impl AppearanceSettings {
     }
 
     fn language(&self, cfg: &Settings) -> Choice<String> {
-        let options = i18n::available_languages()
+        let mut options: Vec<_> = i18n::available_languages()
             .iter()
             .map(|(code, name)| (code.to_string(), SharedString::from(*name)))
             .collect();
+        options.insert(0, ("auto".to_string(), t("language_auto")));
         Choice::new("language", cfg.ui.language.clone(), options).on_change(ConfigModel::writer(
             |value| SettingsEdit::Ui(UiEdit::Language(value)),
         ))

@@ -19,6 +19,7 @@ workspace = true
 [dependencies]
 fluent-bundle = { workspace = true }
 unic-langid = { workspace = true }
+utils = { workspace = true }
 
 [build-dependencies]
 # build.rs uses only std
