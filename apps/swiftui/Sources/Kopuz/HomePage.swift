@@ -45,17 +45,21 @@ struct HomePage: View {
                         CatalogFeed()
                     }
                     if !daemon.playlists.isEmpty {
-                        Shelf(title: "Playlists") {
+                        Shelf(title: "Playlists", seeAll: { shell.section = .playlists }) {
                             ForEach(daemon.playlists, id: \.id) { playlist in
                                 Tile(
                                     title: playlist.name,
                                     subtitle: counted(playlist.trackKeys.count, "song"),
                                     artwork: playlist.hasArtwork ? playlist.artwork : nil,
                                     symbol: "music.note.list",
-                                    play: { daemon.play(.playlist(playlist.id)) }
+                                    play: { daemon.play(.playlist(playlist.id)) },
+                                    open: { shell.open(.playlist(playlist.id)) },
+                                    menu: AnyView(PlayShuffleMenu(
+                                        play: { daemon.play(.playlist(playlist.id)) },
+                                        shuffle: { daemon.play(.playlist(playlist.id), shuffle: true) }
+                                    ))
                                 )
                                 .frame(width: 170)
-                                .onTapGesture { shell.open(.playlist(playlist.id)) }
                             }
                         }
                     }
@@ -72,10 +76,14 @@ struct HomePage: View {
             title: album.title,
             subtitle: album.artist,
             artwork: album.hasArtwork ? album.artwork : nil,
-            play: { daemon.play(.album(album.id)) }
+            play: { daemon.play(.album(album.id)) },
+            open: { shell.open(.album(id: album.id, title: album.title)) },
+            menu: AnyView(PlayShuffleMenu(
+                play: { daemon.play(.album(album.id)) },
+                shuffle: { daemon.play(.album(album.id), shuffle: true) }
+            ))
         )
         .frame(width: 170)
-        .onTapGesture { shell.open(.album(id: album.id, title: album.title)) }
     }
 
     private func load() async {
@@ -106,62 +114,116 @@ struct HomePage: View {
     }
 }
 
+/// The newest recent album: its cover sharp on the left over a blurred wash of itself, so a
+/// thumbnail-sized cover never has to be stretched across the page.
 private struct Hero: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let album: Album
+    /// Starts at zero so the first pass lays out without the cover: a split view pushed wide by
+    /// a too-wide first pass does not give the width back.
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Artwork(ref: album.hasArtwork ? album.artwork : nil, hq: true)
-                .frame(maxWidth: .infinity)
-                .frame(height: 340)
+        let ref = album.hasArtwork ? album.artwork : nil
+        HStack(alignment: .bottom, spacing: 28) {
+            // The cover gives way on a narrow column (the inspector open on a small window), so
+            // the hero never holds the page wider than the window. 640 fits the tallest cover
+            // beside the buttons.
+            if width >= 640 {
+                Artwork(ref: ref, symbol: "square.stack")
+                    .cover(radius: 10)
+                    .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
+            }
+            info
+        }
+        .padding(28)
+        .containerRelativeFrame(.vertical) { length, _ in
+            min(380, max(240, length * 0.38))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Artwork(ref: ref, symbol: "square.stack")
+                .scaleEffect(1.4)
+                .blur(radius: 50, opaque: true)
+                .saturation(1.3)
                 .overlay {
                     LinearGradient(
-                        colors: [.black.opacity(0.75), .black.opacity(0.25), .clear],
+                        colors: [.black.opacity(0.55), .black.opacity(0.2)],
                         startPoint: .bottomLeading,
                         endPoint: .topTrailing
                     )
                 }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Jump back in")
-                    .font(.subheadline.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.white.opacity(0.7))
-                Text(album.title)
-                    .font(.system(size: 40, weight: .bold))
-                    .lineLimit(2)
-                Text("By \(album.artist)")
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.85))
-                HStack(spacing: 10) {
-                    Button {
-                        daemon.play(.album(album.id))
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                            .padding(.horizontal, 8)
-                    }
-                    .glassButton(prominent: true)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                    Button {
-                        daemon.play(.album(album.id), shuffle: true)
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle")
-                    }
-                    .glassButton()
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                }
-                .padding(.top, 6)
-            }
-            .foregroundStyle(.white)
-            .padding(32)
         }
         .clipShape(.rect(cornerRadius: 16, style: .continuous))
+        .environment(\.colorScheme, .dark)
         .contentShape(.rect)
         .onTapGesture { shell.open(.album(id: album.id, title: album.title)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { shell.open(.album(id: album.id, title: album.title)) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, 28)
+    }
+
+    private var info: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Jump Back In")
+                .font(.caption.weight(.semibold))
+                .textCase(.uppercase)
+                .foregroundStyle(.white.opacity(0.7))
+            Text(album.title)
+                .font(.system(size: 34, weight: .bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Text(album.artist)
+                .font(.title3)
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                buttons
+                buttons.labelStyle(.iconOnly)
+            }
+            .padding(.top, 14)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            Button {
+                daemon.play(.album(album.id))
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+            .buttonStyle(HeroButtonStyle(filled: true))
+            .help("Play")
+            Button {
+                daemon.play(.album(album.id), shuffle: true)
+            } label: {
+                Label("Shuffle", systemImage: "shuffle")
+            }
+            .buttonStyle(HeroButtonStyle(filled: false))
+            .help("Shuffle")
+        }
+    }
+}
+
+/// The hero's buttons sit on a cover, not on window chrome: a solid white Play and a translucent
+/// Shuffle stay legible over light and dark art alike, where glass would melt into it.
+private struct HeroButtonStyle: ButtonStyle {
+    let filled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(filled ? Color.black : Color.white)
+            .padding(.horizontal, 18)
+            .frame(height: 34)
+            .background(filled ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.22)), in: .capsule)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .contentShape(.capsule)
     }
 }
 
@@ -173,8 +235,9 @@ private struct RecentlyPlayed: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Recently Played")
                 .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 28)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], spacing: 0) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], spacing: 0) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track, index: index, showsAlbum: false) {
                         daemon.play(tracks: tracks, at: index)

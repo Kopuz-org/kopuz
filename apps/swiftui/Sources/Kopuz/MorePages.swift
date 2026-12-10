@@ -15,14 +15,19 @@ struct RadioPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 34) {
                 PageHeader(title: "Radio") {
-                    TextField("Search stations", text: $query)
+                    TextField("Search Stations", text: $query, prompt: Text("Search Stations"))
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 240)
+                        .frame(maxWidth: 240)
                 }
                 if let results {
-                    section("Results", results)
+                    if results.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                            .frame(maxWidth: .infinity, minHeight: 280)
+                    } else {
+                        section("Results", results)
+                    }
                 } else {
                     Loadable(value: stations, error: error, isEmpty: \.isEmpty, empty: ("No Stations", "dot.radiowaves.left.and.right")) { stations in
                         let pinned = stations.filter(\.pinned)
@@ -55,10 +60,9 @@ struct RadioPage: View {
 
     private func section(_ title: LocalizedStringKey, _ stations: [Station]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.title2.bold())
+            SectionHeading(title: title)
                 .padding(.horizontal, 28)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 14)], spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
                 ForEach(stations, id: \.id) { station in
                     StationCard(station: station) { await load() }
                 }
@@ -92,10 +96,14 @@ private struct StationCard: View {
         HStack(spacing: 12) {
             icon
                 .frame(width: 52, height: 52)
-                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(station.name)
-                    .font(.headline)
+                    .fontWeight(.medium)
                     .lineLimit(1)
                 Text(station.description_p.isEmpty ? station.tags.prefix(3).joined(separator: ", ") : fluentIfKey(station.description_p))
                     .font(.caption)
@@ -113,7 +121,7 @@ private struct StationCard: View {
             }
         }
         .padding(10)
-        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.background.secondary), in: .rect(cornerRadius: 14, style: .continuous))
+        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .onTapGesture { play(station.streams.first?.id ?? "") }
@@ -177,28 +185,12 @@ struct GenresPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 PageHeader("Genres")
                 Loadable(value: genres, error: error, isEmpty: \.isEmpty, empty: ("No Genres", "guitars")) { genres in
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
                         ForEach(genres, id: \.self) { genre in
-                            Button {
-                                shell.open(.genre(genre))
-                            } label: {
-                                Text(genre)
-                                    .font(.title3.bold())
-                                    .foregroundStyle(.white)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, minHeight: 90, alignment: .bottomLeading)
-                                    .background(Self.color(genre).gradient, in: .rect(cornerRadius: 14, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Play", systemImage: "play") { daemon.play(.genre(genre)) }
-                                Button("Shuffle", systemImage: "shuffle") { daemon.play(.genre(genre), shuffle: true) }
-                            }
+                            GenreCard(genre: genre)
                         }
                     }
                     .padding(.horizontal, 28)
@@ -218,10 +210,61 @@ struct GenresPage: View {
         }
     }
 
-    /// A steady color per genre, so a genre keeps its card from visit to visit.
-    static func color(_ genre: String) -> Color {
+    /// A steady hue per genre, so a genre keeps its card from visit to visit.
+    static func hue(_ genre: String) -> Double {
         let hash = genre.unicodeScalars.reduce(UInt32(5381)) { ($0 << 5) &+ $0 &+ $1.value }
-        return Color(hue: Double(hash % 360) / 360, saturation: 0.55, brightness: 0.7)
+        return Double(hash % 360) / 360
+    }
+}
+
+/// A genre as a colored card with its name in the corner, the way Music shows categories.
+private struct GenreCard: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    let genre: String
+    @State private var hovering = false
+
+    var body: some View {
+        let hue = GenresPage.hue(genre)
+        Button {
+            shell.open(.genre(genre))
+        } label: {
+            LinearGradient(
+                colors: [
+                    Color(hue: hue, saturation: 0.62, brightness: 0.82),
+                    Color(hue: (hue + 0.07).truncatingRemainder(dividingBy: 1), saturation: 0.72, brightness: 0.58),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .aspectRatio(16 / 10, contentMode: .fit)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "music.quarternote.3")
+                    .font(.system(size: 44, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.16))
+                    .rotationEffect(.degrees(12))
+                    .padding(14)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(genre)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                    .padding(14)
+            }
+            .brightness(hovering ? -0.06 : 0)
+                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .contentShape(.rect(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(genre)
+        .contextMenu {
+            Button("Play", systemImage: "play") { daemon.play(.genre(genre)) }
+            Button("Shuffle", systemImage: "shuffle") { daemon.play(.genre(genre), shuffle: true) }
+        }
     }
 }
 
@@ -290,7 +333,7 @@ struct StatsPage: View {
                     .fixedSize()
                 }
                 Loadable(value: stats, error: error, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
-                    HStack(spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {
                         figure("Plays", "\(stats.plays)", "play.circle")
                         figure("Listening time", Duration.seconds(Int64(stats.seconds)).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)), "clock")
                         figure("Artists", "\(stats.artists.count)", "music.microphone")
@@ -310,7 +353,7 @@ struct StatsPage: View {
                         .padding(.horizontal, 28)
                         .accessibilityLabel("Plays per day")
                     }
-                    HStack(alignment: .top, spacing: 28) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
                         ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
                         ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })
                         ranking("Top Albums", stats.albums.prefix(10).map { ($0.name, $0.detail, $0.plays) })
@@ -343,13 +386,14 @@ struct StatsPage: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: .rect(cornerRadius: 14, style: .continuous))
+        .background(.quinary, in: .rect(cornerRadius: 12, style: .continuous))
     }
 
     private func ranking(_ title: LocalizedStringKey, _ rows: [(String, String, UInt32)]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.title3.bold())
+                .padding(.bottom, 6)
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 HStack(spacing: 10) {
                     Text("\(index + 1)")
@@ -360,15 +404,21 @@ struct StatsPage: View {
                         Text(row.0).lineLimit(1)
                         if !row.1.isEmpty {
                             Text(row.1)
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
                     Spacer(minLength: 4)
                     Text(counted(row.2, "play"))
-                        .font(.caption)
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+                .overlay(alignment: .bottom) {
+                    if index < rows.count - 1 {
+                        Divider().padding(.leading, 30)
+                    }
                 }
             }
         }

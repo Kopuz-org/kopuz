@@ -19,7 +19,7 @@ struct FoldersPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 24) {
                 PageHeader(title: "Folders") {
                     if let path {
                         breadcrumbs(path)
@@ -27,12 +27,16 @@ struct FoldersPage: View {
                 }
                 let folders = path == nil ? roots : children
                 if !folders.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 10)], alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 12)], alignment: .leading, spacing: 12) {
                         ForEach(folders, id: \.self) { folder in
                             Button {
                                 path = folder
                             } label: {
-                                Label((folder as NSString).lastPathComponent, systemImage: "folder.fill")
+                                Label {
+                                    Text((folder as NSString).lastPathComponent)
+                                } icon: {
+                                    Image(systemName: "folder.fill").foregroundStyle(.tint)
+                                }
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
@@ -56,11 +60,14 @@ struct FoldersPage: View {
                 if path != nil {
                     Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("Songs").font(.title2.bold())
+                            HStack(alignment: .center) {
+                                SectionHeading(title: "Songs")
                                 Spacer()
-                                Button("Play", systemImage: "play.fill") { daemon.play(tracks: tracks) }
-                                Button("Shuffle", systemImage: "shuffle") { daemon.play(tracks: tracks, shuffle: true) }
+                                PlayButtons(size: .regular) {
+                                    daemon.play(tracks: tracks)
+                                } shuffle: {
+                                    daemon.play(tracks: tracks, shuffle: true)
+                                }
                             }
                             .padding(.horizontal, 28)
                             TrackRows(tracks: tracks) { daemon.play(tracks: tracks, at: $0) }
@@ -334,12 +341,13 @@ struct ArtistAboutView: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 34) {
             if let about, about.hasBiography, !about.biography.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("About").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeading(title: "About \(name)")
                     Text(about.biography)
                         .foregroundStyle(.secondary)
+                        .frame(maxWidth: 720, alignment: .leading)
                         .lineLimit(expanded ? nil : 4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -355,8 +363,9 @@ struct ArtistAboutView: View {
             }
             let others = similar.isEmpty ? (about?.similar ?? []) : similar
             if !others.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Similar Artists").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeading(title: "Similar Artists")
+                        .padding(.horizontal, 28)
                     FlowChips(names: others.map(\.name)) { index in
                         let artist = others[index]
                         if artist.hasKey, !artist.key.isEmpty {
@@ -366,7 +375,6 @@ struct ArtistAboutView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 28)
             }
         }
         .task(id: key) {
@@ -393,5 +401,7 @@ private struct FlowChips: View {
                 }
             }
         }
+        .scrollIndicators(.never)
+        .shelfOverflow()
     }
 }
