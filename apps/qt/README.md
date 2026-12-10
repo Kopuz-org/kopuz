@@ -3,10 +3,16 @@
 A Qt 6 desktop frontend for `kopuzd`, written in QML with a thin Rust layer through
 [cxx-qt](https://github.com/KDAB/cxx-qt). KDE/Plasma is the first target, then macOS and Windows.
 
-Like every frontend it talks to the daemon only through the gRPC contract. The Rust side is the
-existing `apps/common/client` crate, so this app gets socket discovery, starting `kopuzd` when
-nothing answers, Windows named pipes and the event stream for free. QML never sees protobuf types:
-each page gets a QObject from `src/` that exposes plain properties and invokables.
+Like every frontend it talks to the daemon only through the gRPC contract. The Rust side is small:
+it connects with the existing `apps/common/client` crate (socket discovery, starting `kopuzd` when
+nothing answers, named pipes on Windows), then serves the whole contract to QML as protobuf JSON
+on a loopback HTTP endpoint guarded by a random token. QML calls any method by name,
+`Api.call("GetTracks", { page: { limit: 50 } }, done)`, and the event stream arrives as JSON on
+the `Daemon` singleton. Covers and their Material palettes come from the same endpoint.
+
+The look is Material 3 Expressive, matching the GPUI app's Material skin: the navigation drawer,
+the morphing play button, the wavy slider, shape-morphing buttons and the spring curves, with the
+scheme taken from the playing song's cover.
 
 ## Why cxx-qt and not qtgrpc
 
@@ -35,40 +41,26 @@ shims that only work with Apple's clang.
 
 ```
 apps/qt/
-  build.rs       the QML module (URI `Kopuz`) and the bridged Rust files
-  src/main.rs    QGuiApplication + QQmlApplicationEngine
-  src/daemon.rs  the `Daemon` singleton: connection, player state, transport commands
-  qml/           pages and components
+  build.rs        the QML module (URI `Kopuz`)
+  src/daemon.rs   the `Daemon` singleton: connection, event stream, the local endpoint's base URL
+  src/link.rs     the generic gRPC codec between JSON and the contract's descriptors
+  src/server.rs   the loopback endpoint: /call/<Method>, /art, /palette
+  src/palette.rs  a cover's Material scheme
+  qml/            Store (state from the event stream), Api, Nav, Theme, then pages and components
 ```
 
-## Connecting to the daemon
+## What it does
 
-- `client::default_socket_path()` names the socket (`$XDG_RUNTIME_DIR/kopuz/kopuzd.sock` on
-  Linux, a per-user named pipe on Windows). The socket's 0600 mode is the access control.
-- `client::launch::start` starts `kopuzd --socket … --exit-with-app` when nothing answers.
-- `api.events()` is the one event stream: `PlayerState`, `PlayerPosition` (anchor plus the
-  daemon's clock; keep one offset and interpolate), `QueueChanged`, `LibraryInvalidated`,
-  `Resync` (re-read everything), `Notice`, job progress, `ConfigChanged`, `SourceStatus`,
-  `NetworkStatus`. When it ends, reconnect and re-read.
-- Every call runs on the client's Tokio runtime; results come back to the Qt thread through
-  `CxxQtThread::queue`.
+Home, Discover, Search (with suggestions), Library (songs, favorites, albums, artists, playlists,
+genres, folders), Radio, the source's own pages, album, artist and playlist pages, Listening
+stats and Downloads. The player bar and the full Now Playing view, with the queue, synced lyrics
+and plugin panels in a side pane. Song, album and playlist menus carry ratings, playlists, edit
+info, downloads, Jam and plugin actions. Settings covers every category: playback, sound and the
+equalizer, lyrics, sources with their forms and sign-in, the Hub account and Jam, integrations,
+plugins and the advanced options. Locked settings say which file or variable holds them.
 
-## Pages, in order
-
-1. Shell: window, sidebar (Home, Library, Search, Radio, Playlists, Settings), player bar.
-   *(this PR: the window, sidebar and a working player bar)*
-2. Library: tracks, albums, artists and playlists as paged `QAbstractListModel`s, plus album,
-   artist and playlist pages.
-3. Playback: queue (`queue_window` + `edit_queue`), seek, volume, shuffle and repeat.
-4. Search, with filters from the source's capabilities.
-5. Now Playing: synced lyrics and favorites.
-6. Home, Discover and Radio, gated on `SourceCapabilities`, never on a service name.
-7. Sources: one generic renderer for each service's `FieldSpec` form, then check, probe, save
-   and sign in.
-8. Settings: typed `ConfigEdit`s; locked keys render as locked rows citing their file or env var.
-9. Plugin panels: one renderer for `PanelBlock`s.
-10. The long tail: downloads and offline, jobs, playlist editing, the metadata editor, stats,
-    Hub/Jam and themes.
+For a look at one page without clicking through, pass `--page`, such as `--page library:genres`,
+`--page settings:sources` or `--page home,nowplaying`.
 
 ## i18n
 
@@ -79,7 +71,6 @@ small bridge object.
 
 ## Open questions
 
-- Kirigami or plain Qt Quick Controls with the platform style. Plain Controls for now.
 - Whether this replaces the GPUI app on Linux or sits beside it.
 - Packaging: a nix dev shell (`nix develop .#qt`), the Flatpak, and wiring it into
   `scripts/pin-frontend.sh` like the other frontends.
