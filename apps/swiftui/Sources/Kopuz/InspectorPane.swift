@@ -36,6 +36,35 @@ struct InspectorPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .background {
+            if shell.pane == .lyrics {
+                LyricsWash()
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+        }
+        .environment(\.colorScheme, shell.pane == .lyrics ? .dark : colorScheme)
+        .animation(.smooth(duration: 0.3), value: shell.pane)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+}
+
+/// The playing song's colours behind its lyrics, the way Music sets its lyrics pane apart from
+/// the queue. It drifts only while playing and motion is allowed.
+private struct LyricsWash: View {
+    private var daemon: Daemon { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        let track = daemon.track
+        CoverWash(
+            ref: track?.hasArtwork == true ? track?.artwork : nil,
+            animate: daemon.playing && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
+        )
+        // Deeper than the full-window wash: the pane sits beside a page, not over the whole window.
+        .overlay(Color.black.opacity(0.2))
+        .accessibilityHidden(true)
     }
 }
 
@@ -209,8 +238,9 @@ private struct QueueRow: View {
     }
 }
 
-/// Synced lyrics follow the playhead and scroll the current line to the middle; a click on a line
-/// seeks there. Plain lyrics show as text.
+/// Lyrics the way Music sets them: large bold lines, the current one bright and every other one
+/// dimmed and softened. Synced lyrics follow the playhead and a click on a line seeks there;
+/// plain lyrics read as one block of the same type.
 struct LyricsPane: View {
     private var daemon: Daemon { .shared }
     var large = false
@@ -220,18 +250,20 @@ struct LyricsPane: View {
     var body: some View {
         Group {
             if let lyrics, !lyrics.synced.isEmpty {
-                synced(lyrics.synced)
+                SyncedLyrics(lines: lyrics.synced, large: large)
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
                 ScrollView {
                     Text(lyrics.plain)
-                        .font(.system(size: large ? 26 : 17, weight: .semibold))
-                        .lineSpacing(large ? 10 : 7)
+                        .font(LyricsType.font(large: large))
+                        .lineSpacing(large ? 12 : 8)
+                        .foregroundStyle(.primary.opacity(0.92))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, large ? 24 : 20)
-                        .padding(.vertical, 28)
+                        .padding(.horizontal, LyricsType.inset(large: large))
+                        .padding(.vertical, 36)
                 }
                 .scrollIndicators(.never)
+                .lyricsEdgeFade()
             } else if loading {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -254,19 +286,47 @@ struct LyricsPane: View {
             loading = false
         }
     }
+}
 
-    private func synced(_ lines: [Kopuz_V1_LyricLine]) -> some View {
-        SyncedLyrics(lines: lines, large: large)
+private enum LyricsType {
+    static func font(large: Bool) -> Font {
+        .system(size: large ? 34 : 22, weight: .bold)
+    }
+
+    static func inset(large: Bool) -> CGFloat {
+        large ? 8 : 22
+    }
+}
+
+private extension View {
+    /// Lines fade out at the top and bottom of the column rather than cut off at its edges.
+    func lyricsEdgeFade() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 64)
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 88)
+            }
+        }
     }
 }
 
 /// The lines of synced lyrics. A tiny clock view follows the playhead and only moves `active`
-/// when the line changes, so the text itself is laid out once per line instead of every tick.
+/// when the line changes, so the lines are laid out once per line change instead of every tick.
+/// While the pointer is over the lyrics or they are being scrolled, every line is sharp so it
+/// can be read and clicked, and the column stops following the playhead until a moment after.
 private struct SyncedLyrics: View {
     private var daemon: Daemon { .shared }
     let lines: [Kopuz_V1_LyricLine]
     let large: Bool
     @State private var active: Int?
+    @State private var hovering = false
+    @State private var scrolling = false
+    /// Stays on a moment after the pointer leaves or the scroll settles, so the blur does not
+    /// snap back while the eye is still on a line.
+    @State private var browsing = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     /// How far the speakers lag the daemon's clock, as the lyrics settings say to count it.
@@ -278,63 +338,81 @@ private struct SyncedLyrics: View {
         return Double(config.lyricsOffsetMs) / 1000
     }
 
+    /// The song opens on a gap long enough to show the waiting dots above the first line.
+    private var intro: Bool { (lines.first?.startMs ?? 0) >= 3000 }
+
     var body: some View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: large ? 26 : 20) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(line.text.isEmpty ? "\u{266A}" : line.text)
-                                    .font(.system(size: large ? 32 : 22, weight: .bold))
-                                    .lineSpacing(2)
-                                if line.hasRomanized, !line.romanized.isEmpty {
-                                    Text(line.romanized)
-                                        .font(large ? .title3.weight(.medium) : .callout.weight(.medium))
-                                }
-                            }
-                            .foregroundStyle(index == active ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.28)))
-                            .blur(radius: large && !reduceMotion ? blur(index) : 0)
-                            .scaleEffect(index == active || reduceMotion ? 1 : 0.97, anchor: .leading)
-                            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: active)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                            .onTapGesture { daemon.seek(to: Double(line.startMs) / 1000 + delay) }
+                    LazyVStack(alignment: .leading, spacing: large ? 30 : 22) {
+                        if intro {
+                            LyricLineView(
+                                line: nil,
+                                large: large,
+                                style: style(-1),
+                                seek: { daemon.seek(to: 0) }
+                            )
+                            .id(-1)
+                        }
+                        ForEach(lines.indices, id: \.self) { index in
+                            LyricLineView(
+                                line: lines[index],
+                                large: large,
+                                style: style(index),
+                                seek: { daemon.seek(to: Double(lines[index].startMs) / 1000 + delay) }
+                            )
                             .id(index)
                         }
                     }
-                    .padding(.horizontal, large ? 24 : 20)
-                    // Enough room above the first line and below the last for either to reach the middle.
-                    .padding(.vertical, max(geometry.size.height / 2 - 40, 40))
+                    .padding(.horizontal, LyricsType.inset(large: large))
+                    // Room above the first line and below the last for either to reach the anchor.
+                    .padding(.top, max(geometry.size.height * Self.anchor - 20, 40))
+                    .padding(.bottom, max(geometry.size.height * (1 - Self.anchor), 40))
                 }
                 .scrollIndicators(.never)
-                .mask {
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 56)
-                        Color.black
-                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 72)
+                .lyricsEdgeFade()
+                .onHover { hovering = $0 }
+                .onScrollPhaseChange { _, phase in
+                    scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                }
+                .task(id: hovering || scrolling) {
+                    if hovering || scrolling {
+                        browsing = true
+                    } else if browsing {
+                        try? await Task.sleep(for: .seconds(1.6))
+                        guard !Task.isCancelled else { return }
+                        browsing = false
+                        follow(proxy, animated: true)
                     }
                 }
                 .background {
                     TimelineView(.animation(minimumInterval: 0.2, paused: !daemon.playing)) { _ in
                         let now = UInt64(max(0, daemon.position() - delay) * 1000)
-                        let line = lines.lastIndex { $0.startMs <= now }
+                        let line = lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
                         Color.clear
                             .onChange(of: line, initial: true) { _, line in active = line }
                     }
                 }
-                .onChange(of: active, initial: true) { old, active in
-                    guard let active else { return }
-                    if old == nil || reduceMotion {
-                        proxy.scrollTo(active, anchor: .center)
-                    } else {
-                        withAnimation(.smooth(duration: 0.5)) {
-                            proxy.scrollTo(active, anchor: .center)
-                        }
-                    }
+                .onChange(of: active, initial: true) { old, _ in
+                    guard !scrolling else { return }
+                    follow(proxy, animated: old != nil)
                 }
+            }
+        }
+    }
+
+    /// The active line sits about a third of the way down, as in Music.
+    private static let anchor: CGFloat = 0.34
+
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let active else { return }
+        let target = UnitPoint(x: 0, y: Self.anchor)
+        if !animated || reduceMotion {
+            proxy.scrollTo(active, anchor: target)
+        } else {
+            withAnimation(.spring(duration: 0.7, bounce: 0.12)) {
+                proxy.scrollTo(active, anchor: target)
             }
         }
     }
@@ -343,9 +421,100 @@ private struct SyncedLyrics: View {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 
-    /// Lines further from the current one soften, the way Music's full-screen lyrics fall off.
-    private func blur(_ index: Int) -> CGFloat {
-        guard let active else { return 0 }
-        return CGFloat(min(abs(index - active), 4)) * 0.6
+    /// Opacity and blur for the line at `index`: sharp and bright when current, otherwise dimmed
+    /// and blurred about a point per line of distance, passed lines dimmer than coming ones.
+    private func style(_ index: Int) -> LyricLineView.Style {
+        guard let active else {
+            return .init(current: false, opacity: 0.42, blur: 0, delay: 0)
+        }
+        if index == active { return .init(current: true, opacity: 1, blur: 0, delay: 0) }
+        let distance = abs(index - active)
+        let passed = index < active
+        let opacity = browsing ? (passed ? 0.5 : 0.6) : (passed ? 0.22 : max(0.42 - Double(distance - 1) * 0.04, 0.24))
+        let blur = browsing || reduceMotion ? 0 : min(CGFloat(distance), large ? 7 : 5) * (large ? 1 : 0.8)
+        return .init(current: false, opacity: opacity, blur: blur, delay: min(Double(distance) * 0.035, 0.2))
+    }
+}
+
+private struct LyricLineView: View {
+    struct Style: Equatable {
+        var current: Bool
+        var opacity: Double
+        var blur: CGFloat
+        /// Lines further from the current one start their change a little later.
+        var delay: Double
+    }
+
+    /// The line, or nil for the gap before the first one.
+    let line: Kopuz_V1_LyricLine?
+    let large: Bool
+    let style: Style
+    let seek: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let line, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(line.text)
+                    .font(LyricsType.font(large: large))
+                    .lineSpacing(large ? 4 : 2)
+                if line.hasRomanized, !line.romanized.isEmpty {
+                    Text(line.romanized)
+                        .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))
+                }
+            } else {
+                PulsingDots(large: large, active: style.current)
+            }
+        }
+        .foregroundStyle(.primary.opacity(style.opacity))
+        .blur(radius: style.blur)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.primary.opacity(hovering ? 0.08 : 0))
+        }
+        .padding(.horizontal, -10)
+        .contentShape(.rect(cornerRadius: 12, style: .continuous))
+        .onTapGesture(perform: seek)
+        .onHover { hovering = $0 }
+        .animation(motion, value: style)
+        .animation(.snappy(duration: 0.15), value: hovering)
+    }
+
+    private var motion: Animation? {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+            ? nil : .smooth(duration: 0.5).delay(style.delay)
+    }
+}
+
+/// Three dots that breathe while an instrumental gap plays, still when it is not the current one.
+private struct PulsingDots: View {
+    let large: Bool
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        let size: CGFloat = large ? 12 : 9
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !pulsing)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: size * 0.7) {
+                ForEach(0..<3) { index in
+                    let phase = pulsing ? (sin(t * 3.2 - Double(index) * 0.7) + 1) / 2 : 1
+                    Circle()
+                        .frame(width: size, height: size)
+                        .opacity(0.45 + phase * 0.55)
+                        .scaleEffect(0.8 + phase * 0.25)
+                }
+            }
+        }
+        .frame(height: large ? 40 : 28, alignment: .leading)
+        .accessibilityLabel("Instrumental")
+    }
+
+    private var pulsing: Bool {
+        active && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
     }
 }
