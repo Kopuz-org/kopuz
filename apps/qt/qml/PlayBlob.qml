@@ -1,18 +1,19 @@
 import QtQuick
 
-/// Play and pause, shaped the way the GPUI Material skin shapes it: a circle while paused that
-/// stretches into a 1.25 wide rounded square with 0.30 corners while playing, springing between.
+/// Play and pause. Under Material it is shaped the way the GPUI Material skin shapes it: a circle
+/// while paused that stretches into a 1.25 wide rounded square with 0.30 corners while playing,
+/// springing between. The Kopuz look keeps it a plain circle in the text color.
 Item {
     id: blob
     property real size: 56
-    property color fill: Theme.primary
-    property color ink: Theme.m3onPrimary
+    property color fill: Theme.material ? Theme.primary : Theme.m3onSurface
+    property color ink: Theme.material ? Theme.m3onPrimary : Theme.surface
     property bool disabled: false
 
-    readonly property real wide: Store.playing ? size * 1.25 : size
-    readonly property real corner: area.pressed ? size * 0.22 : Store.playing ? size * 0.30 : size / 2
+    readonly property real wide: Store.playing && Theme.material ? size * 1.25 : size
+    readonly property real corner: !Theme.material ? size / 2 : area.pressed ? size * 0.22 : Store.playing ? size * 0.30 : size / 2
 
-    implicitWidth: size * 1.25
+    implicitWidth: Theme.material ? size * 1.25 : size
     implicitHeight: size
     opacity: disabled ? 0.38 : 1
 

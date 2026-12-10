@@ -4,15 +4,18 @@ import QtQuick
 /// 4 by 26 handle bar standing in a 5 unit gap either side, the rest of the track in the
 /// secondary container with a stop dot at its end. When `wavy`, the played part becomes a sine
 /// wave that travels one wavelength every 1.6 seconds and flattens back into the track when the
-/// music stops. Reports values while dragged and commits on release.
+/// music stops. The Kopuz look draws instead a thin rounded track, filled to the value, with a
+/// round knob that shows while the pointer is over it. Reports values while dragged and commits
+/// on release.
 Item {
     id: slider
+    readonly property bool classic: !Theme.material
     property real value: 0
     property bool wavy: false
     property bool disabled: false
     property bool stepWheel: false
-    property color active: Theme.primary
-    property color inactive: Theme.secondaryContainer
+    property color active: classic ? Theme.m3onSurface : Theme.primary
+    property color inactive: classic ? Theme.alpha(Theme.m3onSurface, 0.16) : Theme.secondaryContainer
     /// Everything scales from the hit height, as the GPUI slider's does from its 24 unit hit.
     property real hit: 24
 
@@ -20,21 +23,21 @@ Item {
     signal committed(real value)
 
     readonly property real s: hit / 24
-    readonly property real track: Math.max(6, Math.min(14, 8 * s))
+    readonly property real track: classic ? 4 : Math.max(6, Math.min(14, 8 * s))
     readonly property real handleHeight: Math.max(24, Math.min(40, 26 * s))
     readonly property real gap: Math.max(4, Math.min(6.5, 5 * s))
     readonly property real waveAmplitude: Math.max(1.8, Math.min(3.8, 2.4 * s))
     readonly property real wavelength: Math.max(20, Math.min(36, 24 * s))
     readonly property real waveThickness: Math.max(3.5, Math.min(5.5, track * 0.55))
 
-    implicitHeight: handleHeight + 4
+    implicitHeight: classic ? 16 : handleHeight + 4
     implicitWidth: 160
     opacity: disabled ? 0.38 : 1
 
     readonly property bool dragging: area.pressed
     readonly property real shown: area.pressed ? area.held : Math.max(0, Math.min(1, value))
     readonly property real handleX: shown * width
-    property real amplitude: wavy && !area.pressed && !disabled ? waveAmplitude : 0
+    property real amplitude: wavy && !classic && !area.pressed && !disabled ? waveAmplitude : 0
     property real phase: 0
 
     Behavior on amplitude {
@@ -51,8 +54,8 @@ Item {
         }
     }
 
-    readonly property real activeEnd: Math.max(0, handleX - 2 - gap)
-    readonly property real restStart: Math.min(width, handleX + 2 + gap)
+    readonly property real activeEnd: classic ? handleX : Math.max(0, handleX - 2 - gap)
+    readonly property real restStart: classic ? 0 : Math.min(width, handleX + 2 + gap)
 
     Rectangle {
         id: flat
@@ -62,9 +65,10 @@ Item {
         height: slider.track
         topLeftRadius: height / 2
         bottomLeftRadius: height / 2
-        topRightRadius: 2
-        bottomRightRadius: 2
+        topRightRadius: slider.classic ? height / 2 : 2
+        bottomRightRadius: slider.classic ? height / 2 : 2
         color: slider.active
+        z: 1
     }
 
     Canvas {
@@ -106,14 +110,14 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(0, slider.width - x)
         height: slider.track
-        topLeftRadius: 2
-        bottomLeftRadius: 2
+        topLeftRadius: slider.classic ? height / 2 : 2
+        bottomLeftRadius: slider.classic ? height / 2 : 2
         topRightRadius: height / 2
         bottomRightRadius: height / 2
         color: slider.inactive
 
         Rectangle {
-            visible: parent.width > slider.track * 1.5
+            visible: !slider.classic && parent.width > slider.track * 1.5
             width: 4
             height: 4
             radius: 2
@@ -125,7 +129,19 @@ Item {
     }
 
     Rectangle {
+        visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed)
+        width: 12
+        height: 12
+        radius: 6
+        x: slider.handleX - width / 2
+        z: 2
+        anchors.verticalCenter: parent.verticalCenter
+        color: Theme.m3onSurface
+    }
+
+    Rectangle {
         id: handle
+        visible: !slider.classic
         width: area.pressed ? 2.5 : 4
         height: area.pressed ? slider.handleHeight + 3 : slider.handleHeight
         x: slider.handleX - width / 2
@@ -143,6 +159,7 @@ Item {
         anchors.topMargin: -4
         anchors.bottomMargin: -4
         enabled: !slider.disabled
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         preventStealing: true
 

@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 560
     visible: true
-    color: Theme.surfaceContainer
+    color: Theme.material ? Theme.surfaceContainer : Theme.surface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
     readonly property var sectionPages: ({
@@ -77,6 +77,18 @@ ApplicationWindow {
         for (const part of Daemon.page.split(",").filter(part => !!part)) {
             if (part === "nowplaying")
                 Nav.nowPlaying = true
+            else if (part.startsWith("style:"))
+                Theme.forced = part.slice(6)
+            else if (part === "nosetup")
+                window.setupChecked = true
+            else if (part === "setup") {
+                window.setupChecked = true
+                window.setupOpen = true
+            } else if (part.startsWith("setup:")) {
+                window.setupChecked = true
+                window.setupOpen = true
+                window.setupStep = Number(part.slice(6))
+            }
             else if (part === "queue" || part === "lyrics" || part === "panels")
                 Nav.pane = part
             else if (sectionPages[part])
@@ -93,12 +105,21 @@ ApplicationWindow {
         }
         if (Nav.section === before)
             showSection()
+        checkSetup()
     }
 
     Shortcut { sequence: "Space"; enabled: !(activeFocusItem instanceof TextInput) && !!Store.track; onActivated: Store.toggle() }
     Shortcut { sequence: "Ctrl+Right"; onActivated: Store.next() }
     Shortcut { sequence: "Ctrl+Left"; onActivated: Store.previous() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: Nav.go("search") }
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: {
+            if (Theme.material)
+                Nav.go("search")
+            else
+                Nav.focusSearchRequested()
+        }
+    }
     Shortcut { sequences: [StandardKey.Back, "Alt+Left", "Escape"]; onActivated: Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() }
     Shortcut { sequence: "Ctrl+1"; onActivated: Nav.go("home") }
     Shortcut { sequence: "Ctrl+2"; enabled: !!Store.capabilities.discover; onActivated: Nav.go("discover") }
@@ -112,6 +133,11 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
+        TopBar {
+            Layout.fillWidth: true
+            visible: !Theme.material
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -119,21 +145,23 @@ ApplicationWindow {
 
             NavRail {
                 Layout.fillHeight: true
+                visible: Theme.material
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.topMargin: 10
-                Layout.leftMargin: 10
-                Layout.rightMargin: 10
-                radius: 24
+                Layout.topMargin: Theme.material ? 10 : 0
+                Layout.leftMargin: Theme.material ? 10 : 0
+                Layout.rightMargin: Theme.material ? 10 : 0
+                radius: Theme.material ? 24 : 0
                 color: Theme.surface
                 clip: true
 
                 StackView {
                     id: stack
                     anchors.fill: parent
+                    onDepthChanged: Nav.depth = depth
 
                     pushEnter: Transition {
                         ParallelAnimation {
@@ -166,7 +194,7 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.margins: 14
                     z: 2
-                    visible: stack.depth > 1
+                    visible: stack.depth > 1 && Theme.material
                     icon: "back"
                     kind: "tonal"
                     tip: qsTr("Back")
@@ -177,7 +205,7 @@ ApplicationWindow {
             Item {
                 id: side
                 Layout.fillHeight: true
-                Layout.preferredWidth: Nav.pane ? 370 : 0
+                Layout.preferredWidth: Nav.pane ? (Theme.material ? 370 : 360) : 0
                 clip: true
                 Behavior on Layout.preferredWidth {
                     NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
@@ -188,10 +216,19 @@ ApplicationWindow {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
-                    anchors.topMargin: 10
-                    radius: 24
-                    color: Theme.surface
+                    anchors.topMargin: Theme.material ? 10 : 0
+                    radius: Theme.material ? 24 : 0
+                    color: Theme.material ? Theme.surface : Theme.surfaceContainerLow
                     clip: true
+
+                    Rectangle {
+                        visible: !Theme.material
+                        width: 1
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        color: Theme.outlineVariant
+                        z: 3
+                    }
 
                     Loader {
                         anchors.fill: parent
@@ -224,7 +261,7 @@ ApplicationWindow {
         PlayerBar {
             id: bar
             Layout.fillWidth: true
-            Layout.preferredHeight: 92
+            Layout.preferredHeight: Theme.material ? 92 : 96
         }
     }
 
@@ -237,6 +274,41 @@ ApplicationWindow {
         y: Nav.nowPlaying ? 0 : 60
         sourceComponent: NowPlaying {}
         Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+    }
+
+    /// First-run setup, over everything until it is finished or skipped.
+    property bool setupOpen: false
+    property int setupStep: 0
+    property bool setupChecked: false
+    Connections {
+        target: Store
+        function onConnectedChanged() { window.checkSetup() }
+    }
+    Connections {
+        target: Nav
+        function onSetupRequested() {
+            window.setupStep = 0
+            window.setupOpen = true
+        }
+    }
+    function checkSetup() {
+        if (setupChecked || !Store.connected)
+            return
+        setupChecked = true
+        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+            const done = (reply.prefs || []).some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
+            if (!done)
+                window.setupOpen = true
+        }, () => window.setupChecked = false)
+    }
+    Loader {
+        anchors.fill: parent
+        z: 30
+        active: window.setupOpen
+        sourceComponent: Setup {
+            step: window.setupStep
+            onFinished: window.setupOpen = false
+        }
     }
 
     Toast {

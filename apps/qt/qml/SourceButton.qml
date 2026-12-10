@@ -2,12 +2,16 @@ import QtQuick
 import QtQuick.Layouts
 
 /// The active source at the head of the drawer: its initial in a tertiary container with a state
-/// dot, its name and state beside it. Clicking opens the other sources to switch to.
+/// dot, its name and state beside it. Clicking opens the other sources to switch to. `compact`
+/// draws it for the Kopuz top bar instead: its icon, its name and the state dot on one line.
 Item {
     id: source
-    implicitHeight: 64
+    property bool compact: false
+    implicitHeight: compact ? 32 : 64
+    implicitWidth: compact ? line.implicitWidth + 20 : 200
 
     readonly property var active: Store.activeSource
+    readonly property var service: active && active.service ? active.service : null
     readonly property string stateName: active && active.state ? active.state : ""
     readonly property color stateColor: {
         if (stateName === "SOURCE_STATE_ONLINE") return "#7fd37f"
@@ -20,7 +24,7 @@ Item {
     Rectangle {
         id: card
         anchors.fill: parent
-        radius: area.pressed ? Theme.rounding.normal : Theme.rounding.large
+        radius: source.compact ? Theme.rounding.small : area.pressed ? Theme.rounding.normal : Theme.rounding.large
         color: menu.visible ? Theme.surfaceContainerHighest : "transparent"
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 
@@ -32,6 +36,38 @@ Item {
     }
 
     RowLayout {
+        id: line
+        visible: source.compact
+        anchors.centerIn: parent
+        spacing: 8
+        ServiceIcon {
+            source: service ? service.icon : null
+            color: service && service.accent ? service.accent : Theme.primary
+            size: 16
+        }
+        Text {
+            Layout.maximumWidth: 160
+            text: source.active ? source.active.name : qsTr("No source")
+            color: Theme.m3onSurface
+            font.pixelSize: Theme.font.normal
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
+        Rectangle {
+            implicitWidth: 7
+            implicitHeight: 7
+            radius: 3.5
+            color: source.stateColor
+        }
+        Icon {
+            name: "expand_more"
+            size: 14
+            color: Theme.m3onSurfaceVariant
+        }
+    }
+
+    RowLayout {
+        visible: !source.compact
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 12
@@ -95,9 +131,9 @@ Item {
 
     Menu {
         id: menu
-        x: 0
+        x: source.compact ? source.width - width : 0
         y: source.height + 6
-        width: source.width
+        width: Math.max(source.width, 240)
         entries: Store.sources.map(item => ({ label: item.name, checked: item.active, action: () => Store.selectSource(item.id) }))
     }
 }

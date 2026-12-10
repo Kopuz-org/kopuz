@@ -11,9 +11,19 @@ ScrollPage {
 
     Component.onCompleted: {
         bar.text = Nav.query
-        bar.focusInput()
+        if (Theme.material)
+            bar.focusInput()
         if (Nav.query)
             run()
+    }
+
+    Connections {
+        target: Nav
+        enabled: !Theme.material
+        function onQueryChanged() {
+            if (bar.text !== Nav.query)
+                bar.text = Nav.query
+        }
     }
 
     Timer {
@@ -69,13 +79,16 @@ ScrollPage {
         spacing: 16
 
         Text {
-            text: qsTr("Search")
+            text: Theme.material || !Nav.query ? qsTr("Search") : qsTr("Results for \"%1\"").arg(Nav.query)
             color: Theme.m3onSurface
-            font.pixelSize: Theme.font.display
+            font.pixelSize: Theme.material ? Theme.font.display : Theme.font.headline
             font.weight: Font.Bold
+            Layout.fillWidth: true
+            elide: Text.ElideRight
         }
         SearchBar {
             id: bar
+            visible: Theme.material
             Layout.fillWidth: true
             Layout.maximumWidth: 720
             size: 56

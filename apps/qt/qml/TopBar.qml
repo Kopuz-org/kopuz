@@ -1,0 +1,254 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+/// The original Kopuz top bar: back and forward, the sections as tabs, the search field in the
+/// middle, and the tools, the source and settings at the right.
+Rectangle {
+    id: bar
+    implicitHeight: 48
+    color: Theme.surface
+
+    readonly property var sections: {
+        const list = [
+            { id: "home", icon: "home", label: qsTr("Home") },
+            { id: "library", icon: "library", label: qsTr("Library") }
+        ]
+        if (Store.capabilities.discover)
+            list.push({ id: "discover", icon: "sparkle", label: qsTr("Discover") })
+        list.push({ id: "radio", icon: "radio", label: qsTr("Radio") })
+        return list
+    }
+    readonly property var browse: (Store.capabilities.pages || [])
+        .filter(page => !(page.label && page.label.value === "home"))
+
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 1
+        color: Theme.outlineVariant
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 10
+        spacing: 4
+
+        IconButton {
+            icon: "back"
+            size: 30
+            disabled: !Nav.canGoBack
+            tip: qsTr("Back")
+            onClicked: Nav.back()
+        }
+
+        Item { Layout.preferredWidth: 6 }
+
+        Repeater {
+            model: bar.sections
+            delegate: Tab {
+                required property var modelData
+                icon: modelData.icon
+                label: modelData.label
+                selected: Nav.section === modelData.id
+                onClicked: Nav.go(modelData.id)
+            }
+        }
+        Tab {
+            id: browseTab
+            visible: bar.browse.length > 0
+            icon: "explore"
+            label: qsTr("Browse")
+            chevron: true
+            selected: Nav.section.startsWith("page:")
+            onClicked: Nav.menu(bar.browse.map(page => ({
+                label: Api.text(page.label),
+                icon: Api.glyph(page.icon, "explore"),
+                checked: Nav.section === "page:" + page.id,
+                action: () => Nav.goPage(page.id, Api.text(page.label))
+            })), browseTab, 0, browseTab.height + 4)
+        }
+
+        Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
+
+        Rectangle {
+            id: search
+            Layout.preferredWidth: 440
+            Layout.minimumWidth: 160
+            Layout.fillWidth: true
+            Layout.maximumWidth: 440
+            Layout.preferredHeight: 32
+            radius: Theme.rounding.small
+            color: field.activeFocus ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
+            border.width: 1
+            border.color: field.activeFocus ? Theme.alpha(Theme.primary, 0.7) : Theme.outlineVariant
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 6
+                spacing: 8
+                Icon {
+                    name: "search"
+                    size: 16
+                    color: Theme.m3onSurfaceVariant
+                }
+                TextField {
+                    id: field
+                    Layout.fillWidth: true
+                    background: null
+                    color: Theme.m3onSurface
+                    placeholderText: qsTr("Search for artists, albums or tracks...")
+                    placeholderTextColor: Theme.m3onSurfaceVariant
+                    selectionColor: Theme.alpha(Theme.primary, 0.4)
+                    selectedTextColor: Theme.m3onSurface
+                    font.pixelSize: Theme.font.normal
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
+                    onTextEdited: {
+                        Nav.query = text
+                        if (Nav.section !== "search")
+                            Nav.go("search")
+                    }
+                    onAccepted: {
+                        Nav.query = text
+                        Nav.go("search")
+                    }
+                    Keys.onEscapePressed: {
+                        text = ""
+                        Nav.query = ""
+                        focus = false
+                    }
+                }
+                Rectangle {
+                    visible: !field.activeFocus && field.text.length === 0
+                    implicitWidth: keys.implicitWidth + 10
+                    implicitHeight: 20
+                    radius: 4
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Theme.outlineVariant
+                    Text {
+                        id: keys
+                        anchors.centerIn: parent
+                        text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl F"
+                        color: Theme.m3onSurfaceVariant
+                        font.pixelSize: Theme.font.small
+                    }
+                }
+                IconButton {
+                    visible: field.text.length > 0
+                    icon: "close"
+                    size: 24
+                    onClicked: {
+                        field.text = ""
+                        Nav.query = ""
+                    }
+                }
+            }
+
+            Connections {
+                target: Nav
+                function onQueryChanged() {
+                    if (!field.activeFocus && field.text !== Nav.query)
+                        field.text = Nav.query
+                }
+                function onFocusSearchRequested() {
+                    field.forceActiveFocus()
+                    field.selectAll()
+                }
+            }
+        }
+
+        Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
+
+        IconButton {
+            icon: "stats"
+            size: 32
+            toggle: true
+            checked: Nav.section === "stats"
+            tip: qsTr("Listening")
+            onClicked: Nav.go("stats")
+        }
+        IconButton {
+            icon: "download"
+            size: 32
+            toggle: true
+            checked: Nav.section === "downloads"
+            tip: qsTr("Downloads")
+            onClicked: Nav.go("downloads")
+        }
+        SourceButton {
+            compact: true
+            Layout.leftMargin: 4
+        }
+        IconButton {
+            icon: "settings"
+            size: 32
+            toggle: true
+            checked: Nav.section === "settings"
+            tip: qsTr("Settings")
+            onClicked: Nav.go("settings")
+        }
+    }
+
+    /// A section along the bar: its icon and name, a raised wash and an underline when it is the
+    /// one shown.
+    component Tab: Item {
+        id: tab
+        property string icon
+        property string label
+        property bool selected: false
+        property bool chevron: false
+        signal clicked
+
+        implicitWidth: row.implicitWidth + 20
+        implicitHeight: 32
+
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.rounding.small
+            color: tab.selected ? Theme.surfaceContainerHigh : "transparent"
+            StateLayer {
+                radius: parent.radius
+                onClicked: tab.clicked()
+            }
+        }
+        Rectangle {
+            visible: tab.selected
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 1
+            width: parent.width - 20
+            height: 2
+            radius: 1
+            color: Theme.m3onSurface
+        }
+        RowLayout {
+            id: row
+            anchors.centerIn: parent
+            spacing: 6
+            Icon {
+                name: tab.icon
+                size: 16
+                color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+            }
+            Text {
+                text: tab.label
+                color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.normal
+                font.weight: tab.selected ? Font.DemiBold : Font.Normal
+            }
+            Icon {
+                visible: tab.chevron
+                name: "expand_more"
+                size: 14
+                color: Theme.m3onSurfaceVariant
+            }
+        }
+    }
+}

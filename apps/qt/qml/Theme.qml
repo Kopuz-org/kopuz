@@ -1,11 +1,92 @@
 pragma Singleton
 import QtQuick
 
-/// Material 3 tokens. The colors start from the baseline dark scheme and follow the playing
-/// song's cover, easing from one palette to the next the way a Material You wallpaper does.
+/// The window's tokens, named by Material 3's roles. Two styles fill them: Kopuz, the original
+/// look, from the chosen Kopuz theme's thirteen colors with tight corners and plain motion; and
+/// Material 3 Expressive, whose colors follow the playing song's cover the way a Material You
+/// wallpaper does. `ui_style` picks between them and Kopuz is the default.
 Item {
     id: theme
     visible: false
+
+    /// Whether the window is drawn in Material 3 Expressive rather than the original Kopuz look.
+    readonly property bool material: forced ? forced === "material" : Store.config.uiStyle === "UI_STYLE_MATERIAL3"
+    /// A style the `--page style:<name>` test route pins, whatever the setting says.
+    property string forced: ""
+    readonly property string themeName: Store.config.theme || "default"
+    /// Whether the colors come from the playing song's cover rather than a fixed palette.
+    readonly property bool followsCover: material || themeName === "album-art"
+    readonly property string paletteKey: material + "|" + themeName + "|" + JSON.stringify((Store.config.customThemes || {})[themeName] || null)
+    onPaletteKeyChanged: restyle.restart()
+    /// Colors ease from one palette to the next, but not into the first.
+    property bool easing: false
+    Component.onCompleted: {
+        applyKopuz(kopuzColors())
+        settle.start()
+    }
+    Timer {
+        id: settle
+        interval: 1500
+        onTriggered: theme.easing = true
+    }
+
+    Timer {
+        id: restyle
+        interval: 0
+        onTriggered: {
+            if (theme.followsCover)
+                Store.recolor()
+            else
+                theme.applyKopuz(theme.kopuzColors())
+        }
+    }
+
+    /// The thirteen colors of the chosen Kopuz theme: a custom one, a built-in one, or the default.
+    function kopuzColors() {
+        const custom = (Store.config.customThemes || {})[themeName]
+        if (custom && custom.vars && custom.vars.bg)
+            return Object.assign({}, Palettes.named["default"], custom.vars)
+        return Palettes.named[themeName] || Palettes.named["default"]
+    }
+
+    function luminance(color) {
+        const c = Qt.color(color)
+        return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+    }
+
+    function mix(from, to, amount) {
+        const a = Qt.color(from)
+        const b = Qt.color(to)
+        return Qt.rgba(a.r + (b.r - a.r) * amount, a.g + (b.g - a.g) * amount, a.b + (b.b - a.b) * amount, 1)
+    }
+
+    /// The text that reads on `fill`: the palette's dark ground on a light fill, white otherwise.
+    function inkOn(fill, colors) {
+        return luminance(fill) > 0.55 ? (luminance(colors.bg) < 0.5 ? colors.bg : "#111111") : "#ffffff"
+    }
+
+    /// Spread a Kopuz theme's colors over the roles every component draws with.
+    function applyKopuz(c) {
+        const bg = c.bg
+        const raised = c.raised
+        const text = c.text
+        apply({
+            primary: c.accent, onPrimary: inkOn(c.accent, c),
+            primaryContainer: c["accent-deep"], onPrimaryContainer: c["accent-soft"],
+            secondary: c["text-muted"], onSecondary: bg,
+            secondaryContainer: mix(raised, text, 0.1), onSecondaryContainer: text,
+            tertiary: c.highlight, onTertiary: inkOn(c.highlight, c),
+            tertiaryContainer: c["highlight-dark"], onTertiaryContainer: text,
+            error: c.danger, onError: inkOn(c.danger, c),
+            errorContainer: mix(bg, c.danger, 0.3), onErrorContainer: text,
+            surface: bg, surfaceDim: bg, surfaceBright: mix(raised, text, 0.14),
+            onSurface: text, onSurfaceVariant: c["text-muted"],
+            surfaceContainerLowest: bg, surfaceContainerLow: raised, surfaceContainer: mix(bg, raised, 0.6),
+            surfaceContainerHigh: mix(raised, text, 0.06), surfaceContainerHighest: mix(raised, text, 0.1),
+            outline: c.surface, outlineVariant: mix(bg, text, 0.12),
+            inverseSurface: text, inverseOnSurface: bg, inversePrimary: c["accent-alt"]
+        })
+    }
 
     property color primary: "#d0bcff"
     property color m3onPrimary: "#381e72"
@@ -71,33 +152,33 @@ Item {
         return Qt.tint(base, alpha(over, opacity))
     }
 
-    Behavior on primary { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onPrimary { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on primaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onPrimaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on secondary { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on secondaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSecondaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on tertiary { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on tertiaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onTertiaryContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surface { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceBright { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSurface { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSurfaceVariant { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerLowest { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerLow { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainer { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerHigh { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerHighest { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on outline { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on outlineVariant { ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on primary { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onPrimary { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on primaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onPrimaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on secondary { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on secondaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onSecondaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on tertiary { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on tertiaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onTertiaryContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surface { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceBright { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onSurface { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on m3onSurfaceVariant { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceContainerLowest { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceContainerLow { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceContainer { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceContainerHigh { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on surfaceContainerHighest { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on outline { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
+    Behavior on outlineVariant { enabled: theme.easing; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
 
     readonly property QtObject rounding: QtObject {
-        readonly property real small: 12
-        readonly property real normal: 17
-        readonly property real large: 25
-        readonly property real extraLarge: 32
+        readonly property real small: theme.material ? 12 : 6
+        readonly property real normal: theme.material ? 17 : 8
+        readonly property real large: theme.material ? 25 : 12
+        readonly property real extraLarge: theme.material ? 32 : 16
         readonly property real full: 1000
     }
 
@@ -123,17 +204,17 @@ Item {
 
     /// Durations in milliseconds, Material 3 Expressive's.
     readonly property QtObject anim: QtObject {
-        readonly property int small: 200
-        readonly property int normal: 400
-        readonly property int large: 600
+        readonly property int small: theme.material ? 200 : 150
+        readonly property int normal: theme.material ? 400 : 250
+        readonly property int large: theme.material ? 600 : 400
         readonly property int extraLarge: 1000
-        readonly property int fastSpatial: 350
-        readonly property int defaultSpatial: 500
+        readonly property int fastSpatial: theme.material ? 350 : 180
+        readonly property int defaultSpatial: theme.material ? 500 : 280
         readonly property int effects: 200
     }
 
-    /// Easing curves for `Easing.BezierSpline`. The spatial ones overshoot a little, which is
-    /// what makes Expressive motion feel springy.
+    /// Easing curves for `Easing.BezierSpline`. Under Material the spatial ones overshoot a little,
+    /// which is what makes Expressive motion feel springy; the Kopuz look settles without it.
     readonly property QtObject curve: QtObject {
         readonly property var emphasized: [0.05, 0, 2 / 15, 0.06, 1 / 6, 0.4, 5 / 24, 0.82, 0.25, 1, 1, 1]
         readonly property var emphasizedAccel: [0.3, 0, 0.8, 0.15, 1, 1]
@@ -141,8 +222,8 @@ Item {
         readonly property var standard: [0.2, 0, 0, 1, 1, 1]
         readonly property var standardAccel: [0.3, 0, 1, 1, 1, 1]
         readonly property var standardDecel: [0, 0, 0, 1, 1, 1]
-        readonly property var fastSpatial: [0.42, 1.67, 0.21, 0.9, 1, 1]
-        readonly property var defaultSpatial: [0.38, 1.21, 0.22, 1, 1, 1]
+        readonly property var fastSpatial: theme.material ? [0.42, 1.67, 0.21, 0.9, 1, 1] : [0.2, 0, 0, 1, 1, 1]
+        readonly property var defaultSpatial: theme.material ? [0.38, 1.21, 0.22, 1, 1, 1] : [0.2, 0, 0, 1, 1, 1]
         readonly property var effects: [0.34, 0.8, 0.34, 1, 1, 1]
     }
 }

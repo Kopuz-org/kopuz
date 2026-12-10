@@ -18,7 +18,9 @@ Item {
             return toggle && !checked ? Theme.m3onSurfaceVariant : Theme.m3onPrimary
         if (kind === "tonal")
             return toggle && checked ? Theme.m3onSecondary : Theme.m3onSecondaryContainer
-        return toggle && checked ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+        if (toggle && checked)
+            return Theme.material ? Theme.m3onSecondaryContainer : Theme.primary
+        return Theme.m3onSurfaceVariant
     }
 
     signal clicked
@@ -33,13 +35,13 @@ Item {
     Rectangle {
         id: shape
         anchors.fill: parent
-        radius: area.pressed ? button.squared : (button.toggle && button.checked ? button.squared : button.round)
+        radius: !Theme.material ? button.round : area.pressed ? button.squared : (button.toggle && button.checked ? button.squared : button.round)
         color: {
             if (button.kind === "filled")
                 return button.toggle && !button.checked ? Theme.surfaceContainerHighest : Theme.primary
             if (button.kind === "tonal")
                 return button.toggle && button.checked ? Theme.secondary : Theme.secondaryContainer
-            return button.toggle && button.checked ? Theme.secondaryContainer : "transparent"
+            return button.toggle && button.checked && Theme.material ? Theme.secondaryContainer : "transparent"
         }
         border.width: button.kind === "outlined" && !(button.toggle && button.checked) ? 1 : 0
         border.color: Theme.outlineVariant

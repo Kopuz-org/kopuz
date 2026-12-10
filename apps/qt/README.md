@@ -10,9 +10,11 @@ on a loopback HTTP endpoint guarded by a random token. QML calls any method by n
 `Api.call("GetTracks", { page: { limit: 50 } }, done)`, and the event stream arrives as JSON on
 the `Daemon` singleton. Covers and their Material palettes come from the same endpoint.
 
-The look is Material 3 Expressive, matching the GPUI app's Material skin: the navigation drawer,
-the morphing play button, the wavy slider, shape-morphing buttons and the spring curves, with the
-scheme taken from the playing song's cover.
+There are two looks, picked by the shared `ui_style` setting and offered on the first-run setup
+screen. Kopuz, the default, is the original: the top bar of sections, flat panes, the round play
+button and a thin seek bar, in the colors of the chosen Kopuz theme. Material 3 Expressive matches
+the GPUI app's Material skin: the navigation drawer, the morphing play button, the wavy slider,
+shape-morphing buttons and the spring curves, with the scheme taken from the playing song's cover.
 
 ## Why cxx-qt and not qtgrpc
 
@@ -60,7 +62,9 @@ equalizer, lyrics, sources with their forms and sign-in, the Hub account and Jam
 plugins and the advanced options. Locked settings say which file or variable holds them.
 
 For a look at one page without clicking through, pass `--page`, such as `--page library:genres`,
-`--page settings:sources` or `--page home,nowplaying`.
+`--page settings:sources` or `--page home,nowplaying`. `style:kopuz` or `style:material` pins a
+look without touching the setting, `setup` or `setup:<step>` opens the setup screen, and `nosetup`
+keeps it closed.
 
 ## i18n
 

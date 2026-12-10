@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-/// Updates, the library, the network, offline listening and motion.
+/// The look, updates, the library, the network, offline listening and motion.
 SettingsPane {
     id: pane
     property var cache: null
@@ -17,6 +17,38 @@ SettingsPane {
     Connections {
         target: Store
         function onConfigViewChanged() { pane.loadCache() }
+    }
+
+    SettingsCard {
+        title: qsTr("Appearance")
+        SettingChoice {
+            title: qsTr("Style")
+            subtitle: qsTr("Kopuz is the original look; Material 3 Expressive follows the cover that's playing.")
+            setting: "uiStyle"
+            value: Store.config.uiStyle === "UI_STYLE_MATERIAL3" ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL"
+            options: [
+                { value: "UI_STYLE_NORMAL", label: qsTr("Kopuz") },
+                { value: "UI_STYLE_MATERIAL3", label: qsTr("Material 3 Expressive") }
+            ]
+        }
+        SettingChoice {
+            visible: !Theme.material
+            title: qsTr("Theme")
+            setting: "theme"
+            value: Store.config.theme || "default"
+            options: Palettes.order.map(name => ({ value: name, label: name }))
+                .concat(Object.keys(Store.config.customThemes || {}).map(name => ({ value: name, label: name })))
+                .concat([{ value: "album-art", label: qsTr("From the cover") }])
+        }
+        SettingRow {
+            title: qsTr("Setup")
+            subtitle: qsTr("Go through the first-run choices again.")
+            TextButton {
+                kind: "tonal"
+                text: qsTr("Run Setup")
+                onClicked: Nav.setupRequested()
+            }
+        }
     }
 
     SettingsCard {

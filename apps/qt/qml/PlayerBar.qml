@@ -2,12 +2,25 @@ import QtQuick
 import QtQuick.Layouts
 
 /// The player docked under the panes, on the window's own container: the song, the transport
-/// over a wavy seek bar, and the panes and volume.
+/// over a wavy seek bar, and the panes and volume. The Kopuz look sets it apart from the page
+/// by a hairline instead.
 Item {
     id: bar
     implicitHeight: 92
 
     Playhead { id: playhead }
+
+    Rectangle {
+        visible: !Theme.material
+        anchors.fill: parent
+        color: Theme.surface
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Theme.outlineVariant
+        }
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -22,10 +35,10 @@ Item {
             spacing: 14
 
             Cover {
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 64
+                Layout.preferredWidth: Theme.material ? 64 : 56
+                Layout.preferredHeight: Theme.material ? 64 : 56
                 artwork: Store.track ? Store.track.artwork || null : null
-                radius: 12
+                radius: Theme.material ? 12 : 6
 
                 MouseArea {
                     anchors.fill: parent
@@ -101,7 +114,7 @@ Item {
                     onClicked: Store.previous()
                 }
                 PlayBlob {
-                    size: 40
+                    size: Theme.material ? 40 : 36
                     disabled: !Store.track
                 }
                 IconButton {

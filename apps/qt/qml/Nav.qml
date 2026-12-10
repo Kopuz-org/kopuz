@@ -12,6 +12,13 @@ QtObject {
     property string settings: "general"
     property string libraryTab: "songs"
     property bool nowPlaying: false
+    /// How many pages the section's stack holds, kept by the window.
+    property int depth: 1
+    readonly property bool canGoBack: depth > 1
+    /// The top bar's search field should take the keyboard.
+    signal focusSearchRequested
+    /// Show first-run setup again.
+    signal setupRequested
     /// The source page a "page:" section shows: `{ id, title }`.
     property var sourcePage: null
 

@@ -350,15 +350,23 @@ Item {
         Api.call("SelectSource", { id: id }, () => reload())
     }
 
-    /// The cover's palette becomes the window's, a moment after the song changes.
+    /// The cover's palette becomes the window's, a moment after the song changes, when the
+    /// style follows the cover.
     Timer {
         id: paletteDelay
         interval: 150
         onTriggered: {
             const ref = store.track && store.track.artwork
-            if (ref)
-                Api.palette(ref, palette => Theme.apply(palette.dark))
+            if (ref && Theme.followsCover)
+                Api.palette(ref, palette => {
+                    if (Theme.followsCover)
+                        Theme.apply(palette.dark)
+                })
         }
+    }
+
+    function recolor() {
+        paletteDelay.restart()
     }
     onTrackChanged: paletteDelay.restart()
 }
