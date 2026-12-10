@@ -5,50 +5,17 @@ import SwiftUI
 /// and the lyrics or queue beside it.
 struct NowPlayingView: View {
     private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var side: Pane? = .lyrics
 
     var body: some View {
         let track = daemon.track
         let artwork = track?.hasArtwork == true ? track?.artwork : nil
-        Group {
-            HStack(spacing: 56) {
-                VStack(spacing: 24) {
-                    Artwork(ref: artwork, hq: true)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 14, style: .continuous))
-                        .shadow(color: .black.opacity(0.4), radius: 30, y: 16)
-                        .scaleEffect(daemon.playing ? 1 : 0.92)
-                        .animation(.spring(duration: 0.5, bounce: 0.25), value: daemon.playing)
-                        .frame(maxWidth: 460, maxHeight: 460)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(track?.title ?? String(localized: "Not Playing"))
-                                    .font(.title2.bold())
-                                    .lineLimit(1)
-                                if let track {
-                                    Button(track.artist) { shell.openArtist(of: track) }
-                                    .buttonStyle(.plain)
-                                    .font(.title3)
-                                    .foregroundStyle(.white.opacity(0.7))
-                                    .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if let track {
-                                FavoriteButton(key: track.key)
-                                    .font(.title3)
-                            }
-                        }
-                        LargeSeekBar()
-                            .padding(.top, 8)
-                        LargeTransport()
-                            .padding(.top, 4)
-                    }
-                    .frame(maxWidth: 460)
-                }
-                .frame(maxWidth: .infinity)
+        GeometryReader { proxy in
+            let metrics = Metrics(size: proxy.size, split: side != nil)
+            HStack(spacing: metrics.gap) {
+                PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
+                    .frame(width: metrics.column, height: metrics.height)
                 if let side {
                     Group {
                         switch side {
@@ -57,35 +24,31 @@ struct NowPlayingView: View {
                         case .panels: panels(track)
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(width: metrics.column, height: metrics.height)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 48)
-            .padding(.top, 60)
-            .padding(.bottom, 40)
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
+            .padding(.horizontal, metrics.margin)
+            .padding(.top, Metrics.top)
+            .padding(.bottom, Metrics.bottom)
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
         .background {
-            GeometryReader { proxy in
-                Artwork(ref: artwork, hq: true)
-                    .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .blur(radius: 90, opaque: true)
-                    .saturation(1.4)
-                    .overlay(.black.opacity(0.45))
-                    .clipped()
-            }
-            .accessibilityHidden(true)
+            CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
+                .accessibilityHidden(true)
         }
         .overlay(alignment: .topTrailing) {
             NowPlayingControls(side: $side)
                 .padding(.top, 14)
-                .padding(.trailing, 18)
+                .padding(.trailing, 16)
         }
-        .animation(.smooth, value: side)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: side)
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 
     @ViewBuilder
@@ -103,6 +66,120 @@ struct NowPlayingView: View {
     }
 }
 
+/// Sizes the cover from the window, so it fills its half on a large window and the controls
+/// under it still fit on the smallest one.
+private struct Metrics {
+    /// Clears the traffic lights and the glass controls at the top right.
+    static let top: CGFloat = 64
+    static let bottom: CGFloat = 36
+    /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
+    static let chrome: CGFloat = 24 + 48 + 16 + 32 + 12 + 64
+    static let volumeRow: CGFloat = 16 + 20
+
+    let margin: CGFloat
+    let gap: CGFloat
+    let column: CGFloat
+    let height: CGFloat
+    let cover: CGFloat
+    let volume: Bool
+
+    init(size: CGSize, split: Bool) {
+        margin = min(max(size.width * 0.045, 36), 72)
+        let width = max(size.width - margin * 2, 1)
+        height = max(size.height - Self.top - Self.bottom, 1)
+        gap = split ? min(max(width * 0.05, 32), 80) : 0
+        column = split ? (width - gap) / 2 : width
+        volume = height - Self.chrome - Self.volumeRow >= 360
+        let room = height - Self.chrome - (volume ? Self.volumeRow : 0)
+        let across = split ? column * 0.86 : min(column * 0.6, 760)
+        cover = max(min(across, room), 200).rounded()
+    }
+}
+
+/// The cover with the song, seek bar, transport and volume under it, all aligned to the cover's
+/// edges.
+private struct PlayerColumn: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    let track: Track?
+    let artwork: Kopuz_V1_ArtworkRef?
+    let metrics: Metrics
+    let reduceMotion: Bool
+
+    var body: some View {
+        let cover = metrics.cover
+        // The transport needs about 260pt; below that the text runs a little past the cover.
+        let width = max(cover, 260)
+        VStack(spacing: 0) {
+            Artwork(ref: artwork, hq: true)
+                .cover(cover, radius: min(max(cover * 0.025, 10), 16))
+                .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
+                .scaleEffect(daemon.playing ? 1 : 0.95)
+                .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
+                .padding(.bottom, 24)
+            info
+                .frame(height: 48)
+                .padding(.bottom, 16)
+            LargeSeekBar()
+                .frame(height: 32)
+                .padding(.bottom, 12)
+            LargeTransport()
+                .frame(height: 64)
+            if metrics.volume {
+                VolumeRow()
+                    .frame(height: 20)
+                    .padding(.top, 16)
+            }
+        }
+        .frame(width: width)
+    }
+
+    private var info: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track?.title ?? String(localized: "Not Playing"))
+                    .font(.system(size: cover >= 380 ? 20 : 17, weight: .semibold))
+                    .lineLimit(1)
+                if let track {
+                    Button(track.artist) { shell.openArtist(of: track) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: cover >= 380 ? 17 : 15))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .lineLimit(1)
+                        .help("Go to Artist")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let track {
+                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30)
+                    .background(.white.opacity(0.14), in: .circle)
+                Menu {
+                    TrackMenu(track: track) {
+                        daemon.seek(to: 0)
+                        if !daemon.playing { daemon.toggle() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
+                        .frame(width: 30, height: 30)
+                        .background(.white.opacity(0.14), in: .circle)
+                        .contentShape(.circle)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More")
+                .accessibilityLabel("More")
+            }
+        }
+    }
+
+    private var cover: CGFloat { metrics.cover }
+}
+
 /// Glass toggles for what sits beside the artwork, and the close button. Tapping the lit one
 /// again leaves the artwork alone.
 private struct NowPlayingControls: View {
@@ -112,8 +189,8 @@ private struct NowPlayingControls: View {
     var body: some View {
         Group {
             if #available(macOS 26.0, *) {
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
                         toggles
                             .glassEffect(.regular.interactive(), in: .capsule)
                         close
@@ -121,7 +198,7 @@ private struct NowPlayingControls: View {
                     }
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     toggles
                         .background(.ultraThinMaterial, in: .capsule)
                     close
@@ -130,7 +207,7 @@ private struct NowPlayingControls: View {
             }
         }
         .labelStyle(.iconOnly)
-        .font(.system(size: 15, weight: .semibold))
+        .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.2), value: side)
@@ -138,10 +215,10 @@ private struct NowPlayingControls: View {
 
     /// The pane toggles in one capsule, each glyph centered in its own circle.
     private var toggles: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(panes) { pane in
                 toggle(pane)
-                    .buttonStyle(CircleButton(size: 38, lit: side == pane))
+                    .buttonStyle(GlyphButton(size: 34, lit: side == pane ? .soft : nil))
             }
         }
         .padding(3)
@@ -161,9 +238,46 @@ private struct NowPlayingControls: View {
 
     private var close: some View {
         Button("Close", systemImage: "chevron.down") { shell.fullPlayer = false }
-            .buttonStyle(CircleButton(size: 44))
+            .buttonStyle(GlyphButton(size: 40))
             .keyboardShortcut(.cancelAction)
             .help("Close Now Playing")
+    }
+}
+
+/// A round glyph button for the dark Now Playing surface: a faint circle under the pointer, a
+/// smaller scale while pressed. `strong` fills the circle white and cuts the glyph out of it,
+/// which stays legible on a cover of any color where the accent would not.
+private struct GlyphButton: ButtonStyle {
+    enum Lit { case soft, strong }
+
+    var size: CGFloat
+    var lit: Lit?
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .foregroundStyle(lit == .strong ? AnyShapeStyle(.black.opacity(0.78)) : AnyShapeStyle(.white))
+            .frame(width: size, height: size)
+            .background {
+                Circle().fill(.white.opacity(fill(pressed: configuration.isPressed)))
+            }
+            .contentShape(.circle)
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .opacity(enabled ? 1 : 0.35)
+            .onHover { hovering = $0 }
+            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .animation(.snappy(duration: 0.15), value: hovering)
+            .animation(.snappy(duration: 0.2), value: lit)
+    }
+
+    private func fill(pressed: Bool) -> Double {
+        switch lit {
+        case .strong: pressed ? 0.75 : 0.92
+        case .soft: pressed ? 0.3 : 0.22
+        case nil: pressed ? 0.2 : hovering && enabled ? 0.12 : 0
+        }
     }
 }
 
@@ -179,19 +293,21 @@ private struct LargeSeekBar: View {
                 Scrubber(
                     label: "Position",
                     value: duration > 0 ? position / duration : 0,
+                    thickness: 5,
                     change: { scrub = $0 * duration },
                     commit: {
                         daemon.seek(to: $0 * duration)
                         scrub = nil
                     }
                 )
+                .frame(height: 14)
                 .disabled(duration <= 0 || daemon.track?.seekable == false)
                 HStack {
                     Text(Duration.seconds(position).clock)
                     Spacer()
                     Text("-" + Duration.seconds(max(0, duration - position)).clock)
                 }
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.6))
             }
         }
@@ -202,31 +318,166 @@ private struct LargeTransport: View {
     private var daemon: Daemon { .shared }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
             Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
-                .buttonStyle(CircleButton(size: 36))
-                .foregroundStyle(daemon.shuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.7)))
-            Spacer()
+                .buttonStyle(GlyphButton(size: 34, lit: daemon.shuffle ? .strong : nil))
+                .font(.system(size: 14, weight: .semibold))
+                .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
+            Spacer(minLength: 4)
             Button("Previous", systemImage: "backward.fill") { daemon.previous() }
-                .buttonStyle(CircleButton(size: 52))
-                .font(.system(size: 28))
-            Spacer()
+                .buttonStyle(GlyphButton(size: 52))
+                .font(.system(size: 26))
+            Spacer(minLength: 4)
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
-                .buttonStyle(CircleButton(size: 64))
-                .font(.system(size: 42))
+                .buttonStyle(GlyphButton(size: 64))
+                .font(.system(size: 38))
                 .contentTransition(.symbolEffect(.replace))
-            Spacer()
+            Spacer(minLength: 4)
             Button("Next", systemImage: "forward.fill") { daemon.next() }
-                .buttonStyle(CircleButton(size: 52))
-                .font(.system(size: 28))
-            Spacer()
+                .buttonStyle(GlyphButton(size: 52))
+                .font(.system(size: 26))
+            Spacer(minLength: 4)
             Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
-                .buttonStyle(CircleButton(size: 36))
-                .foregroundStyle(daemon.loop == .queue || daemon.loop == .track ? AnyShapeStyle(.tint) : AnyShapeStyle(.white.opacity(0.7)))
+                .buttonStyle(GlyphButton(size: 34, lit: daemon.loop == .queue || daemon.loop == .track ? .strong : nil))
+                .font(.system(size: 14, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .help("Repeat")
         }
         .labelStyle(.iconOnly)
-        .font(.title3)
         .disabled(daemon.track == nil)
+    }
+}
+
+private struct VolumeRow: View {
+    private var daemon: Daemon { .shared }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.fill") {
+                daemon.toggleMute()
+            }
+            .buttonStyle(.plain)
+            .labelStyle(.iconOnly)
+            .frame(width: 18)
+            .contentTransition(.symbolEffect(.replace))
+            .help(daemon.muted ? "Unmute" : "Mute")
+            Scrubber(
+                label: "Volume",
+                value: Double(daemon.muted ? 0 : daemon.volume),
+                change: { daemon.setVolume(Float($0)) },
+                commit: { daemon.setVolume(Float($0)) }
+            )
+            .frame(height: 14)
+            Image(systemName: "speaker.wave.3.fill")
+                .frame(width: 22)
+                .accessibilityHidden(true)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.white.opacity(0.6))
+    }
+}
+
+/// A slowly drifting wash of the cover's colors: a mesh gradient over a 4x4 sample of the cover,
+/// its inner points wandering on slow, unrelated cycles. It stops when `animate` is off and
+/// picks up where it stopped. The colors are capped in brightness so white text holds contrast
+/// on a white cover.
+private struct CoverWash: View {
+    let ref: Kopuz_V1_ArtworkRef?
+    let animate: Bool
+    @State private var colors: [Color]
+    @State private var elapsed: TimeInterval = 0
+    @State private var since: Date?
+
+    @MainActor private static var cache: [Kopuz_V1_ArtworkRef: [Color]] = [:]
+    private static let fallback = Array(repeating: Color(white: 0.16), count: 16)
+
+    init(ref: Kopuz_V1_ArtworkRef?, animate: Bool) {
+        self.ref = ref
+        self.animate = animate
+        _colors = State(initialValue: ref.flatMap { Self.cache[$0] } ?? Self.fallback)
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { context in
+            MeshGradient(width: 4, height: 4, points: points(at: time(at: context.date)), colors: colors)
+        }
+        .overlay {
+            LinearGradient(colors: [.black.opacity(0.12), .black.opacity(0.38)], startPoint: .top, endPoint: .bottom)
+        }
+        .background(.black)
+        .animation(.easeInOut(duration: 0.8), value: colors)
+        .onChange(of: animate, initial: true) { _, running in
+            if running {
+                since = .now
+            } else if let since {
+                elapsed += Date.now.timeIntervalSince(since)
+                self.since = nil
+            }
+        }
+        .task(id: ref) {
+            guard let ref else {
+                colors = Self.fallback
+                return
+            }
+            if let cached = Self.cache[ref] {
+                colors = cached
+                return
+            }
+            guard let image = await ArtworkStore.shared.image(for: ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api),
+                  let sampled = Self.sample(image)
+            else { return }
+            Self.cache[ref] = sampled
+            colors = sampled
+        }
+    }
+
+    private func time(at date: Date) -> TimeInterval {
+        elapsed + (since.map { date.timeIntervalSince($0) } ?? 0)
+    }
+
+    private func points(at t: TimeInterval) -> [SIMD2<Float>] {
+        var points: [SIMD2<Float>] = []
+        for row in 0..<4 {
+            for column in 0..<4 {
+                var x = Float(column) / 3
+                var y = Float(row) / 3
+                let seed = Double(row * 4 + column)
+                let dx = Float(sin(t / (11 + seed * 1.7) + seed * 2.1)) * 0.14
+                let dy = Float(cos(t / (13 + seed * 1.3) + seed * 1.4)) * 0.14
+                // Edge points slide only along their edge, so the mesh always covers the view.
+                if column != 0 && column != 3 { x += dx }
+                if row != 0 && row != 3 { y += dy }
+                points.append(SIMD2(x, y))
+            }
+        }
+        return points
+    }
+
+    /// The cover averaged down to 4x4, more saturated and no brighter than mid grey-white.
+    private static func sample(_ image: NSImage) -> [Color]? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16, space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 4, height: 4))
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        return (0..<16).map { index in
+            let red = CGFloat(data[index * 4]) / 255
+            let green = CGFloat(data[index * 4 + 1]) / 255
+            let blue = CGFloat(data[index * 4 + 2]) / 255
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+            NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            return Color(
+                hue: hue,
+                saturation: min(saturation * 1.35, 1),
+                brightness: min(max(brightness, 0.14), 0.62)
+            )
+        }
     }
 }
 
@@ -236,13 +487,16 @@ struct PlaylistNamePrompt: View {
     @Environment(\.dismiss) private var dismiss
     let prompt: Prompt
     @State private var name = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(title)
                 .font(.headline)
-            TextField("Name", text: $name, prompt: Text("Playlist name"))
+            TextField("Name", text: $name, prompt: Text("Playlist Name"))
                 .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .focused($focused)
                 .onSubmit(submit)
             HStack {
                 Spacer()
@@ -252,11 +506,13 @@ struct PlaylistNamePrompt: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
+            .controlSize(.regular)
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(minWidth: 360, idealWidth: 380)
         .onAppear {
             if case .rename(let playlist) = prompt { name = playlist.name }
+            focused = true
         }
     }
 
@@ -297,50 +553,71 @@ struct MetadataEditor: View {
     @State private var disc = ""
     @State private var saving = false
     @State private var error: String?
+    @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
                 Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                    .cover(64, radius: 8)
-                VStack(alignment: .leading) {
-                    Text(track.title).font(.headline)
-                    Text(track.artist).foregroundStyle(.secondary)
+                    .cover(56, radius: 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text(track.album.isEmpty ? track.artist : "\(track.artist) · \(track.album)")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
             Form {
-                TextField("Title", text: $title)
-                TextField("Artist", text: $artist)
-                TextField("Album", text: $album)
-                TextField("Track", text: $number, prompt: Text("None"))
-                TextField("Disc", text: $disc, prompt: Text("None"))
+                TextField("Title:", text: $title)
+                    .focused($focused)
+                TextField("Artist:", text: $artist)
+                TextField("Album:", text: $album)
+                TextField("Track:", text: $number, prompt: Text("None"))
+                    .frame(width: 140)
+                TextField("Disc:", text: $disc, prompt: Text("None"))
+                    .frame(width: 140)
             }
+            .formStyle(.columns)
+            .onSubmit(save)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
                     .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if saving {
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(saving || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canSave)
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(minWidth: 440, idealWidth: 460)
         .onAppear {
             title = track.title
             artist = track.artist
             album = track.album
             number = track.hasTrackNumber ? "\(track.trackNumber)" : ""
             disc = track.hasDiscNumber ? "\(track.discNumber)" : ""
+            focused = true
         }
     }
 
+    private var canSave: Bool {
+        !saving && !title.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private func save() {
+        guard canSave else { return }
         saving = true
         let patch = Kopuz_V1_TrackMetadataPatch.with {
             $0.key = track.key
@@ -368,14 +645,23 @@ struct NoticeToast: View {
     let notice: Notice
 
     var body: some View {
-        Label(notice.text, systemImage: symbol)
-            .font(.callout.weight(.medium))
-            .lineLimit(2)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassPanel(radius: 20)
-            .frame(maxWidth: 520)
-            .accessibilityAddTraits(.updatesFrequently)
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .font(.system(size: 14, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(notice.text)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout.weight(.medium))
+        .padding(.leading, 14)
+        .padding(.trailing, 18)
+        .padding(.vertical, 10)
+        .glassCapsule()
+        .frame(maxWidth: 520)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var symbol: String {
@@ -383,6 +669,14 @@ struct NoticeToast: View {
         case .error: "exclamationmark.octagon.fill"
         case .warning: "exclamationmark.triangle.fill"
         default: "info.circle.fill"
+        }
+    }
+
+    private var tint: AnyShapeStyle {
+        switch notice.level {
+        case .error: AnyShapeStyle(.red)
+        case .warning: AnyShapeStyle(.orange)
+        default: AnyShapeStyle(.tint)
         }
     }
 }

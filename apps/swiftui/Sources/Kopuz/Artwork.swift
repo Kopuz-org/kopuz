@@ -24,11 +24,21 @@ final class ArtworkStore {
         images.countLimit = 800
     }
 
-    func image(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat, api: KopuzClient?) async -> NSImage? {
+    /// A cover already decoded at this size, so a view coming back on screen draws it at once.
+    func cached(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat) -> NSImage? {
+        images.object(forKey: Self.key(for: ref, hq: hq, pixels: pixels, scale: scale).image)
+    }
+
+    private static func key(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat) -> (source: String, image: NSString, bucket: Int) {
         let full = hq || pixels > Self.thumbnailPixels
         let source = "\(ref.target)|\(ref.version)|\(full)"
         let bucket = Int((pixels / 32).rounded(.up)) * 32
-        let key = "\(source)|\(bucket)|\(scale)" as NSString
+        return (source, "\(source)|\(bucket)|\(scale)" as NSString, bucket)
+    }
+
+    func image(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat, api: KopuzClient?) async -> NSImage? {
+        let full = hq || pixels > Self.thumbnailPixels
+        let (source, key, bucket) = Self.key(for: ref, hq: hq, pixels: pixels, scale: scale)
         if let image = images.object(forKey: key) { return image }
         guard let data = await data(for: ref, full: full, key: source, api: api) else { return nil }
         let image = await Task.detached(priority: .userInitiated) {
@@ -103,7 +113,7 @@ final class ArtworkStore {
     }
 }
 
-/// A cover, or a tinted placeholder with `symbol` while it loads or when there is none.
+/// A cover, or a placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
     /// What a load depends on; hashing the ref directly is far cheaper than describing it.
     private struct Load: Hashable {
@@ -114,6 +124,7 @@ struct Artwork: View {
 
     private var daemon: Daemon { .shared }
     @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     let ref: Kopuz_V1_ArtworkRef?
     var symbol = "music.note"
     var hq = false
@@ -122,46 +133,67 @@ struct Artwork: View {
     @State private var pixels: CGFloat = 0
 
     var body: some View {
-        Rectangle()
-            .fill(.quaternary)
-            .overlay {
-                GeometryReader { proxy in
-                    Group {
-                        if let image, shown == ref {
-                            Image(nsImage: image)
-                                .resizable()
-                                .interpolation(.high)
-                                .antialiased(true)
-                                .scaledToFill()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                        } else {
-                            Image(systemName: symbol)
-                                .font(.system(size: max(10, proxy.size.width * 0.3)))
-                                .foregroundStyle(.tertiary)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                    .onChange(of: proxy.size, initial: true) { _, size in
-                        let needed = max(size.width, size.height) * scale
-                        if needed > pixels { pixels = needed }
-                    }
+        GeometryReader { proxy in
+            let needed = max(proxy.size.width, proxy.size.height) * scale
+            let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
+                ArtworkStore.shared.cached(for: $0, hq: hq, pixels: max(needed, pixels), scale: scale)
+            }
+            ZStack {
+                placeholder(size: proxy.size)
+                if let drawn {
+                    Image(nsImage: drawn)
+                        .resizable()
+                        .interpolation(.high)
+                        .antialiased(true)
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .transition(.opacity)
                 }
             }
-            .clipped()
-            .task(id: Load(ref: ref, bucket: Int(pixels / 32), scale: scale)) {
-                guard let ref else {
-                    image = nil
-                    shown = nil
-                    return
-                }
-                guard pixels > 0 else { return }
-                let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: pixels, scale: scale, api: daemon.api)
-                guard !Task.isCancelled else { return }
-                if loaded != nil || shown != ref {
+            .onChange(of: proxy.size, initial: true) { _, size in
+                let needed = max(size.width, size.height) * scale
+                if needed > pixels { pixels = needed }
+            }
+        }
+        .clipped()
+        .task(id: Load(ref: ref, bucket: Int(pixels / 32), scale: scale)) {
+            guard let ref else {
+                image = nil
+                shown = nil
+                return
+            }
+            guard pixels > 0 else { return }
+            let wasDrawn = shown == ref && image != nil
+                || ArtworkStore.shared.cached(for: ref, hq: hq, pixels: pixels, scale: scale) != nil
+            let loaded = await ArtworkStore.shared.image(for: ref, hq: hq, pixels: pixels, scale: scale, api: daemon.api)
+            guard !Task.isCancelled else { return }
+            if loaded != nil || shown != ref {
+                // Only a cover that arrives over the placeholder fades in; a cached or resized
+                // one swaps without a flash.
+                let fade = !wasDrawn && loaded != nil && !reduceMotion
+                withAnimation(fade ? .easeOut(duration: 0.22) : nil) {
                     image = loaded
                     shown = ref
                 }
             }
+        }
+    }
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+
+    /// A soft grey wash with the glyph, reading as a deliberate blank cover in light and dark.
+    private func placeholder(size: CGSize) -> some View {
+        LinearGradient(
+            colors: [Color(nsColor: .systemGray).opacity(0.22), Color(nsColor: .systemGray).opacity(0.38)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .overlay {
+            Image(systemName: symbol)
+                .font(.system(size: max(10, min(size.width, size.height) * 0.32), weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .shadow(color: .black.opacity(0.08), radius: 1, y: 0.5)
+        }
     }
 }
 
