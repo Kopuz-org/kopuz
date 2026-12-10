@@ -286,22 +286,23 @@ private struct LargeSeekBar: View {
     @State private var scrub: Double?
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.25, paused: !daemon.playing)) { _ in
-            let duration = daemon.duration
-            let position = scrub ?? daemon.position()
-            VStack(spacing: 4) {
-                Scrubber(
-                    label: "Position",
-                    value: duration > 0 ? position / duration : 0,
-                    thickness: 5,
-                    change: { scrub = $0 * duration },
-                    commit: {
-                        daemon.seek(to: $0 * duration)
-                        scrub = nil
-                    }
-                )
-                .frame(height: 14)
-                .disabled(duration <= 0 || daemon.track?.seekable == false)
+        let duration = daemon.duration
+        VStack(spacing: 4) {
+            Scrubber(
+                label: "Position",
+                value: duration > 0 ? (scrub ?? daemon.position()) / duration : 0,
+                rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
+                thickness: 5,
+                change: { scrub = $0 * duration },
+                commit: {
+                    daemon.seek(to: $0 * duration)
+                    scrub = nil
+                }
+            )
+            .frame(height: 14)
+            .disabled(duration <= 0 || daemon.track?.seekable == false)
+            TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen)) { _ in
+                let position = scrub ?? daemon.position()
                 HStack {
                     Text(Duration.seconds(position).clock)
                     Spacer()
@@ -398,15 +399,19 @@ struct CoverWash: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { context in
-            MeshGradient(width: 4, height: 4, points: points(at: time(at: context.date)), colors: colors)
+        // The points drift a point or two per frame at 10 fps over a soft blend, which reads as
+        // smooth; a faster rate only costs CPU.
+        IsolatedHost {
+            TimelineView(.playhead(every: 1.0 / 10, paused: !animate || !Shell.shared.onScreen)) { context in
+                MeshGradient(width: 4, height: 4, points: points(at: time(at: context.date)), colors: colors)
+            }
+            .animation(.easeInOut(duration: 0.8), value: colors)
         }
         .overlay {
             LinearGradient(colors: [.black.opacity(0.12), .black.opacity(0.38)], startPoint: .top, endPoint: .bottom)
         }
         .background(.black)
-        .animation(.easeInOut(duration: 0.8), value: colors)
-        .onChange(of: animate, initial: true) { _, running in
+        .onChange(of: animate && Shell.shared.onScreen, initial: true) { _, running in
             if running {
                 since = .now
             } else if let since {

@@ -15,13 +15,30 @@ final class ArtworkStore {
 
     private let sources = NSCache<NSString, NSData>()
     private let images = NSCache<NSString, NSImage>()
-    private var pending: [String: Task<Data?, Never>] = [:]
+    private var pending: [String: Fetch] = [:]
     /// Covers that came back empty, and when, so scrolling past them does not ask again at once.
     private var missing: [String: ContinuousClock.Instant] = [:]
 
+    /// One request shared by every view waiting on a cover. Rows scrolled past give up on it, and
+    /// once none is left waiting the request is cancelled so it does not hold up the visible ones.
+    @MainActor
+    private final class Fetch {
+        let task: Task<Data?, Never>
+        var waiters = 0
+
+        init(task: Task<Data?, Never>) { self.task = task }
+
+        func release() {
+            waiters -= 1
+            if waiters <= 0 { task.cancel() }
+        }
+    }
+
     init() {
         sources.countLimit = 400
-        images.countLimit = 800
+        sources.totalCostLimit = 96 << 20
+        images.countLimit = 1200
+        images.totalCostLimit = 192 << 20
     }
 
     /// A cover already decoded at this size, so a view coming back on screen draws it at once.
@@ -29,9 +46,21 @@ final class ArtworkStore {
         images.object(forKey: Self.key(for: ref, hq: hq, pixels: pixels, scale: scale).image)
     }
 
+    /// Built by hand: interpolating the protobuf message formats it as text, which is slow enough
+    /// to show when every visible row asks for its cover on each redraw.
     private static func key(for ref: Kopuz_V1_ArtworkRef, hq: Bool, pixels: CGFloat, scale: CGFloat) -> (source: String, image: NSString, bucket: Int) {
         let full = hq || pixels > Self.thumbnailPixels
-        let source = "\(ref.target)|\(ref.version)|\(full)"
+        let target = switch ref.target.entity {
+        case .track(let key): "t:" + key
+        case .album(let id): "a:" + id
+        case .playlist(let id): "p:" + id
+        case .catalog(let id): "c:" + id
+        case .station(let id): "s:" + id
+        case .artistKey(let key): "r:" + key
+        case .account(let id): "u:" + id
+        case nil: "-"
+        }
+        let source = "\(target)|\(ref.version)|\(full ? 1 : 0)"
         let bucket = Int((pixels / 32).rounded(.up)) * 32
         return (source, "\(source)|\(bucket)|\(scale)" as NSString, bucket)
     }
@@ -40,37 +69,53 @@ final class ArtworkStore {
         let full = hq || pixels > Self.thumbnailPixels
         let (source, key, bucket) = Self.key(for: ref, hq: hq, pixels: pixels, scale: scale)
         if let image = images.object(forKey: key) { return image }
-        guard let data = await data(for: ref, full: full, key: source, api: api) else { return nil }
+        guard let data = await data(for: ref, full: full, key: source, api: api), !Task.isCancelled else { return nil }
         let image = await Task.detached(priority: .userInitiated) {
             Self.resample(data, pixels: CGFloat(bucket), scale: scale)
         }.value
-        if let image { images.setObject(image, forKey: key) }
+        if let image {
+            let cost = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh * 4 } ?? 0
+            images.setObject(image, forKey: key, cost: cost)
+        }
         return image
     }
 
     private func data(for ref: Kopuz_V1_ArtworkRef, full: Bool, key: String, api: KopuzClient?) async -> Data? {
         if let data = sources.object(forKey: key as NSString) { return data as Data }
-        if let task = pending[key] { return await task.value }
-        if let since = missing[key], since.duration(to: .now) < .seconds(120) { return nil }
-        guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
-        let task = Task<Data?, Never> {
-            try? await api.getArtwork(request) { response in
-                var data = Data()
-                for try await chunk in response.messages {
-                    data.append(chunk.data)
+        let fetch: Fetch
+        if let shared = pending[key], !shared.task.isCancelled {
+            fetch = shared
+        } else {
+            if let since = missing[key], since.duration(to: .now) < .seconds(120) { return nil }
+            guard let api, let request = Self.request(for: ref.target, hq: full) else { return nil }
+            fetch = Fetch(task: Task<Data?, Never> {
+                try? await api.getArtwork(request) { response in
+                    var data = Data()
+                    for try await chunk in response.messages {
+                        data.append(chunk.data)
+                    }
+                    return data
                 }
-                return data
+            })
+            pending[key] = fetch
+            Task {
+                let data = await fetch.task.value
+                if pending[key] === fetch { pending[key] = nil }
+                if let data, !data.isEmpty {
+                    sources.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+                    missing[key] = nil
+                } else if !fetch.task.isCancelled {
+                    missing[key] = .now
+                }
             }
         }
-        pending[key] = task
-        let data = await task.value
-        pending[key] = nil
-        if let data, !data.isEmpty {
-            sources.setObject(data as NSData, forKey: key as NSString)
-            missing[key] = nil
-        } else {
-            missing[key] = .now
+        fetch.waiters += 1
+        let data = await withTaskCancellationHandler {
+            await fetch.task.value
+        } onCancel: {
+            Task { @MainActor in fetch.release() }
         }
+        if !Task.isCancelled { fetch.waiters -= 1 }
         return data
     }
 

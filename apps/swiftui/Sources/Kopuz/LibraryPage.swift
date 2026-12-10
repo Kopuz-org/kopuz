@@ -79,7 +79,6 @@ struct SongsTable: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 PlayButtons(
-                    size: .regular,
                     play: { daemon.play(tracks: rows) },
                     shuffle: { daemon.play(tracks: rows, shuffle: true) }
                 )
@@ -370,7 +369,6 @@ struct FavoritesPage: View {
 }
 
 struct PlayButtons: View {
-    var size: ControlSize = .large
     var play: () -> Void
     var shuffle: () -> Void
 
@@ -378,59 +376,25 @@ struct PlayButtons: View {
         // Icons alone when the labels do not fit, so the pair never holds a narrow column (the
         // inspector open on a small window) wider than the window.
         ViewThatFits(in: .horizontal) {
-            buttons
-            buttons.labelStyle(.iconOnly)
+            buttons(labelled: true)
+            buttons(labelled: false)
         }
     }
 
-    private var buttons: some View {
-        HStack(spacing: 10) {
+    private func buttons(labelled: Bool) -> some View {
+        HStack(spacing: ActionButtonStyle.spacing) {
             Button(action: play) {
-                Label("Play", systemImage: "play.fill")
+                if labelled { Label("Play", systemImage: "play.fill") } else { Image(systemName: "play.fill") }
             }
-            .buttonStyle(PlayButtonStyle(prominent: true, height: height))
+            .buttonStyle(ActionButtonStyle(prominent: true, circle: !labelled))
             .help("Play")
+            .accessibilityLabel("Play")
             Button(action: shuffle) {
-                Label("Shuffle", systemImage: "shuffle")
+                if labelled { Label("Shuffle", systemImage: "shuffle") } else { Image(systemName: "shuffle") }
             }
-            .buttonStyle(PlayButtonStyle(prominent: false, height: height))
+            .buttonStyle(ActionButtonStyle(circle: !labelled))
             .help("Shuffle")
-        }
-    }
-
-    private var height: CGFloat { size == .large ? 34 : 28 }
-}
-
-/// Play filled with the accent and Shuffle on plain glass. Prominent and tinted glass both lose
-/// their tint and grey their label while the window is not key, which made both read as
-/// disabled, so Play takes a solid fill and the label colours are set here.
-private struct PlayButtonStyle: ButtonStyle {
-    let prominent: Bool
-    let height: CGFloat
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: height >= 34 ? 14 : 13, weight: .semibold))
-            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .padding(.horizontal, height >= 34 ? 20 : 14)
-            .frame(height: height)
-            .modifier(PlayButtonBacking(prominent: prominent))
-            .contentShape(.capsule)
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-    }
-}
-
-private struct PlayButtonBacking: ViewModifier {
-    let prominent: Bool
-
-    func body(content: Content) -> some View {
-        if prominent {
-            content.background(Color.accentColor, in: .capsule)
-        } else if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            content.background(.quaternary, in: .capsule)
+            .accessibilityLabel("Shuffle")
         }
     }
 }

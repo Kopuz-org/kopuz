@@ -102,15 +102,18 @@ struct ContentView: View {
             case .downloads: DownloadsPage()
             case .folders: FoldersPage()
             case .playlist(let id): PlaylistPage(id: id)
-            case .catalog(let id, let title, _): CatalogDetailPage(kind: .page, id: id, title: title)
             }
         }
     }
 }
 
+/// Home, Discover and Radio, then the library and the playlists, each of those two folding
+/// away. A source's own pages are not listed here: Discover leads with them.
 struct Sidebar: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @AppStorage("sidebar.library") private var libraryExpanded = true
+    @AppStorage("sidebar.playlists") private var playlistsExpanded = true
 
     var body: some View {
         @Bindable var shell = shell
@@ -119,16 +122,10 @@ struct Sidebar: View {
             Section {
                 rows(listen)
             }
-            let pages = catalogPages
-            if !pages.isEmpty {
-                Section("Browse") {
-                    rows(pages)
-                }
-            }
-            Section("Library") {
+            Section("Library", isExpanded: $libraryExpanded) {
                 rows(library)
             }
-            Section {
+            Section(isExpanded: $playlistsExpanded) {
                 rows([.playlists])
                 let filed = Set(daemon.folders.flatMap(\.playlistIds))
                 ForEach(daemon.folders, id: \.id) { folder in
@@ -180,23 +177,16 @@ struct Sidebar: View {
 
     private var listen: [Destination] {
         var destinations: [Destination] = [.home]
-        if daemon.capabilities.discover { destinations.append(.discover) }
-        destinations += [.radio, .stats]
+        if daemon.capabilities.discover || !daemon.capabilities.pages.isEmpty { destinations.append(.discover) }
+        destinations.append(.radio)
         return destinations
     }
 
     private var library: [Destination] {
         var destinations: [Destination] = [.artists, .albums, .library, .favorites, .genres]
         if daemon.capabilities.scanFolders { destinations.append(.folders) }
-        destinations.append(.downloads)
+        destinations += [.downloads, .stats]
         return destinations
-    }
-
-    /// The pages the active source publishes past its home feed, which Home already shows.
-    private var catalogPages: [Destination] {
-        daemon.capabilities.pages
-            .filter { $0.label.value != "home" }
-            .map { .catalog(id: $0.id, title: $0.label.string, symbol: $0.icon.symbol) }
     }
 }
 
@@ -336,14 +326,22 @@ extension Kopuz_V1_Icon {
         return switch name {
         case "fa-house": "house"
         case "fa-compass": "safari"
-        case "fa-compact-disc": "square.stack"
+        case "fa-compact-disc": "opticaldisc"
+        case "fa-record-vinyl": "rectangle.stack"
         case "fa-chart-simple", "fa-chart-line": "chart.line.uptrend.xyaxis"
         case "fa-masks-theater": "theatermasks"
         case "fa-podcast": "mic"
+        case "fa-microphone": "music.microphone"
         case "fa-music": "music.note"
         case "fa-heart": "heart"
-        case "fa-clock-rotate-left": "clock"
-        case "fa-user", "fa-users": "music.mic"
+        case "fa-clock-rotate-left": "clock.arrow.circlepath"
+        case "fa-user-check": "person.crop.rectangle.stack"
+        case "fa-upload": "arrow.up.circle"
+        case "fa-user": "person"
+        case "fa-users": "person.2"
+        case "fa-radio", "fa-tower-broadcast": "dot.radiowaves.left.and.right"
+        case "fa-folder-tree": "folder"
+        case "fa-cloud": "cloud"
         case "fa-list", "fa-list-ul": "list.bullet.rectangle"
         case "fa-star": "star"
         case "fa-fire": "flame"
@@ -496,6 +494,7 @@ private struct OverlayScrollers: NSViewRepresentable {
     final class Probe: NSView {
         private var observer: NSObjectProtocol?
         private var pending = false
+        private static var lastPass: TimeInterval = 0
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -514,12 +513,16 @@ private struct OverlayScrollers: NSViewRepresentable {
         }
 
         /// Runs after the current update, once the views SwiftUI is adding are in the window.
+        /// Each pass walks every view in the window, and SwiftUI updates the probe on every frame
+        /// of a scroll through a long list, so passes come at most a few times a second.
         func schedule() {
             guard !pending else { return }
             pending = true
-            DispatchQueue.main.async { [weak self] in
+            let wait = max(0, Self.lastPass + 0.25 - ProcessInfo.processInfo.systemUptime)
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                 guard let self else { return }
                 pending = false
+                Self.lastPass = ProcessInfo.processInfo.systemUptime
                 guard let root = window?.contentView?.superview ?? window?.contentView else { return }
                 Self.apply(in: root)
             }

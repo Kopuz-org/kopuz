@@ -217,18 +217,30 @@ struct GenresPage: View {
     }
 }
 
-/// A genre as a colored card with its name in the corner, the way Music shows categories.
 private struct GenreCard: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let genre: String
+
+    var body: some View {
+        CategoryCard(title: genre) { shell.open(.genre(genre)) }
+            .contextMenu {
+                Button("Play", systemImage: "play") { daemon.play(.genre(genre)) }
+                Button("Shuffle", systemImage: "shuffle") { daemon.play(.genre(genre), shuffle: true) }
+            }
+    }
+}
+
+/// A category as a colored card with its name in the corner, the way Music shows genres and
+/// moods.
+struct CategoryCard: View {
+    let title: String
+    let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        let hue = GenresPage.hue(genre)
-        Button {
-            shell.open(.genre(genre))
-        } label: {
+        let hue = GenresPage.hue(title)
+        Button(action: open) {
             LinearGradient(
                 colors: [
                     Color(hue: hue, saturation: 0.62, brightness: 0.82),
@@ -246,7 +258,7 @@ private struct GenreCard: View {
                     .padding(14)
             }
             .overlay(alignment: .bottomLeading) {
-                Text(genre)
+                Text(title)
                     .font(.title3.bold())
                     .foregroundStyle(.white)
                     .lineLimit(2)
@@ -260,11 +272,7 @@ private struct GenreCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(genre)
-        .contextMenu {
-            Button("Play", systemImage: "play") { daemon.play(.genre(genre)) }
-            Button("Shuffle", systemImage: "shuffle") { daemon.play(.genre(genre), shuffle: true) }
-        }
+        .help(title)
     }
 }
 
@@ -278,7 +286,7 @@ struct GenrePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 PageHeader(title: LocalizedStringKey(genre)) {
-                    PlayButtons(size: .regular) {
+                    PlayButtons {
                         daemon.play(.genre(genre))
                     } shuffle: {
                         daemon.play(.genre(genre), shuffle: true)
