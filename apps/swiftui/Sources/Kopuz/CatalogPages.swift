@@ -10,11 +10,51 @@ struct CatalogShelfView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let shelf: CatalogShelf
+    /// A preview of the shelf in a row of others: a grid of bare links folds into chips.
+    var compact = false
 
     var body: some View {
         let tracks = shelf.items.filter(\.hasTrack).map(\.track)
         let rows = (shelf.layout == .list || shelf.layout == .trackGrid) && tracks.count == shelf.items.count
         let mixed = shelf.layout == .list || shelf.layout == .trackGrid
+        // Items with no picture at all (moods, genres) are links by name, not covers.
+        let bare = !shelf.items.isEmpty && !shelf.items.contains(where: \.hasArtwork)
+        if bare, shelf.layout == .grid, !compact {
+            VStack(alignment: .leading, spacing: 10) {
+                heading
+                    .padding(.horizontal, 28)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170, maximum: 240), spacing: 18)], alignment: .leading, spacing: 18) {
+                    ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                        CategoryCard(title: item.title) { shell.open(item) }
+                            .contextMenu { CatalogItemMenu(item: item) }
+                    }
+                }
+                .padding(.horizontal, 28)
+            }
+        } else if bare {
+            VStack(alignment: .leading, spacing: 10) {
+                heading
+                    .padding(.horizontal, 28)
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(Array(shelf.items.enumerated()), id: \.offset) { _, item in
+                            Button(item.title) { shell.open(item) }
+                                .buttonStyle(ActionButtonStyle())
+                                .contextMenu { CatalogItemMenu(item: item) }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.never)
+                .shelfOverflow()
+            }
+        } else {
+            shelfBody(tracks: tracks, rows: rows, mixed: mixed)
+        }
+    }
+
+    @ViewBuilder
+    private func shelfBody(tracks: [Track], rows: Bool, mixed: Bool) -> some View {
         switch rows ? .list : (mixed ? .carousel : shelf.layout) {
         case .list:
             VStack(alignment: .leading, spacing: 10) {
@@ -268,7 +308,7 @@ struct CatalogDetailPage: View {
         } else {
             PageHeader(title: LocalizedStringKey(detail?.title ?? title)) {
                 if let detail, detail.hasPlaybackID {
-                    PlayButtons(size: .regular) {
+                    PlayButtons {
                         daemon.playCatalog(kind: .playlist, id: detail.playbackID)
                     } shuffle: {
                         daemon.playCatalog(kind: .playlist, id: detail.playbackID, shuffle: true)
@@ -313,7 +353,7 @@ struct CatalogDetailPage: View {
     private func actions(_ detail: Kopuz_V1_CatalogDetail) -> some View {
         HStack(spacing: 10) {
             if !detail.tracks.isEmpty {
-                PlayButtons(size: .large) {
+                PlayButtons {
                     daemon.play(tracks: detail.tracks)
                 } shuffle: {
                     if detail.hasShuffleRadio {
@@ -324,20 +364,14 @@ struct CatalogDetailPage: View {
                 }
             } else if detail.hasShuffleRadio {
                 Button("Shuffle", systemImage: "shuffle") { daemon.play(.playlistRadio(detail.shuffleRadio)) }
-                    .glassButton(prominent: true)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                    .buttonStyle(ActionButtonStyle(prominent: true))
             } else if detail.hasPlaybackID {
                 Button("Play", systemImage: "play.fill") { daemon.playCatalog(kind: .playlist, id: detail.playbackID) }
-                    .glassButton(prominent: true)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                    .buttonStyle(ActionButtonStyle(prominent: true))
             }
             if detail.hasMixRadio {
                 Button("Radio", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(detail.mixRadio)) }
-                    .glassButton()
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                    .buttonStyle(ActionButtonStyle())
             }
             if detail.actions.hasSaveRef, daemon.capabilities.save {
                 let saved = detail.actions.saved
@@ -347,9 +381,7 @@ struct CatalogDetailPage: View {
                         $0.saved = !saved
                     }) }
                 }
-                .glassButton()
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
+                .buttonStyle(ActionButtonStyle())
             }
             if detail.actions.hasFollowRef, daemon.capabilities.follow {
                 let followed = detail.actions.followed
@@ -359,17 +391,14 @@ struct CatalogDetailPage: View {
                         $0.follow = !followed
                     }) }
                 }
-                .glassButton()
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
+                .buttonStyle(ActionButtonStyle())
             }
             if detail.hasWebURL, let url = URL(string: detail.webURL) {
                 ShareLink(item: url) {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .glassButton()
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
+                .buttonStyle(ActionButtonStyle(circle: true))
+                .help("Share")
             }
         }
     }
@@ -501,6 +530,7 @@ struct DiscoverPage: View {
     @State private var forYou: Kopuz_V1_ForYou?
     @State private var error: String?
     @State private var refreshing = false
+    @State private var pageRows: [String: CatalogShelf] = [:]
 
     var body: some View {
         ScrollView {
@@ -511,43 +541,19 @@ struct DiscoverPage: View {
                         .disabled(refreshing)
                 }
                 .padding(.bottom, -18)
+                if !pages.isEmpty {
+                    SourcePageChips(pages: pages)
+                        .padding(.bottom, -14)
+                }
                 if case .mix(let mix)? = forYou?.outcome, !mix.items.isEmpty {
                     ForYouCard(tracks: mix.items)
                 }
-                Loadable(value: rows, error: error, isEmpty: { $0.mixes.isEmpty && $0.neverPlayed.isEmpty && $0.forgottenFavorites.isEmpty }, empty: ("Nothing to Discover Yet", "sparkles")) { rows in
-                    if !rows.mixes.isEmpty {
-                        CatalogShelfView(shelf: .with {
-                            $0.title = String(localized: "Mixes for You")
-                            $0.items = rows.mixes
-                        })
-                    }
-                    if !rows.neverPlayed.isEmpty {
-                        Shelf(title: "Never Played") {
-                            ForEach(rows.neverPlayed, id: \.id) { album in
-                                Tile(
-                                    title: album.title,
-                                    subtitle: album.artist,
-                                    artwork: album.hasArtwork ? album.artwork : nil,
-                                    play: { daemon.play(.album(album.id)) },
-                                    open: { shell.open(.album(id: album.id, title: album.title)) },
-                                    menu: AnyView(PlayShuffleMenu(
-                                        play: { daemon.play(.album(album.id)) },
-                                        shuffle: { daemon.play(.album(album.id), shuffle: true) }
-                                    ))
-                                )
-                                .frame(width: 170)
-                            }
-                        }
-                    }
-                    if !rows.forgottenFavorites.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            SectionHeading(title: "Forgotten Favorites")
-                                .padding(.horizontal, 28)
-                            TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
-                                daemon.play(tracks: rows.forgottenFavorites, at: $0)
-                            }
-                            .padding(.horizontal, 18)
-                        }
+                if daemon.capabilities.discover {
+                    discoverRows
+                }
+                ForEach(pages.filter(\.landing), id: \.id) { page in
+                    if let shelf = pageRows[page.id] {
+                        CatalogShelfView(shelf: shelf, compact: true)
                     }
                 }
             }
@@ -555,10 +561,77 @@ struct DiscoverPage: View {
         }
         .navigationTitle("Discover")
         .task(id: daemon.activeSource?.id) { await load() }
+        .task(id: daemon.activeSource?.id) { await loadPageRows() }
+    }
+
+    /// Each page the source marks for the landing, previewed by its first shelf that holds
+    /// anything under the page's own name; the heading opens the whole page.
+    private func loadPageRows() async {
+        for page in pages where page.landing {
+            let request = Kopuz_V1_CatalogDetailRequest.with {
+                $0.kind = .page
+                $0.id = page.id
+            }
+            let detail = await daemon.perform { try await $0.getCatalogDetail(request) }
+            guard !Task.isCancelled else { return }
+            guard var first = detail?.shelves.first(where: { !$0.items.isEmpty }) else {
+                pageRows[page.id] = nil
+                continue
+            }
+            first.title = page.label.string
+            first.clearStrapline()
+            first.moreRef = page.id
+            first.moreKind = .page
+            pageRows[page.id] = first
+        }
+    }
+
+    /// The pages the source publishes past its home feed, which Home already shows.
+    private var pages: [Kopuz_V1_PageEntry] {
+        daemon.capabilities.pages.filter { $0.label.value != "home" }
+    }
+
+    private var discoverRows: some View {
+        Loadable(value: rows, error: error, isEmpty: { $0.mixes.isEmpty && $0.neverPlayed.isEmpty && $0.forgottenFavorites.isEmpty }, empty: ("Nothing to Discover Yet", "sparkles")) { rows in
+            if !rows.mixes.isEmpty {
+                CatalogShelfView(shelf: .with {
+                    $0.title = String(localized: "Mixes for You")
+                    $0.items = rows.mixes
+                })
+            }
+            if !rows.neverPlayed.isEmpty {
+                Shelf(title: "Never Played") {
+                    ForEach(rows.neverPlayed, id: \.id) { album in
+                        Tile(
+                            title: album.title,
+                            subtitle: album.artist,
+                            artwork: album.hasArtwork ? album.artwork : nil,
+                            play: { daemon.play(.album(album.id)) },
+                            open: { shell.open(.album(id: album.id, title: album.title)) },
+                            menu: AnyView(PlayShuffleMenu(
+                                play: { daemon.play(.album(album.id)) },
+                                shuffle: { daemon.play(.album(album.id), shuffle: true) }
+                            ))
+                        )
+                        .frame(width: 170)
+                    }
+                }
+            }
+            if !rows.forgottenFavorites.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeading(title: "Forgotten Favorites")
+                        .padding(.horizontal, 28)
+                    TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
+                        daemon.play(tracks: rows.forgottenFavorites, at: $0)
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+        }
     }
 
     private func load() async {
-        guard let api = daemon.api else { return }
+        guard daemon.capabilities.discover, let api = daemon.api else { return }
         do {
             rows = try await api.getDiscoverRows(.init())
             error = nil
@@ -573,6 +646,32 @@ struct DiscoverPage: View {
         defer { refreshing = false }
         if let fresh = await daemon.perform({ try await $0.refreshDiscoverRows(.init()) }) { rows = fresh }
         if let fresh = await daemon.perform({ try await $0.refreshForYou(.init()) }) { forYou = fresh }
+    }
+}
+
+/// Every page the source publishes, as a row of capsules under the title: the way into the
+/// pages that have no row of their own below.
+private struct SourcePageChips: View {
+    private var shell: Shell { .shared }
+    let pages: [Kopuz_V1_PageEntry]
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(pages, id: \.id) { page in
+                    Button {
+                        shell.open(.catalog(kind: .page, id: page.id, title: page.label.string))
+                    } label: {
+                        Label(page.label.string, systemImage: page.icon.symbol)
+                    }
+                    .glassButton()
+                    .buttonBorderShape(.capsule)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.never)
+        .shelfOverflow()
     }
 }
 
@@ -597,7 +696,7 @@ private struct ForYouCard: View {
                     .font(.title.bold())
                 Text("\(counted(tracks.count, "song")) picked from what you love.")
                     .foregroundStyle(.secondary)
-                PlayButtons(size: .large) {
+                PlayButtons {
                     daemon.play(tracks: tracks)
                 } shuffle: {
                     daemon.play(tracks: tracks, shuffle: true)

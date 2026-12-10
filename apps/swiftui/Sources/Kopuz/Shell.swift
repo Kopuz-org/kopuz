@@ -5,8 +5,6 @@ enum Destination: Hashable {
     /// `library` is the Songs page.
     case home, artists, albums, library, favorites, playlists, discover, radio, genres, stats, downloads, folders
     case playlist(String)
-    /// One of the pages a streaming source publishes, such as its charts or new releases.
-    case catalog(id: String, title: String, symbol: String)
 
     var title: LocalizedStringKey {
         switch self {
@@ -23,7 +21,6 @@ enum Destination: Hashable {
         case .downloads: "Downloads"
         case .folders: "Folders"
         case .playlist: "Playlist"
-        case .catalog(_, let title, _): LocalizedStringKey(title)
         }
     }
 
@@ -31,7 +28,7 @@ enum Destination: Hashable {
         switch self {
         case .home: "house"
         case .artists: "music.microphone"
-        case .albums: "square.stack"
+        case .albums: "rectangle.stack"
         case .library: "music.note"
         case .favorites: "heart"
         case .playlists: "square.grid.2x2"
@@ -42,7 +39,6 @@ enum Destination: Hashable {
         case .downloads: "arrow.down.circle"
         case .folders: "folder"
         case .playlist: "music.note.list"
-        case .catalog(_, _, let symbol): symbol
         }
     }
 }
@@ -117,6 +113,32 @@ final class Shell {
     var fullPlayer = false
     /// A song whose tags are open for editing.
     var editing: Track?
+    /// False while no window of the app can be seen (hidden, minimized or covered), so drifting
+    /// washes and playhead clocks stop redrawing.
+    private(set) var onScreen = true
+    /// The player bar and the inspector can be seen: the window is on screen and Now Playing
+    /// does not cover them.
+    var barInView: Bool { onScreen && !fullPlayer }
+
+    init() {
+        let names = [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSApplication.didHideNotification,
+            NSApplication.didUnhideNotification,
+        ]
+        for name in names {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateOnScreen() }
+            }
+        }
+    }
+
+    private func updateOnScreen() {
+        let visible = !NSApp.isHidden && NSApp.windows.contains {
+            $0.isVisible && $0.canBecomeMain && $0.occlusionState.contains(.visible)
+        }
+        if visible != onScreen { onScreen = visible }
+    }
 
     /// Push `route`, closing Now Playing first so the page it opens is not hidden under it.
     func open(_ route: Route) {

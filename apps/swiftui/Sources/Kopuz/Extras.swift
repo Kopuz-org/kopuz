@@ -63,7 +63,7 @@ struct FoldersPage: View {
                             HStack(alignment: .center) {
                                 SectionHeading(title: "Songs")
                                 Spacer()
-                                PlayButtons(size: .regular) {
+                                PlayButtons {
                                     daemon.play(tracks: tracks)
                                 } shuffle: {
                                     daemon.play(tracks: tracks, shuffle: true)
