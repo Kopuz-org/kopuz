@@ -12,6 +12,16 @@ QtObject {
     property string settings: "general"
     property string libraryTab: "songs"
     property bool nowPlaying: false
+    /// Where the Kopuz look puts the places to go: "top" as tabs on the bar, or "left" down a sidebar.
+    property string position: "top"
+    property bool sidebarHidden: false
+
+    /// Keep the navigation's place for this app.
+    function setPosition(value) {
+        position = value
+        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "nav_position", value: value }] }, () => {}, () => {})
+    }
+
     /// How many pages the section's stack holds, kept by the window.
     property int depth: 1
     readonly property bool canGoBack: depth > 1

@@ -12,12 +12,12 @@ Rectangle {
 
     function focusInput() { input.forceActiveFocus() }
 
-    implicitHeight: size
+    implicitHeight: Theme.material ? size : Math.min(size, 36)
     implicitWidth: 320
-    radius: size / 2
-    color: input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-    border.width: input.activeFocus ? 2 : 0
-    border.color: Theme.primary
+    radius: Theme.material ? height / 2 : Theme.rounding.small
+    color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerLow
+    border.width: Theme.material ? (input.activeFocus ? 2 : 0) : 1
+    border.color: Theme.material ? Theme.primary : input.activeFocus ? Theme.alpha(Theme.primary, 0.7) : Theme.outlineVariant
     Behavior on color { ColorAnimation { duration: Theme.anim.small } }
 
     RowLayout {

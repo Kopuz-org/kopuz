@@ -9,6 +9,7 @@ Rectangle {
     implicitHeight: 48
     color: Theme.surface
 
+    readonly property bool sidebar: Nav.position === "left"
     readonly property var sections: {
         const list = [
             { id: "home", icon: "home", label: qsTr("Home") },
@@ -37,6 +38,13 @@ Rectangle {
         spacing: 4
 
         IconButton {
+            visible: bar.sidebar
+            icon: "menu"
+            size: 30
+            tip: Nav.sidebarHidden ? qsTr("Show sidebar") : qsTr("Hide sidebar")
+            onClicked: Nav.sidebarHidden = !Nav.sidebarHidden
+        }
+        IconButton {
             icon: "back"
             size: 30
             disabled: !Nav.canGoBack
@@ -47,7 +55,7 @@ Rectangle {
         Item { Layout.preferredWidth: 6 }
 
         Repeater {
-            model: bar.sections
+            model: bar.sidebar ? [] : bar.sections
             delegate: Tab {
                 required property var modelData
                 icon: modelData.icon
@@ -58,7 +66,7 @@ Rectangle {
         }
         Tab {
             id: browseTab
-            visible: bar.browse.length > 0
+            visible: !bar.sidebar && bar.browse.length > 0
             icon: "explore"
             label: qsTr("Browse")
             chevron: true
@@ -167,6 +175,7 @@ Rectangle {
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
         IconButton {
+            visible: !bar.sidebar
             icon: "stats"
             size: 32
             toggle: true
@@ -175,6 +184,7 @@ Rectangle {
             onClicked: Nav.go("stats")
         }
         IconButton {
+            visible: !bar.sidebar
             icon: "download"
             size: 32
             toggle: true

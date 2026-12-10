@@ -33,6 +33,16 @@ SettingsPane {
         }
         SettingChoice {
             visible: !Theme.material
+            title: qsTr("Navigation")
+            value: Nav.position
+            options: [
+                { value: "top", label: qsTr("Top bar") },
+                { value: "left", label: qsTr("Sidebar") }
+            ]
+            onChosen: value => Nav.setPosition(value)
+        }
+        SettingChoice {
+            visible: !Theme.material
             title: qsTr("Theme")
             setting: "theme"
             value: Store.config.theme || "default"

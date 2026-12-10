@@ -49,7 +49,7 @@ ScrollPage {
         }
         IconButton {
             id: more
-            icon: "more"
+            icon: Theme.material ? "more" : "more_horiz"
             kind: "outlined"
             tip: qsTr("More")
             onClicked: Nav.menu(Nav.albumMenu(page.album || { id: page.albumId }), more, 0, more.height)

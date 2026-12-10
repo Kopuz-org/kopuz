@@ -9,6 +9,8 @@ Item {
     property int position: 0
     property bool numbered: false
     property bool showsAlbum: true
+    /// The Kopuz look leads a row with its place in the list, as its track tables do.
+    property bool indexed: !Theme.material && !numbered
 
     signal play
     signal menu(real x, real y)
@@ -40,6 +42,16 @@ Item {
         anchors.leftMargin: 8
         anchors.rightMargin: 12
         spacing: 14
+
+        Text {
+            visible: row.indexed
+            Layout.preferredWidth: 24
+            horizontalAlignment: Text.AlignRight
+            text: row.position + 1
+            color: row.current ? Theme.primary : Theme.alpha(Theme.m3onSurface, 0.6)
+            font.pixelSize: Theme.font.normal
+            font.features: { "tnum": 1 }
+        }
 
         Item {
             Layout.preferredWidth: row.numbered ? 28 : 40
@@ -122,7 +134,7 @@ Item {
         IconButton {
             icon: row.favorite ? "favorite" : "favorite_border"
             size: 32
-            iconColor: row.favorite ? Theme.tertiary : Theme.m3onSurfaceVariant
+            iconColor: row.favorite ? (Theme.material ? Theme.tertiary : Theme.primary) : Theme.m3onSurfaceVariant
             opacity: row.favorite || area.containsMouse || hovered ? 1 : 0
             property bool hovered: false
             onClicked: Store.setFavorite(row.track.key, !row.favorite)

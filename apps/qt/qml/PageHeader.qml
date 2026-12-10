@@ -13,7 +13,7 @@ RowLayout {
         Layout.fillWidth: true
         text: header.title
         color: Theme.m3onSurface
-        font.pixelSize: Theme.font.display
+        font.pixelSize: Theme.material ? Theme.font.display : Theme.font.headline
         font.weight: Font.Bold
         elide: Text.ElideRight
     }

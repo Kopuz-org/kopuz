@@ -173,6 +173,27 @@ Rectangle {
                     onPicked: setup.pickStyle(true)
                 }
             }
+            RowLayout {
+                visible: !setup.material
+                spacing: 8
+                Text {
+                    Layout.rightMargin: 8
+                    text: qsTr("Navigation")
+                    color: Theme.m3onSurface
+                    font.pixelSize: Theme.font.larger
+                    font.weight: Font.DemiBold
+                }
+                Chip {
+                    text: qsTr("Top bar")
+                    selected: Nav.position === "top"
+                    onClicked: Nav.setPosition("top")
+                }
+                Chip {
+                    text: qsTr("Sidebar")
+                    selected: Nav.position === "left"
+                    onClicked: Nav.setPosition("left")
+                }
+            }
             ColumnLayout {
                 visible: !setup.material
                 Layout.fillWidth: true

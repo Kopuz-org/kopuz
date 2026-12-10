@@ -79,13 +79,17 @@ ApplicationWindow {
                 Nav.nowPlaying = true
             else if (part.startsWith("style:"))
                 Theme.forced = part.slice(6)
+            else if (part.startsWith("nav:")) {
+                Nav.position = part.slice(4)
+                window.navPinned = true
+            }
             else if (part === "nosetup")
-                window.setupChecked = true
+                window.setupSkipped = true
             else if (part === "setup") {
-                window.setupChecked = true
+                window.setupSkipped = true
                 window.setupOpen = true
             } else if (part.startsWith("setup:")) {
-                window.setupChecked = true
+                window.setupSkipped = true
                 window.setupOpen = true
                 window.setupStep = Number(part.slice(6))
             }
@@ -146,6 +150,10 @@ ApplicationWindow {
             NavRail {
                 Layout.fillHeight: true
                 visible: Theme.material
+            }
+            KopuzSidebar {
+                Layout.fillHeight: true
+                visible: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
             }
 
             Rectangle {
@@ -259,9 +267,14 @@ ApplicationWindow {
         }
 
         PlayerBar {
-            id: bar
             Layout.fillWidth: true
-            Layout.preferredHeight: Theme.material ? 92 : 96
+            Layout.preferredHeight: 92
+            visible: Theme.material
+        }
+        KopuzPlayerBar {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 96
+            visible: !Theme.material
         }
     }
 
@@ -279,6 +292,9 @@ ApplicationWindow {
     /// First-run setup, over everything until it is finished or skipped.
     property bool setupOpen: false
     property int setupStep: 0
+    /// Test routes: setup is decided by the route, and the navigation's place pinned.
+    property bool setupSkipped: false
+    property bool navPinned: false
     property bool setupChecked: false
     Connections {
         target: Store
@@ -291,14 +307,36 @@ ApplicationWindow {
             window.setupOpen = true
         }
     }
+    /// Before the navigation's place is chosen here, it follows the GPUI app's.
+    function adoptGpuiNav() {
+        Api.call("GetFrontendPrefs", { frontend: "gpui" }, reply => {
+            const nav = (reply.prefs || []).find(pref => pref.key === "nav")
+            if (!nav)
+                return
+            try {
+                if (JSON.parse(nav.value).position === "left")
+                    Nav.position = "left"
+            } catch (ignored) {
+            }
+        }, () => {})
+    }
+
     function checkSetup() {
         if (setupChecked || !Store.connected)
             return
         setupChecked = true
         Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
-            const done = (reply.prefs || []).some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
-            if (!done)
+            const prefs = reply.prefs || []
+            const done = prefs.some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
+            if (!done && !window.setupSkipped)
                 window.setupOpen = true
+            const position = prefs.find(pref => pref.key === "nav_position")
+            if (window.navPinned)
+                return
+            if (position)
+                Nav.position = position.value === "left" ? "left" : "top"
+            else
+                window.adoptGpuiNav()
         }, () => window.setupChecked = false)
     }
     Loader {
@@ -313,7 +351,7 @@ ApplicationWindow {
 
     Toast {
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: Nav.nowPlaying ? 24 : bar.height + 16
+        anchors.bottomMargin: Nav.nowPlaying ? 24 : (Theme.material ? 92 : 96) + 16
         anchors.horizontalCenter: parent.horizontalCenter
         z: 20
     }

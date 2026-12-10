@@ -64,12 +64,21 @@ Item {
     property string search: ""
 
     Component {
+        id: tableHead
+        TrackHeader {
+            width: ListView.view.width - 2 * Theme.spacing.large
+            x: Theme.spacing.large
+        }
+    }
+
+    Component {
         id: songs
         PagedList {
             call: "GetTracks"
             request: { "filter": page.search ? { "search": page.search, "sort": "TRACK_SORT_TITLE" } : { "sort": "TRACK_SORT_TITLE" } }
             items: reply => reply.items || []
             stamp: Store.generation("TABLE_TRACKS")
+            header: Theme.material ? null : tableHead
             delegate: TrackRow {
                 id: song
                 required property var modelData
@@ -92,6 +101,7 @@ Item {
             request: ({ filter: filter })
             items: reply => reply.items || []
             stamp: Store.generation("TABLE_TRACKS") + Store.generation("TABLE_FAVORITES")
+            header: Theme.material ? null : tableHead
             delegate: TrackRow {
                 id: liked
                 required property var modelData

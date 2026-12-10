@@ -27,8 +27,8 @@ Item {
         height: tile.width
         artwork: tile.artwork
         icon: tile.icon
-        radius: tile.round ? width / 2 : Theme.rounding.large
-        scale: area.pressed ? 0.97 : tile.hovered ? 1.03 : 1
+        radius: tile.round ? width / 2 : Theme.material ? Theme.rounding.large : Theme.rounding.normal
+        scale: !Theme.material ? 1 : area.pressed ? 0.97 : tile.hovered ? 1.03 : 1
 
         Behavior on scale {
             NumberAnimation {

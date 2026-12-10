@@ -16,6 +16,7 @@ Item {
     property bool shuffle: false
     property string loop: "LOOP_MODE_NONE"
     property int queueIndex: -1
+    property int queueLength: 0
     property real queueRevision: 0
     property real queueEpoch: 0
     property real speed: 1
@@ -156,6 +157,8 @@ Item {
             shuffle = !!queue.shuffle
         if ((queue.loop || "LOOP_MODE_NONE") !== loop)
             loop = queue.loop || "LOOP_MODE_NONE"
+        if ((queue.length || 0) !== queueLength)
+            queueLength = queue.length || 0
         const index = queue.index === undefined ? -1 : queue.index
         if (index !== queueIndex)
             queueIndex = index

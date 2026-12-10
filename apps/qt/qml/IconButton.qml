@@ -13,6 +13,8 @@ Item {
     property bool checked: false
     property bool disabled: false
     property string tip
+    /// The Kopuz look marks a toggle that is on with a small accent dot under its glyph.
+    readonly property bool dot: !Theme.material && toggle && checked
     property color iconColor: {
         if (kind === "filled")
             return toggle && !checked ? Theme.m3onSurfaceVariant : Theme.m3onPrimary
@@ -87,5 +89,16 @@ Item {
     Tooltip {
         text: button.tip
         shown: area.containsMouse && button.tip.length > 0
+    }
+
+    Rectangle {
+        visible: button.dot
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Math.max(1, (button.height - button.iconSize) / 2 - 7)
+        width: 4
+        height: 4
+        radius: 2
+        color: Theme.primary
     }
 }

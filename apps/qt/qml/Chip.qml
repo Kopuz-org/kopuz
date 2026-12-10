@@ -15,9 +15,9 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: chip.selected ? Theme.rounding.small : height / 2
-        color: chip.selected ? Theme.secondaryContainer : "transparent"
-        border.width: chip.selected ? 0 : 1
+        radius: chip.selected && Theme.material ? Theme.rounding.small : height / 2
+        color: chip.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
+        border.width: chip.selected || !Theme.material ? 0 : 1
         border.color: Theme.outlineVariant
 
         Behavior on radius {
@@ -44,19 +44,19 @@ Item {
             name: "check"
             size: 16
             color: Theme.m3onSecondaryContainer
-            visible: chip.selected
+            visible: chip.selected && Theme.material
         }
         Icon {
             name: chip.icon
             size: 16
             color: Theme.m3onSurfaceVariant
-            visible: !chip.selected && chip.icon.length > 0
+            visible: (!chip.selected || !Theme.material) && chip.icon.length > 0
         }
         Text {
             text: chip.text
-            color: chip.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+            color: chip.selected ? (Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             font.pixelSize: Theme.font.normal
-            font.weight: Font.Medium
+            font.weight: chip.selected && !Theme.material ? Font.DemiBold : Font.Medium
         }
     }
 }
