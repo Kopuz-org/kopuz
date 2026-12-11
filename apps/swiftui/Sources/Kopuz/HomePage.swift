@@ -288,7 +288,7 @@ private struct RecentlyPlayed: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], spacing: 0) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track, index: index, showsAlbum: false, oneClick: true) {
-                        Playback.shared.playSong(track, radio: false)
+                        Playback.shared.playSong(track, radio: daemon.capabilities.trackRadio)
                     }
                 }
             }
