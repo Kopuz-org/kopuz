@@ -28,5 +28,8 @@ utils = { workspace = true, features = ["http"] }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }

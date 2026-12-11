@@ -1,0 +1,82 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+/// A Material 3 dialog: a modal card of 28 unit corners over a scrim, its title, its content and
+/// the actions along the bottom. It grows in from a little smaller, as Expressive dialogs do.
+Popup {
+    id: dialog
+    property string title
+    property string icon
+    default property alias content: body.data
+    property alias actions: buttons.data
+
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(560, (parent ? parent.width : 600) - 48)
+    height: Math.min(implicitHeight, (parent ? parent.height : 600) - 48)
+    modal: true
+    focus: true
+    padding: 24
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    Overlay.modal: Rectangle {
+        color: Theme.alpha(Theme.scrim, 0.45)
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+    }
+
+    enter: Transition {
+        NumberAnimation { property: "scale"; from: 0.9; to: 1; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+    }
+    exit: Transition {
+        NumberAnimation { property: "scale"; to: 0.95; duration: Theme.anim.small }
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
+    }
+
+    background: Rectangle {
+        radius: 28
+        color: Theme.surfaceContainerHigh
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 16
+
+        Icon {
+            Layout.alignment: Qt.AlignHCenter
+            visible: dialog.icon.length > 0
+            name: dialog.icon
+            size: 24
+            color: Theme.secondary
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: dialog.title.length > 0
+            text: dialog.title
+            color: Theme.m3onSurface
+            font.pixelSize: 24
+            horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
+            wrapMode: Text.Wrap
+        }
+        Flickable {
+            id: scroller
+            property Wheel wheel: Wheel { flick: scroller }
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: body.implicitHeight
+            contentHeight: body.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ColumnLayout {
+                id: body
+                width: parent.width
+                spacing: 12
+            }
+        }
+        RowLayout {
+            id: buttons
+            Layout.alignment: Qt.AlignRight
+            spacing: 8
+        }
+    }
+}

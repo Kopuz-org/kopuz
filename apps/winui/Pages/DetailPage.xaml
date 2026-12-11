@@ -1,0 +1,92 @@
+<local:KopuzPage
+    x:Class="Kopuz.Pages.DetailPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz.Pages"
+    xmlns:kopuz="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls">
+
+    <Grid>
+        <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
+                  ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
+                  DragItemsCompleted="OnDragCompleted" KeyDown="OnListKeyDown" AutomationProperties.Name="Songs">
+            <ListView.Header>
+                <StackPanel>
+                    <Grid x:Name="Hero" MinHeight="300">
+                        <Grid x:Name="Wash" Opacity="0.55" VerticalAlignment="Top" Height="300">
+                            <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="64" VerticalAlignment="Center" />
+                            <Rectangle>
+                                <Rectangle.Fill>
+                                    <AcrylicBrush TintColor="{ThemeResource SolidBackgroundFillColorBase}" TintOpacity="0.4"
+                                                  FallbackColor="{ThemeResource SolidBackgroundFillColorBase}" />
+                                </Rectangle.Fill>
+                            </Rectangle>
+                            <Rectangle>
+                                <Rectangle.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                        <GradientStop Color="Transparent" Offset="0.3" />
+                                        <GradientStop Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Rectangle.Fill>
+                            </Rectangle>
+                        </Grid>
+                        <Grid x:Name="HeroContent" Padding="36,36,36,24" ColumnSpacing="28">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="CoverFrame" Width="232" Height="232" CornerRadius="{StaticResource CoverRadius}" VerticalAlignment="Bottom"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                <Grid>
+                                    <FontIcon x:Name="CoverGlyph" Glyph="&#xE93C;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" />
+                                </Grid>
+                            </Border>
+                            <StackPanel x:Name="Facts" Grid.Column="1" VerticalAlignment="Bottom" Spacing="6">
+                                <TextBlock x:Name="KindText" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="TitleText" Style="{StaticResource TitleLargeTextBlockStyle}" FontWeight="Bold"
+                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
+                                <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist" Visibility="Collapsed">
+                                    <TextBlock x:Name="ArtistText" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold" />
+                                </HyperlinkButton>
+                                <TextBlock x:Name="MetaText" Style="{StaticResource Secondary}" />
+                                <TextBlock x:Name="DescriptionText" Style="{StaticResource Secondary}" TextWrapping="Wrap" MaxLines="3"
+                                           TextTrimming="CharacterEllipsis" Visibility="Collapsed" MaxWidth="720" HorizontalAlignment="Left" />
+                                <StackPanel x:Name="Commands" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+                                    <Button x:Name="PlayButton" Style="{StaticResource AccentButtonStyle}" Click="OnPlay" Padding="20,7">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                            <TextBlock Text="Play" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="ShuffleButton" Click="OnShuffle">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8B1;" FontSize="14" />
+                                            <TextBlock Text="Shuffle" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="QueueButton" Click="OnQueue" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
+                                        <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                    </Button>
+                                    <Button x:Name="MoreButton" Click="OnMore" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                        <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                    <controls:TrackHeader x:Name="Header" Sortable="False" Margin="0,8,0,4" />
+                    <ContentPresenter x:Name="State" />
+                </StackPanel>
+            </ListView.Header>
+            <ListView.Footer>
+                <StackPanel x:Name="Footer" Spacing="28" Padding="0,24,0,40">
+                    <Button x:Name="MoreRowsButton" Content="Load more" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnLoadMore" />
+                    <StackPanel x:Name="Shelves" Spacing="28" />
+                </StackPanel>
+            </ListView.Footer>
+        </ListView>
+    </Grid>
+</local:KopuzPage>

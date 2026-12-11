@@ -1,0 +1,18 @@
+<local:KopuzPage
+    x:Class="Kopuz.Pages.HomePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz.Pages"
+    NavigationCacheMode="Required">
+
+    <ScrollViewer x:Name="Scroller">
+        <StackPanel x:Name="Body" Spacing="28" Padding="0,28,0,40">
+            <StackPanel Padding="{StaticResource PagePadding}" Spacing="4">
+                <TextBlock x:Name="Greeting" Style="{StaticResource PageTitle}" />
+                <TextBlock x:Name="Subtitle" Style="{StaticResource Secondary}" />
+            </StackPanel>
+            <StackPanel x:Name="Shelves" Spacing="28" />
+            <ContentPresenter x:Name="State" HorizontalAlignment="Stretch" />
+        </StackPanel>
+    </ScrollViewer>
+</local:KopuzPage>

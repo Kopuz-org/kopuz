@@ -1,0 +1,70 @@
+name: Qt
+
+on:
+  pull_request:
+    paths:
+      - "apps/qt/**"
+      - "apps/common/**"
+      - "shared/**"
+      - ".github/workflows/qt.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/qt/**"
+      - "apps/common/**"
+      - "shared/**"
+      - ".github/workflows/qt.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+          - name: macos-arm64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libssl-dev
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          cache: true
+
+      - name: Install the toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/qt
+
+      - name: Build
+        working-directory: apps/qt
+        run: |
+          export QMAKE="$(command -v qmake6 || command -v qmake)"
+          cargo build --release
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          tar -C apps/qt/target/release -czf dist/kopuz-qt-${{ matrix.name }}.tar.gz kopuz-qt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-qt-${{ matrix.name }}
+          path: dist/*.tar.gz
+          if-no-files-found: error

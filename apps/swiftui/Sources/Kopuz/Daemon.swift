@@ -1,0 +1,716 @@
+import AppKit
+import Foundation
+import GRPCCore
+import GRPCNIOTransportHTTP2
+import KopuzProto
+import Observation
+import SwiftUI
+
+typealias KopuzClient = Kopuz_V1_Kopuz.Client<HTTP2ClientTransport.Posix>
+typealias Track = Kopuz_V1_TrackInfo
+typealias Album = Kopuz_V1_AlbumInfo
+typealias Artist = Kopuz_V1_ArtistInfo
+typealias Playlist = Kopuz_V1_PlaylistInfo
+typealias Source = Kopuz_V1_SourceInfo
+
+/// The one connection to kopuzd: finds its socket, starts it when nothing answers, and follows the
+/// event stream. Views read daemon state from here, call `api` for pages, and send every command
+/// through it.
+@MainActor
+@Observable
+final class Daemon {
+    static let shared = Daemon()
+
+    private(set) var connected = false
+    private(set) var status = ""
+    /// The daemon's last player state. Views read the fields below instead, which change only
+    /// when their own value does, so a volume step does not redraw every song row.
+    @ObservationIgnored private(set) var state = Kopuz_V1_PlayerState()
+    private(set) var track: Track?
+    /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
+    private(set) var playing = false
+    /// The daemon is fetching or opening the current song and no sound has started yet.
+    private(set) var loading = false
+    /// The album, playlist, artist, genre or station the queue was built from; nil for a list of songs.
+    private(set) var context: Kopuz_V1_QueueContext?
+    private(set) var volume: Float = 0
+    private(set) var muted = false
+    private(set) var shuffle = false
+    private(set) var loop: Kopuz_V1_LoopMode = .none
+    private(set) var queueIndex: UInt32?
+    private(set) var favorites: Set<String> = []
+    private(set) var sources: [Source] = []
+    private(set) var playlists: [Playlist] = []
+    private(set) var folders: [Kopuz_V1_PlaylistFolderInfo] = []
+    /// Bumped per table when the daemon says its rows changed, so pages reload with `.task(id:)`.
+    private(set) var generations: [Kopuz_V1_Table: Int] = [:]
+    private(set) var queueRevision: UInt64 = 0
+    /// Bumped when everything is reread, so the queue reloads even if its revision is unchanged.
+    private(set) var queueEpoch = 0
+    /// Bumped when the settings files change, so the settings window rereads them.
+    private(set) var configRevision = 0
+    /// Jobs running now, by id: library scans and syncs, downloads.
+    private(set) var jobs: [String: Kopuz_V1_JobProgress] = [:]
+    private(set) var network = Kopuz_V1_NetworkStatus()
+    private(set) var update: Kopuz_V1_UpdateStatus?
+    /// The latest notice the daemon raised, shown until it times out or the next one arrives.
+    var notice: Notice?
+
+    private var anchor = Kopuz_V1_PositionAnchor()
+    @ObservationIgnored private var clockOffset: Double = 0
+    @ObservationIgnored private(set) var api: KopuzClient?
+
+    var activeSource: Source? { sources.first(where: \.active) }
+    var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
+    /// Seconds of the song per second of playback.
+    var speed: Double { state.speed > 0 ? Double(state.speed) : 1 }
+    var duration: TimeInterval {
+        guard let track, track.hasDurationMs else { return 0 }
+        return Double(track.durationMs) / 1000
+    }
+
+    func generation(_ table: Kopuz_V1_Table) -> Int { generations[table, default: 0] }
+
+    /// Where the playhead is now, interpolated from the last anchor on the daemon's clock.
+    func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        var ms = Double(anchor.ms)
+        if anchor.playing {
+            let speed = state.speed > 0 ? Double(state.speed) : 1
+            ms += max(0, uptime * 1000 + clockOffset - Double(anchor.atMs)) * speed
+        }
+        let seconds = ms / 1000
+        return duration > 0 ? min(seconds, duration) : seconds
+    }
+
+    /// The socket kopuzd serves on, as `proto::default_socket_path` names it on macOS.
+    nonisolated static var socketPath: String {
+        let environment = ProcessInfo.processInfo.environment
+        if let socket = environment["KOPUZ_SOCKET"], !socket.isEmpty {
+            return socket
+        }
+        if let runtime = environment["KOPUZ_RUNTIME_DIR"], !runtime.isEmpty {
+            return URL(fileURLWithPath: runtime).appendingPathComponent(Contract.socketName).path
+        }
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent("kopuz").appendingPathComponent(Contract.socketName).path
+    }
+
+    /// Connect, and keep reconnecting for as long as the window lives.
+    func run() async {
+        let transport: HTTP2ClientTransport.Posix
+        do {
+            transport = try HTTP2ClientTransport.Posix(
+                target: .unixDomainSocket(path: Self.socketPath, authority: "localhost"),
+                transportSecurity: .plaintext
+            )
+        } catch {
+            status = error.localizedDescription
+            return
+        }
+        let client = GRPCClient(transport: transport)
+        api = KopuzClient(wrapping: client)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await client.runConnections() }
+            group.addTask { await self.follow() }
+            await group.next()
+            client.beginGracefulShutdown()
+            group.cancelAll()
+        }
+    }
+
+    private func follow() async {
+        var starts = 0
+        while !Task.isCancelled {
+            guard let api else { return }
+            do {
+                show(try await api.getPlayerState(.init()))
+                connected = true
+                status = ""
+                starts = 0
+                await reloadEverything()
+                try await api.subscribe(.init()) { response in
+                    for try await envelope in response.messages {
+                        await self.handle(envelope.event)
+                    }
+                }
+                connected = false
+                status = String(localized: "kopuzd closed the connection")
+            } catch {
+                connected = false
+                status = String(describing: error)
+                if starts < 3 {
+                    starts += 1
+                    Self.startDaemon()
+                }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    private func handle(_ event: Kopuz_V1_Event) async {
+        switch event.kind {
+        case .playerState(let state):
+            show(state)
+        case .position(let position):
+            let anchor = Kopuz_V1_PositionAnchor.with {
+                $0.ms = position.positionMs
+                $0.atMs = position.atMs
+                $0.playing = position.playing
+            }
+            if anchor != self.anchor { self.anchor = anchor }
+        case .queueChanged(let change):
+            if change.rev != queueRevision { queueRevision = change.rev }
+        case .libraryInvalidated(let invalidated):
+            generations[invalidated.table, default: 0] += 1
+            switch invalidated.table {
+            case .favorites: await loadFavorites()
+            case .playlists: await loadPlaylists()
+            default: break
+            }
+        case .sourceStatus:
+            await loadSources()
+        case .configChanged:
+            configRevision += 1
+            await loadSources()
+        case .jobProgress(let progress):
+            jobs[progress.id] = progress
+        case .jobFinished(let finished):
+            jobs[finished.id] = nil
+            if !finished.ok, !finished.automatic {
+                let failed = fluent("job_failed", ["job": finished.kind.title])
+                raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.message)" : failed))
+            }
+        case .notice(let notice):
+            let text = notice.hasMessage && !notice.message.isEmpty
+                ? "\(fluent(notice.code)): \(notice.message)"
+                : fluent(notice.code)
+            raise(.init(level: notice.level, text: text))
+        case .networkStatus(let status):
+            network = status
+        case .update(let status):
+            update = status
+        case .frontendPrefsChanged(let changed):
+            if changed.frontend == Pins.frontend, changed.keys.isEmpty || changed.keys.contains(Pins.key) {
+                await Pins.shared.load()
+            }
+        case .resync:
+            if let state = try? await api?.getPlayerState(.init()) {
+                show(state)
+            }
+            await reloadEverything()
+            await Pins.shared.load()
+        default:
+            break
+        }
+    }
+
+    private func show(_ state: Kopuz_V1_PlayerState) {
+        self.state = state
+        clockOffset = Double(state.nowMs) - ProcessInfo.processInfo.systemUptime * 1000
+        let anchor = state.hasPosition ? state.position : .init()
+        if anchor != self.anchor { self.anchor = anchor }
+        let track = state.hasRow ? state.row : nil
+        if track != self.track { self.track = track }
+        var loading = false
+        if case .loading = state.intent.kind { loading = true }
+        let playing = loading || state.phase == .playing
+        if playing != self.playing { self.playing = playing }
+        if loading != self.loading { self.loading = loading }
+        let context = state.queue.hasContext ? state.queue.context : nil
+        if context != self.context { self.context = context }
+        if state.volume != volume { volume = state.volume }
+        if state.muted != muted { muted = state.muted }
+        if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
+        if state.queue.loop != loop { loop = state.queue.loop }
+        let index = state.queue.hasIndex ? state.queue.index : nil
+        if index != queueIndex { queueIndex = index }
+        if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
+    }
+
+    private func reloadEverything() async {
+        async let favorites: Void = loadFavorites()
+        async let sources: Void = loadSources()
+        async let playlists: Void = loadPlaylists()
+        _ = await (favorites, sources, playlists)
+        if let api {
+            network = (try? await api.getNetworkStatus(.init())) ?? network
+            update = try? await api.getUpdateStatus(.init())
+        }
+        configRevision += 1
+        for table in Kopuz_V1_Table.allCases {
+            generations[table, default: 0] += 1
+        }
+        queueEpoch += 1
+    }
+
+    private func loadFavorites() async {
+        guard let api, let answer = try? await api.getFavorites(.init()) else { return }
+        favorites = Set(answer.refs)
+    }
+
+    /// Show `notice`, and clear it after a few seconds unless a newer one replaced it.
+    func raise(_ notice: Notice) {
+        self.notice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(notice.level == .error || notice.undo != nil ? 8 : 4))
+            if self.notice?.id == notice.id { self.notice = nil }
+        }
+    }
+
+    /// Run `call`, and show what went wrong as a notice instead of dropping it.
+    /// A call the caller gave up on, such as a page's load when it closes, is not an error.
+    func perform<Value: Sendable>(_ call: @escaping @Sendable (KopuzClient) async throws -> Value) async -> Value? {
+        guard let api else { return nil }
+        do {
+            return try await call(api)
+        } catch {
+            if !Task.isCancelled, !Self.cancelled(error) {
+                raise(.init(level: .error, text: Self.describe(error)))
+            }
+            return nil
+        }
+    }
+
+    nonisolated static func cancelled(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        return (error as? RPCError)?.code == .cancelled
+    }
+
+    /// The daemon's own message for a failed call, without the transport's framing.
+    nonisolated static func describe(_ error: any Error) -> String {
+        if let rpc = error as? RPCError { return rpc.message }
+        return error.localizedDescription
+    }
+
+    func loadSources() async {
+        guard let api, let answer = try? await api.getSources(.init()) else { return }
+        sources = answer.sources
+    }
+
+    func loadPlaylists() async {
+        guard let api, let answer = try? await api.getPlaylists(.init()) else { return }
+        playlists = answer.playlists
+        folders = answer.folders
+    }
+
+    /// `KOPUZD`, else a kopuzd beside this binary, the way `client::launch` looks; then the one the
+    /// installed Kopuz app ships, so this app runs on a Mac that has Kopuz; else the one on `PATH`.
+    private nonisolated static func startDaemon() {
+        let environment = ProcessInfo.processInfo.environment
+        let process = Process()
+        let beside = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("kopuzd")
+        let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "moe.kopuz.kopuz")?
+            .appendingPathComponent("Contents/MacOS/kopuzd")
+        let executable = { (url: URL?) in url.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false }
+        if let program = environment["KOPUZD"], !program.isEmpty {
+            process.executableURL = URL(fileURLWithPath: program)
+        } else if executable(beside) {
+            process.executableURL = beside
+        } else if executable(installed) {
+            process.executableURL = installed
+        } else {
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["kopuzd"]
+        }
+        process.arguments = (process.arguments ?? []) + ["--socket", socketPath, "--exit-with-app"]
+        process.standardInput = nil
+        process.standardOutput = nil
+        process.standardError = nil
+        try? process.run()
+    }
+
+    func toggle() {
+        if track != nil { playing.toggle() }
+        send { try await $0.toggle(.init()) }
+    }
+    func next() { send { try await $0.next(.init()) } }
+    func previous() { send { try await $0.previous(.init()) } }
+
+    func seek(to seconds: TimeInterval) {
+        let ms = UInt64(max(0, seconds) * 1000)
+        anchor.ms = ms
+        anchor.atMs = UInt64(max(0, ProcessInfo.processInfo.systemUptime * 1000 + clockOffset))
+        send { try await $0.seek(.with { $0.positionMs = ms }) }
+    }
+
+    /// Move the playhead by `seconds`, never past the end of the song.
+    func skip(by seconds: TimeInterval) {
+        guard let track, track.seekable, duration > 0 else { return }
+        seek(to: min(max(0, position() + seconds), duration))
+    }
+
+    func setVolume(_ volume: Float) {
+        self.volume = volume
+        muted = false
+        send { try await $0.setVolume(.with { $0.volume = volume }) }
+    }
+
+    func toggleMute() {
+        let muted = !muted
+        self.muted = muted
+        send { try await $0.setMuted(.with { $0.muted = muted }) }
+    }
+
+    func toggleShuffle() {
+        let shuffle = !shuffle
+        self.shuffle = shuffle
+        send { try await $0.setMode(.with { $0.shuffle = shuffle }) }
+    }
+
+    func cycleLoop() {
+        let loop: Kopuz_V1_LoopMode = switch loop {
+        case .queue: .track
+        case .track: .none
+        default: .queue
+        }
+        self.loop = loop
+        send { try await $0.setMode(.with { $0.loop = loop }) }
+    }
+
+    func jump(to index: UInt32) {
+        send { try await $0.editQueue(.with { $0.jump = .with { $0.index = index } }) }
+    }
+
+    func isFavorite(_ key: String) -> Bool { favorites.contains(key) }
+
+    func setFavorite(_ key: String, _ favorite: Bool) {
+        if favorite { favorites.insert(key) } else { favorites.remove(key) }
+        Task {
+            let done = await perform { try await $0.setFavorite(.with {
+                $0.key = key
+                $0.favorite = favorite
+            }) }
+            if done == nil {
+                if favorite { favorites.remove(key) } else { favorites.insert(key) }
+                await loadFavorites()
+            }
+        }
+    }
+
+    /// Replace the queue with `context` and start at `index` of it. A station seeded by a song,
+    /// album, artist or playlist says it is starting, since the source can take a while to mix it.
+    func play(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) {
+        Task { await start(context, at: index, shuffle: shuffle) }
+    }
+
+    func play(tracks: [Track], at index: Int = 0, shuffle: Bool? = nil) {
+        play(.tracks(tracks), at: index, shuffle: shuffle)
+    }
+
+    /// Replace the queue and say whether the daemon took it; a refusal is shown as a notice.
+    @discardableResult
+    func start(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) async -> Bool {
+        let mix = context.isMix
+        if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
+        let replaced = track != nil
+        // A mix starts on its seed, which the daemon pins at the front.
+        let index = index ?? (mix ? 0 : nil)
+        guard let result = await perform({ try await $0.setQueue(.with {
+            $0.mode = .replace
+            $0.context = context
+            if let index { $0.startIndex = UInt32(index) }
+            if let shuffle { $0.shuffle = shuffle }
+        }) }) else { return false }
+        if replaced {
+            raise(Notice(level: .info, text: fluent("queue_replaced")) { [weak self] in
+                self?.editQueue(.undoReplace(.init()))
+            })
+        } else if mix, result.basis == .metadata {
+            raise(Notice(level: .info, text: fluent("radio_metadata_basis")))
+        }
+        return true
+    }
+
+    func enqueue(_ tracks: [Track], next: Bool) {
+        guard !tracks.isEmpty else { return }
+        Task {
+            guard await perform({ try await $0.setQueue(.with {
+                $0.mode = next ? .playNext : .append
+                $0.context = .tracks(tracks)
+            }) }) != nil else { return }
+            let what = tracks.count == 1 ? tracks[0].title : counted(tracks.count, "song")
+            raise(Notice(level: .info, text: next
+                ? String(localized: "\(what) Plays Next")
+                : String(localized: "Added \(what) to Queue")))
+        }
+    }
+
+    func selectSource(_ id: String) {
+        guard let api else { return }
+        Task {
+            _ = try? await api.selectSource(.with { $0.id = id })
+            await reloadEverything()
+        }
+    }
+
+    func editQueue(_ op: Kopuz_V1_QueueEditRequest.OneOf_Op) {
+        send { try await $0.editQueue(.with { $0.op = op }) }
+    }
+
+    /// Remove queue entries one call after another, highest index first, so each index still
+    /// names the entry it did when the person chose it.
+    func removeFromQueue(_ indexes: [UInt32]) {
+        guard let api, !indexes.isEmpty else { return }
+        Task {
+            for index in Set(indexes).sorted(by: >) {
+                _ = try? await api.editQueue(.with { $0.remove = .with { $0.index = index } })
+            }
+        }
+    }
+
+    func startJob(_ kind: Kopuz_V1_JobKind) {
+        Task { _ = await perform { try await $0.startJob(.with { $0.kind = kind }) } }
+    }
+
+    func setOffline(_ offline: Bool) {
+        Task {
+            if let status = await perform({ try await $0.setOffline(.with { $0.offline = offline }) }) {
+                network = status
+            }
+        }
+    }
+
+    func createPlaylist(_ name: String, with tracks: [Track] = []) {
+        Task {
+            _ = await perform { try await $0.createPlaylist(.with {
+                $0.name = name
+                $0.keys = tracks.map(\.key)
+            }) }
+            await loadPlaylists()
+        }
+    }
+
+    func add(_ tracks: [Track], to playlist: Playlist) {
+        Task {
+            if await perform({ try await $0.addPlaylistTracks(.with {
+                $0.id = playlist.id
+                $0.keys = tracks.map(\.key)
+            }) }) != nil {
+                raise(.init(level: .info, text: fluent("playlist_tracks_added", [
+                    "count": "\(tracks.count)", "playlist": playlist.name,
+                ])))
+            }
+            await loadPlaylists()
+        }
+    }
+
+    func rename(_ playlist: Playlist, to name: String) {
+        Task {
+            _ = await perform { try await $0.renamePlaylist(.with {
+                $0.id = playlist.id
+                $0.name = name
+            }) }
+            await loadPlaylists()
+        }
+    }
+
+    func delete(_ playlist: Playlist) {
+        Task {
+            _ = await perform { try await $0.deletePlaylist(.with { $0.id = playlist.id }) }
+            await loadPlaylists()
+        }
+    }
+
+    /// Send a player command. Shuffle, repeat, volume and mute already show the new value, so a
+    /// refusal reads the player back to put them where the daemon left them.
+    private func send(_ command: @escaping @Sendable (KopuzClient) async throws -> Kopuz_V1_MutationResult) {
+        Task {
+            guard await perform(command) == nil, let state = try? await api?.getPlayerState(.init()) else { return }
+            show(state)
+        }
+    }
+}
+
+extension Kopuz_V1_JobKind {
+    var title: String {
+        switch self {
+        case .scan: fluent("job_scan")
+        case .librarySync: fluent("job_library_sync")
+        case .favoritesSync: fluent("job_favorites_sync")
+        case .playlistSync: fluent("job_playlist_sync")
+        case .download: fluent("job_download")
+        case .urlDownload: fluent("job_url_download")
+        case .audioRip: fluent("job_audio_rip")
+        default: ""
+        }
+    }
+}
+
+/// A message for the toast over the player bar.
+struct Notice: Identifiable, Equatable {
+    let id = UUID()
+    var level: Kopuz_V1_NoticeLevel
+    var text: String
+    /// Takes back what the notice reports; the toast offers it as a button.
+    var undo: (@MainActor () -> Void)?
+
+    static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
+}
+
+extension Kopuz_V1_QueueContext {
+    static func tracks(_ tracks: [Track]) -> Self { .with { $0.tracks = .with { $0.keys = tracks.map(\.key) } } }
+    static func album(_ id: String) -> Self { .with { $0.album = .with { $0.id = id } } }
+    static func playlist(_ id: String) -> Self { .with { $0.playlist = .with { $0.id = id } } }
+    static func artist(_ key: String) -> Self { .with { $0.artistKey = key } }
+    static func genre(_ name: String) -> Self { .with { $0.genre = .with { $0.name = name } } }
+    static func trackRadio(_ key: String) -> Self { .with { $0.trackRadio = .with { $0.key = key } } }
+    static func albumRadio(_ id: String) -> Self { .with { $0.albumRadio = .with { $0.id = id } } }
+    static func artistRadio(_ key: String) -> Self { .with { $0.artistRadio = .with { $0.key = key } } }
+    static func playlistRadio(_ id: String) -> Self { .with { $0.playlistRadio = .with { $0.id = id } } }
+    /// A station the source mixes from a seed, which can take a while to come back.
+    var isMix: Bool {
+        switch kind {
+        case .trackRadio, .albumRadio, .artistRadio, .playlistRadio, .mixRadio: true
+        default: false
+        }
+    }
+
+    static func station(_ id: String, stream: String = "") -> Self {
+        .with { $0.radio = .with {
+            $0.stationID = id
+            $0.streamID = stream
+        } }
+    }
+}
+
+/// The redraws a view that shows the playhead needs: every `interval` seconds, or none while
+/// paused. An animation schedule with a minimum interval still wakes on every display frame and
+/// lays the window out for it; this one is timer driven.
+struct PlayheadSchedule: TimelineSchedule {
+    var interval: TimeInterval = 0.25
+    let paused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next: Date? = start
+        let interval = paused ? nil : interval
+        return AnyIterator {
+            guard let date = next else { return nil }
+            next = interval.map { date.addingTimeInterval($0) }
+            return date
+        }
+    }
+}
+
+/// The played part of a seek bar, advancing on its own in Core Animation at `rate` (fractions
+/// of the bar per second) from `value`. Any SwiftUI redraw of a seek bar lays the whole window
+/// out again, several percent of a core at four ticks a second; this one is set up again only
+/// when the playhead jumps, pauses or the bar resizes. It fills its frame as a capsule, white
+/// when `dark`, else black, at `opacity`. The scheme comes in as an input because
+/// `context.environment` here and this view's own appearance both still hold the previous
+/// scheme when SwiftUI updates it after an appearance switch.
+struct PlayheadFill: NSViewRepresentable {
+    let value: Double
+    let rate: Double
+    let opacity: Double
+    let dark: Bool
+
+    func makeNSView(context: Context) -> FillView { FillView() }
+
+    func updateNSView(_ view: FillView, context: Context) {
+        view.update(value: value, rate: rate, color: CGColor(gray: dark ? 1 : 0, alpha: opacity))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FillView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    final class FillView: NSView {
+        private let fill = CALayer()
+        private var value = 0.0
+        private var rate = 0.0
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            fill.anchorPoint = .zero
+            layer?.addSublayer(fill)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            restart()
+        }
+
+        func update(value: Double, rate: Double, color: CGColor) {
+            self.value = value
+            self.rate = rate
+            fill.backgroundColor = color
+            restart()
+        }
+
+        private func restart() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let size = bounds.size
+            let start = min(max(value, 0), 1)
+            layer?.cornerRadius = size.height / 2
+            fill.cornerRadius = size.height / 2
+            fill.bounds = CGRect(origin: .zero, size: size)
+            fill.position = CGPoint(x: -size.width * (1 - start), y: 0)
+            fill.removeAnimation(forKey: "advance")
+            if rate > 0, start < 1, size.width > 0 {
+                let advance = CABasicAnimation(keyPath: "position.x")
+                advance.fromValue = -size.width * (1 - start)
+                advance.toValue = 0
+                advance.duration = (1 - start) / rate
+                advance.fillMode = .forwards
+                advance.isRemovedOnCompletion = false
+                fill.add(advance, forKey: "advance")
+            }
+            CATransaction.commit()
+        }
+    }
+}
+
+/// Draws a view that redraws on its own clock (a drifting wash) in a hosting view of its own.
+/// In the window's hosting view each frame lays out the whole window, sidebar and page
+/// included; in its own it only redraws itself. It takes the size it is offered and never
+/// asks its content, so the window never measures through it.
+struct IsolatedHost<Content: View>: NSViewRepresentable {
+    @ViewBuilder var content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        // A nested host insets its content by the window toolbar on its own; the frame it is
+        // given already says where to draw.
+        host.safeAreaRegions = []
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<Content>, context: Context) {
+        host.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSHostingView<Content>, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+}
+
+extension TimelineSchedule where Self == PlayheadSchedule {
+    static func playhead(every interval: TimeInterval = 0.25, paused: Bool) -> PlayheadSchedule {
+        PlayheadSchedule(interval: interval, paused: paused)
+    }
+}
+
+extension Track {
+    var durationText: String { hasDurationMs ? Duration.milliseconds(Int64(durationMs)).clock : "" }
+}
+
+extension Duration {
+    /// `3:28`, or `1:02:03` past an hour.
+    var clock: String {
+        let total = Int(components.seconds)
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
+    }
+}

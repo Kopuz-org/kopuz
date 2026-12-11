@@ -1,0 +1,285 @@
+import KopuzProto
+import SwiftUI
+
+/// What a play button plays, so it can tell whether that is what the player is on.
+enum PlayTarget: Hashable {
+    case album(String)
+    case playlist(String)
+    case artist(String)
+    case genre(String)
+    case station(String)
+    case track(String)
+    /// Songs the daemon gets as a plain list, so it names no container: a page's songs, a
+    /// source's own album or playlist. Named by the page that plays them.
+    case songs(String)
+
+    static func catalog(_ kind: Kopuz_V1_CatalogItemKind, _ id: String) -> Self {
+        .songs("catalog\u{1F}\(kind.rawValue)\u{1F}\(id)")
+    }
+}
+
+/// Which play button started what, and whether the player has caught up with it yet.
+/// Views read `state(of:)`, which observes only the current song, the playing and loading flags,
+/// the queue's context and the request in flight; nothing here follows the playhead.
+@MainActor @Observable
+final class Playback {
+    static let shared = Playback()
+
+    enum State { case idle, loading, playing, paused }
+
+    private struct Request: Equatable {
+        let id = UUID()
+        let target: PlayTarget
+        let shuffle: Bool
+    }
+
+    /// The click the daemon has not answered yet, or has answered but not started sound for.
+    private var pending: Request?
+    /// The last plain list this app started, with its songs, so its page still knows it is playing.
+    private var list: (target: PlayTarget, keys: Set<String>)?
+    private var daemon: Daemon { .shared }
+
+    func isCurrent(_ target: PlayTarget) -> Bool {
+        let context = daemon.context?.kind
+        switch target {
+        case .album(let id):
+            if case .album(let album)? = context { return album.id == id }
+            guard let track = daemon.track, !id.isEmpty else { return false }
+            return track.albumID == id
+        case .playlist(let id):
+            if case .playlist(let playlist)? = context { return playlist.id == id }
+            return false
+        case .artist(let key):
+            if case .artistKey(let artist)? = context { return artist == key }
+            return false
+        case .genre(let name):
+            if case .genre(let genre)? = context { return genre.name == name }
+            return false
+        case .station(let id):
+            if case .radio(let radio)? = context { return radio.stationID == id }
+            return false
+        case .track(let key):
+            return !key.isEmpty && daemon.track?.key == key
+        case .songs:
+            guard context == nil, let list, list.target == target, let key = daemon.track?.key else { return false }
+            return list.keys.contains(key)
+        }
+    }
+
+    /// The song a click is starting, for a table that reads its state once for every cell.
+    var startingTrack: String? {
+        if case .track(let key)? = pending?.target { return key }
+        return nil
+    }
+
+    /// What `target`'s play button shows. A shuffle button only ever shows its own request.
+    func state(of target: PlayTarget, shuffle: Bool = false) -> State {
+        if let pending, pending.target == target {
+            return pending.shuffle == shuffle ? .loading : .idle
+        }
+        guard !shuffle, isCurrent(target) else { return .idle }
+        return daemon.playing ? .playing : .paused
+    }
+
+    /// Pause or resume `target` when the player is on it, else start it with `start`.
+    func press(_ target: PlayTarget, start: () -> Void) {
+        let resumable = daemon.state.phase == .playing || daemon.state.phase == .paused || daemon.loading
+        if pending?.target != target, resumable, isCurrent(target), daemon.track != nil {
+            daemon.toggle()
+        } else {
+            start()
+        }
+    }
+
+    /// Play an album, playlist, artist or genre from the top.
+    func play(_ target: PlayTarget, shuffle: Bool = false) {
+        let context: Kopuz_V1_QueueContext
+        switch target {
+        case .album(let id): context = .album(id)
+        case .playlist(let id): context = .playlist(id)
+        case .artist(let key): context = .artist(key)
+        case .genre(let name): context = .genre(name)
+        case .station, .track, .songs: return
+        }
+        play(target, context, shuffle: shuffle)
+    }
+
+    func play(_ target: PlayTarget, _ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool = false) {
+        run(target, shuffle: shuffle) { [daemon] in
+            await daemon.start(context, at: index, shuffle: shuffle ? true : nil) ? [] : nil
+        }
+    }
+
+    /// A Shuffle button that plays a mix the source shuffles itself, so the queue is not shuffled again.
+    func shuffle(_ target: PlayTarget, _ context: Kopuz_V1_QueueContext) {
+        run(target, shuffle: true) { [daemon] in
+            await daemon.start(context) ? [] : nil
+        }
+    }
+
+    /// Play `tracks` from `index`. `list` names the page they came from when `target` is one of
+    /// its songs, so that page's own Play button follows too.
+    /// With no `index` the daemon picks the row: the first, or a random one while shuffle is on.
+    func play(_ target: PlayTarget, tracks: [Track], at index: Int? = nil, shuffle: Bool = false, list: PlayTarget? = nil) {
+        let keys = tracks.map(\.key)
+        run(target, shuffle: shuffle, list: list) { [daemon] in
+            await daemon.start(.tracks(tracks), at: index, shuffle: shuffle ? true : nil) ? keys : nil
+        }
+    }
+
+    /// Play the songs of `list` from the row at `index`, spinning on that row until it sounds.
+    /// When the queue already is this listing the row is jumped to, so shuffle re-pins around it
+    /// instead of the queue starting over.
+    func play(row index: Int, of tracks: [Track], in list: PlayTarget) {
+        guard tracks.indices.contains(index) else { return }
+        let keys = tracks.map(\.key)
+        run(.track(tracks[index].key), shuffle: false, list: list) { [daemon] in
+            if let queue = try? await daemon.api?.getQueueSnapshot(.init()), queue.holds(keys) {
+                let done = await daemon.perform { try await $0.editQueue(.with {
+                    $0.jumpPhysical = .with { $0.index = UInt32(index) }
+                }) }
+                return done == nil ? nil : keys
+            }
+            return await daemon.start(.tracks(tracks), at: index) ? keys : nil
+        }
+    }
+
+    /// A song a source lists: its station where the source mixes one, though never from an episode.
+    func playSong(_ item: Kopuz_V1_CatalogItem) {
+        guard item.hasTrack else { return }
+        playSong(item.track, radio: daemon.capabilities.trackRadio && item.kind != .episode)
+    }
+
+    /// One song from a source's shelf or a search: the station the source mixes from it when
+    /// `radio` says it does, else the song alone.
+    func playSong(_ track: Track, radio: Bool) {
+        let target = PlayTarget.track(track.key)
+        press(target) {
+            run(target, shuffle: false) { [daemon] in
+                await daemon.start(radio ? .trackRadio(track.key) : .tracks([track]), at: 0) ? [] : nil
+            }
+        }
+    }
+
+    /// Play an album, playlist, artist or genre from its song at `index`, one of `tracks`.
+    func play(row index: Int, of tracks: [Track], from context: Kopuz_V1_QueueContext, at position: Int? = nil) {
+        guard tracks.indices.contains(index) else { return }
+        play(.track(tracks[index].key), context, at: position ?? index)
+    }
+
+    /// Play a source's album or playlist: its songs as the source lists them.
+    func playCatalog(kind: Kopuz_V1_CatalogItemKind, id: String, shuffle: Bool = false) {
+        run(.catalog(kind, id), shuffle: shuffle) { [daemon] in
+            guard let detail = await daemon.perform({ try await $0.getCatalogDetail(.with {
+                $0.kind = kind
+                $0.id = id
+            }) }) else { return nil }
+            guard !detail.tracks.isEmpty else {
+                daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
+                return nil
+            }
+            guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) else { return nil }
+            var keys = detail.tracks.map(\.key)
+            // The rest of a long album or playlist follows page by page while the first plays.
+            var continuation = detail.hasContinuation ? detail.continuation : nil
+            while let token = continuation {
+                guard let next = await daemon.perform({ try await $0.getCatalogDetail(.with {
+                    $0.kind = kind
+                    $0.id = id
+                    $0.continuation = token
+                }) }) else { break }
+                if !next.tracks.isEmpty {
+                    _ = await daemon.perform { try await $0.setQueue(.with {
+                        $0.mode = .append
+                        $0.context = .tracks(next.tracks)
+                    }) }
+                    keys += next.tracks.map(\.key)
+                }
+                continuation = next.hasContinuation && next.continuation != token ? next.continuation : nil
+            }
+            return keys
+        }
+    }
+
+    /// Show `target` loading from the click until the daemon plays it, refuses it, or gives up.
+    /// `start` answers the keys of a plain list it queued, or nil when the daemon refused.
+    private func run(_ target: PlayTarget, shuffle: Bool, list: PlayTarget? = nil, _ start: @escaping @MainActor () async -> [String]?) {
+        let request = Request(target: target, shuffle: shuffle)
+        let revision = daemon.queueRevision
+        pending = request
+        Task {
+            let keys = await start()
+            guard pending == request else { return }
+            guard let keys else {
+                pending = nil
+                return
+            }
+            if !keys.isEmpty {
+                self.list = (list ?? target, Set(keys))
+            }
+            // The answer to SetQueue can land before the player state that shows the new queue.
+            let deadline = ContinuousClock.now + .seconds(20)
+            while pending == request, ContinuousClock.now < deadline {
+                if daemon.queueRevision != revision || isCurrent(target), !daemon.loading { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if pending == request { pending = nil }
+        }
+    }
+}
+
+/// The glyph a play button shows: a spinner while its target starts, pause while it plays.
+struct PlayGlyph: View {
+    let state: Playback.State
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        if state == .loading {
+            Image(systemName: "progress.indicator")
+                .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
+                .accessibilityLabel("Loading")
+        } else {
+            Image(systemName: state == .playing ? "pause.fill" : "play.fill")
+                .contentTransition(.symbolEffect(.replace))
+        }
+    }
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+}
+
+/// "Play", "Pause" or "Play" with a spinner, for a labelled play button.
+struct PlayLabel: View {
+    let state: Playback.State
+
+    var body: some View {
+        Label {
+            Text(state == .playing ? "Pause" : "Play")
+        } icon: {
+            PlayGlyph(state: state)
+        }
+    }
+}
+
+extension Playback.State {
+    var help: LocalizedStringKey {
+        switch self {
+        case .playing: "Pause"
+        case .paused: "Resume"
+        case .loading: "Loading"
+        case .idle: "Play"
+        }
+    }
+}
+
+extension Kopuz_V1_QueueSnapshot {
+    /// Whether the queue is exactly `keys`, in the listing's own order however shuffle plays it.
+    func holds(_ keys: [String]) -> Bool {
+        guard !items.isEmpty, items.count == keys.count else { return false }
+        // Items come in play order; the shuffle order maps each back to its row in the listing.
+        let shuffled = shuffleOrder.count == items.count
+        return items.enumerated().allSatisfy { at, item in
+            let row = shuffled ? Int(shuffleOrder[at]) : at
+            return keys.indices.contains(row) && keys[row] == item.key
+        }
+    }
+}
