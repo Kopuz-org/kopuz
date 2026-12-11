@@ -271,7 +271,7 @@ private struct HeroButtonStyle: ButtonStyle {
                 )
                 .opacity(configuration.isPressed ? 0.7 : 1)
                 .contentShape(.capsule)
-                .onHover { hovering = $0 }
+                .scrollQuietHover($hovering)
         }
     }
 }
@@ -334,7 +334,7 @@ private struct ContinueCard: View {
         .padding(14)
         .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
         .contentShape(.rect(cornerRadius: 14))
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .onTapGesture {
             if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
         }

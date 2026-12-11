@@ -327,7 +327,7 @@ private struct TopResultCard: View {
         .padding(14)
         .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
         .contentShape(.rect(cornerRadius: 14))
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .onTapGesture(count: 2) { if !playback.isCurrent(target) { play() } }
         .onTapGesture { open?() }
     }

@@ -337,7 +337,7 @@ private struct QueueRow: View {
                 .padding(.horizontal, -6)
                 .padding(.vertical, -2)
         }
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
     }
 }
 
@@ -644,7 +644,7 @@ private struct LyricLineView: View {
         .padding(.horizontal, -10)
         .contentShape(.rect(cornerRadius: 12, style: .continuous))
         .onTapGesture(perform: seek)
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .animation(.snappy(duration: 0.15), value: hovering)
     }
 

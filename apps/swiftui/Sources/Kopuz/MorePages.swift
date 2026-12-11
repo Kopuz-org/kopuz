@@ -131,7 +131,7 @@ private struct StationCard: View {
         .padding(10)
         .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 12, style: .continuous))
         .contentShape(.rect)
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .onTapGesture {
             Playback.shared.press(.station(station.id)) { play(station.streams.first?.id ?? "") }
         }
@@ -281,7 +281,7 @@ struct CategoryCard: View {
                 .contentShape(.rect(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(TilePressStyle())
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .help(title)
     }
 }

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             Self.keepForText(event) || Self.playPause(on: event) ? nil : event
         }
+        ScrollActivity.start()
     }
 
     /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
