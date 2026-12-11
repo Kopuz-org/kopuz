@@ -107,7 +107,7 @@ struct QueuePane: View {
                     header("Playing Next")
                     Spacer()
                     if !upcoming.isEmpty {
-                        Button("Clear") { daemon.editQueue(.clearUpcoming_p(.init())) }
+                        Button("Clear") { clear(upcoming) }
                             .buttonStyle(.borderless)
                             .font(.callout)
                             .help("Clear Up Next")
@@ -119,7 +119,7 @@ struct QueuePane: View {
                                 }
                             }
                             Divider()
-                            Button("Clear Up Next", systemImage: "xmark.circle", role: .destructive) { daemon.editQueue(.clearUpcoming_p(.init())) }
+                            Button("Clear Up Next", systemImage: "xmark.circle", role: .destructive) { clear(upcoming) }
                         } label: {
                             Image(systemName: "ellipsis")
                                 .font(.callout.weight(.medium))
@@ -197,9 +197,29 @@ struct QueuePane: View {
     }
 
     private func remove(_ indexes: [UInt32]) {
+        let removed = items.filter { indexes.contains($0.index) }.sorted { $0.index < $1.index }
         daemon.removeFromQueue(indexes)
         items.removeAll { indexes.contains($0.index) }
         selection = []
+        guard let first = removed.first else { return }
+        let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
+        daemon.raise(Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
+            // Lowest index first, so each song lands back where it was.
+            for item in removed {
+                daemon.editQueue(.insert(.with {
+                    $0.index = item.index
+                    $0.keys = [item.track.key]
+                }))
+            }
+        })
+    }
+
+    private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
+        let keys = upcoming.map(\.track.key)
+        daemon.editQueue(.clearUpcoming_p(.init()))
+        daemon.raise(Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
+            daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
+        })
     }
 
     private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
@@ -419,7 +439,10 @@ private struct SyncedLyrics: View {
                                 line: lines[index],
                                 large: large,
                                 style: style(index),
-                                seek: { daemon.seek(to: Double(lines[index].startMs) / 1000 + delay) }
+                                seek: {
+                                    guard daemon.track?.seekable != false else { return }
+                                    daemon.seek(to: Double(lines[index].startMs) / 1000 + delay)
+                                }
                             )
                             .id(index)
                         }

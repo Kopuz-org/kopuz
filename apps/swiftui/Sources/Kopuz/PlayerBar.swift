@@ -62,7 +62,9 @@ private struct NowPlaying: View {
             BarCover(track: track)
             if let track {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(track.title)
+                    Button(track.title) { shell.openAlbum(of: track) }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(!track.albumID.isEmpty)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .help(track.title)

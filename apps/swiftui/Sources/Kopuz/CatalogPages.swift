@@ -12,6 +12,8 @@ struct CatalogShelfView: View {
     let shelf: CatalogShelf
     /// A preview of the shelf in a row of others: a grid of bare links folds into chips.
     var compact = false
+    /// A shelf of search results, where a song row follows the source's search behaviour.
+    var searching = false
 
     var body: some View {
         let tracks = shelf.items.filter(\.hasTrack).map(\.track)
@@ -65,7 +67,13 @@ struct CatalogShelfView: View {
                     : [GridItem(.flexible())], spacing: 0) {
                     ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                         TrackRow(track: track, index: index, showsAlbum: shelf.layout == .list, catalog: shelf.items[index]) {
-                            Playback.shared.play(row: index, of: tracks, in: list)
+                            if searching, daemon.capabilities.searchRadio {
+                                Playback.shared.playSong(track, radio: true)
+                            } else if searching {
+                                Playback.shared.play(row: index, of: tracks, in: list)
+                            } else {
+                                Playback.shared.playSong(shelf.items[index])
+                            }
                         }
                     }
                 }
@@ -116,9 +124,13 @@ struct CatalogShelfView: View {
     }
 
     private var more: (() -> Void)? {
-        guard shelf.hasMoreRef, !shelf.moreRef.isEmpty else { return nil }
+        guard shelf.hasMoreRef, !shelf.moreRef.isEmpty, shelf.moreKind != .podcast else { return nil }
         return {
-            shell.open(.catalog(kind: shelf.moreKind == .unknown ? .page : shelf.moreKind, id: shelf.moreRef, title: shelf.title))
+            let kind: Kopuz_V1_CatalogItemKind = switch shelf.moreKind {
+            case .unknown, .track, .video, .episode: .playlist
+            default: shelf.moreKind
+            }
+            shell.open(.catalog(kind: kind, id: shelf.moreRef, title: shelf.title))
         }
     }
 
@@ -131,13 +143,7 @@ struct CatalogShelfView: View {
             round: item.kind == .artist,
             target: item.kind.playable ? Self.target(item) : nil,
             play: item.kind.playable ? { play(item, tracks: tracks) } : nil,
-            open: {
-                if item.hasTrack, tracks.contains(where: { $0.key == item.track.key }) {
-                    if !Playback.shared.isCurrent(Self.target(item)) { play(item, tracks: tracks) }
-                } else {
-                    shell.open(item)
-                }
-            },
+            open: { shell.open(item) },
             menu: AnyView(CatalogItemMenu(item: item))
         )
     }
@@ -150,8 +156,8 @@ struct CatalogShelfView: View {
     }
 
     private func play(_ item: CatalogItem, tracks: [Track]) {
-        if item.hasTrack, let at = tracks.firstIndex(where: { $0.key == item.track.key }) {
-            Playback.shared.play(row: at, of: tracks, in: list)
+        if item.hasTrack {
+            Playback.shared.playSong(item)
         } else {
             Playback.shared.playCatalog(kind: item.kind, id: item.id)
         }
@@ -782,8 +788,6 @@ struct DiscoverPage: View {
                             title: album.title,
                             subtitle: album.artist,
                             artwork: album.hasArtwork ? album.artwork : nil,
-                            target: .album(album.id),
-                            play: { Playback.shared.play(.album(album.id)) },
                             open: { shell.open(.album(id: album.id, title: album.title)) },
                             menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                         )
@@ -796,7 +800,7 @@ struct DiscoverPage: View {
                     SectionHeading(title: "Forgotten Favorites")
                         .padding(.horizontal, 28)
                     TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
-                        Playback.shared.play(row: $0, of: rows.forgottenFavorites, in: .songs("forgotten"))
+                        Playback.shared.playSong(rows.forgottenFavorites[$0], radio: daemon.capabilities.trackRadio)
                     }
                     .padding(.horizontal, 18)
                 }

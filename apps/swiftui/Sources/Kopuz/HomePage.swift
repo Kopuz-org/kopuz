@@ -8,6 +8,7 @@ struct HomePage: View {
     private var shell: Shell { .shared }
     @State private var feed: Feed?
     @State private var error: String?
+    @State private var forYou: [Track] = []
 
     struct Feed {
         var recents: [Track] = []
@@ -49,6 +50,23 @@ struct HomePage: View {
                     }
                     if !feed.recents.isEmpty {
                         RecentlyPlayed(tracks: Array(feed.recents.prefix(12)))
+                    }
+                    if !forYou.isEmpty {
+                        Shelf(title: "For You") {
+                            ForEach(forYou, id: \.key) { track in
+                                Tile(
+                                    title: track.title,
+                                    subtitle: track.artist,
+                                    artwork: track.hasArtwork ? track.artwork : nil,
+                                    symbol: "music.note",
+                                    target: .track(track.key),
+                                    play: { Playback.shared.playSong(track, radio: true) },
+                                    open: { Playback.shared.playSong(track, radio: true) },
+                                    menu: AnyView(TrackMenu(track: track, play: { Playback.shared.playSong(track, radio: true) }))
+                                )
+                                .frame(width: 170)
+                            }
+                        }
                     }
                     if !daemon.capabilities.pages.isEmpty {
                         CatalogFeed()
@@ -116,6 +134,7 @@ struct HomePage: View {
         } catch {
             if feed == nil { self.error = String(describing: error) }
         }
+        if case .mix(let mix)? = try? await api.getForYou(.init()).outcome { forYou = mix.items }
     }
 }
 
@@ -266,7 +285,7 @@ private struct RecentlyPlayed: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 18)], spacing: 0) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track, index: index, showsAlbum: false) {
-                        Playback.shared.play(row: index, of: tracks, in: .songs("recent"))
+                        Playback.shared.playSong(track, radio: false)
                     }
                 }
             }
