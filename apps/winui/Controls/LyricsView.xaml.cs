@@ -128,8 +128,8 @@ public sealed partial class LyricsView : UserControl
     private void Follow()
     {
         if (_lines.Count == 0) return;
-        var position = Session.Daemon.PositionMs;
-        var index = _lines.FindLastIndex(item => item.Line.StartMs <= position);
+        var position = (long)Session.Daemon.PositionMs - Offset();
+        var index = _lines.FindLastIndex(item => (long)item.Line.StartMs <= position);
         if (index == _current) return;
         _current = index;
         for (var at = 0; at < _lines.Count; at++)
@@ -161,6 +161,14 @@ public sealed partial class LyricsView : UserControl
             if (FindScroller(child) is { } deeper) return deeper;
         }
         return null;
+    }
+
+    /// <summary>How far behind the playhead the heard audio is: the measured output latency, or the user's own offset.</summary>
+    private static long Offset()
+    {
+        var config = Session.Config;
+        if (config?.LyricsOffsetAuto == true) return Session.Daemon.State is { HasOutputLatencyMs: true } state ? (long)state.OutputLatencyMs : 0;
+        return config?.LyricsOffsetMs ?? 0;
     }
 
     private void OnLineClick(object sender, ItemClickEventArgs args)

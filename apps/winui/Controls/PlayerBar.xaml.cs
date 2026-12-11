@@ -31,6 +31,12 @@ public sealed partial class PlayerBar : UserControl
         CoverButton.PointerExited += (_, _) => ExpandHint.Opacity = 0;
     }
 
+    /// <summary>The divider faces the page: on top when the bar sits at the bottom, below when it sits at the top.</summary>
+    public bool BorderOnTop
+    {
+        set => Root.BorderThickness = value ? new Thickness(0, 1, 0, 0) : new Thickness(0, 0, 0, 1);
+    }
+
     public void SetPane(SidePane pane)
     {
         QueueToggle.IsChecked = pane == SidePane.Queue;

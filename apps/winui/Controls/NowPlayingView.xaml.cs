@@ -19,6 +19,7 @@ public sealed partial class NowPlayingView : UserControl
         {
             Session.Daemon.TrackChanged += Update;
             Session.FavoritesChanged += UpdateFavorite;
+            Session.ConfigChanged += Update;
             Update();
             ApplySide();
         };
@@ -26,6 +27,7 @@ public sealed partial class NowPlayingView : UserControl
         {
             Session.Daemon.TrackChanged -= Update;
             Session.FavoritesChanged -= UpdateFavorite;
+            Session.ConfigChanged -= Update;
         };
         SizeChanged += (_, args) => ApplySize(args.NewSize);
         KeyDown += OnKeyDown;
@@ -56,8 +58,26 @@ public sealed partial class NowPlayingView : UserControl
         QualityText.Text = Quality(track);
         var key = Art.For(track);
         Art.SetKey(Cover, key);
-        Art.SetKey(Backdrop, key);
+        ApplyBackground(key);
         UpdateFavorite();
+    }
+
+    /// <summary>The cover, a picture of the user's own, or nothing behind the player, darkened as the settings say.</summary>
+    private void ApplyBackground(string? key)
+    {
+        var config = Session.Config;
+        var custom = config?.CustomBackgroundPath is { Length: > 0 } path && File.Exists(path) ? path : null;
+        if (custom is not null)
+        {
+            Art.SetKey(Backdrop, null);
+            Backdrop.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(custom)) { DecodePixelWidth = 1280 };
+        }
+        else
+        {
+            if (Art.GetKey(Backdrop) is null) Backdrop.Source = null;
+            Art.SetKey(Backdrop, config?.CoverArtBackground != false ? key : null);
+        }
+        Darken.Opacity = Math.Clamp((config?.CoverArtDarkening ?? 0) / 100.0, 0, 0.95);
     }
 
     private static string Quality(TrackInfo? track)

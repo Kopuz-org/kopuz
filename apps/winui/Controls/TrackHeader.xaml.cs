@@ -43,7 +43,7 @@ public sealed partial class TrackHeader : UserControl
         AlbumColumn.Width = showAlbum ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
         ArtistButton.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
         AlbumButton.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
-        CoverColumn.Width = _columns.Cover ? new GridLength(40) : new GridLength(0);
+        CoverColumn.Width = _columns.Cover && Session.Config?.ShowRowImages != false ? new GridLength(40) : new GridLength(0);
         Root.ColumnSpacing = width < 420 ? 8 : 12;
         TitleButton.IsEnabled = ArtistButton.IsEnabled = AlbumButton.IsEnabled = Sortable;
     }

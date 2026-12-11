@@ -30,7 +30,7 @@ public sealed partial class TrackRow : UserControl
         Item = args.NewValue as TrackItem;
         if (Item is not null) Item.PropertyChanged += OnItemChanged;
         Bindings.Update();
-        Art.SetKey(Cover, Item?.Columns.Cover == true ? Item.ArtKey : null);
+        Art.SetKey(Cover, Item?.Columns.Cover == true && Session.Config?.ShowRowImages != false ? Item.ArtKey : null);
         ExplicitBadge.Visibility = Item?.Explicit == true ? Visibility.Visible : Visibility.Collapsed;
         OfflineGlyph.Visibility = Item?.Offline == true ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.IsEnabled = Item?.Track.AlbumId.Length > 0;
@@ -52,8 +52,9 @@ public sealed partial class TrackRow : UserControl
         ArtistLink.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
         SubtitleText.Visibility = columns.Artist && !showArtist ? Visibility.Visible : Visibility.Collapsed;
-        CoverColumn.Width = columns.Cover ? new GridLength(40) : new GridLength(0);
-        CoverFrame.Visibility = columns.Cover ? Visibility.Visible : Visibility.Collapsed;
+        var cover = columns.Cover && Session.Config?.ShowRowImages != false;
+        CoverColumn.Width = cover ? new GridLength(40) : new GridLength(0);
+        CoverFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
         Root.ColumnSpacing = width < 420 ? 8 : 12;
     }
 

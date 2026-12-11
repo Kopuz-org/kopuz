@@ -13,6 +13,7 @@
                 <AcrylicBrush TintColor="#000000" TintOpacity="0.45" TintLuminosityOpacity="0.35" FallbackColor="#E0101010" />
             </Rectangle.Fill>
         </Rectangle>
+        <Rectangle x:Name="Darken" Fill="Black" Opacity="0" />
         <Rectangle>
             <Rectangle.Fill>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">

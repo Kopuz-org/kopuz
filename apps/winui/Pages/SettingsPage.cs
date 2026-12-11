@@ -28,17 +28,54 @@ public sealed partial class SettingsPage : KopuzPage
         _body.Children.Add(Disconnected());
     }
 
+    private static string _category = "Appearance";
+    private static readonly string[] Categories = ["Appearance", "Playback", "Lyrics", "Library", "Integrations", "Plugins", "General"];
+
     protected override async Task LoadAsync(CancellationToken token)
     {
         _view = await Session.Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: token);
-        var devices = await OutputDevicesAsync(token);
         token.ThrowIfCancellationRequested();
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
-        AddAppearance();
-        if (_view.Config is { } config) AddPlayback(config, devices);
-        AddLibrary();
-        AddAbout();
+        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 8) });
+        var tabs = new SelectorBar { Margin = new Thickness(-12, 0, 0, 0) };
+        foreach (var category in Categories) tabs.Items.Add(new SelectorBarItem { Text = category, Tag = category });
+        tabs.SelectedItem = tabs.Items.First(item => (string)item.Tag == _category);
+        tabs.SelectionChanged += (sender, _) =>
+        {
+            if (sender.SelectedItem?.Tag is not string chosen || chosen == _category) return;
+            _category = chosen;
+            Reload();
+        };
+        _body.Children.Add(tabs);
+        if (_view.Config is not { } config) return;
+        switch (_category)
+        {
+            case "Playback":
+                AddPlayback(config, await OutputDevicesAsync(token));
+                AddEqualizer(config);
+                break;
+            case "Lyrics":
+                AddLyrics(config);
+                break;
+            case "Library":
+                AddLibrary();
+                await AddLibraryMoreAsync(config, token);
+                break;
+            case "Integrations":
+                await AddIntegrationsAsync(token);
+                break;
+            case "Plugins":
+                await AddPluginsAsync(token);
+                break;
+            case "General":
+                AddGeneral(config);
+                AddAbout();
+                break;
+            default:
+                AddAppearance();
+                AddAppearanceMore(config);
+                break;
+        }
     }
 
     private static Style Res(string key) => (Style)Application.Current.Resources[key];
@@ -233,10 +270,7 @@ public sealed partial class SettingsPage : KopuzPage
             Toggle(config.AutoplayRadio, value => new ConfigEdit { AutoplayRadio = value }), SettingKey.AutoplayRadio);
         Card("", "Skip explicit songs", null,
             Toggle(config.SkipExplicit, value => new ConfigEdit { SkipExplicit = value }), SettingKey.SkipExplicit);
-        Card("", "Prefer lyrics from my files", "Use lyrics embedded in or next to your files before looking online.",
-            Toggle(config.PreferLocalLyrics, value => new ConfigEdit { PreferLocalLyrics = value }), SettingKey.PreferLocalLyrics);
-        Card("", "Keep streamed songs for offline listening", "Kopuz caches what you stream and clears it when space runs low.",
-            Toggle(!config.HasOfflineCacheEnabled || config.OfflineCacheEnabled, value => new ConfigEdit { OfflineCacheEnabled = value }), SettingKey.OfflineCacheEnabled);
+        AddPlaybackMore(config);
     }
 
     private void AddLibrary()
@@ -279,6 +313,487 @@ public sealed partial class SettingsPage : KopuzPage
             Session.Daemon.Connected ? "Connected to the Kopuz service" : null), null);
         Card("", "Keyboard shortcuts",
             "Ctrl+P play or pause · Ctrl+F next · Ctrl+B previous · Ctrl+E search · Alt+Left back · Media keys work anywhere", null);
+    }
+
+    /// <summary>A slider that sends its value a moment after the last move.</summary>
+    private StackPanel Slide(double min, double max, double step, double value, Func<double, string> label, Func<double, ConfigEdit> edit, double width = 200)
+    {
+        var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = value, Width = width };
+        var text = new TextBlock { Text = label(value), VerticalAlignment = VerticalAlignment.Center, MinWidth = 52, TextAlignment = TextAlignment.Right };
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(450);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) => Apply(edit(slider.Value));
+        slider.ValueChanged += (_, args) =>
+        {
+            text.Text = label(args.NewValue);
+            timer.Stop();
+            timer.Start();
+        };
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { text, slider } };
+    }
+
+    private void AddAppearanceMore(Config config)
+    {
+        Header("Interface");
+        Card("", "Covers in song lists", null, Toggle(config.ShowRowImages, value => new ConfigEdit { ShowRowImages = value }), SettingKey.ShowRowImages);
+        Card("", "Show the source switcher", "The source menu in the title bar.",
+            Toggle(config.ShowSourceToggle, value => new ConfigEdit { ShowSourceToggle = value }), SettingKey.ShowSourceToggle);
+        Card("", "Player bar position", null, Picker(config.PlayerBarPosition == PlayerBarPosition.Top ? PlayerBarPosition.Top : PlayerBarPosition.Bottom,
+            [new("Bottom", PlayerBarPosition.Bottom), new("Top", PlayerBarPosition.Top)], value => new ConfigEdit { PlayerBarPosition = value }), SettingKey.PlayerBarPosition);
+        Card("", "Reduce animations", "Turn off page transitions.", Toggle(config.ReduceAnimations, value => new ConfigEdit { ReduceAnimations = value }), SettingKey.ReduceAnimations);
+
+        Header("Now playing");
+        Card("", "Cover art background", "Blur the song's cover behind the full-screen player.",
+            Toggle(config.CoverArtBackground, value => new ConfigEdit { CoverArtBackground = value }), SettingKey.CoverArtBackground);
+        Card("", "Darken the background", null,
+            Slide(0, 95, 1, config.CoverArtDarkening, value => $"{value:0}%", value => new ConfigEdit { CoverArtDarkening = (uint)Math.Round(value) }), SettingKey.CoverArtDarkening);
+        var path = new TextBlock { Text = config.CustomBackgroundPath.Length > 0 ? Path.GetFileName(config.CustomBackgroundPath) : "None",
+            VerticalAlignment = VerticalAlignment.Center, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
+        var choose = new Button { Content = "Choose…" };
+        choose.Click += async (_, _) =>
+        {
+            if (await Dialogs.PickImageAsync() is { } file) Apply(new ConfigEdit { CustomBackgroundPath = file.Path });
+            Reload();
+        };
+        var remove = new Button { Content = "Remove", IsEnabled = config.CustomBackgroundPath.Length > 0 };
+        remove.Click += (_, _) =>
+        {
+            Apply(new ConfigEdit { CustomBackgroundPath = "" });
+            Reload();
+        };
+        Card("", "Custom background image", "Shown behind the full-screen player instead of the cover.",
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { path, choose, remove } }, SettingKey.CustomBackgroundPath);
+    }
+
+    private void AddPlaybackMore(Config config)
+    {
+        Card("", "Previous button", null, Picker(config.BackBehavior == BackBehavior.AlwaysPrev ? BackBehavior.AlwaysPrev : BackBehavior.RewindThenPrev,
+            [new("Restart the song first", BackBehavior.RewindThenPrev), new("Always go to the previous song", BackBehavior.AlwaysPrev)],
+            value => new ConfigEdit { BackBehavior = value }), SettingKey.BackBehavior);
+        var fraction = config.VolumeScrollStep is > 0 and <= 1;
+        var step = fraction ? config.VolumeScrollStep * 100 : config.VolumeScrollStep > 1 ? config.VolumeScrollStep : 5;
+        Card("", "Volume wheel step", "How far one turn of the mouse wheel moves the volume.",
+            Slide(1, 50, 1, step, value => $"{value:0}%", value => new ConfigEdit { VolumeScrollStep = (float)(fraction ? value / 100 : value) }), SettingKey.VolumeScrollStep);
+        var capabilities = Session.Capabilities;
+        if (capabilities.StreamQuality)
+            Card("", "Streaming quality", null, Picker(config.StreamQuality == StreamQuality.Unspecified ? StreamQuality.High : config.StreamQuality,
+                [new("Low", StreamQuality.Low), new("Normal", StreamQuality.Normal), new("High", StreamQuality.High)],
+                value => new ConfigEdit { StreamQuality = value }), SettingKey.StreamQuality);
+        if (capabilities.WatchHistory)
+            Card("", "Pause watch history", "Stop the source recording what you play.",
+                Toggle(config.PauseWatchHistory, value => new ConfigEdit { PauseWatchHistory = value }), SettingKey.PauseWatchHistory);
+        var gain = config.ReplayGain ?? new ReplayGainSettings();
+        ConfigEdit Gain(Action<ReplayGainSettings> change)
+        {
+            var updated = gain.Clone();
+            change(updated);
+            gain = updated;
+            return new ConfigEdit { ReplayGain = updated };
+        }
+        Card("", "Prevent clipping", "Lower the gain where leveling would push a song past full scale.",
+            Toggle(gain.PreventClipping, value => Gain(settings => settings.PreventClipping = value)), SettingKey.ReplayGain);
+        Card("", "Leveling pre-amp", null,
+            Slide(-15, 15, 0.5, gain.PreampDb, value => $"{value:+0.0;-0.0;0} dB", value => Gain(settings => settings.PreampDb = (float)value)), SettingKey.ReplayGain);
+        Card("", "Normalize streaming loudness", "Even out songs from streaming services that carry no ReplayGain tags.",
+            Toggle(!gain.HasNormalizeLoudness || gain.NormalizeLoudness, value => Gain(settings => settings.NormalizeLoudness = value)), SettingKey.ReplayGain);
+    }
+
+    private static readonly string[] Bands = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+
+    private static readonly (string Label, EqPreset Preset, float[] Gains, float Preamp)[] Presets =
+    [
+        ("Flat", EqPreset.Flat, new float[10], 0),
+        ("Bass boost", EqPreset.BassBoost, [7.0f, 6.5f, 5.0f, 3.5f, 1.0f, -0.5f, -1.0f, -1.5f, -1.5f, -1.5f], -4),
+        ("Treble boost", EqPreset.TrebleBoost, [-1.5f, -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 2.0f, 4.0f, 6.0f, 6.5f], -2),
+        ("Vocal boost", EqPreset.VocalBoost, [-2.5f, -2.0f, -1.5f, 0.0f, 2.5f, 3.5f, 3.0f, 2.5f, 0.5f, -0.5f], -1.5f),
+        ("Loudness", EqPreset.Loudness, [5.0f, 4.5f, 3.0f, 1.5f, 0.5f, 0.0f, 1.0f, 2.5f, 4.0f, 4.5f], -5),
+    ];
+
+    /// <summary>The ten-band equalizer, heard live while sliders move and saved once they settle.</summary>
+    private void AddEqualizer(Config config)
+    {
+        Header("Equalizer");
+        var eq = config.Equalizer?.Clone() ?? new EqualizerSettings();
+        while (eq.Bands.Count < 10) eq.Bands.Add(0);
+        var preview = DispatcherQueue.CreateTimer();
+        preview.Interval = TimeSpan.FromMilliseconds(80);
+        preview.IsRepeating = false;
+        preview.Tick += (_, _) => _ = Session.Try(token => Session.Daemon.Api.PreviewEqualizerAsync(eq, cancellationToken: token).ResponseAsync);
+        var commit = DispatcherQueue.CreateTimer();
+        commit.Interval = TimeSpan.FromMilliseconds(600);
+        commit.IsRepeating = false;
+        commit.Tick += (_, _) => Apply(new ConfigEdit { Equalizer = eq.Clone() });
+        void Changed()
+        {
+            preview.Stop();
+            preview.Start();
+            commit.Stop();
+            commit.Start();
+        }
+
+        var enabled = new ToggleSwitch { IsOn = eq.Enabled, OnContent = "On", OffContent = "Off" };
+        Card("", "Equalizer", "Shape the sound with ten bands.", enabled, SettingKey.Equalizer);
+        var sliders = new List<Slider>();
+        var preamp = new Slider { Minimum = -12, Maximum = 12, StepFrequency = 0.5, Value = eq.PreampDb, Width = 200 };
+        var presetChoices = Presets.Select(entry => new Choice<EqPreset>(entry.Label, entry.Preset)).Append(new Choice<EqPreset>("Custom", EqPreset.Custom)).ToArray();
+        var preset = new ComboBox { ItemsSource = presetChoices, MinWidth = 180,
+            SelectedItem = presetChoices.FirstOrDefault(choice => choice.Value == eq.Preset) ?? presetChoices[^1] };
+        var settingPreset = false;
+        preset.SelectionChanged += (_, _) =>
+        {
+            if (settingPreset || preset.SelectedItem is not Choice<EqPreset> chosen || chosen.Value == EqPreset.Custom) return;
+            var entry = Presets.First(item => item.Preset == chosen.Value);
+            settingPreset = true;
+            eq.Preset = chosen.Value;
+            for (var band = 0; band < 10; band++) sliders[band].Value = entry.Gains[band];
+            preamp.Value = entry.Preamp;
+            settingPreset = false;
+            Changed();
+        };
+        Card("", "Preset", null, preset, SettingKey.Equalizer);
+        var preampLabel = new TextBlock { Text = $"{eq.PreampDb:+0.0;-0.0;0} dB", MinWidth = 52, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        preamp.ValueChanged += (_, args) =>
+        {
+            eq.PreampDb = (float)args.NewValue;
+            preampLabel.Text = $"{args.NewValue:+0.0;-0.0;0} dB";
+            Changed();
+        };
+        Card("", "Pre-amp", "Lower it when boosted bands clip.", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { preampLabel, preamp } },
+            SettingKey.Equalizer);
+
+        var bands = new Grid { ColumnSpacing = 6, Padding = new Thickness(0, 8, 0, 0) };
+        for (var band = 0; band < 10; band++)
+        {
+            bands.ColumnDefinitions.Add(new ColumnDefinition());
+            var at = band;
+            var slider = new Slider
+            {
+                Orientation = Orientation.Vertical, Minimum = -12, Maximum = 12, StepFrequency = 0.5, Height = 160,
+                Value = eq.Bands[band], HorizontalAlignment = HorizontalAlignment.Center, TickFrequency = 6,
+                TickPlacement = Microsoft.UI.Xaml.Controls.Primitives.TickPlacement.Outside,
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, $"{Bands[band]} Hz");
+            slider.ValueChanged += (_, args) =>
+            {
+                eq.Bands[at] = (float)args.NewValue;
+                if (settingPreset) return;
+                eq.Preset = EqPreset.Custom;
+                settingPreset = true;
+                preset.SelectedItem = presetChoices[^1];
+                settingPreset = false;
+                Changed();
+            };
+            sliders.Add(slider);
+            var column = new StackPanel
+            {
+                Spacing = 4,
+                Children =
+                {
+                    slider,
+                    new TextBlock { Text = Bands[band], HorizontalAlignment = HorizontalAlignment.Center, Style = Res("CaptionTextBlockStyle"),
+                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
+                },
+            };
+            Grid.SetColumn(column, band);
+            bands.Children.Add(column);
+        }
+        _body.Children.Add(new Border { Style = Res("Card"), CornerRadius = new CornerRadius(4), Child = bands });
+        void Gate() => bands.Opacity = preset.Opacity = preamp.Opacity = enabled.IsOn ? 1 : .5;
+        enabled.Toggled += (_, _) =>
+        {
+            eq.Enabled = enabled.IsOn;
+            Gate();
+            Changed();
+        };
+        Gate();
+    }
+
+    private void AddLyrics(Config config)
+    {
+        Header("Lyrics");
+        Card("", "Prefer lyrics from my files", "Use lyrics embedded in or next to your files before looking online.",
+            Toggle(config.PreferLocalLyrics, value => new ConfigEdit { PreferLocalLyrics = value }), SettingKey.PreferLocalLyrics);
+        Card("", "Romanize lyrics", "Show a Latin-letter reading under lyrics in other scripts.",
+            Toggle(config.RomanizeLyrics, value => new ConfigEdit { RomanizeLyrics = value }), SettingKey.RomanizeLyrics);
+        Card("", "Prefer word-by-word lyrics", null,
+            Toggle(config.PreferWordSyncedLyrics, value => new ConfigEdit { PreferWordSyncedLyrics = value }), SettingKey.PreferWordSyncedLyrics);
+        var latency = Session.Daemon.State is { HasOutputLatencyMs: true } state ? $" (now {state.OutputLatencyMs} ms)" : "";
+        Card("", "Match the audio device's delay", $"Shift lyrics by the output latency Kopuz measures{latency}.",
+            Toggle(config.LyricsOffsetAuto, value => new ConfigEdit { LyricsOffsetAuto = value }), SettingKey.LyricsOffsetAuto);
+        var offset = Slide(-2000, 2000, 50, config.LyricsOffsetMs, value => $"{value:+0;-0;0} ms", value => new ConfigEdit { LyricsOffsetMs = (int)Math.Round(value) });
+        offset.IsHitTestVisible = !config.LyricsOffsetAuto;
+        offset.Opacity = config.LyricsOffsetAuto ? .5 : 1;
+        Card("", "Lyrics offset", "Positive shows lines later.", offset, SettingKey.LyricsOffsetMs);
+    }
+
+    private async Task AddLibraryMoreAsync(Config config, CancellationToken token)
+    {
+        if (Session.Capabilities.Sync)
+            Card("", "Sync every", null, Picker(config.HasSyncIntervalMinutes ? config.SyncIntervalMinutes : 0u,
+                [new("Only when I ask", 0u), new("15 minutes", 15u), new("30 minutes", 30u), new("Hour", 60u), new("6 hours", 360u), new("Day", 1440u)],
+                value => new ConfigEdit { SyncIntervalMinutes = value }), SettingKey.SyncIntervalMinutes);
+
+        Header("Offline");
+        Card("", "Download quality", null, Picker(config.OfflineQuality == OfflineQuality.Unspecified ? OfflineQuality.Original : config.OfflineQuality,
+            [new("128 kbps", OfflineQuality.Kbps128), new("160 kbps", OfflineQuality.Kbps160), new("192 kbps", OfflineQuality.Kbps192),
+             new("256 kbps", OfflineQuality.Kbps256), new("320 kbps", OfflineQuality.Kbps320), new("Original", OfflineQuality.Original)],
+            value => new ConfigEdit { OfflineQuality = value }), SettingKey.OfflineQuality);
+        Card("", "Keep streamed songs for offline listening", "Kopuz caches what you stream and clears the oldest when space runs low.",
+            Toggle(!config.HasOfflineCacheEnabled || config.OfflineCacheEnabled, value => new ConfigEdit { OfflineCacheEnabled = value }), SettingKey.OfflineCacheEnabled);
+        try
+        {
+            var cache = await Session.Daemon.Api.GetOfflineCacheStatusAsync(new GetOfflineCacheStatusRequest(), cancellationToken: token);
+            const double gb = 1024d * 1024 * 1024;
+            Card("", "Cache size", null, Slide(1, 100, 1, Math.Max(1, cache.MaxBytes / gb), value => $"{value:0} GB",
+                value => new ConfigEdit { OfflineCacheMaxBytes = (ulong)(value * gb) }), SettingKey.OfflineCacheMaxBytes);
+            var clear = new Button { Content = "Clear cache", IsEnabled = cache.Tracks > 0 };
+            clear.Click += async (_, _) =>
+            {
+                if (!await Dialogs.ConfirmAsync("Clear the offline cache?", "Songs you streamed will need the network again. Downloads are kept.", "Clear")) return;
+                if (await Session.Try(cancel => Session.Daemon.Api.ClearOfflineCacheAsync(new ClearOfflineCacheRequest(), cancellationToken: cancel).ResponseAsync)) Reload();
+            };
+            Card("", "Cached songs", $"{Format.Count(cache.Tracks, "song")} · {cache.UsedBytes / 1024d / 1024:0} MB used", clear);
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+        }
+
+        Header("Radio directories");
+        foreach (var registry in config.RadioRegistries)
+        {
+            var toggle = new ToggleSwitch { IsOn = registry.Enabled, OnContent = "On", OffContent = "Off" };
+            toggle.Toggled += async (_, _) =>
+            {
+                if (toggle.IsOn)
+                {
+                    try
+                    {
+                        await Session.Daemon.Api.ValidateRadioRegistryAsync(new ValidateRadioRegistryRequest { Url = registry.Url }, cancellationToken: Session.Lifetime);
+                    }
+                    catch (RpcException error)
+                    {
+                        Session.Notify($"Couldn't turn this directory on: {error.Status.Detail}", InfoBarSeverity.Error);
+                        toggle.IsOn = false;
+                        return;
+                    }
+                }
+                Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Put = new RegistryEntry { Url = registry.Url, Enabled = toggle.IsOn, IsDefault = registry.IsDefault } } });
+            };
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { toggle } };
+            if (!registry.IsDefault)
+            {
+                var delete = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, "Remove directory");
+                delete.Click += (_, _) =>
+                {
+                    Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Remove = new RemoveRadioRegistry { Url = registry.Url } } });
+                    Reload();
+                };
+                controls.Children.Add(delete);
+            }
+            Card("", registry.IsDefault ? "Kopuz radio directory" : registry.Url, registry.IsDefault ? registry.Url : null, controls, SettingKey.RadioRegistries);
+        }
+        var add = new Button { Content = "Add directory…" };
+        add.Click += async (_, _) =>
+        {
+            var url = new TextBox { Header = "Directory address", PlaceholderText = "https://" };
+            if (await Dialogs.EditAsync("Add a radio directory", new StackPanel { Spacing = 12, MinWidth = 380, Children = { url } }, async cancel =>
+                {
+                    var value = url.Text.Trim();
+                    if (value.Length == 0) return "Enter the directory's address.";
+                    if (config.RadioRegistries.Any(entry => entry.Url == value)) return "That directory is already listed.";
+                    var info = await Session.Daemon.Api.ValidateRadioRegistryAsync(new ValidateRadioRegistryRequest { Url = value }, cancellationToken: cancel);
+                    Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Put = new RegistryEntry { Url = value, Enabled = true } } });
+                    Session.Notify($"Added a directory with {Format.Count(info.Stations, "station")}", InfoBarSeverity.Success);
+                    return null;
+                }, "Add")) Reload();
+        };
+        Card("", "Another directory", "Any radio directory in Kopuz's format.", add);
+
+        Header("Covers");
+        Card("", "Fetch missing covers", "Look up covers online for albums that have none.",
+            Toggle(config.AutoFetchCovers, value => new ConfigEdit { AutoFetchCovers = value }), SettingKey.AutoFetchCovers);
+        try
+        {
+            var artwork = await Session.Daemon.Api.GetArtworkSettingsAsync(new GetArtworkSettingsRequest(), cancellationToken: token);
+            if (artwork.Fields.Count > 0)
+            {
+                var edit = new Button { Content = "Settings…" };
+                edit.Click += async (_, _) =>
+                {
+                    var form = new SchemaForm(artwork.Fields);
+                    await Dialogs.EditAsync("Cover providers", form.Body, async cancel =>
+                    {
+                        var request = new SetArtworkSettingsRequest();
+                        request.Values.AddRange(form.Answers(secret: false, changesOnly: true));
+                        request.Values.AddRange(form.Answers(secret: true));
+                        if (request.Values.Count > 0) await Session.Daemon.Api.SetArtworkSettingsAsync(request, cancellationToken: cancel);
+                        return null;
+                    });
+                };
+                Card("", "Cover providers", "Where Kopuz looks for covers, and the keys it uses.", edit);
+            }
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+        }
+    }
+
+    private async Task AddIntegrationsAsync(CancellationToken token)
+    {
+        Header("Integrations");
+        var integrations = await Session.Daemon.Api.GetIntegrationsAsync(new GetIntegrationsRequest(), cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (integrations.Integrations.Count == 0)
+        {
+            _body.Children.Add(Message("", "No integrations", "Plugins and services that connect to Kopuz show up here."));
+            return;
+        }
+        foreach (var integration in integrations.Integrations)
+        {
+            var name = WireText.Render(integration.Name, integration.Id);
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (integration.Fields.Count > 0)
+            {
+                var configure = new Button { Content = "Settings…" };
+                configure.Click += async (_, _) =>
+                {
+                    var form = new SchemaForm(integration.Fields);
+                    if (await Dialogs.EditAsync(name, form.Body, async cancel =>
+                        {
+                            var request = new SetIntegrationSettingsRequest { Id = integration.Id };
+                            request.Values.AddRange(form.Answers(secret: false, changesOnly: true));
+                            request.Values.AddRange(form.Answers(secret: true));
+                            if (request.Values.Count > 0) await Session.Daemon.Api.SetIntegrationSettingsAsync(request, cancellationToken: cancel);
+                            return null;
+                        })) Reload();
+                };
+                controls.Children.Add(configure);
+            }
+            if (integration.Connect == ConnectKind.WebSignIn)
+            {
+                var connect = new Button { Content = integration.Configured ? "Connect again" : "Connect" };
+                if (!integration.Configured) connect.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+                connect.Click += async (_, _) =>
+                {
+                    connect.IsEnabled = false;
+                    Session.Notify($"Finish connecting {name} in your browser…");
+                    if (await Session.Try(cancel => Session.Daemon.Api.AuthenticateIntegrationAsync(new IntegrationId { Id = integration.Id }, cancellationToken: cancel).ResponseAsync))
+                        Reload();
+                    connect.IsEnabled = true;
+                };
+                controls.Children.Add(connect);
+            }
+            if (integration.Configured)
+            {
+                var clear = new Button { Content = "Disconnect" };
+                clear.Click += async (_, _) =>
+                {
+                    if (!await Dialogs.ConfirmAsync($"Disconnect {name}?", "Kopuz forgets its settings and sign-in.", "Disconnect")) return;
+                    if (await Session.Try(cancel => Session.Daemon.Api.ClearIntegrationAsync(new IntegrationId { Id = integration.Id }, cancellationToken: cancel).ResponseAsync))
+                        Reload();
+                };
+                controls.Children.Add(clear);
+            }
+            Card("", name, integration.Configured ? "Connected" : "Not set up", controls);
+        }
+    }
+
+    private async Task AddPluginsAsync(CancellationToken token)
+    {
+        var catalog = await Session.Daemon.Api.GetPluginsAsync(new GetPluginsRequest(), cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        var installed = catalog.Plugins.Where(plugin => plugin.HasInstalledVersion).ToList();
+        var available = catalog.Plugins.Where(plugin => !plugin.HasInstalledVersion).ToList();
+        Header("Installed");
+        if (installed.Count == 0) _body.Children.Add(new TextBlock { Text = "No plugins installed.", Style = Res("Secondary") });
+        foreach (var plugin in installed) PluginCard(plugin);
+        Header("Available");
+        if (catalog.HasMarketplaceError)
+            _body.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Couldn't reach the plugin marketplace", Message = catalog.MarketplaceError });
+        else if (available.Count == 0)
+            _body.Children.Add(new TextBlock { Text = "Nothing new in the marketplace.", Style = Res("Secondary") });
+        foreach (var plugin in available) PluginCard(plugin);
+    }
+
+    private static string Hosts(IEnumerable<string> hosts) => string.Join(", ", hosts.Select(host => host == "$server" ? "your server" : host));
+
+    private void PluginCard(PluginInfo plugin)
+    {
+        var details = Format.Join(plugin.Author.Length > 0 ? $"by {plugin.Author}" : null,
+            plugin.HasInstalledVersion ? $"v{plugin.InstalledVersion}" : plugin.HasAvailableVersion ? $"v{plugin.AvailableVersion}" : null,
+            plugin.System ? "Built in" : null,
+            plugin.Network.Count > 0 ? $"Reaches {Hosts(plugin.Network)}" : null);
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (!plugin.System)
+        {
+            if (!plugin.HasInstalledVersion || plugin.Update is not null)
+            {
+                var install = new Button { Content = plugin.HasInstalledVersion ? "Update" : "Install", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+                install.Click += async (_, _) =>
+                {
+                    var hosts = plugin.Network.ToList();
+                    if (hosts.Count > 0 && !await Dialogs.ConfirmAsync($"{(plugin.HasInstalledVersion ? "Update" : "Install")} {plugin.Name}?",
+                            $"It will be able to reach {Hosts(hosts)}.", "Allow")) return;
+                    install.IsEnabled = false;
+                    var request = new InstallPluginRequest { Id = plugin.Id };
+                    request.Network.AddRange(hosts);
+                    if (await Session.Try(cancel => Session.Daemon.Api.InstallPluginAsync(request, cancellationToken: cancel).ResponseAsync)) Reload();
+                    install.IsEnabled = true;
+                };
+                controls.Children.Add(install);
+            }
+            if (plugin.HasInstalledVersion)
+            {
+                var remove = new Button { Content = "Remove" };
+                remove.Click += async (_, _) =>
+                {
+                    if (!await Dialogs.ConfirmAsync($"Remove {plugin.Name}?", "Its settings go with it.", "Remove")) return;
+                    if (await Session.Try(cancel => Session.Daemon.Api.UninstallPluginAsync(new PluginId { Id = plugin.Id }, cancellationToken: cancel).ResponseAsync)) Reload();
+                };
+                controls.Children.Add(remove);
+            }
+        }
+        Card("", plugin.Name, Format.Join(plugin.Description, details), controls);
+    }
+
+    private void AddGeneral(Config config)
+    {
+        Header("General");
+        var check = new Button { Content = "Check now" };
+        check.Click += async (_, _) =>
+        {
+            check.IsEnabled = false;
+            try
+            {
+                var status = await Session.Daemon.Api.CheckForUpdateAsync(new CheckForUpdateRequest(), cancellationToken: Session.Lifetime);
+                if (status.StateCase == UpdateStatus.StateOneofCase.Current) Session.Notify("Kopuz is up to date", InfoBarSeverity.Success);
+            }
+            catch (RpcException error)
+            {
+                Session.Error(error);
+            }
+            check.IsEnabled = true;
+        };
+        Card("", "Check for updates automatically", null,
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { check, Toggle(config.AutoCheckUpdates, value => new ConfigEdit { AutoCheckUpdates = value }) } },
+            SettingKey.AutoCheckUpdates);
+        Card("", "Keep running in the notification area", "Closing the window keeps Kopuz playing from the tray.",
+            Toggle(config.MinimizeToTray, value => new ConfigEdit { MinimizeToTray = value }), SettingKey.MinimizeToTray);
+
+        Header("Troubleshooting");
+        Card("", "Detailed logs", "Record more to the log files. Slower; turn it off when you're done.",
+            Toggle(config.TracingEnabled, value => new ConfigEdit { TracingEnabled = value }), SettingKey.TracingEnabled);
+        var logs = new Button { Content = "Open folder" };
+        logs.Click += async (_, _) =>
+        {
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "kopuz");
+            var folder = Directory.Exists(Path.Combine(root, "logs")) ? Path.Combine(root, "logs") : root;
+            Directory.CreateDirectory(folder);
+            await Windows.System.Launcher.LaunchFolderPathAsync(folder);
+        };
+        Card("", "Log files", "Attach these when reporting a problem.", logs);
     }
 
     private static async Task<List<Choice<string>>> OutputDevicesAsync(CancellationToken token)

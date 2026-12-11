@@ -56,7 +56,11 @@ public sealed partial class MainWindow : Window
         _theme = ReadTheme();
         ApplyTheme();
         _colors.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
-        Session.ConfigChanged += () => ApplyTheme();
+        Session.ConfigChanged += () =>
+        {
+            ApplyTheme();
+            ApplyLayout();
+        };
 
         Daemon.PropertyChanged += OnDaemonChanged;
         Daemon.TrackChanged += UpdateMiniPlayer;
@@ -204,6 +208,21 @@ public sealed partial class MainWindow : Window
             global::Kopuz.Theme.SaveLook(value);
             ApplyTheme();
         }
+    }
+
+    /// <summary>The layout settings the Kopuz app shares: player bar position, the source switcher, animations.</summary>
+    private void ApplyLayout()
+    {
+        if (Session.Config is not { } config || _closed) return;
+        var top = config.PlayerBarPosition == PlayerBarPosition.Top;
+        Grid.SetRow(Player, top ? 1 : 2);
+        Grid.SetRow(Nav, top ? 2 : 1);
+        Root.RowDefinitions[1].Height = top ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        Root.RowDefinitions[2].Height = top ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        Player.BorderOnTop = !top;
+        SourceButton.Visibility = config.ShowSourceToggle && NowPlayingHost.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.NavigationThemeTransition() };
+        UpdateDragRegions();
     }
 
     internal Palette CurrentPalette => Palette.Resolve(Session.Config?.Theme, Session.Config);
@@ -549,6 +568,7 @@ public sealed partial class MainWindow : Window
             BackButton.IsEnabled = ContentFrame.CanGoBack;
             _nowPlaying?.Deactivate();
         }
+        ApplyLayout();
         UpdateCaptionColors();
         UpdateDragRegions();
     }
