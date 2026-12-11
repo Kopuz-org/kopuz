@@ -174,6 +174,7 @@ private struct Hero: View {
                 .scaleEffect(1.4)
                 .blur(radius: 50, opaque: true)
                 .saturation(1.3)
+                .drawingGroup()
                 .overlay {
                     LinearGradient(
                         colors: [.black.opacity(0.55), .black.opacity(0.2)],

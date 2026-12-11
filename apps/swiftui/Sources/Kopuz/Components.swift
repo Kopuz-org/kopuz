@@ -100,22 +100,27 @@ struct TrackRow: View {
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 40, alignment: .trailing)
-            Menu {
-                TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(.rect)
+            // Built only under the pointer: a Menu is an AppKit popup button holding the whole
+            // TrackMenu, and making one for every row that scrolls in stalls the scroll.
+            Group {
+                if hovering {
+                    Menu {
+                        TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(.rect)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("More")
+                }
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("More")
-            .opacity(hovering ? 1 : 0)
-            .allowsHitTesting(hovering)
+            .frame(width: 22, height: 22)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
