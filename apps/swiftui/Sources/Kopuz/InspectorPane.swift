@@ -1,0 +1,683 @@
+import KopuzProto
+import SwiftUI
+
+struct InspectorPane: View {
+    private var shell: Shell { .shared }
+
+    var body: some View {
+        @Bindable var shell = shell
+        VStack(spacing: 0) {
+            Picker("Pane", selection: $shell.pane) {
+                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                    Text(pane.title).tag(pane)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            Group {
+                switch shell.pane {
+                case .queue: QueuePane()
+                case .lyrics: LyricsPane()
+                case .panels:
+                    if let key = Daemon.shared.track?.key {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 18) {
+                                PluginPanels(place: .nowPlaying, target: .trackKey(key))
+                            }
+                            .padding(.vertical, 12)
+                        }
+                    } else {
+                        ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background {
+            if shell.pane == .lyrics {
+                LyricsWash()
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+        }
+        .environment(\.colorScheme, shell.pane == .lyrics ? .dark : colorScheme)
+        .animation(.smooth(duration: 0.3), value: shell.pane)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+}
+
+/// The playing song's colours behind its lyrics, the way Music sets its lyrics pane apart from
+/// the queue. It drifts only while playing and motion is allowed.
+private struct LyricsWash: View {
+    private var daemon: Daemon { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        let track = daemon.track
+        CoverWash(
+            ref: track?.hasArtwork == true ? track?.artwork : nil,
+            animate: daemon.playing && Shell.shared.inspector && Shell.shared.barInView
+                && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
+        )
+        // Deeper than the full-window wash: the pane sits beside a page, not over the whole window.
+        .overlay(Color.black.opacity(0.2))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Now playing, then what comes next: drag to reorder, delete or the context menu to remove, and
+/// the footer clears or shuffles everything after the current song.
+struct QueuePane: View {
+    private var daemon: Daemon { .shared }
+    @State private var items: [Kopuz_V1_QueueItem] = []
+    @State private var selection: Set<UInt32> = []
+    @AppStorage("queue.history") private var showsHistory = false
+
+    private var current: UInt32? { daemon.queueIndex }
+    /// How many played songs the pane reads back.
+    private static let historyWindow: UInt32 = 100
+
+    var body: some View {
+        let position = current ?? 0
+        let upcoming = items.filter { current == nil ? true : $0.index > position }
+        let history = current == nil ? [] : items.filter { $0.index < position }
+        List(selection: $selection) {
+            if !history.isEmpty {
+                Section {
+                    if showsHistory {
+                        ForEach(history, id: \.index) { item in
+                            QueueRow(track: item.track, current: false)
+                                .opacity(0.6)
+                        }
+                    }
+                } header: {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { showsHistory.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            header(LocalizedStringKey(fluent("queue_history")))
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(showsHistory ? 90 : 0))
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if let track = daemon.track {
+                Section {
+                    QueueRow(track: track, current: true)
+                        .selectionDisabled()
+                } header: {
+                    header("Now Playing")
+                }
+            }
+            Section {
+                if upcoming.isEmpty {
+                    Text("No Songs Up Next")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                        .selectionDisabled()
+                }
+                ForEach(upcoming, id: \.index) { item in
+                    QueueRow(track: item.track, current: false)
+                }
+                .onMove { from, to in move(upcoming, from: from, to: to) }
+                .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
+                .dropDestination(for: String.self) { keys, offset in
+                    insert(keys, at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    header("Playing Next")
+                    Spacer()
+                    if daemon.track != nil, daemon.capabilities.playlists != .none {
+                        Button(fluent("save_queue_as_playlist"), systemImage: "text.badge.plus") { save() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help(fluent("save_queue_as_playlist"))
+                    }
+                    if !upcoming.isEmpty {
+                        Button("Clear") { clear(upcoming) }
+                            .buttonStyle(.borderless)
+                            .font(.callout)
+                            .help("Clear Up Next")
+                        Menu {
+                            Button("Shuffle Up Next", systemImage: "shuffle") { daemon.editQueue(.shuffleUpcoming(.init())) }
+                            if daemon.capabilities.mixRadio {
+                                Button("Start a Mix from the Queue", systemImage: "dot.radiowaves.left.and.right") {
+                                    daemon.play(.with { $0.mixRadio = .with { $0.keys = items.map(\.track.key) } })
+                                }
+                            }
+                            Divider()
+                            Button("Clear Up Next", systemImage: "xmark.circle", role: .destructive) { clear(upcoming) }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.callout.weight(.medium))
+                                .frame(width: 22, height: 22)
+                                .contentShape(.rect)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Queue Actions")
+                    }
+                }
+            }
+        }
+        .listStyle(.inset)
+        .scrollContentBackground(.hidden)
+        .overlay {
+            if daemon.track == nil && upcoming.isEmpty {
+                ContentUnavailableView(
+                    "Nothing Playing",
+                    systemImage: "list.bullet",
+                    description: Text("Songs you play or add to the queue show up here.")
+                )
+            }
+        }
+        .contextMenu(forSelectionType: UInt32.self) { indexes in
+            menu(for: indexes)
+        } primaryAction: { indexes in
+            if let index = indexes.first { daemon.jump(to: index) }
+        }
+        .onDeleteCommand { remove(Array(selection)) }
+        .dropDestination(for: String.self) { keys, _ in
+            insert(keys, at: (upcoming.last?.index ?? position) + 1)
+            return !keys.isEmpty
+        }
+        .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")") {
+            guard let api = daemon.api else { return }
+            let start = current ?? 0
+            let from = start > Self.historyWindow ? start - Self.historyWindow : 0
+            if let window = try? await api.getQueue(.with {
+                $0.offset = from
+                $0.limit = 200 + (start - from)
+            }) {
+                items = window.items
+            }
+        }
+    }
+
+    private func header(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(.primary)
+            .textCase(nil)
+    }
+
+    @ViewBuilder
+    private func menu(for indexes: Set<UInt32>) -> some View {
+        let picked = items.filter { indexes.contains($0.index) }
+        if picked.count == 1, let index = picked.first?.index, let item = picked.first {
+            let last = items.map(\.index).max() ?? index
+            TrackMenu(track: item.track, play: { daemon.jump(to: index) }, edits: RowEdits(
+                moveUp: index > 0 ? { shift(index, to: index - 1) } : nil,
+                moveDown: index < last ? { shift(index, to: index + 1) } : nil,
+                remove: { remove([index]) },
+                removeTitle: "Remove from Queue"
+            ))
+        } else if !picked.isEmpty {
+            TrackMenu(tracks: picked.map(\.track), edits: RowEdits(
+                remove: { remove(picked.map(\.index)) },
+                removeTitle: "Remove from Queue"
+            ))
+        }
+    }
+
+    private func shift(_ from: UInt32, to: UInt32) {
+        daemon.editQueue(.move(.with {
+            $0.from = from
+            $0.to = to
+        }))
+    }
+
+    private func remove(_ indexes: [UInt32]) {
+        let removed = items.filter { indexes.contains($0.index) }.sorted { $0.index < $1.index }
+        daemon.removeFromQueue(indexes)
+        items.removeAll { indexes.contains($0.index) }
+        selection = []
+        guard let first = removed.first else { return }
+        let what = removed.count == 1 ? first.track.title : counted(removed.count, "song")
+        daemon.raise(Notice(level: .info, text: String(localized: "Removed \(what) from Queue")) { [daemon] in
+            // Lowest index first, so each song lands back where it was.
+            for item in removed {
+                daemon.editQueue(.insert(.with {
+                    $0.index = item.index
+                    $0.keys = [item.track.key]
+                }))
+            }
+        })
+    }
+
+    /// Songs dragged in land at `index`, or simply play when there is no queue to put them in.
+    private func insert(_ keys: [String], at index: UInt32) {
+        guard !keys.isEmpty else { return }
+        if daemon.track == nil {
+            daemon.play(.with { $0.tracks = .with { $0.keys = keys } })
+        } else {
+            daemon.editQueue(.insert(.with {
+                $0.index = index
+                $0.keys = keys
+            }))
+        }
+    }
+
+    /// The whole queue, played songs included, as the songs of a new playlist.
+    private func save() {
+        Task {
+            guard let queue = await daemon.perform({ try await $0.getQueueSnapshot(.init()) }) else { return }
+            let order = queue.shuffleOrder.count == queue.items.count ? queue.shuffleOrder.map(Int.init) : Array(queue.items.indices)
+            // Play order maps back to listing order, so the playlist reads as the queue was built.
+            var tracks = queue.items
+            for (at, row) in order.enumerated() where tracks.indices.contains(row) { tracks[row] = queue.items[at] }
+            Shell.shared.prompt = .newPlaylist(tracks)
+        }
+    }
+
+    private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
+        let keys = upcoming.map(\.track.key)
+        daemon.editQueue(.clearUpcoming_p(.init()))
+        daemon.raise(Notice(level: .info, text: String(localized: "Cleared Up Next")) { [daemon] in
+            daemon.editQueue(.replaceUpcoming(.with { $0.keys = keys }))
+        })
+    }
+
+    private func move(_ upcoming: [Kopuz_V1_QueueItem], from offsets: IndexSet, to destination: Int) {
+        guard let first = offsets.first else { return }
+        let from = upcoming[first].index
+        let to: UInt32 = destination >= upcoming.count
+            ? (upcoming.last?.index ?? from)
+            : upcoming[destination > first ? destination - 1 : destination].index
+        guard from != to else { return }
+        daemon.editQueue(.move(.with {
+            $0.from = from
+            $0.to = to
+        }))
+        var reordered = upcoming
+        reordered.move(fromOffsets: offsets, toOffset: destination)
+        items = items.filter { $0.index <= (current ?? 0) && current != nil } + reordered
+    }
+}
+
+private struct QueueRow: View {
+    let track: Track
+    let current: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Artwork(ref: track.hasArtwork ? track.artwork : nil)
+                .cover(40, radius: 5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title)
+                    .fontWeight(current ? .semibold : .regular)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help("\(track.title)\n\(track.artist)")
+        }
+        .padding(.vertical, 3)
+        .contentShape(.rect)
+        .background {
+            // Bleeds into the list's row inset so it lines up with the selection highlight.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(.quaternary.opacity(hovering ? 1 : 0))
+                .padding(.horizontal, -6)
+                .padding(.vertical, -2)
+        }
+        .scrollQuietHover($hovering)
+    }
+}
+
+/// Lyrics the way Music sets them: large bold lines, the current one bright and every other one
+/// dimmed and softened. Synced lyrics follow the playhead and a click on a line seeks there;
+/// plain lyrics read as one block of the same type.
+struct LyricsPane: View {
+    private var daemon: Daemon { .shared }
+    var large = false
+    @State private var lyrics: Kopuz_V1_Lyrics?
+    @State private var loading = false
+
+    /// The last song's lyrics, so a pane that opens shows them on its first frame and travels in
+    /// with Now Playing or the inspector instead of popping in after the fetch.
+    @MainActor private static var cache: (key: String, lyrics: Kopuz_V1_Lyrics?)?
+
+    init(large: Bool = false) {
+        self.large = large
+        if let cache = Self.cache, cache.key == Daemon.shared.track?.key {
+            _lyrics = State(initialValue: cache.lyrics)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let lyrics, !lyrics.synced.isEmpty {
+                SyncedLyrics(lines: lyrics.synced, large: large)
+            } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
+                ScrollView {
+                    Text(lyrics.plain)
+                        .font(LyricsType.font(large: large))
+                        .lineSpacing(large ? 12 : 8)
+                        .foregroundStyle(.primary.opacity(0.92))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, LyricsType.inset(large: large))
+                        .padding(.vertical, 36)
+                }
+                .scrollIndicators(.never)
+                .lyricsEdgeFade()
+            } else if loading {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView(
+                    "No Lyrics",
+                    systemImage: "quote.bubble",
+                    description: daemon.track == nil
+                        ? Text("Play a song to see its lyrics.")
+                        : Text("Lyrics aren't available for this song.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: daemon.track?.key) {
+            guard let key = daemon.track?.key, let api = daemon.api else {
+                lyrics = nil
+                return
+            }
+            if let cache = Self.cache, cache.key == key {
+                lyrics = cache.lyrics
+                return
+            }
+            lyrics = nil
+            loading = true
+            let fetched = try? await api.getLyrics(.with { $0.key = key })
+            loading = false
+            guard !Task.isCancelled else { return }
+            lyrics = fetched
+            if fetched != nil { Self.cache = (key, fetched) }
+        }
+    }
+}
+
+/// Large lyrics live in Now Playing; the others in the inspector, whose content stays alive
+/// while it is closed and so has to stop following the playhead on its own.
+@MainActor
+private func lyricsInView(large: Bool) -> Bool {
+    let shell = Shell.shared
+    return large ? shell.onScreen : shell.inspector && shell.barInView
+}
+
+private enum LyricsType {
+    static func font(large: Bool) -> Font {
+        .system(size: large ? 34 : 22, weight: .bold)
+    }
+
+    static func inset(large: Bool) -> CGFloat {
+        large ? 8 : 22
+    }
+}
+
+private extension View {
+    /// Lines fade out at the top and bottom of the column rather than cut off at its edges.
+    func lyricsEdgeFade() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 64)
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 88)
+            }
+        }
+    }
+}
+
+/// The lines of synced lyrics. A tiny clock view follows the playhead and only moves `active`
+/// when the line changes, so the lines are laid out once per line change instead of every tick.
+/// While the pointer is over the lyrics or they are being scrolled, every line is sharp so it
+/// can be read and clicked, and the column stops following the playhead until a moment after.
+private struct SyncedLyrics: View {
+    private var daemon: Daemon { .shared }
+    let lines: [Kopuz_V1_LyricLine]
+    let large: Bool
+    @State private var active: Int?
+    /// Off until the column has scrolled to the current line, so it is never seen getting there.
+    @State private var placed = false
+    @State private var hovering = false
+    @State private var scrolling = false
+    /// Stays on a moment after the pointer leaves or the scroll settles, so the blur does not
+    /// snap back while the eye is still on a line.
+    @State private var browsing = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    /// How far the speakers lag the daemon's clock, as the lyrics settings say to count it.
+    private var delay: TimeInterval {
+        let config = Preferences.shared.config
+        if config.lyricsOffsetAuto {
+            return daemon.state.hasOutputLatencyMs ? Double(daemon.state.outputLatencyMs) / 1000 : 0
+        }
+        return Double(config.lyricsOffsetMs) / 1000
+    }
+
+    private var inView: Bool { lyricsInView(large: large) }
+
+    /// The song opens on a gap long enough to show the waiting dots above the first line.
+    private var intro: Bool { (lines.first?.startMs ?? 0) >= 3000 }
+
+    init(lines: [Kopuz_V1_LyricLine], large: Bool) {
+        self.lines = lines
+        self.large = large
+        _active = State(initialValue: line(at: Daemon.shared.position()))
+    }
+
+    private func line(at position: TimeInterval) -> Int? {
+        let now = UInt64(max(0, position - delay) * 1000)
+        return lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: large ? 30 : 22) {
+                        if intro {
+                            LyricLineView(
+                                line: nil,
+                                large: large,
+                                style: style(-1),
+                                seek: { daemon.seek(to: 0) }
+                            )
+                            .id(-1)
+                        }
+                        ForEach(lines.indices, id: \.self) { index in
+                            LyricLineView(
+                                line: lines[index],
+                                large: large,
+                                style: style(index),
+                                seek: {
+                                    guard daemon.track?.seekable != false else { return }
+                                    daemon.seek(to: Double(lines[index].startMs) / 1000 + delay)
+                                }
+                            )
+                            .id(index)
+                        }
+                    }
+                    .padding(.horizontal, LyricsType.inset(large: large))
+                    // Room above the first line and below the last for either to reach the anchor.
+                    .padding(.top, max(geometry.size.height * Self.anchor - 20, 40))
+                    .padding(.bottom, max(geometry.size.height * (1 - Self.anchor), 40))
+                }
+                .scrollIndicators(.never)
+                .lyricsEdgeFade()
+                .opacity(placed ? 1 : 0)
+                .onAppear {
+                    follow(proxy, animated: false)
+                    // The scroll lands on the next pass; the lines fade in with the opening
+                    // Now Playing or inspector once they sit where they belong.
+                    DispatchQueue.main.async {
+                        withAnimation(NowPlayingView.motion(reduced: reduceMotion)) { placed = true }
+                    }
+                }
+                .onHover { inside in
+                    hovering = inside
+                    if inside { browsing = true }
+                }
+                .onScrollPhaseChange { _, phase in
+                    scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                    if scrolling { browsing = true }
+                }
+                .task(id: hovering || scrolling) {
+                    guard !hovering, !scrolling, browsing else { return }
+                    try? await Task.sleep(for: .seconds(0.6))
+                    guard !Task.isCancelled else { return }
+                    browsing = false
+                    follow(proxy, animated: true)
+                }
+                .background {
+                    TimelineView(.playhead(every: 0.2, paused: !daemon.playing || !inView)) { _ in
+                        let current = line(at: daemon.position())
+                        Color.clear
+                            .onChange(of: current, initial: true) { _, current in active = current }
+                    }
+                }
+                .onChange(of: active) { old, new in
+                    guard !scrolling else { return }
+                    // A line or two glides; a longer way (a seek, or a pane coming back after the
+                    // song moved on while it was hidden) lands at once.
+                    let near = old.flatMap { old in new.map { abs($0 - old) <= 2 } } ?? false
+                    follow(proxy, animated: near && inView)
+                }
+            }
+        }
+    }
+
+    /// The active line sits about a third of the way down, as in Music.
+    private static let anchor: CGFloat = 0.34
+
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let active else { return }
+        let target = UnitPoint(x: 0, y: Self.anchor)
+        if !animated || reduceMotion {
+            proxy.scrollTo(active, anchor: target)
+        } else {
+            withAnimation(.smooth(duration: 0.45)) {
+                proxy.scrollTo(active, anchor: target)
+            }
+        }
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    /// Opacity and blur for the line at `index`: sharp and bright when current, otherwise dimmed
+    /// and blurred about a point per line of distance, passed lines dimmer than coming ones.
+    private func style(_ index: Int) -> LyricLineView.Style {
+        guard let active else {
+            return .init(current: false, browsing: browsing, opacity: 0.42, blur: 0)
+        }
+        if index == active { return .init(current: true, browsing: browsing, opacity: 1, blur: 0) }
+        let distance = abs(index - active)
+        let passed = index < active
+        let opacity = browsing ? (passed ? 0.5 : 0.6) : (passed ? 0.22 : max(0.42 - Double(distance - 1) * 0.04, 0.24))
+        let blur = browsing || reduceMotion ? 0 : min(CGFloat(distance), large ? 7 : 5) * (large ? 1 : 0.8)
+        return .init(current: false, browsing: browsing, opacity: opacity, blur: blur)
+    }
+}
+
+private struct LyricLineView: View {
+    struct Style: Equatable {
+        var current: Bool
+        var browsing: Bool
+        var opacity: Double
+        var blur: CGFloat
+    }
+
+    /// The line, or nil for the gap before the first one.
+    let line: Kopuz_V1_LyricLine?
+    let large: Bool
+    let style: Style
+    let seek: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let line, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(line.text)
+                    .font(LyricsType.font(large: large))
+                    .lineSpacing(large ? 4 : 2)
+                if line.hasRomanized, !line.romanized.isEmpty {
+                    Text(line.romanized)
+                        .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))
+                }
+            } else {
+                PulsingDots(large: large, active: style.current)
+            }
+        }
+        .foregroundStyle(.primary.opacity(style.opacity))
+        .blur(radius: style.blur)
+        // Inside the line-change animation so that, when both change at once, browsing's
+        // timing wins: sharpening for reading has to start the moment the pointer arrives.
+        .animation(reduceMotion ? nil : style.browsing ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3), value: style.browsing)
+        .animation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.3), value: style)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.primary.opacity(hovering ? 0.08 : 0))
+        }
+        .padding(.horizontal, -10)
+        .contentShape(.rect(cornerRadius: 12, style: .continuous))
+        .onTapGesture(perform: seek)
+        .scrollQuietHover($hovering)
+        .animation(.snappy(duration: 0.15), value: hovering)
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+}
+
+/// Three dots that breathe while an instrumental gap plays, still when it is not the current one.
+private struct PulsingDots: View {
+    let large: Bool
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        let size: CGFloat = large ? 12 : 9
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !pulsing)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            HStack(spacing: size * 0.7) {
+                ForEach(0..<3) { index in
+                    let phase = pulsing ? (sin(t * 3.2 - Double(index) * 0.7) + 1) / 2 : 1
+                    Circle()
+                        .frame(width: size, height: size)
+                        .opacity(0.45 + phase * 0.55)
+                        .scaleEffect(0.8 + phase * 0.25)
+                }
+            }
+        }
+        .frame(height: large ? 40 : 28, alignment: .leading)
+        .accessibilityLabel("Instrumental")
+    }
+
+    private var pulsing: Bool {
+        active && lyricsInView(large: large) && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
+    }
+}

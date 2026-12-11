@@ -1,0 +1,121 @@
+# Kopuz for macOS (SwiftUI)
+
+A native macOS frontend for `kopuzd`, written in SwiftUI. It talks to the daemon only through the
+gRPC contract in `shared/proto/proto/kopuz.proto`, using [grpc-swift 2](https://github.com/grpc/grpc-swift-2)
+over the daemon's Unix socket.
+
+## Building
+
+It is a Swift package, outside every Cargo workspace. It needs Xcode 26 or newer, macOS 15, and
+`protoc` on `PATH` (or `PROTOC_PATH`); the client and messages are generated from the shared proto
+at build time by grpc-swift-protobuf's build plugin.
+
+```sh
+./bundle.sh            # build/Kopuz.app, release
+./bundle.sh debug
+KOPUZD=/path/to/kopuzd ./bundle.sh   # ship a kopuzd inside the app
+open build/Kopuz.app
+```
+
+`bundle.sh` builds with SwiftPM's native build system on purpose. The default build system stamps
+the deployment target (15.0) as the SDK version in the binary, and macOS 26 and later then run the
+app in compatibility mode, with the controls from before Liquid Glass. Check with
+`otool -l build/Kopuz.app/Contents/MacOS/Kopuz | grep -A3 LC_BUILD_VERSION`: `sdk` must be 26 or
+newer.
+
+From the nix dev shell, run it with a clean environment so Swift does not pick up nix's compiler
+flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bundle.sh`.
+
+## Layout
+
+```
+apps/swiftui/
+  Package.swift
+  bundle.sh             builds Kopuz.app with the native build system and the Fluent catalogs
+  Sources/KopuzProto/   the contract: a symlink to kopuz.proto plus the generator config
+  Sources/Kopuz/
+    Daemon.swift        the connection: socket, event stream, player state, notices, commands
+    Shell.swift         window state: sidebar selection, navigation path, search, prompts
+    Strings.swift       reads the shared Fluent catalogs, for the labels the daemon sends as keys
+    ContentView.swift   NavigationSplitView, sidebar, source menu, inspector, overlays
+    PlayerBar.swift     the floating glass player bar
+    NowPlaying.swift    the full-window player, the playlist prompt, the tag editor, the toast
+    HomePage.swift, LibraryPage.swift, DetailPages.swift, SearchPage.swift, InspectorPane.swift
+    CatalogPages.swift  a source's own feed, pages, albums, playlists and artists; Discover
+    MorePages.swift     Radio, Genres and Listening stats
+    Downloads.swift     downloads from a link or a search, kept songs, history, downloader options
+    Plugins.swift       plugin actions in menus, plugin panels, the plugin catalog
+    Hub.swift           the Hub account (sign-in, sync, account key, devices) and Jam
+    Extras.swift        folders, account switching, external devices, ratings, artist info
+    Settings.swift      the Settings scene: every daemon setting as a typed ConfigEdit
+    SourcesSettings.swift, SchemaForm.swift   sources and integrations from the daemon's FieldSpecs
+    Artwork.swift, Components.swift   covers, track rows, tiles, shelves, menus
+```
+
+## Look
+
+The information architecture is the GPUI app's: a sidebar with Home, Library, Favorites and
+Playlists, search in the toolbar, the source switcher at the top right, and a three-part player
+bar. The chrome is the system's own: `NavigationSplitView`, a unified toolbar with `.searchable`,
+a `Table` for songs, an `.inspector` for Up Next and Lyrics, SF Symbols, the accent color, and
+Liquid Glass on the player bar from macOS 26 (a material panel before it).
+
+## Connecting to the daemon
+
+- The socket is `KOPUZ_SOCKET`, else `~/Library/Caches/kopuz/kopuzd.sock`, or `kopuzd.sock` under
+  `KOPUZ_RUNTIME_DIR`, matching `proto::default_socket_path`. Its 0600 mode is the access control.
+- The transport sets `:authority` to `localhost`. Left alone, grpc-swift sends the socket path,
+  which the daemon's HTTP/2 server rejects as malformed.
+- When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`, beside
+  the binary, or `PATH`, like `client::launch`. An app bundle should ship kopuzd beside itself.
+- `Subscribe` is the one event stream: `PlayerState`, `Position` (anchor plus the daemon's clock;
+  keep one offset and interpolate), `QueueChanged`, `LibraryInvalidated`, `Resync` (re-read
+  everything), `Notice`, job progress, `ConfigChanged`, `SourceStatus`, `NetworkStatus`. When it
+  ends, reconnect and re-read.
+
+## What it covers
+
+- Home (the library's recents plus the source's own feed), Library (songs table, albums,
+  artists, playlists), Favorites, Genres, Radio, Listening stats, and Discover and the source's
+  pages (Explore, Charts, Moods and so on) where `SourceCapabilities` says it has them.
+- Album, artist, playlist and genre pages, and the source's catalog albums, playlists and artists
+  with their shelves, chips, Save and Follow.
+- Search with the source's filters, suggestions as you type, its shelves and more results on
+  request. The player bar, a full-window Now Playing (Shift-Command-F) with lyrics or the queue,
+  and the inspector with Up Next (reorder, remove, clear, shuffle) and synced, romanized lyrics.
+- Playlists: create, rename, delete, add from any song's menu or by dropping songs on the sidebar,
+  remove from a playlist. Stations from a song, album or playlist. Tag editing where the source
+  allows it.
+- Settings (Command-comma): updates, library sync, offline mode and the offline cache, output
+  device, crossfade, ReplayGain, the equalizer with live preview, lyrics, sources (add with the
+  service's own form, sign in, test, edit, remove), integrations, Discord, remote access, Hub
+  sync and logging. A setting a managed file, drop-in or environment variable pins shows as locked
+  with the file or variable that pins it.
+- Daemon notices as a toast, running jobs and offline state under the sidebar, and a first-run
+  screen when there is no source yet. Media keys and Now Playing in Control Center come from
+  kopuzd itself, so the app does not register them a second time.
+
+- Plugins: install, update and uninstall from the catalog (asking before a plugin goes online),
+  their actions in song, album and artist menus and the Controls menu, and their panels on album
+  and artist pages and beside Now Playing.
+- Downloads: a page for links and searches with the downloader's formats and options, the songs
+  the source keeps on this Mac, history, and Download or Save Audio in song and album menus.
+- The Hub account in Settings: sign in or create an account (email or Apple, Google, Facebook),
+  sync status, the account key and its recovery code, devices. Jam: start or join a room, share
+  the invite, see who is in it and its queue, and add songs from any menu.
+- Where the source has them: a Folders page, switching between its accounts, playing on its
+  external devices, star ratings, likes and dislikes, Don't Recommend, Remove from History,
+  artist stations, and an artist's biography and similar artists.
+
+## i18n
+
+Labels the daemon sends (`Text` values, form fields, notices, job names) are looked up in
+`apps/common/i18n/locales/*.ftl` at runtime, in the user's preferred language, so they read the
+same as in the other frontends. The app's own strings are English for now; the plan is to
+generate a String Catalog from the same Fluent files at build time.
+
+## Open questions
+
+- An Xcode project (or `xcodegen`) for a real `.app` with kopuzd bundled, signing and notarization.
+- How this relates to the GPUI app on macOS: replace it or sit beside it.
+- Whether to share the Rust client through FFI later instead of a second gRPC client.
