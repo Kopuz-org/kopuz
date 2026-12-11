@@ -53,6 +53,10 @@ opt-level = 3
 lto = "thin"
 debug = "line-tables-only"
 
+# Match the desktop workspace: unoptimized wgpu/gpui/text shaping runs at ~2 FPS on Android.
+[profile.dev.package."*"]
+opt-level = 3
+
 # gpui-pre-mobile 0.1.0 and gpui-pre-wgpu 0.3.5 with kopuz's Android fixes (each crate's PATCHES.md).
 [patch.crates-io]
 gpui-pre-mobile = { path = "vendor/gpui-pre-mobile" }

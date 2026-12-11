@@ -13,6 +13,7 @@ workspace = true
 api = { workspace = true }
 profile = { path = "../profile" }
 store = { workspace = true }
+theme = { workspace = true }
 components = { path = "../components" }
 settings_sources = { path = "../settings_sources" }
 settings_appearance = { path = "../settings_appearance" }

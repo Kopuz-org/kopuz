@@ -5,6 +5,7 @@ pub mod focus;
 pub mod format;
 pub mod hover;
 pub mod icons;
+pub mod m3;
 pub mod marker;
 pub mod measure;
 pub mod motion;

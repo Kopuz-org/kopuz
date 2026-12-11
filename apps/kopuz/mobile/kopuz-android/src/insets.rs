@@ -21,14 +21,21 @@ use gpui_mobile::android::jni;
 use gpui_mobile::android::window::AndroidWindow;
 use theme::mobile::{FormFactor, Host, Insets, Mobile};
 
+use crate::material::{self, SystemConfig};
+
 /// Short enough that the layout keeps pace with the keyboard sliding in.
 const TICK: Duration = Duration::from_millis(50);
 
 /// The platform window's safe-area insets, the keyboard's height and its form factor, in logical
 /// pixels. Some phones shrink the content rect for the keyboard, which makes it the bottom inset
 /// too; then the bottom is `resting`, the system bars' inset last seen with the keyboard down.
-fn read(window: Option<&AndroidWindow>, resting: &mut Pixels) -> Mobile {
-    let insets = window
+fn read(
+    window: Option<&AndroidWindow>,
+    resting: &mut Pixels,
+    sys: SystemConfig,
+    sys_insets: Option<Insets>,
+) -> Mobile {
+    let mut insets = window
         .map(|window| {
             let insets = window.safe_area_insets_logical();
             Insets {
@@ -39,8 +46,14 @@ fn read(window: Option<&AndroidWindow>, resting: &mut Pixels) -> Mobile {
             }
         })
         .unwrap_or_default();
+    // Under true edge-to-edge, NativeActivity's contentRect fills the whole screen; merge Android's WindowInsets.
+    if let Some(sys_insets) = sys_insets {
+        insets.top = insets.top.max(sys_insets.top);
+        insets.bottom = insets.bottom.max(sys_insets.bottom);
+        insets.left = insets.left.max(sys_insets.left);
+        insets.right = insets.right.max(sys_insets.right);
+    }
     let keyboard = px(gpui_mobile::keyboard_height());
-    let mut insets = insets;
     if keyboard > px(0.) && insets.bottom + px(1.) >= keyboard {
         insets.bottom = *resting;
     } else if keyboard <= px(0.) {
@@ -57,6 +70,8 @@ fn read(window: Option<&AndroidWindow>, resting: &mut Pixels) -> Mobile {
         insets,
         keyboard,
         form_factor,
+        font_scale: sys.font_scale,
+        system_reduce_motion: sys.reduce_motion,
     }
 }
 
@@ -89,10 +104,21 @@ impl Follower {
         Self { window }
     }
 
-    /// Install the phone layout as it is now, and the host's services: before the main window
-    /// opens, so its first frame is already the phone's.
+    /// Install the phone layout as it is now, the Android Material You palette, and the host's
+    /// services: before the main window opens, so its first frame is already Material 3 Expressive.
     pub fn install(&self, cx: &mut App) {
-        let mobile = read(self.window.as_deref(), &mut px(0.));
+        let sys = material::read_system_config();
+        let sys_insets = material::read_safe_insets();
+        let palette = material::read_palette(sys.contrast);
+        log::info!(
+            "KOPUZ m3e initial font_scale={} contrast={} reduce_motion={} dynamic_palette={}",
+            sys.font_scale,
+            sys.contrast,
+            sys.reduce_motion,
+            palette.dark.is_some()
+        );
+        theme::set_android_palette(palette, cx);
+        let mobile = read(self.window.as_deref(), &mut px(0.), sys, sys_insets);
         log("initial", mobile);
         theme::mobile::set_mobile(mobile, cx);
         theme::mobile::set_host(
@@ -102,17 +128,23 @@ impl Follower {
                         log::error!("KOPUZ error minimize: {error}");
                     }
                 }),
+                haptic: Rc::new(material::perform_haptic),
+                system_bars: Rc::new(material::update_system_bars),
             },
             cx,
         );
     }
 
-    /// Follow the system through rotations, surface changes and the keyboard, redrawing `handle`.
+    /// Follow the system through rotations, surface changes, wallpaper/config changes and the keyboard, redrawing `handle`.
     /// Back closing the keyboard blurs the input, so its next tap opens the keyboard again.
     pub fn spawn(self, cx: &mut App, handle: AnyWindowHandle) {
         let window = self.window;
         let mut shown = cx.try_global::<Mobile>().copied().unwrap_or_default();
         let mut resting = shown.insets.bottom;
+        let mut sys = material::read_system_config();
+        let mut sys_insets = material::read_safe_insets();
+        let (mut config_gen, mut insets_gen) = material::generations();
+        let mut tick_count: u8 = 0;
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -122,7 +154,30 @@ impl Follower {
                         log::error!("KOPUZ error blur: {error}");
                     }
                 }
-                let now = read(window.as_deref(), &mut resting);
+                tick_count = tick_count.wrapping_add(1);
+                if tick_count.is_multiple_of(4) {
+                    let (next_config, next_insets) = material::generations();
+                    if next_insets != insets_gen {
+                        insets_gen = next_insets;
+                        sys_insets = material::read_safe_insets();
+                    }
+                    if next_config != config_gen {
+                        config_gen = next_config;
+                        sys = material::read_system_config();
+                        sys_insets = material::read_safe_insets();
+                        let palette = material::read_palette(sys.contrast);
+                        let updated = handle.update(cx, |_, window, cx| {
+                            theme::set_android_palette(palette, cx);
+                            theme::reset_system(cx);
+                            window.refresh();
+                        });
+                        if let Err(error) = updated {
+                            log::error!("KOPUZ error m3e config update: {error}");
+                            return;
+                        }
+                    }
+                }
+                let now = read(window.as_deref(), &mut resting, sys, sys_insets);
                 if now == shown {
                     continue;
                 }

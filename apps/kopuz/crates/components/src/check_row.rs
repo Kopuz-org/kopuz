@@ -62,19 +62,26 @@ impl CheckRow {
 }
 
 impl RenderOnce for CheckRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let toggle = self.on_toggle;
         let (locked, checked) = (self.locked, self.checked);
         let by_label = toggle.clone();
         let tip = self.label.clone();
         let label_id = SharedString::from(format!("{}-label", self.id));
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
+        let medium = crate::m3::ShapeScale::of(window).medium;
         h_flex()
             .w_full()
             .gap_3()
             .items_center()
             .p_2()
-            .rounded(style::radius(cx))
-            .bg(style::white(style::RAISED, cx))
+            .map(|row| match material {
+                true => row.rounded(medium).px_3().bg(m3.surface_container),
+                false => row
+                    .rounded(style::radius(cx))
+                    .bg(style::white(style::RAISED, cx)),
+            })
             .child(
                 Checkbox::new(self.id)
                     .checked(self.checked)

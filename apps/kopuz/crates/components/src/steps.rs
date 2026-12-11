@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::format::t;
-use crate::{SectionHeading, focus, icons, logo, measure, motion, style};
+use crate::{SectionHeading, focus, icons, logo, measure, motion, skin, style};
 
 /// Lucide paths this flow needs that `icons` has no name for yet.
 const ARROW_LEFT: &str = "icons/arrow-left.svg";
@@ -63,6 +63,8 @@ impl RenderOnce for Stepper {
         let rail = measure::width("stepper-rail", window, cx);
         let threshold = style::to_px(rems(36.), window);
         let narrow = rail.below_or(threshold, window.viewport_size().width < threshold, cx);
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         // The counter sits under the line, so a long rail keeps the whole width for its labels.
         v_flex()
             .relative()
@@ -76,12 +78,36 @@ impl RenderOnce for Stepper {
                     .when(!narrow, |rail| rail.flex_wrap().gap_y_2())
                     .children(self.labels.into_iter().enumerate().map(|(index, label)| {
                         let (done, here) = (index < current, index == current);
-                        let color = if here {
-                            theme::readable(cx.theme().primary, cx)
-                        } else if done {
-                            style::ink(style::TEXT_SECONDARY, cx)
+                        let (badge_bg, badge_fg, label_fg) = if material {
+                            if here {
+                                (m3.primary_container, m3.on_primary_container, m3.primary)
+                            } else if done {
+                                (
+                                    m3.secondary_container,
+                                    m3.on_secondary_container,
+                                    m3.on_surface_variant,
+                                )
+                            } else {
+                                (
+                                    m3.surface_container_high,
+                                    m3.on_surface_variant,
+                                    m3.on_surface_variant,
+                                )
+                            }
                         } else {
-                            style::slate_500(cx)
+                            let color = if here {
+                                theme::readable(cx.theme().primary, cx)
+                            } else if done {
+                                style::ink(style::TEXT_SECONDARY, cx)
+                            } else {
+                                style::slate_500(cx)
+                            };
+                            let bg = if here {
+                                style::accent(BADGE_BG, cx)
+                            } else {
+                                style::white(style::RAISED, cx)
+                            };
+                            (bg, color, color)
                         };
                         let named = !narrow || here;
                         let tip = label.clone();
@@ -96,14 +122,10 @@ impl RenderOnce for Stepper {
                                     .justify_center()
                                     .size_6()
                                     .rounded_full()
-                                    .bg(if here {
-                                        style::accent(BADGE_BG, cx)
-                                    } else {
-                                        style::white(style::RAISED, cx)
-                                    })
+                                    .bg(badge_bg)
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(color)
+                                    .text_color(badge_fg)
                                     .when(!named, |badge| {
                                         badge.tooltip(move |window, cx| {
                                             Tooltip::new(tip.clone()).build(window, cx)
@@ -112,7 +134,7 @@ impl RenderOnce for Stepper {
                                     .child(match done {
                                         true => icons::icon(icons::CHECK)
                                             .size(px(12.))
-                                            .text_color(color)
+                                            .text_color(badge_fg)
                                             .into_any_element(),
                                         false => SharedString::from((index + 1).to_string())
                                             .into_any_element(),
@@ -123,7 +145,7 @@ impl RenderOnce for Stepper {
                                     div()
                                         .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
-                                        .text_color(color)
+                                        .text_color(label_fg)
                                         .child(label),
                                 )
                             })
@@ -132,15 +154,23 @@ impl RenderOnce for Stepper {
             .child(
                 div()
                     .w_full()
-                    .h(px(2.))
+                    .h(if material { px(4.) } else { px(2.) })
                     .rounded_full()
-                    .bg(style::white(style::RAISED, cx))
+                    .bg(if material {
+                        m3.surface_container_highest
+                    } else {
+                        style::white(style::RAISED, cx)
+                    })
                     .child(
                         div()
                             .h_full()
                             .w(gpui_kit::relative(progress.clamp(0., 1.)))
                             .rounded_full()
-                            .bg(cx.theme().primary),
+                            .bg(if material {
+                                m3.primary
+                            } else {
+                                cx.theme().primary
+                            }),
                     ),
             )
             .child(
@@ -239,7 +269,16 @@ fn optical_top(viewport: Pixels) -> Pixels {
 
 impl RenderOnce for StepFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let quiet = style::bare_button(style::slate_400(cx), cx);
+        let material = skin::material();
+        let m3 = theme::m3(cx);
+        let quiet = style::bare_button(
+            if material {
+                m3.on_surface_variant
+            } else {
+                style::slate_400(cx)
+            },
+            cx,
+        );
         let (back, skip, next) = (self.on_back, self.on_skip, self.next);
         let shown = motion::enter(
             motion::id("step-body", &self.key),
@@ -323,9 +362,22 @@ impl RenderOnce for StepFrame {
                                 )
                             }))
                             .children(next.map(|(label, busy, next)| {
+                                let button = if material {
+                                    style::dress(
+                                        Button::new("step-next"),
+                                        m3.primary,
+                                        m3.primary.blend(m3.on_primary.opacity(0.08)),
+                                        m3.on_primary,
+                                        gpui_kit::transparent_black(),
+                                        cx,
+                                    )
+                                    .rounded_full()
+                                    .px_5()
+                                } else {
+                                    Button::new("step-next").primary()
+                                };
                                 crate::phone::touch_height(
-                                    Button::new("step-next")
-                                        .primary()
+                                    button
                                         .label(label)
                                         .loading(busy)
                                         .disabled(busy)
@@ -400,14 +452,28 @@ impl RenderOnce for ChoiceCard {
             .as_ref()
             .is_some_and(|handle| handle.is_focused(window));
         let lit = hovered || focused;
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         let surface = motion::color(
             motion::id("first-run-card-bg", &self.id),
-            style::white(if lit { CARD_HOVER } else { style::RAISED }, cx),
+            if material {
+                if lit {
+                    m3.surface_container_high
+                } else {
+                    m3.surface_container
+                }
+            } else {
+                style::white(if lit { CARD_HOVER } else { style::RAISED }, cx)
+            },
             window,
             cx,
         );
         let accent = self.accent.unwrap_or(cx.theme().primary);
-        let ring = cx.theme().ring;
+        let ring = if material {
+            m3.primary
+        } else {
+            cx.theme().ring
+        };
         let activate = self.on_activate;
         let card = h_flex()
             .id(self.id)
@@ -417,9 +483,14 @@ impl RenderOnce for ChoiceCard {
             .items_center()
             .p_4()
             .cursor_pointer()
-            .rounded(style::radius_xl())
+            .when(material, |card| card.rounded(px(20.)))
+            .when(!material, |card| card.rounded(style::radius_xl()))
             .border_1()
-            .border_color(style::white(style::BORDER, cx))
+            .border_color(if material {
+                gpui_kit::transparent_black()
+            } else {
+                style::white(style::BORDER, cx)
+            })
             // Painted from the window's own focus state, so the ring follows Tab without a re-render.
             .focus_visible(move |style| style.border_color(ring))
             .bg(surface)
@@ -436,8 +507,13 @@ impl RenderOnce for ChoiceCard {
                     .items_center()
                     .justify_center()
                     .size(rems(2.75))
-                    .rounded(style::radius_lg())
-                    .bg(accent.opacity(BADGE_BG))
+                    .when(material, |badge| badge.rounded(px(14.)))
+                    .when(!material, |badge| badge.rounded(style::radius_lg()))
+                    .bg(if material && self.accent.is_none() {
+                        m3.secondary_container
+                    } else {
+                        accent.opacity(BADGE_BG)
+                    })
                     .children(self.glyph),
             )
             .child(

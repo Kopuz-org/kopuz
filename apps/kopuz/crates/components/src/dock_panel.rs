@@ -119,6 +119,8 @@ impl RenderOnce for DockPanel {
         let width = self.width.filter(|_| !compact);
         let resize = self.resize.filter(|_| !phone::is_touch(cx));
 
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         v_flex()
             .relative()
             .h_full()
@@ -126,12 +128,16 @@ impl RenderOnce for DockPanel {
                 Some(width) => panel.w(width).flex_shrink_0(),
                 None => panel.w_full(),
             })
-            .bg(style::black(SCRIM, cx))
-            .map(|panel| match edge {
-                Edge::Left => panel.border_l_1(),
-                Edge::Right => panel.border_r_1(),
+            .map(|panel| match material {
+                true => panel.bg(m3.surface_container_low),
+                false => panel
+                    .bg(style::black(SCRIM, cx))
+                    .map(|panel| match edge {
+                        Edge::Left => panel.border_l_1(),
+                        Edge::Right => panel.border_r_1(),
+                    })
+                    .border_color(style::white(style::BORDER_SOFT, cx)),
             })
-            .border_color(style::white(style::BORDER_SOFT, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -141,7 +147,10 @@ impl RenderOnce for DockPanel {
                     .px(pad_x)
                     .py(pad_y)
                     .border_b_1()
-                    .border_color(style::white(rule, cx))
+                    .border_color(match material {
+                        true => m3.outline_variant,
+                        false => style::white(rule, cx),
+                    })
                     .children(self.header)
                     .child(
                         IconButton::new(SharedString::from(format!("{id}-close")), icons::CLOSE)

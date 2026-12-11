@@ -17,8 +17,6 @@ use crate::router::Router;
 
 /// The gap a toast keeps above whatever runs along the window's bottom edge.
 const TOAST_GAP: gpui_kit::Pixels = gpui_kit::px(16.);
-/// Material's surface-container-low: the text colour at 4% over the window.
-const PANE_TINT: f32 = 0.04;
 
 /// The narrowest the page is squeezed to before the playlists column steps aside for it.
 const PAGE_FLOOR: gpui_kit::Pixels = gpui_kit::px(400.);
@@ -97,13 +95,13 @@ fn place_toasts(cx: &mut gpui_kit::App) {
     theme::place_toasts(anchor, offset, cx);
 }
 
-type AppliedTheme = (String, Option<config::CustomTheme>);
+type AppliedTheme = (String, Option<config::CustomTheme>, config::UiStyle);
 
 /// Render what the daemon's settings say, whichever layer set them; `applied` keeps a repaint from reapplying the theme.
 fn follow_config(applied: &mut AppliedTheme, window: &mut Window, cx: &mut gpui_kit::App) {
     let settings = ConfigModel::global(cx).read(cx).config().clone();
-    // Every transition in the app asks GPUI whether motion is reduced.
-    let reduced = settings.ui.reduce_animations;
+    // Every transition in the app asks GPUI whether motion is reduced (app setting or Android OS scale).
+    let reduced = settings.ui.reduce_animations || theme::mobile::system_reduce_motion(cx);
     if reduced != cx.reduce_motion() {
         cx.set_reduce_motion(reduced);
     }
@@ -111,6 +109,7 @@ fn follow_config(applied: &mut AppliedTheme, window: &mut Window, cx: &mut gpui_
     let wanted = (
         settings.ui.theme.clone(),
         settings.ui.custom_themes.get(&settings.ui.theme).cloned(),
+        settings.ui.ui_style,
     );
     if wanted != *applied {
         *applied = wanted;
@@ -620,6 +619,7 @@ impl Shell {
         banners: gpui_kit::AnyElement,
         show_player_bar: bool,
         panel_open: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let insets = theme::mobile::safe_insets(cx);
@@ -674,14 +674,14 @@ impl Shell {
             })
             .map(|body| match (typing, tablet) {
                 (true, _) => body.child(div().w_full().h(keyboard).flex_shrink_0()),
-                (false, false) => body.child(topbar::phone::tab_bar(cx)),
+                (false, false) => body.child(topbar::phone::tab_bar(window, cx)),
                 // No tab bar to sit on the gesture bar, so the column keeps clear of it itself.
                 (false, true) => body.child(div().w_full().h(insets.bottom).flex_shrink_0()),
             });
         match tablet {
             true => h_flex()
                 .size_full()
-                .child(topbar::phone::side_rail(cx))
+                .child(topbar::phone::side_rail(window, cx))
                 .child(column)
                 .into_any_element(),
             false => column.size_full().into_any_element(),
@@ -842,14 +842,12 @@ impl Render for Shell {
                 .overlays
                 .update(cx, |overlays, cx| overlays.banners(window, cx)),
         };
-        // A skin with rounded panes sets the page and the side panel apart as tonal cards.
+        // A skin with rounded panes sets the page and the side panel apart as real M3 surface_container_low cards.
         let skin = components::style::chrome();
         let paned = skin.pane_radius > px(0.);
+        let pane_bg = theme::m3(cx).surface_container_low;
         let card = |pane: gpui_kit::Div| match paned {
-            true => pane
-                .rounded(skin.pane_radius)
-                .overflow_hidden()
-                .bg(components::style::white(PANE_TINT, cx)),
+            true => pane.rounded(skin.pane_radius).overflow_hidden().bg(pane_bg),
             false => pane,
         };
 
@@ -945,11 +943,23 @@ impl Render for Shell {
         let body = if compact {
             self.mini_player.clone().into_any_element()
         } else if theme::mobile::is_compact(cx) {
-            self.phone_body(page, banners, show_player_bar, panel_open && connected, cx)
+            self.phone_body(
+                page,
+                banners,
+                show_player_bar,
+                panel_open && connected,
+                window,
+                cx,
+            )
         } else {
+            let material = components::skin::material();
+            let m3_surface = theme::m3(cx).surface;
             v_flex()
                 .size_full()
                 .w_full()
+                // In Material 3, unify the outer desktop chrome ground on `surface` so the top bar,
+                // sidebar, rounded content sheet, and player bar never show raw backdrop cracks.
+                .when(material, |shell| shell.bg(m3_surface))
                 .when(controls_on_top, |body| {
                     body.child(
                         gpui_kit::AnyView::from(self.control_bar.clone()).cached(
@@ -974,7 +984,7 @@ impl Render for Shell {
                         .when(rtl, |body| body.flex_row_reverse())
                         .when(paned, |body| {
                             body.gap(skin.pane_gap)
-                                .pt(skin.pane_gap)
+                                .when(!material, |body| body.pt(skin.pane_gap))
                                 .pr(skin.pane_gap * 1.5)
                                 .when(!nav_left, |body| body.pl(skin.pane_gap * 1.5))
                         })

@@ -87,6 +87,7 @@ impl Render for General {
             let ui = &ConfigModel::global(cx).read(cx).config().ui;
             (ui.reduce_animations, !ui.custom_font_path.is_empty())
         };
+        let compact = components::phone::is_compact(cx);
         v_flex()
             .w_full()
             .child(
@@ -160,23 +161,30 @@ impl Render for General {
                             .shown(cx),
                     )
                     .children(
-                        SettingRow::new(t("interface_page_width"))
-                            .description(t("interface_page_width_description"))
-                            .control(choice(
-                                "interface-page-width",
-                                &page_width,
-                                vec![
-                                    (PageWidth::Standard, t("interface_page_width_standard")),
-                                    (PageWidth::Wide, t("interface_page_width_wide")),
-                                    (PageWidth::Full, t("interface_page_width_full")),
-                                ],
-                                |value, cx| {
-                                    LayoutModel::edit(cx, |layout| {
-                                        layout.interface.page_width = value
-                                    })
-                                },
-                            ))
-                            .shown(cx),
+                        (!compact)
+                            .then(|| {
+                                SettingRow::new(t("interface_page_width"))
+                                    .description(t("interface_page_width_description"))
+                                    .control(choice(
+                                        "interface-page-width",
+                                        &page_width,
+                                        vec![
+                                            (
+                                                PageWidth::Standard,
+                                                t("interface_page_width_standard"),
+                                            ),
+                                            (PageWidth::Wide, t("interface_page_width_wide")),
+                                            (PageWidth::Full, t("interface_page_width_full")),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.interface.page_width = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx)
+                            })
+                            .flatten(),
                     )
                     .children(
                         toggle_row(
@@ -193,19 +201,23 @@ impl Render for General {
                         .shown(cx),
                     )
                     .children(
-                        SettingRow::new(t("interface_font"))
-                            .description(match self.missing.clone() {
-                                Some(font) => t_with(
-                                    "interface_font_missing",
-                                    &[("font", font.to_string().into())],
-                                ),
-                                None if typed_family && font_file => {
-                                    t("interface_font_overrides_file")
-                                }
-                                None => t("interface_font_description"),
+                        (!cfg!(target_os = "android"))
+                            .then(|| {
+                                SettingRow::new(t("interface_font"))
+                                    .description(match self.missing.clone() {
+                                        Some(font) => t_with(
+                                            "interface_font_missing",
+                                            &[("font", font.to_string().into())],
+                                        ),
+                                        None if typed_family && font_file => {
+                                            t("interface_font_overrides_file")
+                                        }
+                                        None => t("interface_font_description"),
+                                    })
+                                    .control(Input::new(&self.font).w(select_width()))
+                                    .shown(cx)
                             })
-                            .control(Input::new(&self.font).w(select_width()))
-                            .shown(cx),
+                            .flatten(),
                     ),
             )
             .into_any_element()

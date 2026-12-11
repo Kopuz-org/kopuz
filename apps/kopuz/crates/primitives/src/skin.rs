@@ -388,7 +388,7 @@ impl Skin for Normal {
     }
 }
 
-/// Material 3 as the Dioxus app draws it: the baseline spec's shape scale, tonal cards and a squared play button.
+/// Material 3 Expressive: 10-step expressive shape scale, tonal container surfaces, spring motion, and emphasized type.
 pub struct Material3;
 
 impl Skin for Material3 {
@@ -400,48 +400,63 @@ impl Skin for Material3 {
         "ui_material3"
     }
 
-    // Extra small 4, small 8, medium 12, large 16 and extra large 28.
+    // Extra small 4, small 8, medium 12, large-increased 20, extra-large 28.
     fn metrics(&self) -> Metrics {
         Metrics {
             radius: rems(0.25),
             radius_md: rems(0.5),
             radius_lg: rems(0.75),
-            radius_xl: rems(1.),
+            radius_xl: rems(1.25),
             radius_2xl: rems(1.75),
             thumb_radius: px(8.),
-            cover_radius: px(12.),
-            row_height: rems(3.5),
-            row_cover: rems(2.5),
+            cover_radius: px(16.),
+            row_height: rems(3.75),
+            row_cover: rems(2.75),
             icon_button: rems(2.5),
-            compact_row: px(40.),
-            comfortable_row: px(56.),
-            media_row: px(64.),
-            list_row: px(40.),
+            compact_row: px(44.),
+            comfortable_row: px(60.),
+            media_row: px(68.),
+            list_row: px(44.),
         }
     }
 
     fn chrome(&self) -> Chrome {
         Chrome {
-            bar_height: px(64.),
-            rail_width: px(220.),
-            search_height: px(40.),
-            player_height: px(104.),
-            tab_height: px(32.),
-            button: px(40.),
+            // Keep bar_height close to Default's 44px so macOS traffic lights stay vertically aligned across skin switches.
+            bar_height: px(48.),
+            rail_width: px(236.),
+            search_height: px(36.),
+            player_height: px(92.),
+            tab_height: px(36.),
+            button: px(32.),
             round_button: px(40.),
             tool_button: px(32.),
-            pane_radius: px(28.),
-            pane_gap: px(8.),
-            // The medium filled icon button: 56 by 48 with the large corner.
+            pane_radius: px(24.),
+            pane_gap: px(10.),
+            // Morphs smoothly between full pill (paused) and rounded expressive square (playing).
             play_shape: Some(PlayShape {
-                width: 56. / 48.,
-                corner: 16. / 48.,
+                width: 1.25,
+                corner: 0.30,
             }),
         }
     }
 
+    fn arrangement(&self) -> Arrangement {
+        Arrangement {
+            pages: Pages {
+                padding: rems(1.75),
+                title: rems(2.0),
+                hero: px(240.),
+                hero_title: rems(3.5),
+                hero_gap: rems(1.75),
+                ..Pages::default()
+            },
+            ..Arrangement::default()
+        }
+    }
+
     fn font(&self) -> Option<&'static str> {
-        Some("Roboto")
+        Some("Google Sans")
     }
 
     fn controls(&self) -> Controls {
@@ -732,7 +747,8 @@ mod tests {
         assert_eq!(arrangement.pages.hero_title, rems(4.5));
         assert_eq!(arrangement.mini, Mini::default());
         assert_eq!(Normal.arrangement(), arrangement);
-        assert_eq!(Material3.arrangement(), arrangement);
+        assert_eq!(Material3.arrangement().pages.title, rems(2.0));
+        assert_eq!(Material3.arrangement().pages.hero_title, rems(3.5));
     }
 
     #[test]

@@ -88,11 +88,17 @@ impl Render for NotificationSettings {
                                 vec![
                                     (TrackToast::Off, t("disabled")),
                                     (TrackToast::InApp, t("interface_notifications_track_in_app")),
-                                    (
-                                        TrackToast::Desktop,
-                                        t("interface_notifications_track_desktop"),
-                                    ),
-                                ],
+                                ]
+                                .into_iter()
+                                .chain(
+                                    (!cfg!(target_os = "android")
+                                        || notifications.track_change == TrackToast::Desktop)
+                                        .then_some((
+                                            TrackToast::Desktop,
+                                            t("interface_notifications_track_desktop"),
+                                        )),
+                                )
+                                .collect(),
                                 |value, cx| {
                                     LayoutModel::edit(cx, |layout| {
                                         layout.notifications.track_change = value

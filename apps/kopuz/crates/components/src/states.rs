@@ -7,12 +7,12 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled, Window,
-    div, px,
+    App, ClickEvent, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, Styled,
+    Window, canvas, div, point, px,
 };
 
 use crate::format::t;
-use crate::{icons, motion, style};
+use crate::{icons, m3, motion, skin, style};
 
 /// How much room a state takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -221,42 +221,110 @@ impl Loading {
     }
 }
 
+/// Material 3 Expressive morphing-shape loading indicator (cookie -> clover -> pentagon -> scallop).
+fn m3_loading_indicator(
+    id: &'static str,
+    size: Pixels,
+    contained: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::AnyElement {
+    let m3_colors = theme::m3(cx);
+    let live = motion::live(std::time::Duration::from_secs(1), cx).is_some();
+    let phase = if live {
+        let epoch = window.use_keyed_state(id, cx, |_, _| std::time::Instant::now());
+        // One complete 4-shape morph + rotation every 2.8 seconds.
+        let elapsed = epoch.read(cx).elapsed().as_secs_f32() / 2.8;
+        window.request_animation_frame();
+        elapsed % 1.0
+    } else {
+        // Static 8-scallop Soft Burst Cookie under reduced motion.
+        0.0
+    };
+    let shape_color = if contained {
+        m3_colors.on_primary_container
+    } else {
+        m3_colors.primary
+    };
+    let shape_radius = if contained { size * 0.34 } else { size * 0.46 };
+    div()
+        .size(size)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(contained, |badge| {
+            badge.rounded_full().bg(m3_colors.primary_container)
+        })
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let center = point(
+                        bounds.origin.x + bounds.size.width / 2.,
+                        bounds.origin.y + bounds.size.height / 2.,
+                    );
+                    if let Some(path) = m3::morph_shape_path(center, shape_radius, phase) {
+                        window.paint_path(path, shape_color);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
 impl RenderOnce for Loading {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let fade = motion::enter("loading", motion::MEDIUM, window, cx);
-        let ink = style::ink(style::TEXT_MUTED, cx);
+        let material = skin::material();
+        let ink = match material {
+            true => theme::m3(cx).on_surface_variant,
+            false => style::ink(style::TEXT_MUTED, cx),
+        };
         match self.size {
-            StateSize::Page | StateSize::Flex => v_flex()
-                .map(|column| match self.size {
-                    StateSize::Flex => column.w_full().flex_1().min_h_0(),
-                    _ => column.size_full(),
-                })
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .py_12()
-                .opacity(fade)
-                .child(
-                    Spinner::new()
+            StateSize::Page | StateSize::Flex => {
+                let indicator = match material {
+                    true => m3_loading_indicator("m3-load-page", px(48.), true, window, cx),
+                    false => Spinner::new()
                         .large()
-                        .color(style::white(style::TEXT_FAINT, cx)),
-                )
-                .when_some(self.label, |column, label| {
-                    column.child(div().text_sm().text_color(ink).child(label))
-                })
-                .into_any_element(),
-            StateSize::Compact => h_flex()
-                .w_full()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .py_6()
-                .opacity(fade)
-                .text_xs()
-                .text_color(ink)
-                .child(Spinner::new().small())
-                .children(self.label)
-                .into_any_element(),
+                        .color(style::white(style::TEXT_FAINT, cx))
+                        .into_any_element(),
+                };
+                v_flex()
+                    .map(|column| match self.size {
+                        StateSize::Flex => column.w_full().flex_1().min_h_0(),
+                        _ => column.size_full(),
+                    })
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .py_12()
+                    .opacity(fade)
+                    .child(indicator)
+                    .when_some(self.label, |column, label| {
+                        column.child(div().text_sm().text_color(ink).child(label))
+                    })
+                    .into_any_element()
+            }
+            StateSize::Compact => {
+                let indicator = match material {
+                    true => m3_loading_indicator("m3-load-compact", px(20.), false, window, cx),
+                    false => Spinner::new().small().into_any_element(),
+                };
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .py_6()
+                    .opacity(fade)
+                    .text_xs()
+                    .text_color(ink)
+                    .child(indicator)
+                    .children(self.label)
+                    .into_any_element()
+            }
         }
     }
 }
@@ -292,20 +360,30 @@ impl ErrorBanner {
 }
 
 impl RenderOnce for ErrorBanner {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         let danger = cx.theme().danger;
+        let medium = m3::ShapeScale::of(window).medium;
         h_flex()
             .w_full()
             .gap_2()
             .items_start()
             .px_3()
             .py_2()
-            .rounded(style::radius_lg())
-            .border_1()
-            .border_color(danger.opacity(0.3))
-            .bg(danger.opacity(0.1))
+            .map(|banner| match material {
+                true => banner
+                    .rounded(medium)
+                    .bg(m3.error_container)
+                    .text_color(m3.on_error_container),
+                false => banner
+                    .rounded(style::radius_lg())
+                    .border_1()
+                    .border_color(danger.opacity(0.3))
+                    .bg(danger.opacity(0.1))
+                    .text_color(danger),
+            })
             .text_sm()
-            .text_color(danger)
             .when(self.reveal < 1., |banner| banner.opacity(self.reveal))
             .when(self.icon, |banner| {
                 banner.child(Icon::default().path(icons::WARNING).small())

@@ -99,6 +99,9 @@ pub fn rewear(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     let (background, dark) = (theme.background, theme.is_dark());
     wear(&mut theme.colors, shown, background, dark);
+    if let Some(current) = cx.try_global::<crate::M3Colors>().copied() {
+        cx.set_global(current.with_accent(shown));
+    }
     Theme::sync_base(cx);
 }
 

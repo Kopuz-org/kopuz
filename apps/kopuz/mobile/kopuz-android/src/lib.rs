@@ -10,6 +10,7 @@ mod insets;
 #[allow(dead_code)]
 #[path = "../../src/lifecycle.rs"]
 mod lifecycle;
+mod material;
 
 use gpui_mobile::android::jni;
 
@@ -39,6 +40,7 @@ fn android_main(app: android_activity::AndroidApp) {
     };
 
     jni::init_platform(&app);
+    kopuz_core::network::set_platform_check(material::has_validated_internet);
     let Some(platform) = jni::shared_platform() else {
         log::error!("KOPUZ error gpui-pre-mobile platform missing");
         return;

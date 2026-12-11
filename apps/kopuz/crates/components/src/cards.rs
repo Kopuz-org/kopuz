@@ -71,6 +71,13 @@ impl Slot {
 
 /// The check that marks a picked tile or row.
 fn picked_badge(cx: &App) -> gpui_kit::Div {
+    let (bg, fg) = match crate::skin::material() {
+        true => {
+            let m3 = theme::m3(cx);
+            (m3.primary, m3.on_primary)
+        }
+        false => (cx.theme().primary, cx.theme().primary_foreground),
+    };
     div()
         .size_5()
         .flex()
@@ -78,12 +85,8 @@ fn picked_badge(cx: &App) -> gpui_kit::Div {
         .justify_center()
         .flex_shrink_0()
         .rounded_full()
-        .bg(cx.theme().primary)
-        .child(
-            icons::icon(icons::CHECK)
-                .size(px(12.))
-                .text_color(cx.theme().primary_foreground),
-        )
+        .bg(bg)
+        .child(icons::icon(icons::CHECK).size(px(12.)).text_color(fg))
 }
 
 /// How a card sits on the page.
@@ -295,24 +298,34 @@ impl RenderOnce for Tile {
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
         let focus = crate::focus::handle(format!("tile-focus:{id}"), window, cx);
         let focused = focus.is_focused(window);
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let wash = motion::color(
             motion::channel(&id, WASH),
-            match (framed, self.selected, hovered || focused) {
-                (true, true, _) => style::selected(cx),
-                (true, false, true) => style::white(style::HOVER, cx),
-                (true, false, false) => style::white(style::RAISED, cx),
-                (false, _, true) => style::black(0.2, cx),
-                (false, _, false) => style::black(0., cx),
+            match (material, framed, self.selected, hovered || focused) {
+                (true, true, true, _) => m3.secondary_container,
+                (true, true, false, true) => m3.surface_container_high,
+                (true, true, false, false) => m3.surface_container,
+                (false, true, true, _) => style::selected(cx),
+                (false, true, false, true) => style::white(style::HOVER, cx),
+                (false, true, false, false) => style::white(style::RAISED, cx),
+                (_, false, _, true) => style::black(0.2, cx),
+                (_, false, _, false) => style::black(0., cx),
             },
             window,
             cx,
         );
         let title_ink = motion::color(
             motion::channel(&id, TITLE),
-            match (self.playing, self.tint && hovered) {
-                (true, _) => cx.theme().primary,
-                (false, true) => cx.theme().primary_hover,
-                (false, false) => cx.theme().foreground,
+            match (
+                material && framed && self.selected,
+                self.playing,
+                self.tint && hovered,
+            ) {
+                (true, _, _) => m3.on_secondary_container,
+                (false, true, _) => cx.theme().primary,
+                (false, false, true) => cx.theme().primary_hover,
+                (false, false, false) => cx.theme().foreground,
             },
             window,
             cx,
@@ -669,12 +682,17 @@ impl RenderOnce for TileRow {
         let (hovered, pointer) = motion::hovered(motion::channel(&id, HOVER), window, cx);
         let focus = crate::focus::handle(format!("row-focus:{id}"), window, cx);
         let focused = focus.is_focused(window);
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let wash = motion::color(
             motion::channel(&id, WASH),
-            match (self.selected, hovered || focused) {
-                (true, _) => style::selected(cx),
-                (false, true) => style::white(style::HOVER, cx),
-                (false, false) => style::white(0., cx),
+            match (material, self.selected, hovered || focused) {
+                (true, true, _) => m3.secondary_container,
+                (true, false, true) => m3.on_surface.opacity(theme::STATE_HOVER),
+                (true, false, false) => gpui_kit::transparent_black(),
+                (false, true, _) => style::selected(cx),
+                (false, false, true) => style::white(style::HOVER, cx),
+                (false, false, false) => style::white(0., cx),
             },
             window,
             cx,
@@ -748,9 +766,10 @@ impl RenderOnce for TileRow {
                             .truncate()
                             .tooltip(tip(self.title.clone()))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(match self.playing {
-                                true => cx.theme().primary,
-                                false => cx.theme().foreground,
+                            .text_color(match (material && self.selected, self.playing) {
+                                (true, _) => m3.on_secondary_container,
+                                (false, true) => cx.theme().primary,
+                                (false, false) => cx.theme().foreground,
                             })
                             .child(self.title),
                     )

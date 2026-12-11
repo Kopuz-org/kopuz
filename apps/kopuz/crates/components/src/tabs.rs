@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use crate::marker::{self, Along};
-use crate::{Axis, Roving, Step, focus, icons, motion, phone, style};
+use crate::{Axis, Roving, Step, focus, icons, motion, phone, skin, style};
 
 const HOVER: u64 = 0;
 const WASH: u64 = 1;
@@ -35,6 +35,12 @@ pub enum Bar {
 
 impl Bar {
     fn thickness(self, along: Along) -> Pixels {
+        if skin::material() {
+            return match self {
+                Bar::Rule => px(3.),
+                Bar::Pill | Bar::Sidebar => px(0.),
+            };
+        }
         match (self, along) {
             (Bar::Sidebar, _) => px(0.),
             _ => px(2.),
@@ -42,6 +48,15 @@ impl Bar {
     }
 
     fn ink(self, active: bool, hovered: bool, cx: &App) -> Hsla {
+        if skin::material() {
+            let m3 = theme::m3(cx);
+            return match (self, active, hovered) {
+                (Bar::Pill | Bar::Sidebar, true, _) => m3.on_secondary_container,
+                (Bar::Rule, true, _) => m3.primary,
+                (_, false, true) => m3.on_surface,
+                (_, false, false) => m3.on_surface_variant,
+            };
+        }
         match (self, active, hovered) {
             (Bar::Sidebar, true, _) => cx.theme().primary,
             (Bar::Sidebar, false, true) => style::white(style::TEXT_STRONG, cx),
@@ -55,6 +70,18 @@ impl Bar {
     }
 
     fn wash(self, active: bool, hovered: bool, cx: &App) -> Hsla {
+        if skin::material() {
+            let m3 = theme::m3(cx);
+            return match (self, active, hovered) {
+                (Bar::Pill | Bar::Sidebar, true, true) => {
+                    m3.hover(m3.secondary_container, m3.on_secondary_container)
+                }
+                (Bar::Pill | Bar::Sidebar, true, false) => m3.secondary_container,
+                (_, false, true) => m3.on_surface.opacity(theme::STATE_HOVER),
+                (Bar::Rule, true, true) => m3.primary.opacity(theme::STATE_HOVER),
+                _ => gpui_kit::transparent_black(),
+            };
+        }
         if self == Bar::Sidebar && active {
             return style::accent(style::PICKED, cx);
         }
@@ -193,7 +220,9 @@ impl TabStrip {
             true => 3.,
             false => 2.,
         };
+        let material = skin::material();
         let radius = match self.bar {
+            Bar::Pill | Bar::Sidebar if material => rems(99.),
             Bar::Pill | Bar::Sidebar => style::radius_lg(),
             Bar::Rule => style::radius_md(),
         };
@@ -367,11 +396,12 @@ impl TabStrip {
             None => (px(0.), px(0.)),
         };
         let thickness = self.bar.thickness(self.along);
-        let ink = match self.bar {
-            Bar::Pill | Bar::Sidebar => cx.theme().foreground,
-            Bar::Rule => cx.theme().primary_hover,
+        let ink = match (skin::material(), self.bar) {
+            (true, _) => theme::m3(cx).primary,
+            (false, Bar::Pill | Bar::Sidebar) => cx.theme().foreground,
+            (false, Bar::Rule) => cx.theme().primary_hover,
         };
-        let rounded = self.bar == Bar::Pill;
+        let rounded = self.bar == Bar::Pill || skin::material();
         let mark = div()
             .flex_none()
             .bg(ink)

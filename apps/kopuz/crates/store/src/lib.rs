@@ -152,6 +152,10 @@ fn handle<T: 'static>(cx: &App) -> Entity<T> {
     cx.global::<Handle<T>>().0.clone()
 }
 
+fn try_handle<T: 'static>(cx: &App) -> Option<Entity<T>> {
+    cx.try_global::<Handle<T>>().map(|handle| handle.0.clone())
+}
+
 fn register<T: 'static>(cx: &mut App, build: impl FnOnce(&mut gpui_kit::Context<T>) -> T) {
     let entity = cx.new(build);
     cx.set_global(Handle(entity));
