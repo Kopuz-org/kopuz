@@ -1,0 +1,244 @@
+//! The connection to kopuzd for every call the UI makes. Requests and replies cross as protobuf
+//! JSON, described at runtime by the contract's own descriptor set, so QML reaches the whole API
+//! without a hand-written wrapper per call.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use futures_util::Stream;
+use hyper_util::rt::TokioIo;
+use prost_reflect::{
+    DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor, MethodDescriptor,
+    SerializeOptions, ServiceDescriptor,
+};
+use tonic::Status;
+use tonic::codec::{Codec, DecodeBuf, Decoder, EncodeBuf, Encoder};
+use tonic::transport::{Channel, Endpoint, Uri};
+use tower::service_fn;
+
+const SERVICE: &str = "kopuz.v1.Kopuz";
+
+pub struct Link {
+    pub runtime: tokio::runtime::Runtime,
+    pub socket: PathBuf,
+    channel: Channel,
+    service: ServiceDescriptor,
+}
+
+/// A failed call as QML sees it: the gRPC code and the daemon's own message.
+pub struct Failure {
+    pub code: i32,
+    pub message: String,
+}
+
+impl From<Status> for Failure {
+    fn from(status: Status) -> Self {
+        Self {
+            code: status.code() as i32,
+            message: status.message().to_owned(),
+        }
+    }
+}
+
+impl Failure {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            code: tonic::Code::InvalidArgument as i32,
+            message: message.into(),
+        }
+    }
+
+    pub fn json(&self) -> String {
+        serde_json::json!({ "code": self.code, "message": self.message }).to_string()
+    }
+}
+
+pub fn link() -> Option<&'static Link> {
+    static LINK: OnceLock<Option<Link>> = OnceLock::new();
+    LINK.get_or_init(|| {
+        let socket = client::default_socket_path()?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .inspect_err(|error| tracing::error!(%error, "could not start the client runtime"))
+            .ok()?;
+        let _context = runtime.enter();
+        let pool = DescriptorPool::decode(proto::FILE_DESCRIPTOR_SET)
+            .inspect_err(
+                |error| tracing::error!(%error, "the contract's descriptors do not decode"),
+            )
+            .ok()?;
+        let service = pool.get_service_by_name(SERVICE)?;
+        Some(Link {
+            channel: channel(socket.clone()),
+            runtime,
+            socket,
+            service,
+        })
+    })
+    .as_ref()
+}
+
+fn channel(path: PathBuf) -> Channel {
+    Endpoint::from_static("http://localhost").connect_with_connector_lazy(service_fn(
+        move |_: Uri| {
+            let path = path.clone();
+            async move { dial(path).await.map(TokioIo::new) }
+        },
+    ))
+}
+
+#[cfg(unix)]
+async fn dial(path: PathBuf) -> std::io::Result<tokio::net::UnixStream> {
+    tokio::net::UnixStream::connect(path).await
+}
+
+#[cfg(windows)]
+async fn dial(path: PathBuf) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    proto::pipe::connect(&path).await
+}
+
+impl Link {
+    fn method(&self, name: &str) -> Result<MethodDescriptor, Failure> {
+        self.service
+            .methods()
+            .find(|method| method.name() == name)
+            .ok_or_else(|| Failure::invalid(format!("kopuzd has no call named {name}")))
+    }
+
+    fn request(method: &MethodDescriptor, json: &str) -> Result<DynamicMessage, Failure> {
+        let body = if json.trim().is_empty() { "{}" } else { json };
+        let mut deserializer = serde_json::Deserializer::from_str(body);
+        let options = DeserializeOptions::new().deny_unknown_fields(false);
+        let message =
+            DynamicMessage::deserialize_with_options(method.input(), &mut deserializer, &options)
+                .map_err(|error| Failure::invalid(format!("{}: {error}", method.name())))?;
+        deserializer
+            .end()
+            .map_err(|error| Failure::invalid(format!("{}: {error}", method.name())))?;
+        Ok(message)
+    }
+
+    fn path(method: &MethodDescriptor) -> Result<http::uri::PathAndQuery, Failure> {
+        http::uri::PathAndQuery::try_from(format!("/{SERVICE}/{}", method.name()))
+            .map_err(|error| Failure::invalid(error.to_string()))
+    }
+
+    async fn ready(&self) -> Result<tonic::client::Grpc<Channel>, Failure> {
+        let mut grpc = tonic::client::Grpc::new(self.channel.clone());
+        grpc.ready().await.map_err(|error| Failure {
+            code: tonic::Code::Unavailable as i32,
+            message: error.to_string(),
+        })?;
+        Ok(grpc)
+    }
+
+    /// One request and its reply, both as protobuf JSON.
+    pub async fn call(&self, name: &str, json: &str) -> Result<String, Failure> {
+        let method = self.method(name)?;
+        let reply = self
+            .call_message(&method, Self::request(&method, json)?)
+            .await?;
+        Ok(to_json(&reply))
+    }
+
+    pub async fn call_message(
+        &self,
+        method: &MethodDescriptor,
+        request: DynamicMessage,
+    ) -> Result<DynamicMessage, Failure> {
+        let path = Self::path(method)?;
+        let codec = DynamicCodec(method.output());
+        let mut grpc = self.ready().await?;
+        if method.is_server_streaming() {
+            let mut stream = grpc
+                .server_streaming(tonic::Request::new(request), path, codec)
+                .await?
+                .into_inner();
+            let first = stream.message().await?;
+            return first.ok_or_else(|| Failure::invalid("the stream ended before a reply"));
+        }
+        Ok(grpc
+            .unary(tonic::Request::new(request), path, codec)
+            .await?
+            .into_inner())
+    }
+
+    /// Every message of a server stream, such as the event stream or a cover's chunks.
+    pub async fn stream(
+        &self,
+        name: &str,
+        json: &str,
+    ) -> Result<impl Stream<Item = Result<DynamicMessage, Status>> + use<>, Failure> {
+        let method = self.method(name)?;
+        let request = Self::request(&method, json)?;
+        let path = Self::path(&method)?;
+        let mut grpc = self.ready().await?;
+        Ok(grpc
+            .server_streaming(
+                tonic::Request::new(request),
+                path,
+                DynamicCodec(method.output()),
+            )
+            .await?
+            .into_inner())
+    }
+}
+
+/// Protobuf JSON the way QML wants it: camelCase names, every field present, 64-bit numbers as
+/// numbers rather than strings, enums by name.
+pub fn to_json(message: &DynamicMessage) -> String {
+    let options = SerializeOptions::new()
+        .stringify_64_bit_integers(false)
+        .skip_default_fields(false);
+    let mut out = Vec::new();
+    let mut serializer = serde_json::Serializer::new(&mut out);
+    if let Err(error) = message.serialize_with_options(&mut serializer, &options) {
+        tracing::warn!(%error, "a reply did not serialize");
+        return "{}".to_owned();
+    }
+    String::from_utf8(out).unwrap_or_else(|_| "{}".to_owned())
+}
+
+#[derive(Clone)]
+struct DynamicCodec(MessageDescriptor);
+
+impl Codec for DynamicCodec {
+    type Encode = DynamicMessage;
+    type Decode = DynamicMessage;
+    type Encoder = DynamicEncoder;
+    type Decoder = DynamicDecoder;
+
+    fn encoder(&mut self) -> Self::Encoder {
+        DynamicEncoder
+    }
+
+    fn decoder(&mut self) -> Self::Decoder {
+        DynamicDecoder(self.0.clone())
+    }
+}
+
+struct DynamicEncoder;
+
+impl Encoder for DynamicEncoder {
+    type Item = DynamicMessage;
+    type Error = Status;
+
+    fn encode(&mut self, item: Self::Item, dst: &mut EncodeBuf<'_>) -> Result<(), Self::Error> {
+        prost::Message::encode(&item, dst).map_err(|error| Status::internal(error.to_string()))
+    }
+}
+
+struct DynamicDecoder(MessageDescriptor);
+
+impl Decoder for DynamicDecoder {
+    type Item = DynamicMessage;
+    type Error = Status;
+
+    fn decode(&mut self, src: &mut DecodeBuf<'_>) -> Result<Option<Self::Item>, Self::Error> {
+        DynamicMessage::decode(self.0.clone(), src)
+            .map(Some)
+            .map_err(|error| Status::internal(error.to_string()))
+    }
+}
