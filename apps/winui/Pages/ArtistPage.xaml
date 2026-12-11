@@ -49,6 +49,12 @@
                                     <TextBlock Text="Artist radio" />
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="MoreButton" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                <Button.Flyout>
+                                    <MenuFlyout x:Name="MoreMenu" Opening="OnMoreOpening" />
+                                </Button.Flyout>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </Grid>

@@ -71,6 +71,18 @@ internal static class Actions
             Add(menu, track.Offline ? "Remove download" : "Download", track.Offline ? "" : "", () => _ = ChangeDownloadAsync(track));
         if (Session.Capabilities.EditTags && track.Kind == TrackKind.Normal)
             Add(menu, "Edit info…", "", () => _ = EditMetadataAsync(track));
+        Add(menu, "Song info", "", () => _ = ShowInfoAsync(track));
+        Add(menu, "Share", "", () => _ = ShareAsync(track));
+        if (Session.Capabilities.Rate)
+        {
+            Add(menu, "Like", "", () => _ = RateAsync(track.Key, Rating.Like));
+            Add(menu, "Dislike", "", () => _ = RateAsync(track.Key, Rating.Dislike));
+        }
+        if (Session.Capabilities.DeleteFromDisk)
+        {
+            Separate(menu);
+            Add(menu, "Delete", "", () => _ = DeleteTracksAsync([track]));
+        }
         item.Owner.ExtraActions?.Invoke(menu, item);
         if (menu.Items.Count > 0 && menu.Items[^1] is MenuFlyoutSeparator) menu.Items.RemoveAt(menu.Items.Count - 1);
         return menu;
@@ -91,6 +103,13 @@ internal static class Actions
             {
                 foreach (var item in items) Session.SetFavorite(item.Key, true);
             });
+        }
+        if (Session.Capabilities.Downloads)
+            Add(menu, "Download", "\uE896", () => _ = DownloadAsync(items.Select(item => item.Track).ToArray()));
+        if (Session.Capabilities.DeleteFromDisk)
+        {
+            Separate(menu);
+            Add(menu, "Delete", "\uE74D", () => _ = DeleteTracksAsync(items.Select(item => item.Track).ToArray()));
         }
         return menu;
     }
@@ -193,6 +212,193 @@ internal static class Actions
         if (selected.Value.Length > 0) move.FolderId = selected.Value;
         await Session.Try(token => Session.Daemon.Api.MovePlaylistAsync(move, cancellationToken: token).ResponseAsync);
         await Session.RefreshPlaylistsAsync();
+    }
+
+    public static async Task ShareAsync(TrackInfo track)
+    {
+        try
+        {
+            var link = await Session.Daemon.Api.GetTrackWebUrlAsync(new TrackWebUrlRequest { Key = track.Key }, cancellationToken: Session.Lifetime);
+            CopyLink(link.HasUrl ? link.Url : null, "Couldn't find a page for this song.");
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
+    }
+
+    public static async Task ShareAlbumAsync(string albumId, TrackInfo? fallback)
+    {
+        try
+        {
+            var link = await Session.Daemon.Api.GetAlbumWebUrlAsync(new AlbumWebUrlRequest { Id = albumId }, cancellationToken: Session.Lifetime);
+            if (!link.HasUrl && fallback is not null)
+                link = await Session.Daemon.Api.GetTrackWebUrlAsync(new TrackWebUrlRequest { Key = fallback.Key }, cancellationToken: Session.Lifetime);
+            CopyLink(link.HasUrl ? link.Url : null, "Couldn't find a page for this album.");
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
+    }
+
+    private static void CopyLink(string? url, string missing)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            Session.Notify(missing, InfoBarSeverity.Warning);
+            return;
+        }
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(url);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+        Session.Notify("Link copied", InfoBarSeverity.Success);
+    }
+
+    public static async Task RateAsync(string itemRef, Rating rating)
+    {
+        if (await Session.Try(token => Session.Daemon.Api.RateAsync(new RateRequest { ItemRef = itemRef, Rating = rating }, cancellationToken: token).ResponseAsync))
+            Session.Notify(rating == Rating.Like ? "Liked" : rating == Rating.Dislike ? "Disliked" : "Rating removed");
+    }
+
+    /// <summary>Tells the source not to suggest the playing song again, then moves on, as the GPUI player bar does.</summary>
+    public static async Task DontRecommendAsync(TrackInfo track)
+    {
+        await Session.Try(token => Session.Daemon.Api.DontRecommendAsync(new DontRecommendRequest { Key = track.Key }, cancellationToken: token).ResponseAsync);
+        Session.Daemon.Next();
+    }
+
+    public static async Task DownloadAsync(TrackInfo[] tracks)
+    {
+        var request = new DownloadRequest();
+        request.Keys.AddRange(tracks.Where(track => !track.Offline).Select(track => track.Key));
+        if (request.Keys.Count == 0)
+        {
+            Session.Notify("Already downloaded");
+            return;
+        }
+        if (await Session.Try(token => Session.Daemon.Api.StartDownloadsAsync(request, cancellationToken: token).ResponseAsync))
+            Session.Notify(request.Keys.Count == 1 ? "Downloading 1 song…" : $"Downloading {request.Keys.Count} songs…");
+    }
+
+    public static async Task RemoveDownloadsAsync(TrackInfo[] tracks)
+    {
+        foreach (var track in tracks.Where(track => track.Offline))
+            if (!await Session.Try(token => Session.Daemon.Api.RemoveDownloadAsync(new TrackRef { Key = track.Key }, cancellationToken: token).ResponseAsync))
+                return;
+        Session.Notify("Downloads removed");
+    }
+
+    public static async Task DeleteTracksAsync(TrackInfo[] tracks)
+    {
+        var what = tracks.Length == 1 ? $"“{tracks[0].Title}”" : $"{tracks.Length} songs";
+        if (!await Dialogs.ConfirmAsync($"Delete {what}?", "The files are deleted from this PC. This can't be undone.", "Delete")) return;
+        var request = new DeleteTracksRequest { FromDisk = true };
+        request.Keys.AddRange(tracks.Select(track => track.Key));
+        if (await Session.Try(token => Session.Daemon.Api.DeleteTracksAsync(request, cancellationToken: token).ResponseAsync))
+            Session.Notify(tracks.Length == 1 ? "Song deleted" : $"{tracks.Length} songs deleted");
+    }
+
+    public static async Task<bool> DeleteAlbumAsync(AlbumInfo album)
+    {
+        var disk = Session.Capabilities.DeleteFromDisk;
+        if (!await Dialogs.ConfirmAsync($"{(disk ? "Delete" : "Remove")} “{album.Title}”?",
+                disk ? "Its files are deleted from this PC. This can't be undone." : "It's removed from Kopuz's cache; the source keeps it.",
+                disk ? "Delete" : "Remove")) return false;
+        return await Session.Try(token => Session.Daemon.Api.DeleteAlbumAsync(new DeleteAlbumRequest { Id = album.Id, FromDisk = disk },
+            cancellationToken: token).ResponseAsync);
+    }
+
+    public static async Task UploadArtworkAsync(ArtworkTarget target)
+    {
+        try
+        {
+            if (await Dialogs.PickImageAsync() is not { } file) return;
+            using var stream = await file.OpenStreamForReadAsync();
+            if (stream.Length is 0 or > 32 * 1024 * 1024)
+            {
+                Session.Notify("Choose an image no larger than 32 MB.", InfoBarSeverity.Warning);
+                return;
+            }
+            var bytes = new byte[(int)stream.Length];
+            await stream.ReadExactlyAsync(bytes, Session.Lifetime);
+            var type = file.FileType.ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".webp" => "image/webp",
+                _ => "image/jpeg",
+            };
+            if (await Session.Try(token => Session.Daemon.Api.UploadArtworkAsync(new ArtworkUpload
+                {
+                    Target = target, ContentType = type, Bytes = ByteString.CopyFrom(bytes),
+                }, cancellationToken: token).ResponseAsync))
+            {
+                Art.Clear();
+                Session.Notify("Cover updated", InfoBarSeverity.Success);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+        {
+            Session.Notify(error.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    public static async Task RemoveArtworkAsync(ArtworkTarget target)
+    {
+        if (await Session.Try(token => Session.Daemon.Api.RemoveArtworkAsync(target, cancellationToken: token).ResponseAsync))
+        {
+            Art.Clear();
+            Session.Notify("Cover removed");
+        }
+    }
+
+    /// <summary>Everything the daemon knows about a song, read-only, with a way into the editor where tags can change.</summary>
+    public static async Task ShowInfoAsync(TrackInfo track)
+    {
+        var cover = new Image { Width = 120, Height = 120, Stretch = Microsoft.UI.Xaml.Media.Stretch.UniformToFill };
+        Art.SetSize(cover, 240);
+        Art.SetKey(cover, Art.For(track));
+        var facts = new Grid { ColumnSpacing = 16, RowSpacing = 6 };
+        facts.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        facts.ColumnDefinitions.Add(new ColumnDefinition());
+        void Fact(string label, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var row = facts.RowDefinitions.Count;
+            facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var name = new TextBlock { Text = label, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+            var text = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            Grid.SetRow(name, row);
+            Grid.SetRow(text, row);
+            Grid.SetColumn(text, 1);
+            facts.Children.Add(name);
+            facts.Children.Add(text);
+        }
+        Fact("Title", track.Title);
+        Fact("Artist", track.Artist);
+        Fact("Album", track.Album);
+        Fact("Track", track.HasTrackNumber ? track.TrackNumber.ToString() : null);
+        Fact("Disc", track.HasDiscNumber ? track.DiscNumber.ToString() : null);
+        Fact("Length", track.HasDurationMs ? Format.Duration(track.DurationMs) : null);
+        Fact("Format", track.HasFormat ? track.Format : null);
+        Fact("Sample rate", track.Khz > 0 ? $"{track.Khz / 1000.0:0.#} kHz" : null);
+        Fact("Bit depth", track.BitDepth > 0 ? $"{track.BitDepth}-bit" : null);
+        Fact("Bitrate", track.Bitrate > 0 ? $"{track.Bitrate} kbps" : null);
+        Fact("Plays", track.HasPlays ? track.Plays : null);
+        Fact("Downloaded", track.Offline ? "Yes" : track.Cached ? "Cached" : null);
+        Fact("MusicBrainz release", track.HasMusicbrainzReleaseId ? track.MusicbrainzReleaseId : null);
+        Fact("MusicBrainz recording", track.HasMusicbrainzRecordingId ? track.MusicbrainzRecordingId : null);
+        Fact("MusicBrainz track", track.HasMusicbrainzTrackId ? track.MusicbrainzTrackId : null);
+        Fact("Location", track.Uid);
+        var body = new StackPanel
+        {
+            Spacing = 16, MinWidth = 420,
+            Children = { new Border { Width = 120, Height = 120, CornerRadius = new CornerRadius(8), Child = cover,
+                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] }, facts },
+        };
+        var editable = Session.Capabilities.EditTags && track.Kind == TrackKind.Normal;
+        var dialog = Dialogs.Create("Song info", new ScrollViewer { Content = body, MaxHeight = 520 }, editable ? "Edit…" : "", "Close");
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && editable) await EditMetadataAsync(track);
     }
 
     public static async Task ChangeDownloadAsync(TrackInfo track)

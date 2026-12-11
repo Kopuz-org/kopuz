@@ -19,6 +19,7 @@ public sealed partial class DetailPage : KopuzPage
     private string? _continuation;
     private Func<Task>? _loadMore;
     private PlaylistInfo? _playlist;
+    private static readonly HashSet<string> Refreshed = new(StringComparer.Ordinal);
 
     public DetailPage()
     {
@@ -148,6 +149,23 @@ public sealed partial class DetailPage : KopuzPage
                 }));
             if (_artistKey is { } key)
                 Actions.Add(menu, "Go to artist", "", () => Session.Navigate(typeof(ArtistPage), new ArtistInfo { Key = key, Name = artist ?? "" }));
+            Actions.Separate(menu);
+            Actions.Add(menu, "Share", "", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
+            AddDownloads(menu, tracks.Items.ToArray());
+            if (Session.Capabilities.EditTags)
+            {
+                var cover = new ArtworkTarget { Album = target.Id };
+                Actions.Add(menu, "Change cover…", "", () => _ = Actions.UploadArtworkAsync(cover));
+                if (album?.Artwork is not null) Actions.Add(menu, "Remove cover", "", () => _ = Actions.RemoveArtworkAsync(cover));
+            }
+            if (album is not null)
+            {
+                Actions.Separate(menu);
+                Actions.Add(menu, Session.Capabilities.DeleteFromDisk ? "Delete album" : "Remove from cache", "", async () =>
+                {
+                    if (await Actions.DeleteAlbumAsync(album) && Frame.CanGoBack) Frame.GoBack();
+                });
+            }
         };
         if (multiDisc) MetaText.Text += $" · {tracks.Items.Select(track => track.DiscNumber).Distinct().Count()} discs";
 
@@ -187,6 +205,8 @@ public sealed partial class DetailPage : KopuzPage
             return;
         }
         _playlist = playlist;
+        if (Session.Capabilities.Sync && Refreshed.Add(playlist.Id))
+            _ = Session.Daemon.Api.RefreshPlaylistAsync(new PlaylistId { Id = playlist.Id }, cancellationToken: token).ResponseAsync.ContinueWith(_ => { }, TaskScheduler.Default);
         var keys = playlist.TrackKeys.ToArray();
         _context = () => new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } };
         var editable = Session.CanEditPlaylists;
@@ -232,6 +252,9 @@ public sealed partial class DetailPage : KopuzPage
                 tiles.Items.Remove(item);
                 menu.Items.Add(item);
             }
+            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray());
+            if (Session.CanEditPlaylists)
+                Actions.Add(menu, "Change cover…", "\uE91B", () => _ = Actions.UploadArtworkAsync(new ArtworkTarget { Playlist = playlist.Id }));
         };
     }
 
@@ -334,6 +357,16 @@ public sealed partial class DetailPage : KopuzPage
             MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
         };
         PlayButton.IsEnabled = set.Items.Count > 0;
+    }
+
+    private static void AddDownloads(MenuFlyout menu, TrackInfo[] tracks)
+    {
+        if (!Session.Capabilities.Downloads || tracks.Length == 0) return;
+        Actions.Separate(menu);
+        if (tracks.Any(track => !track.Offline))
+            Actions.Add(menu, "Download all", "\uE896", () => _ = Actions.DownloadAsync(tracks));
+        if (tracks.Any(track => track.Offline))
+            Actions.Add(menu, "Remove downloads", "\uE74D", () => _ = Actions.RemoveDownloadsAsync(tracks));
     }
 
     private void AddShelves(IEnumerable<CatalogShelf> shelves)

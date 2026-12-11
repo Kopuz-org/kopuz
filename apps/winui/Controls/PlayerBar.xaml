@@ -43,16 +43,32 @@
                     <TextBlock x:Name="ArtistText" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                 </HyperlinkButton>
             </StackPanel>
-            <ToggleButton x:Name="FavoriteButton" Grid.Column="2" Style="{StaticResource SubtleToggle}" Padding="9"
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="9"
                           VerticalAlignment="Center" Click="OnFavorite"
                           AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
                 <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="16" />
             </ToggleButton>
+            <Button x:Name="MoreButton" Style="{StaticResource SubtleButton}" Padding="9" VerticalAlignment="Center" IsEnabled="False"
+                    AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
+                <FontIcon Glyph="&#xE712;" FontSize="16" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreOpening" />
+                </Button.Flyout>
+            </Button>
+            </StackPanel>
         </Grid>
 
         <controls:Transport x:Name="TransportBar" Grid.Column="1" VerticalAlignment="Center" />
 
         <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+            <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="9" Visibility="Collapsed"
+                    AutomationProperties.Name="Play on another device" ToolTipService.ToolTip="Play on another device">
+                <FontIcon x:Name="DevicesGlyph" Glyph="&#xE8B5;" FontSize="16" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="DevicesMenu" Placement="Top" Opening="OnDevicesOpening" />
+                </Button.Flyout>
+            </Button>
             <controls:VolumeControl x:Name="Volume" />
             <AppBarSeparator Padding="0" Margin="2,0" />
             <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnLyrics"

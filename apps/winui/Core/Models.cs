@@ -185,3 +185,21 @@ public static class LyricStyle
 {
     public static double Opacity(bool current, bool past) => current ? 1 : past ? .45 : .6;
 }
+
+/// <summary>A line under the search box: a suggested query, or a song that plays when picked.</summary>
+public sealed class SearchHit
+{
+    internal SearchHit(string text, TrackInfo? track = null)
+    {
+        Text = text;
+        Track = track;
+    }
+
+    internal TrackInfo? Track { get; }
+    public string Text { get; }
+    public string Subtitle => Track is null ? "" : Format.Join("Song", Track.Artist);
+    public string? ArtKey => Art.For(Track);
+    public string Glyph => Track is null ? "" : "";
+    public Visibility SubtitleVisibility => Track is null ? Visibility.Collapsed : Visibility.Visible;
+    public override string ToString() => Text;
+}

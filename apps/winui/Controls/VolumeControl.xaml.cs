@@ -19,6 +19,7 @@ public sealed partial class VolumeControl : UserControl
         _send.Interval = TimeSpan.FromMilliseconds(120);
         _send.IsRepeating = false;
         _send.Tick += (_, _) => Session.Daemon.SetVolume((float)(VolumeSlider.Value / 100));
+        PointerWheelChanged += OnWheel;
         Loaded += (_, _) =>
         {
             Session.Daemon.StateChanged += Update;
@@ -58,6 +59,16 @@ public sealed partial class VolumeControl : UserControl
         _updating = true;
         VolumeSlider.Value = Math.Round(volume * 100);
         _updating = false;
+    }
+
+    /// <summary>The wheel nudges the volume by the step the Kopuz settings choose.</summary>
+    private void OnWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        if (!VolumeSlider.IsEnabled) return;
+        var step = Session.Config?.VolumeScrollStep is > 0 and var configured ? (configured <= 1 ? configured * 100 : configured) : 5;
+        var delta = args.GetCurrentPoint(this).Properties.MouseWheelDelta;
+        VolumeSlider.Value = Math.Clamp(VolumeSlider.Value + Math.Sign(delta) * step, 0, 100);
+        args.Handled = true;
     }
 
     private void OnMute(object sender, RoutedEventArgs args) => Session.Daemon.SetMuted(Session.Daemon.State?.Muted != true);

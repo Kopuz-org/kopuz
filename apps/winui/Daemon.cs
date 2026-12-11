@@ -45,6 +45,9 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
     internal event Action<Notice>? Noticed;
     internal event Action? ConfigChanged;
     internal event Action? TrackChanged;
+    internal event Action<JobProgress>? JobProgressed;
+    internal event Action<JobFinished>? JobEnded;
+    internal event Action<UpdateStatus>? UpdateChanged;
     public Daemon(DispatcherQueue ui)
     {
         _ui = ui;
@@ -257,8 +260,24 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 _ui.TryEnqueue(() => QueueChanged?.Invoke());
                 break;
             case Event.KindOneofCase.JobProgress:
+                var progress = update.JobProgress;
+                _ui.TryEnqueue(() =>
+                {
+                    JobProgressed?.Invoke(progress);
+                    JobsChanged?.Invoke();
+                });
+                break;
             case Event.KindOneofCase.JobFinished:
-                _ui.TryEnqueue(() => JobsChanged?.Invoke());
+                var finished = update.JobFinished;
+                _ui.TryEnqueue(() =>
+                {
+                    JobEnded?.Invoke(finished);
+                    JobsChanged?.Invoke();
+                });
+                break;
+            case Event.KindOneofCase.Update:
+                var status = update.Update;
+                _ui.TryEnqueue(() => UpdateChanged?.Invoke(status));
                 break;
             case Event.KindOneofCase.Notice:
                 var notice = update.Notice;

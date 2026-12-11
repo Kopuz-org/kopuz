@@ -18,6 +18,7 @@
             <KeyboardAccelerator Key="B" Modifiers="Control" Invoked="OnPreviousKey" />
             <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnSearchKey" />
             <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnSearchKey" />
+            <KeyboardAccelerator Key="M" Modifiers="Control" Invoked="OnMiniKey" />
             <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackKey" />
         </Grid.KeyboardAccelerators>
 
@@ -46,7 +47,29 @@
             <AutoSuggestBox x:Name="SearchBox" Grid.Column="3" MaxWidth="520" MinWidth="200" VerticalAlignment="Center"
                             PlaceholderText="Search songs, albums, artists" QueryIcon="Find" UpdateTextOnSelect="False"
                             TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" SuggestionChosen="OnSuggestionChosen"
-                            AutomationProperties.Name="Search" />
+                            AutomationProperties.Name="Search">
+                <AutoSuggestBox.ItemTemplate>
+                    <DataTemplate x:DataType="local:SearchHit">
+                        <Grid ColumnSpacing="12" Padding="0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="32" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="32" Height="32" CornerRadius="4" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                <Grid>
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <Image local:Art.Size="64" local:Art.Key="{x:Bind ArtKey}" Stretch="UniformToFill" />
+                                </Grid>
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Text}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Subtitle}" Visibility="{x:Bind SubtitleVisibility}" Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </AutoSuggestBox.ItemTemplate>
+            </AutoSuggestBox>
             <Button x:Name="SourceButton" Grid.Column="4" Style="{StaticResource SubtleButton}" Height="36" Padding="10,0"
                     AutomationProperties.Name="Music source" ToolTipService.ToolTip="Switch music source">
                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -117,12 +140,14 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
+                <StackPanel x:Name="TopBars" Spacing="8" Padding="0,0,0,4">
                 <InfoBar x:Name="ConnectionBar" Margin="24,8,24,0" IsClosable="False" Severity="Warning" IsOpen="False"
                          Title="Connecting to Kopuz" Message="Starting the Kopuz service…">
                     <InfoBar.Content>
                         <ProgressBar IsIndeterminate="True" Margin="0,0,0,12" />
                     </InfoBar.Content>
                 </InfoBar>
+                </StackPanel>
                 <Border Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8,0,0,0"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
                     <Frame x:Name="ContentFrame" Navigated="OnNavigated" NavigationFailed="OnNavigationFailed">

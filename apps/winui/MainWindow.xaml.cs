@@ -76,6 +76,8 @@ public sealed partial class MainWindow : Window
             GoBack();
             args.Handled = true;
         };
+        TopBars.Children.Add(new Banners());
+        Root.KeyDown += OnRootKeyDown;
         Closed += OnClosed;
 
         UpdateConnection();
@@ -608,18 +610,31 @@ public sealed partial class MainWindow : Window
         _suggestions = request;
         try
         {
-            await Task.Delay(160, request.Token);
-            var results = await Daemon.Api.GetSearchSuggestionsAsync(new SearchSuggestionsRequest { Query = query },
-                cancellationToken: request.Token);
-            if (!request.IsCancellationRequested)
-                sender.ItemsSource = results.Suggestions.Select(item => item.Text).Distinct().Take(8).ToArray();
+            await Task.Delay(150, request.Token);
+            var suggestions = Daemon.Api.GetSearchSuggestionsAsync(new SearchSuggestionsRequest { Query = query }, cancellationToken: request.Token).ResponseAsync;
+            var search = Daemon.Api.SearchAsync(new SearchRequest { Query = query }, cancellationToken: request.Token).ResponseAsync;
+            var hits = new List<SearchHit>();
+            try
+            {
+                hits.AddRange((await suggestions).Suggestions.Select(item => item.Text).Where(text => text.Length > 0)
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).Take(4).Select(text => new SearchHit(text)));
+            }
+            catch (RpcException) when (!request.IsCancellationRequested)
+            {
+            }
+            try
+            {
+                var results = await search;
+                var tracks = results.Tracks.Concat(results.Shelves.SelectMany(shelf => shelf.Items).Where(item => item.Track is not null).Select(item => item.Track));
+                hits.AddRange(tracks.DistinctBy(track => track.Key).Take(6).Select(track => new SearchHit(track.Title, track)));
+            }
+            catch (RpcException) when (!request.IsCancellationRequested)
+            {
+            }
+            if (!request.IsCancellationRequested) sender.ItemsSource = hits.Count > 0 ? hits : null;
         }
         catch (OperationCanceledException)
         {
-        }
-        catch (RpcException)
-        {
-            if (!request.IsCancellationRequested) sender.ItemsSource = null;
         }
         finally
         {
@@ -629,14 +644,23 @@ public sealed partial class MainWindow : Window
 
     private void OnSuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
     {
-        if (args.SelectedItem is string text) sender.Text = text;
+        if (args.SelectedItem is SearchHit { Track: null } hit) sender.Text = hit.Text;
     }
 
+    /// <summary>A picked song plays (as a radio where the source searches that way); a query opens the results page.</summary>
     private void OnSearchSubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        var query = (args.ChosenSuggestion as string ?? args.QueryText).Trim();
-        if (query.Length == 0) return;
         _suggestions?.Cancel();
+        if (args.ChosenSuggestion is SearchHit { Track: { } track })
+        {
+            sender.ItemsSource = null;
+            Daemon.Play(Session.Capabilities.SearchRadio
+                ? new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }
+                : new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } });
+            return;
+        }
+        var query = ((args.ChosenSuggestion as SearchHit)?.Text ?? args.QueryText).Trim();
+        if (query.Length == 0) return;
         sender.ItemsSource = null;
         Navigate(typeof(SearchPage), query);
     }
@@ -649,6 +673,30 @@ public sealed partial class MainWindow : Window
     }
 
     // ---- Keys ----
+
+    /// <summary>Space plays and pauses when the focused control has no use for it, as in the GPUI app.</summary>
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled) return;
+        switch (args.Key)
+        {
+            case Windows.System.VirtualKey.Space when !(FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or PasswordBox or AutoSuggestBox or RichEditBox or ComboBox):
+                if (Daemon.CanTransport) Daemon.Toggle();
+                args.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Escape when MiniPlayer.Visibility == Visibility.Visible:
+                AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+                args.Handled = true;
+                break;
+        }
+    }
+
+    private void OnMiniKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        if (MiniPlayer.Visibility == Visibility.Visible) AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+        else EnterMiniPlayer();
+        args.Handled = true;
+    }
 
     private void OnTogglePlayKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {

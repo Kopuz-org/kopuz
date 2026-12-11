@@ -118,6 +118,18 @@ public sealed partial class ArtistPage : KopuzPage
             Session.Daemon.Play(new QueueContext { ArtistRadio = new QueueContext.Types.Key { Key_ = artist.Key } });
     }
 
+    private void OnMoreOpening(object? sender, object args)
+    {
+        MoreMenu.Items.Clear();
+        if (Artist is not { Key.Length: > 0 } artist) return;
+        if (_set is { Items.Count: > 0 } set && Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(MoreMenu, set.Items.Select(item => item.Track).ToArray());
+        if (Session.Capabilities.Downloads && _set is { Items.Count: > 0 })
+            Actions.Add(MoreMenu, "Download all", "\uE896", () => _ = Actions.DownloadAsync(_set.Items.Select(item => item.Track).ToArray()));
+        if (Session.Capabilities.EditTags)
+            Actions.Add(MoreMenu, "Change photo…", "\uE91B", () => _ = Actions.UploadArtworkAsync(new ArtworkTarget { ArtistKey = artist.Key }));
+        if (MoreMenu.Items.Count == 0) MoreMenu.Items.Add(new MenuFlyoutItem { Text = "Nothing else to do here", IsEnabled = false });
+    }
+
     private void OnAboutMore(object sender, RoutedEventArgs args)
     {
         AboutText.MaxLines = AboutText.MaxLines == 0 ? 5 : 0;
