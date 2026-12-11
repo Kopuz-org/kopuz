@@ -214,6 +214,78 @@ internal static class Actions
         await Session.RefreshPlaylistsAsync();
     }
 
+    /// <summary>The source's own verbs on an entry: rate, save to its library, follow, drop from its history.</summary>
+    public static void CatalogActionsMenu(MenuFlyout menu, CatalogActions? actions)
+    {
+        if (actions is null) return;
+        var capabilities = Session.Capabilities;
+        if (capabilities.Rate && actions.HasRateRef)
+        {
+            Separate(menu);
+            var liked = actions.HasRating && actions.Rating == Rating.Like;
+            var disliked = actions.HasRating && actions.Rating == Rating.Dislike;
+            Add(menu, liked ? "Remove like" : "Like", "", () => _ = RateAsync(actions.RateRef, liked ? Rating.None : Rating.Like));
+            Add(menu, disliked ? "Remove dislike" : "Dislike", "", () => _ = RateAsync(actions.RateRef, disliked ? Rating.None : Rating.Dislike));
+        }
+        if (capabilities.Save && actions.HasSaveRef)
+        {
+            var saved = actions.HasSaved && actions.Saved;
+            Add(menu, saved ? "Remove from library" : "Save to library", saved ? "" : "", async () =>
+            {
+                if (await Session.Try(token => Session.Daemon.Api.SaveAsync(new SaveRequest { ItemRef = actions.SaveRef, Saved = !saved }, cancellationToken: token).ResponseAsync))
+                    Session.Notify(saved ? "Removed from your library" : "Saved to your library", InfoBarSeverity.Success);
+            });
+        }
+        if (capabilities.Follow && actions.HasFollowRef)
+        {
+            var followed = actions.HasFollowed && actions.Followed;
+            Add(menu, followed ? "Unfollow" : "Follow", followed ? "" : "", async () =>
+            {
+                if (await Session.Try(token => Session.Daemon.Api.FollowAsync(new FollowRequest { ArtistRef = actions.FollowRef, Follow = !followed }, cancellationToken: token).ResponseAsync))
+                    Session.Notify(followed ? "Unfollowed" : "Following", InfoBarSeverity.Success);
+            });
+        }
+        if (capabilities.RemoveFromHistory && actions.HasHistoryToken)
+            Add(menu, "Remove from history", "", async () =>
+            {
+                if (await Session.Try(token => Session.Daemon.Api.RemoveFromHistoryAsync(new RemoveFromHistoryRequest { Token = actions.HistoryToken }, cancellationToken: token).ResponseAsync))
+                    Session.Notify("Removed from your history");
+            });
+    }
+
+    /// <summary>Plays a source's album or playlist whole: its first page replaces the queue and later pages follow it.</summary>
+    public static async Task PlayCatalogAsync(CatalogItemKind kind, string id)
+    {
+        try
+        {
+            var continuation = "";
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var first = true;
+            for (var page = 0; page < 50; page++)
+            {
+                var request = new CatalogDetailRequest { Kind = kind, Id = id };
+                if (continuation.Length > 0) request.Continuation = continuation;
+                var detail = await Session.Daemon.Api.GetCatalogDetailAsync(request, cancellationToken: Session.Lifetime);
+                var keys = new QueueContext.Types.TrackKeys();
+                keys.Keys.AddRange(detail.Tracks.Select(track => track.Key).Where(seen.Add));
+                if (keys.Keys.Count > 0)
+                {
+                    if (first) Session.Daemon.Play(new QueueContext { Tracks = keys });
+                    else Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append);
+                    first = false;
+                }
+                var next = detail.HasContinuation ? detail.Continuation : "";
+                if (next.Length == 0 || next == continuation) break;
+                continuation = next;
+            }
+            if (first) Session.Notify("There's nothing to play here.", InfoBarSeverity.Warning);
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
+    }
+
     public static async Task ShareAsync(TrackInfo track)
     {
         try
@@ -669,12 +741,27 @@ internal static class Tiles
     public static Tile Catalog(CatalogItem item)
     {
         if (item.Track is { } track)
+        {
+            void PlaySong() => Session.Daemon.Play(Session.Capabilities.TrackRadio
+                ? new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }
+                : new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } });
             return new Tile
             {
                 Title = track.Title, Subtitle = track.Artist, ArtKey = Art.For(track), Value = item,
-                Open = () => Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } }),
-                Play = () => Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } }),
+                Open = PlaySong,
+                Play = PlaySong,
+                Menu = menu =>
+                {
+                    var single = new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } };
+                    Actions.Add(menu, "Play next", "", () => Session.Daemon.ChangeQueue(single, QueueMode.PlayNext));
+                    Actions.Add(menu, "Add to queue", "", () => Session.Daemon.ChangeQueue(single, QueueMode.Append));
+                    if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(menu, [track]);
+                    Actions.Add(menu, "Share", "", () => _ = Actions.ShareAsync(track));
+                    Actions.CatalogActionsMenu(menu, item.Actions);
+                },
             };
+        }
+        var playable = item.Kind is CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist;
         return new Tile
         {
             Title = item.Title,
@@ -687,10 +774,17 @@ internal static class Tiles
                 CatalogItemKind.CatalogItemPlaylist => "",
                 CatalogItemKind.CatalogItemAlbum => "",
                 CatalogItemKind.CatalogItemPodcast => "",
+                CatalogItemKind.CatalogItemMood => "",
                 _ => "",
             },
             Value = item,
             Open = () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Catalog(item.Kind, item.Id, item.Title)),
+            Play = playable ? () => _ = Actions.PlayCatalogAsync(item.Kind, item.Id) : null,
+            Menu = menu =>
+            {
+                if (playable) Actions.Add(menu, "Play", "", () => _ = Actions.PlayCatalogAsync(item.Kind, item.Id));
+                Actions.CatalogActionsMenu(menu, item.Actions);
+            },
         };
     }
 

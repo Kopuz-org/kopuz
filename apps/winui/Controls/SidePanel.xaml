@@ -49,7 +49,15 @@
         </Grid>
 
         <Grid x:Name="QueueView" Grid.Row="1">
-            <ListView x:Name="QueueList" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid x:Name="Summary" Padding="16,2,8,4" Visibility="Collapsed">
+                <TextBlock x:Name="SummaryText" Style="{StaticResource Secondary}" FontSize="12" VerticalAlignment="Center" />
+                <HyperlinkButton x:Name="JumpButton" Content="Jump to current" HorizontalAlignment="Right" Padding="4,2" FontSize="12" Click="OnJumpToCurrent" />
+            </Grid>
+            <ListView x:Name="QueueList" Grid.Row="1" DragOver="OnQueueDragOver" Drop="OnQueueDrop" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnQueueClick"
                       CanDragItems="True" CanReorderItems="True" AllowDrop="True" DragItemsCompleted="OnDragCompleted"
                       ItemContainerStyle="{StaticResource PaneListItem}" Padding="0,4,0,16" AutomationProperties.Name="Up next">
                 <ListView.ItemTemplate>
@@ -58,7 +66,7 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <StackPanel x:Name="QueueEmpty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24" Visibility="Collapsed">
+            <StackPanel x:Name="QueueEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE90B;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                 <TextBlock x:Name="QueueEmptyText" Text="Nothing's queued yet." TextAlignment="Center" TextWrapping="Wrap"
                            Style="{StaticResource Secondary}" TextTrimming="None" />

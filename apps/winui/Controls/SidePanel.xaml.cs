@@ -107,6 +107,7 @@ public sealed partial class SidePanel : UserControl
             QueueEmpty.Visibility = set.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             QueueEmptyText.Text = "Nothing's queued yet. Play an album or a playlist, or add songs from their menus.";
             SaveQueueItem.IsEnabled = Session.CanEditPlaylists && set.Items.Count > 0;
+            UpdateSummary(current);
             if (scroll && current is not null) QueueList.ScrollIntoView(current, ScrollIntoViewAlignment.Leading);
         }
         catch (RpcException error) when (!request.IsCancellationRequested)
@@ -122,6 +123,56 @@ public sealed partial class SidePanel : UserControl
         {
             if (ReferenceEquals(_load, request)) _load = null;
         }
+    }
+
+    private TrackItem? _current;
+
+    private void UpdateSummary(TrackItem? current)
+    {
+        _current = current;
+        var items = _queue.Items;
+        Summary.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var remaining = current is null ? items : items.Skip(items.IndexOf(current));
+        var left = (ulong)remaining.Where(item => item.Track.HasDurationMs).Sum(item => (decimal)item.Track.DurationMs);
+        SummaryText.Text = current is null
+            ? Format.Join(Format.Count(items.Count, "song"), Format.Length(left))
+            : Format.Join($"{items.IndexOf(current) + 1} of {items.Count}", left > 0 ? $"{Format.Length(left)} left" : null);
+        JumpButton.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnJumpToCurrent(object sender, RoutedEventArgs args)
+    {
+        if (_current is not null) QueueList.ScrollIntoView(_current, ScrollIntoViewAlignment.Leading);
+    }
+
+    private void OnQueueDragOver(object sender, DragEventArgs args)
+    {
+        if (!TrackDrag.Active) return;
+        args.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = TrackDrag.Items.Count == 1 ? "Add to Up next" : $"Add {TrackDrag.Items.Count} songs to Up next";
+    }
+
+    /// <summary>Dropped songs go in where they land: before the row under the pointer's upper half, after its lower half.</summary>
+    private void OnQueueDrop(object sender, DragEventArgs args)
+    {
+        if (!TrackDrag.Active) return;
+        var keys = TrackDrag.Items.Select(item => item.Key).ToList();
+        var y = args.GetPosition(QueueList).Y;
+        var index = (uint)_queue.Items.Count;
+        for (var at = 0; at < _queue.Items.Count; at++)
+        {
+            if (QueueList.ContainerFromIndex(at) is not FrameworkElement container) continue;
+            var top = container.TransformToVisual(QueueList).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            if (y < top + container.ActualHeight / 2)
+            {
+                index = (uint)at;
+                break;
+            }
+        }
+        var insert = new QueueEditRequest.Types.Insert { Index = index };
+        insert.Keys.AddRange(keys);
+        Edit(new QueueEditRequest { Insert = insert });
+        args.Handled = true;
     }
 
     private void Edit(QueueEditRequest edit)

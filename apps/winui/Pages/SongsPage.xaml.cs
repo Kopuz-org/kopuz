@@ -20,6 +20,7 @@ public sealed partial class SongsPage : KopuzPage
     public SongsPage()
     {
         InitializeComponent();
+        TrackDrag.Enable(List);
         _filter = DispatcherQueue.CreateTimer();
         _filter.Interval = TimeSpan.FromMilliseconds(250);
         _filter.IsRepeating = false;

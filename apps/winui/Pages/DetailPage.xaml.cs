@@ -24,6 +24,7 @@ public sealed partial class DetailPage : KopuzPage
     public DetailPage()
     {
         InitializeComponent();
+        TrackDrag.Enable(List);
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
         HeroContent.SizeChanged += (_, args) => Wash.Height = args.NewSize.Height;
     }
@@ -86,7 +87,7 @@ public sealed partial class DetailPage : KopuzPage
         _loadMore = null;
         _menu = null;
         _playlist = null;
-        List.CanReorderItems = List.CanDragItems = List.AllowDrop = false;
+        List.CanReorderItems = List.AllowDrop = false;
     }
 
     private void ShowHero(string kind, string title, string? artist, string? artistKey, string meta, string? art, string glyph, string? description = null)
@@ -242,7 +243,7 @@ public sealed partial class DetailPage : KopuzPage
         ShowHero("Playlist", playlist.Name, null, null,
             Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(set.Items.Select(item => item.Track)) : null),
             Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "");
-        List.CanReorderItems = List.CanDragItems = List.AllowDrop = reorder && loaded >= keys.Length;
+        List.CanReorderItems = List.AllowDrop = reorder && loaded >= keys.Length;
         _menu = menu =>
         {
             var tiles = new MenuFlyout();
@@ -356,7 +357,17 @@ public sealed partial class DetailPage : KopuzPage
             _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
             MoreRowsButton.Visibility = _continuation is null ? Visibility.Collapsed : Visibility.Visible;
         };
-        PlayButton.IsEnabled = set.Items.Count > 0;
+        _menu = menu =>
+        {
+            if (detail.HasShuffleRadio && detail.ShuffleRadio.Length > 0)
+                Actions.Add(menu, "Shuffle play", "\uE8B1", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.ShuffleRadio));
+            if (detail.HasMixRadio && detail.MixRadio.Length > 0)
+                Actions.Add(menu, "Start radio", "\uE93E", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.MixRadio));
+            if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web))
+                Actions.Add(menu, "Open in browser", "\uE774", () => _ = Windows.System.Launcher.LaunchUriAsync(web));
+            Actions.CatalogActionsMenu(menu, detail.Actions);
+        };
+        PlayButton.IsEnabled = set.Items.Count > 0 || target.Kind is CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist;
     }
 
     private static void AddDownloads(MenuFlyout menu, TrackInfo[] tracks)
@@ -383,6 +394,12 @@ public sealed partial class DetailPage : KopuzPage
 
     private void Play(bool shuffle)
     {
+        if (Target is Detail.Catalog { Kind: CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist } catalog && _continuation is not null)
+        {
+            if (shuffle) Session.Daemon.SetMode(new SetMode { Shuffle = true });
+            _ = Actions.PlayCatalogAsync(catalog.Kind, catalog.Id);
+            return;
+        }
         _set?.Play(0, shuffle);
     }
 

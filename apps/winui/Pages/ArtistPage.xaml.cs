@@ -17,6 +17,7 @@ public sealed partial class ArtistPage : KopuzPage
     public ArtistPage()
     {
         InitializeComponent();
+        TrackDrag.Enable(List);
         SizeChanged += (_, args) =>
         {
             var narrow = args.NewSize.Width < 640;

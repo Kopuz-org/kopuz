@@ -18,6 +18,7 @@ public sealed partial class SearchPage : KopuzPage
     public SearchPage()
     {
         InitializeComponent();
+        TrackDrag.Enable(List);
     }
 
     private string Query => Parameter as string ?? "";
