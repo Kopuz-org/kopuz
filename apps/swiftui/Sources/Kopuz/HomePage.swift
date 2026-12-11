@@ -31,6 +31,9 @@ struct HomePage: View {
                 VStack(alignment: .leading, spacing: 34) {
                     PageHeader("Home")
                         .padding(.bottom, -18)
+                    if let track = daemon.track, track.albumID.isEmpty || track.albumID != feed.jumpBackIn.first?.id {
+                        ContinueCard(track: track)
+                    }
                     if let hero = feed.jumpBackIn.first {
                         Hero(album: hero)
                     }
@@ -290,6 +293,54 @@ private struct RecentlyPlayed: View {
                 }
             }
             .padding(.horizontal, 18)
+        }
+    }
+}
+
+/// The queue the player is in, with the one button that picks it up: the song, how much is left
+/// after it, and play or pause. The card itself opens the song's album, or its artist without one.
+private struct ContinueCard: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    let track: Track
+    @State private var left = 0
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Artwork(ref: track.hasArtwork ? track.artwork : nil)
+                .cover(72, radius: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fluent("home_continue"))
+                    .font(.caption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .foregroundStyle(.secondary)
+                Text(track.title)
+                    .font(.title3.bold())
+                    .lineLimit(1)
+                Text(left > 0 ? "\(track.artist) · \(fluent("home_queue_left", ["count": String(left)]))" : track.artist)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                daemon.toggle()
+            } label: {
+                PlayLabel(state: daemon.playing ? .playing : .paused)
+            }
+            .buttonStyle(ActionButtonStyle(prominent: true))
+        }
+        .padding(14)
+        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
+        .contentShape(.rect(cornerRadius: 14))
+        .onHover { hovering = $0 }
+        .onTapGesture {
+            if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
+        }
+        .padding(.horizontal, 28)
+        .task(id: "\(daemon.queueRevision)-\(daemon.queueIndex.map(String.init) ?? "")") {
+            guard let window = try? await daemon.api?.getQueue(.with { $0.limit = 1 }) else { return }
+            left = max(0, Int(window.total) - Int(daemon.queueIndex ?? 0) - 1)
         }
     }
 }
