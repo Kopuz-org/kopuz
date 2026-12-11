@@ -1,0 +1,28 @@
+<local:KopuzPage
+    x:Class="Kopuz.Pages.SearchPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz.Pages"
+    xmlns:controls="using:Kopuz.Controls">
+
+    <ListView x:Name="List" SelectionMode="Extended" IsItemClickEnabled="False"
+              ItemContainerStyle="{StaticResource TrackListItem}" ItemTemplate="{StaticResource TrackTemplate}"
+              AutomationProperties.Name="Songs">
+        <ListView.Header>
+            <StackPanel Spacing="20" Padding="0,28,0,0">
+                <StackPanel Padding="{StaticResource PagePadding}" Spacing="6">
+                    <TextBlock x:Name="TitleText" Style="{StaticResource PageTitle}" />
+                    <HyperlinkButton x:Name="CorrectionLink" Padding="0" Visibility="Collapsed" Click="OnCorrection" />
+                    <SelectorBar x:Name="Filters" Visibility="Collapsed" SelectionChanged="OnFilterChanged" Margin="-12,4,0,0" />
+                </StackPanel>
+                <StackPanel x:Name="Shelves" Spacing="28" />
+                <TextBlock x:Name="SongsTitle" Text="Songs" Style="{StaticResource SectionTitle}" Margin="36,8,36,0" Visibility="Collapsed" />
+                <ContentPresenter x:Name="State" />
+            </StackPanel>
+        </ListView.Header>
+        <ListView.Footer>
+            <Button x:Name="MoreButton" Content="Show more results" HorizontalAlignment="Center" Margin="0,16,0,40"
+                    Visibility="Collapsed" Click="OnMore" />
+        </ListView.Footer>
+    </ListView>
+</local:KopuzPage>

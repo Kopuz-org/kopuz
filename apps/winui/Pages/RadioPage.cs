@@ -1,0 +1,131 @@
+using Grpc.Core;
+using Kopuz.Controls;
+using Kopuz.V1;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Kopuz.Pages;
+
+/// <summary>Internet radio: pinned stations first; the filter box searches the station directory.</summary>
+public sealed class RadioPage : GridPage
+{
+    public RadioPage()
+    {
+        Title = "Radio";
+        FilterPlaceholder = "Search stations";
+    }
+
+    public override string? Section => "Radio";
+
+    protected override async Task LoadAsync(CancellationToken token)
+    {
+        SetOrders();
+        var stations = Query.Length == 0
+            ? await Session.Daemon.Api.GetRadioStationsAsync(new GetRadioStationsRequest(), cancellationToken: token)
+            : await Session.Daemon.Api.SearchRadioAsync(new SearchRadioRequest { Query = Query, Limit = 120 }, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        var tiles = stations.Stations.Where(station => station.Streams.Count > 0)
+            .OrderByDescending(station => Query.Length == 0 && station.Pinned)
+            .Select(station => Tiles.Station(station, Play, menu => StationMenu(menu, station))).ToList();
+        ShowTiles(tiles, "station", () => Query.Length > 0 ? NoMatches() :
+            Message("", "No stations yet", "Search the station directory above to find something to listen to."));
+    }
+
+    private static void Play(RadioStationInfo station, RadioStreamInfo stream) =>
+        Session.Daemon.Play(new QueueContext { Radio = new QueueContext.Types.Radio { StationId = station.Id, StreamId = stream.Id } });
+
+    private void StationMenu(MenuFlyout menu, RadioStationInfo station)
+    {
+        Actions.Add(menu, "Play", "", () => Play(station, station.Streams[0]));
+        if (station.Streams.Count > 1)
+        {
+            var streams = new MenuFlyoutSubItem { Text = "Play stream", Icon = new FontIcon { Glyph = "" } };
+            foreach (var stream in station.Streams)
+            {
+                var item = new MenuFlyoutItem { Text = WireText.Render(new Text { Kind = TextKind.Key, Value = stream.Name }, stream.Name) };
+                item.Click += (_, _) => Play(station, stream);
+                streams.Items.Add(item);
+            }
+            menu.Items.Add(streams);
+        }
+        Actions.Separate(menu);
+        Actions.Add(menu, station.Pinned ? "Unpin" : "Pin to Radio", station.Pinned ? "" : "", async () =>
+        {
+            if (await Session.Try(token => Session.Daemon.Api.PinRadioStationAsync(
+                    new PinRadioStationRequest { Id = station.Id, Pinned = !station.Pinned }, cancellationToken: token).ResponseAsync))
+                Reload();
+        });
+    }
+}
+
+/// <summary>The source's own feed: its shelves of mixes, albums and playlists.</summary>
+public sealed class DiscoverPage : KopuzPage
+{
+    private readonly StackPanel _shelves = new() { Spacing = 28 };
+    private readonly ContentPresenter _state = new();
+    private readonly Button _more = new() { Content = "Show more", HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
+    private string _continuation = "";
+
+    public DiscoverPage()
+    {
+        NavigationCacheMode = Microsoft.UI.Xaml.Navigation.NavigationCacheMode.Enabled;
+        var title = new TextBlock { Text = "Discover", Style = (Style)Application.Current.Resources["PageTitle"], Margin = new Thickness(36, 0, 36, 0) };
+        _more.Click += async (_, _) =>
+        {
+            _more.IsEnabled = false;
+            try { await LoadPageAsync(Session.Lifetime); }
+            catch (RpcException error) { Session.Error(error); }
+            finally { _more.IsEnabled = true; }
+        };
+        Content = new ScrollViewer
+        {
+            Content = new StackPanel { Spacing = 28, Padding = new Thickness(0, 28, 0, 40), Children = { title, _shelves, _state, _more } },
+        };
+    }
+
+    public override string? Section => "Discover";
+
+    protected override void ShowDisconnected()
+    {
+        _shelves.Children.Clear();
+        _state.Content = Disconnected();
+    }
+
+    protected override async Task LoadAsync(CancellationToken token)
+    {
+        _shelves.Children.Clear();
+        _continuation = "";
+        _state.Content = new ProgressRing { IsActive = true };
+        try
+        {
+            await LoadPageAsync(token);
+            if (_shelves.Children.Count > 0) return;
+        }
+        catch (RpcException error) when (error.StatusCode == StatusCode.Unimplemented)
+        {
+        }
+        var rows = await Session.Daemon.Api.GetDiscoverRowsAsync(new GetDiscoverRowsRequest(), cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (rows.Mixes.Count > 0) _shelves.Children.Add(new Shelf("Mixes for you", rows.Mixes.Select(Tiles.Catalog).ToList()));
+        if (rows.NeverPlayed.Count > 0) _shelves.Children.Add(new Shelf("Never played", rows.NeverPlayed.Select(Tiles.Album).ToList()));
+        if (rows.ForgottenFavorites.Count > 0)
+            _shelves.Children.Add(new Shelf("Forgotten favorites",
+                rows.ForgottenFavorites.Select(track => Tiles.Catalog(new CatalogItem { Track = track, Title = track.Title })).ToList()));
+        _state.Content = _shelves.Children.Count > 0 ? null :
+            Message("", "Nothing to discover yet", "Listen for a while and Kopuz will have suggestions for you.");
+    }
+
+    private async Task LoadPageAsync(CancellationToken token)
+    {
+        var request = new CatalogRequest();
+        if (_continuation.Length > 0) request.Continuation = _continuation;
+        var feed = await Session.Daemon.Api.GetCatalogAsync(request, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        foreach (var shelf in feed.Shelves.Where(shelf => shelf.Items.Count > 0))
+            _shelves.Children.Add(new Shelf(shelf.Title, shelf.Items.Select(Tiles.Catalog).ToList(), strapline: shelf.HasStrapline ? shelf.Strapline : null));
+        var next = feed.HasContinuation ? feed.Continuation : "";
+        _continuation = next.Length > 0 && next != _continuation ? next : "";
+        _more.Visibility = _continuation.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _state.Content = null;
+    }
+}

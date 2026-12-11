@@ -1,0 +1,56 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Kopuz</RootNamespace>
+    <AssemblyName>Kopuz</AssemblyName>
+    <ApplicationIcon>..\kopuz\assets\app.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\common\i18n\locales\en.ftl" LogicalName="Kopuz.en.ftl" />
+    <None Include="$(ApplicationIcon)" Link="Kopuz.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\kopuz\assets\logo-128.png" Link="Kopuz.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(KopuzDaemonPath)" Link="kopuzd.exe" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Condition="'$(KopuzDaemonPath)' != ''" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+    <PackageReference Include="Google.Protobuf" Version="3.29.3" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.67.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.69.0" PrivateAssets="All" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <KopuzProtoSource>$(MSBuildThisFileDirectory)..\..\shared\proto\proto\kopuz.proto</KopuzProtoSource>
+    <KopuzProtoDir>$(MSBuildThisFileDirectory)obj\proto\</KopuzProtoDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Protobuf Include="$(KopuzProtoDir)kopuz.proto" ProtoRoot="$(KopuzProtoDir)" GrpcServices="Client" Access="Public" />
+  </ItemGroup>
+
+  <Target Name="KopuzCompileProto" BeforeTargets="MarkupCompilePass1" DependsOnTargets="Protobuf_Compile" />
+
+  <Target Name="VerifyKopuzDaemon" BeforeTargets="PrepareForBuild" Condition="'$(KopuzDaemonPath)' != ''">
+    <Error Condition="!Exists('$(KopuzDaemonPath)')" Text="The kopuzd binary specified by KopuzDaemonPath was not found." />
+  </Target>
+
+  <Target Name="KopuzProtoCopy" BeforeTargets="Protobuf_BeforeCompile">
+    <PropertyGroup>
+      <KopuzProtoText>$([System.IO.File]::ReadAllText('$(KopuzProtoSource)').Replace('bool clear_track_number =', 'bool unset_track_number =').Replace('bool clear_disc_number =', 'bool unset_disc_number ='))</KopuzProtoText>
+    </PropertyGroup>
+    <MakeDir Directories="$(KopuzProtoDir)" />
+    <WriteLinesToFile File="$(KopuzProtoDir)kopuz.proto" Lines="$([MSBuild]::Escape('$(KopuzProtoText)'))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

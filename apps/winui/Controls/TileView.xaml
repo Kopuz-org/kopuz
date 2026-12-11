@@ -1,0 +1,39 @@
+<UserControl
+    x:Class="Kopuz.Controls.TileView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    IsTabStop="False">
+
+    <StackPanel x:Name="Root" Spacing="8" Padding="6" Background="Transparent"
+                PointerEntered="OnPointerEntered" PointerExited="OnPointerExited" ContextRequested="OnContextRequested">
+        <Grid x:Name="CoverHost">
+            <Border x:Name="CoverFrame" CornerRadius="{StaticResource CoverRadius}"
+                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Grid>
+                    <FontIcon x:Name="Placeholder" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock x:Name="WashTitle" Visibility="Collapsed" Margin="14" VerticalAlignment="Bottom"
+                               Style="{StaticResource SubtitleTextBlockStyle}" Foreground="White" TextWrapping="Wrap" MaxLines="2" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="320" />
+                </Grid>
+            </Border>
+            <Ellipse x:Name="RoundCover" Visibility="Collapsed" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+            <Ellipse x:Name="RoundImage" Visibility="Collapsed">
+                <Ellipse.Fill>
+                    <ImageBrush x:Name="RoundBrush" Stretch="UniformToFill" local:Art.Size="320" />
+                </Ellipse.Fill>
+            </Ellipse>
+            <Button x:Name="PlayOverlay" Style="{StaticResource PlayButton}" Width="40" Height="40" CornerRadius="20"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10" Opacity="0" IsTabStop="False"
+                    Click="OnPlay" AutomationProperties.Name="Play" ToolTipService.ToolTip="Play">
+                <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+            </Button>
+        </Grid>
+        <StackPanel x:Name="Labels" Spacing="2" Padding="2,0">
+            <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"
+                       TextWrapping="NoWrap" MaxLines="1" />
+            <TextBlock x:Name="SubtitleText" Style="{StaticResource Secondary}" FontSize="12" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

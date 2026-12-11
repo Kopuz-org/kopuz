@@ -1,0 +1,50 @@
+<UserControl
+    x:Class="Kopuz.Controls.TrackHeader"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource SubtleButton}">
+            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <Grid Margin="28,0,28,0" Padding="8,0,4,0" Height="36" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+        <Grid x:Name="Root" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="32" />
+                <ColumnDefinition x:Name="CoverColumn" Width="40" />
+                <ColumnDefinition Width="3*" MinWidth="160" />
+                <ColumnDefinition x:Name="ArtistColumn" Width="2*" />
+                <ColumnDefinition x:Name="AlbumColumn" Width="2*" />
+                <ColumnDefinition Width="32" />
+                <ColumnDefinition Width="52" />
+                <ColumnDefinition Width="36" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="#" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Button x:Name="TitleButton" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource HeaderButton}" Click="OnSort" Tag="Title">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Title" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <FontIcon x:Name="TitleArrow" FontSize="10" Visibility="Collapsed" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="ArtistButton" Grid.Column="3" Style="{StaticResource HeaderButton}" Click="OnSort" Tag="Artist">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Artist" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <FontIcon x:Name="ArtistArrow" FontSize="10" Visibility="Collapsed" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="AlbumButton" Grid.Column="4" Style="{StaticResource HeaderButton}" Click="OnSort" Tag="Album">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Album" Style="{StaticResource CaptionTextBlockStyle}" />
+                    <FontIcon x:Name="AlbumArrow" FontSize="10" Visibility="Collapsed" />
+                </StackPanel>
+            </Button>
+            <FontIcon Grid.Column="6" Glyph="&#xE823;" FontSize="12" HorizontalAlignment="Right"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.Name="Length" />
+        </Grid>
+    </Grid>
+</UserControl>

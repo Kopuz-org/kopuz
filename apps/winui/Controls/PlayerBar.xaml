@@ -1,0 +1,76 @@
+﻿<UserControl
+    x:Class="Kopuz.Controls.PlayerBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
+    IsTabStop="False">
+
+    <Grid x:Name="Root" Height="92" Padding="16,0,12,0" ColumnSpacing="16"
+          Background="{ThemeResource LayerFillColorDefaultBrush}"
+          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="LeftColumn" Width="*" MinWidth="200" />
+            <ColumnDefinition x:Name="CenterColumn" Width="2*" MaxWidth="640" />
+            <ColumnDefinition x:Name="RightColumn" Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Grid ColumnSpacing="12" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="6" BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    Click="OnOpenNowPlaying" AutomationProperties.Name="Open now playing" ToolTipService.ToolTip="Now playing">
+                <Grid>
+                    <FontIcon Glyph="&#xE8D6;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="128" />
+                    <Border x:Name="ExpandHint" Background="#66000000" Opacity="0">
+                        <FontIcon Glyph="&#xE70E;" FontSize="18" Foreground="White" />
+                    </Border>
+                </Grid>
+            </Button>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                <HyperlinkButton x:Name="TitleLink" Padding="0" Click="OnOpenNowPlaying"
+                                 Foreground="{ThemeResource TextFillColorPrimaryBrush}">
+                    <TextBlock x:Name="TitleText" Text="Nothing playing" Style="{StaticResource BodyStrongTextBlockStyle}"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                </HyperlinkButton>
+                <HyperlinkButton x:Name="ArtistLink" Padding="0" Click="OnArtist"
+                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                    <TextBlock x:Name="ArtistText" Style="{StaticResource CaptionTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                </HyperlinkButton>
+            </StackPanel>
+            <ToggleButton x:Name="FavoriteButton" Grid.Column="2" Style="{StaticResource SubtleToggle}" Padding="9"
+                          VerticalAlignment="Center" Click="OnFavorite"
+                          AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
+                <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="16" />
+            </ToggleButton>
+        </Grid>
+
+        <controls:Transport x:Name="TransportBar" Grid.Column="1" VerticalAlignment="Center" />
+
+        <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+            <controls:VolumeControl x:Name="Volume" />
+            <AppBarSeparator Padding="0" Margin="2,0" />
+            <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnLyrics"
+                          AutomationProperties.Name="Lyrics" ToolTipService.ToolTip="Lyrics">
+                <FontIcon Glyph="&#xE8BD;" FontSize="16" />
+            </ToggleButton>
+            <ToggleButton x:Name="QueueToggle" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnQueue"
+                          AutomationProperties.Name="Up next" ToolTipService.ToolTip="Up next">
+                <FontIcon Glyph="&#xE90B;" FontSize="16" />
+            </ToggleButton>
+            <Button x:Name="MiniButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnMini"
+                    AutomationProperties.Name="Mini player" ToolTipService.ToolTip="Mini player">
+                <FontIcon Glyph="&#xE944;" FontSize="16" />
+            </Button>
+            <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnOpenNowPlaying"
+                    AutomationProperties.Name="Full screen player" ToolTipService.ToolTip="Now playing">
+                <FontIcon Glyph="&#xE740;" FontSize="16" />
+            </Button>
+        </StackPanel>
+    </Grid>
+</UserControl>
