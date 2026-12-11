@@ -93,9 +93,12 @@ struct TrackRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                .opacity(hovering || daemon.isFavorite(track.key) ? 1 : 0)
-                .allowsHitTesting(hovering || daemon.isFavorite(track.key))
+            Group {
+                if hovering || daemon.isFavorite(track.key) {
+                    FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                }
+            }
+            .frame(minWidth: 22, minHeight: 22)
             Text(track.durationText)
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -138,7 +141,7 @@ struct TrackRow: View {
             }
         }
         .contentShape(.rect)
-        .onHover { hovering = $0 }
+        .scrollQuietHover($hovering)
         .onDisappear { hovering = false }
         .onTapGesture(count: oneClick ? 1 : 2, perform: play)
         .draggable(track.key)
@@ -260,9 +263,7 @@ struct Tile: View {
             }
         }
         .overlay(alignment: .top) { controls }
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.16)) { self.hovering = hovering }
-        }
+        .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
         .onDisappear { hovering = false }
         .modifier(TileMenu(menu: menu))
         .help(title)
@@ -374,7 +375,7 @@ private struct CoverGlyphStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
                 .opacity(configuration.isPressed ? 0.8 : 1)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.12), value: configuration.isPressed)
-                .onHover { hovering = $0 }
+                .scrollQuietHover($hovering)
         }
     }
 }
@@ -457,7 +458,7 @@ struct Shelf<Content: View>: View {
             }
             .shelfOverflow()
             .overlay { pager }
-            .onHover { hovering = $0 }
+            .scrollQuietHover($hovering)
         }
     }
 
@@ -587,7 +588,7 @@ private struct ActionButtonBody: View {
             .brightness(prominent && hovering && enabled && !configuration.isPressed ? 0.06 : 0)
             .contentShape(.capsule)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
-            .onHover { hovering = $0 }
+            .scrollQuietHover($hovering)
     }
 }
 
@@ -921,5 +922,42 @@ extension View {
     /// colours as the page rather than a mirrored copy.
     func extendedBehindChrome() -> some View {
         ignoresSafeArea(.container, edges: [.top, .horizontal])
+    }
+}
+
+/// Whether the pointer is over a page that is scrolling, judged by how recently a scroll-wheel or
+/// trackpad event arrived. Momentum scrolling keeps sending events, so this holds until it stops.
+@MainActor
+enum ScrollActivity {
+    private static var last: TimeInterval = 0
+    private static var monitor: Any?
+
+    static func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            last = event.timestamp
+            return event
+        }
+    }
+
+    static var active: Bool { ProcessInfo.processInfo.systemUptime - last < 0.12 }
+}
+
+extension View {
+    /// Hover for views inside a scrolling page. Content sliding under a still pointer does not
+    /// light up: on a fast scroll that would restyle, rebuild and animate every row it crosses on
+    /// each frame. Leaving always clears, and the first pointer move after the scroll lights the
+    /// view under it.
+    func scrollQuietHover(_ hovering: Binding<Bool>, animation: Animation? = nil) -> some View {
+        onContinuousHover { phase in
+            switch phase {
+            case .active:
+                guard !hovering.wrappedValue, !ScrollActivity.active else { return }
+                withAnimation(animation) { hovering.wrappedValue = true }
+            case .ended:
+                guard hovering.wrappedValue else { return }
+                withAnimation(animation) { hovering.wrappedValue = false }
+            }
+        }
     }
 }

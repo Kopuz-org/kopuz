@@ -184,7 +184,14 @@ struct Artwork: View {
                 ArtworkStore.shared.cached(for: $0, hq: hq, pixels: max(needed, pixels), scale: scale)
             }
             ZStack {
-                placeholder(size: proxy.size)
+                // Dropped once the cover covers it, so a list of loaded covers does not keep
+                // drawing a gradient and a shadowed glyph under each one. The unit scale is a
+                // removal that changes nothing on screen but keeps it under the cover until the
+                // fade-in ends.
+                if drawn == nil {
+                    placeholder(size: proxy.size)
+                        .transition(.scale(scale: 1))
+                }
                 if let drawn {
                     Image(nsImage: drawn)
                         .resizable()
