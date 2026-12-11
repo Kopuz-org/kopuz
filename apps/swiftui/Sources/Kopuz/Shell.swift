@@ -214,6 +214,29 @@ final class Shell {
         }
     }
 
+    /// The page the queue was built from and its name, for the "playing from" link; a plain list
+    /// of songs or a station has none.
+    var playingFrom: (name: String, route: Route)? {
+        let daemon = Daemon.shared
+        guard let context = daemon.context?.kind, let track = daemon.track else { return nil }
+        switch context {
+        case .album(let album), .albumRadio(let album):
+            let name = track.albumID == album.id ? track.album : ""
+            return name.isEmpty ? nil : (name, .album(id: album.id, title: name))
+        case .artistKey, .artistRadio:
+            let key = if case .artistRadio(let radio) = context { radio.key } else { daemon.context?.artistKey ?? "" }
+            guard let credit = track.credits.first(where: { $0.key == key }) else { return nil }
+            return (credit.name, .artist(key: key, name: credit.name))
+        case .genre(let genre):
+            return (genre.name, .genre(genre.name))
+        case .playlist(let playlist), .playlistRadio(let playlist):
+            guard let name = daemon.playlists.first(where: { $0.id == playlist.id })?.name else { return nil }
+            return (name, .playlist(playlist.id))
+        default:
+            return nil
+        }
+    }
+
     func openArtist(of track: Track) {
         let billed = track.artist.trimmingCharacters(in: .whitespaces)
         let credit = track.credits.first { $0.name.trimmingCharacters(in: .whitespaces) == billed } ?? track.credits.first

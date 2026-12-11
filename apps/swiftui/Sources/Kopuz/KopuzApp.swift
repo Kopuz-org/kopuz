@@ -58,26 +58,27 @@ struct KopuzApp: App {
             InspectorCommands()
             CommandMenu("Controls") {
                 Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
-                Button("Next") { daemon.next() }
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Previous") { daemon.previous() }
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
+                item(.next)
+                item(.previous)
+                item(.seekForward)
+                item(.seekBack)
                 Divider()
                 Button(daemon.shuffle ? "Turn Off Shuffle" : "Shuffle") { daemon.toggleShuffle() }
-                Button("Repeat") { daemon.cycleLoop() }
-                    .keyboardShortcut("r", modifiers: .command)
-                if let track = daemon.track {
+                    .keyboardShortcut(.shuffle)
+                item(.loop)
+                if daemon.track != nil {
                     Divider()
-                    Button("Go to Current Song") { shell.openAlbum(of: track) }
-                        .keyboardShortcut("l", modifiers: .command)
-                    Button("Start Station from Song") { daemon.play(.trackRadio(track.key)) }
-                        .disabled(!daemon.capabilities.trackRadio)
+                    item(.currentSong)
+                    Button("Start Station from Song") {
+                        if let track = daemon.track { daemon.play(.trackRadio(track.key)) }
+                    }
+                    .disabled(!daemon.capabilities.trackRadio)
                 }
                 Divider()
-                Button("Increase Volume") { daemon.setVolume(min(1, daemon.volume + 0.05)) }
-                    .keyboardShortcut(.upArrow, modifiers: .command)
-                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.volume - 0.05)) }
-                    .keyboardShortcut(.downArrow, modifiers: .command)
+                item(.volumeUp)
+                item(.volumeDown)
+                Button(daemon.muted ? "Unmute" : "Mute") { daemon.toggleMute() }
+                    .keyboardShortcut(.mute)
                 let palette = Plugins.shared.actions(for: .palette)
                 if !palette.isEmpty {
                     Divider()
@@ -91,25 +92,32 @@ struct KopuzApp: App {
                 }
             }
             CommandGroup(after: .newItem) {
-                Button("New Playlist…") { shell.prompt = .newPlaylist([]) }
-                    .keyboardShortcut("n", modifiers: .command)
+                Button("New Playlist…") { Command.newPlaylist.run() }
+                    .keyboardShortcut(.newPlaylist)
             }
             CommandGroup(after: .sidebar) {
-                Button("Command Palette…") { Palette.shared.isOpen.toggle() }
-                    .keyboardShortcut("k", modifiers: .command)
+                Button("Command Palette…") { Command.palette.run() }
+                    .keyboardShortcut(.palette)
                 Divider()
-                Button("Now Playing") { shell.fullPlayer.toggle() }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                item(.nowPlaying)
                 Divider()
-                Button("Show Up Next") { shell.show(.queue) }
-                    .keyboardShortcut("u", modifiers: [.command, .option])
-                Button("Show Lyrics") { shell.show(.lyrics) }
-                    .keyboardShortcut("l", modifiers: [.command, .option])
+                item(.queue)
+                item(.lyrics)
+                Divider()
+                item(.home)
+                item(.library)
+                item(.discover)
+                item(.radio)
             }
         }
 
         Settings {
             SettingsView()
         }
+    }
+
+    private func item(_ command: Command) -> some View {
+        Button(command.title) { command.run() }
+            .keyboardShortcut(command)
     }
 }

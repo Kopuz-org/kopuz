@@ -86,6 +86,7 @@ struct SettingsView: View {
             Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
             Tab("Integrations", systemImage: "link", value: "integrations") { IntegrationsSettings() }
             Tab("Plugins", systemImage: "puzzlepiece.extension", value: "plugins") { PluginsSettings() }
+            Tab("Shortcuts", systemImage: "keyboard", value: "shortcuts") { ShortcutsSettings() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
         }
         .frame(width: 640)
