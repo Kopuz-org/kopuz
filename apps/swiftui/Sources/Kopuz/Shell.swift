@@ -208,14 +208,16 @@ final class Shell {
     func open(_ item: Kopuz_V1_CatalogItem) {
         switch item.kind {
         case .track, .episode, .video:
-            if item.hasTrack { Daemon.shared.play(tracks: [item.track]) }
+            Playback.shared.playSong(item)
         default:
             open(.catalog(kind: item.kind, id: item.id, title: item.title))
         }
     }
 
     func openArtist(of track: Track) {
-        if let credit = track.credits.first(where: { !$0.key.isEmpty }) {
+        let billed = track.artist.trimmingCharacters(in: .whitespaces)
+        let credit = track.credits.first { $0.name.trimmingCharacters(in: .whitespaces) == billed } ?? track.credits.first
+        if let credit, !credit.key.isEmpty {
             open(.artist(key: credit.key, name: credit.name))
         }
     }

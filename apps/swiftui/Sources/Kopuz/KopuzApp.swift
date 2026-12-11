@@ -74,9 +74,9 @@ struct KopuzApp: App {
                         .disabled(!daemon.capabilities.trackRadio)
                 }
                 Divider()
-                Button("Increase Volume") { daemon.setVolume(min(1, daemon.volume + 0.1)) }
+                Button("Increase Volume") { daemon.setVolume(min(1, daemon.volume + 0.05)) }
                     .keyboardShortcut(.upArrow, modifiers: .command)
-                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.volume - 0.1)) }
+                Button("Decrease Volume") { daemon.setVolume(max(0, daemon.volume - 0.05)) }
                     .keyboardShortcut(.downArrow, modifiers: .command)
                 let palette = Plugins.shared.actions(for: .palette)
                 if !palette.isEmpty {

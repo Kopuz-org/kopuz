@@ -252,7 +252,7 @@ final class Daemon {
     func raise(_ notice: Notice) {
         self.notice = notice
         Task {
-            try? await Task.sleep(for: .seconds(notice.level == .error ? 8 : 4))
+            try? await Task.sleep(for: .seconds(notice.level == .error || notice.undo != nil ? 8 : 4))
             if self.notice?.id == notice.id { self.notice = nil }
         }
     }
@@ -335,6 +335,7 @@ final class Daemon {
 
     func setVolume(_ volume: Float) {
         self.volume = volume
+        muted = false
         send { try await $0.setVolume(.with { $0.volume = volume }) }
     }
 
@@ -383,12 +384,6 @@ final class Daemon {
     /// Replace the queue with `context` and start at `index` of it. A station seeded by a song,
     /// album, artist or playlist says it is starting, since the source can take a while to mix it.
     func play(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) {
-        switch context.kind {
-        case .trackRadio, .albumRadio, .artistRadio, .playlistRadio, .mixRadio:
-            raise(Notice(level: .info, text: String(localized: "Starting Station…")))
-        default:
-            break
-        }
         Task { await start(context, at: index, shuffle: shuffle) }
     }
 
@@ -399,12 +394,25 @@ final class Daemon {
     /// Replace the queue and say whether the daemon took it; a refusal is shown as a notice.
     @discardableResult
     func start(_ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool? = nil) async -> Bool {
-        await perform { try await $0.setQueue(.with {
+        let mix = context.isMix
+        if mix { raise(Notice(level: .info, text: String(localized: "Starting Station…"))) }
+        let replaced = track != nil
+        // A mix starts on its seed, which the daemon pins at the front.
+        let index = index ?? (mix ? 0 : nil)
+        guard let result = await perform({ try await $0.setQueue(.with {
             $0.mode = .replace
             $0.context = context
             if let index { $0.startIndex = UInt32(index) }
             if let shuffle { $0.shuffle = shuffle }
-        }) } != nil
+        }) }) else { return false }
+        if replaced {
+            raise(Notice(level: .info, text: fluent("queue_replaced")) { [weak self] in
+                self?.editQueue(.undoReplace(.init()))
+            })
+        } else if mix, result.basis == .metadata {
+            raise(Notice(level: .info, text: fluent("radio_metadata_basis")))
+        }
+        return true
     }
 
     func enqueue(_ tracks: [Track], next: Bool) {
@@ -527,6 +535,10 @@ struct Notice: Identifiable, Equatable {
     let id = UUID()
     var level: Kopuz_V1_NoticeLevel
     var text: String
+    /// Takes back what the notice reports; the toast offers it as a button.
+    var undo: (@MainActor () -> Void)?
+
+    static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
 }
 
 extension Kopuz_V1_QueueContext {
@@ -539,6 +551,14 @@ extension Kopuz_V1_QueueContext {
     static func albumRadio(_ id: String) -> Self { .with { $0.albumRadio = .with { $0.id = id } } }
     static func artistRadio(_ key: String) -> Self { .with { $0.artistRadio = .with { $0.key = key } } }
     static func playlistRadio(_ id: String) -> Self { .with { $0.playlistRadio = .with { $0.id = id } } }
+    /// A station the source mixes from a seed, which can take a while to come back.
+    var isMix: Bool {
+        switch kind {
+        case .trackRadio, .albumRadio, .artistRadio, .playlistRadio, .mixRadio: true
+        default: false
+        }
+    }
+
     static func station(_ id: String, stream: String = "") -> Self {
         .with { $0.radio = .with {
             $0.stationID = id
