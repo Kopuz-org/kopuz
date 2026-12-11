@@ -45,6 +45,9 @@ private struct HeaderWash: View {
             // brightness keeps it a tint of the cover instead.
             .saturation(light ? 1.5 : 1.15)
             .brightness(light ? 0.12 : -0.04)
+            // Flattened once into a bitmap; left as live filters, the 90 pt blur is recomputed on
+            // every frame of a scroll.
+            .drawingGroup()
             .opacity(light ? 0.42 : 0.6)
             .mask(LinearGradient(stops: [
                 .init(color: .black, location: 0),
