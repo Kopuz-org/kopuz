@@ -18,6 +18,10 @@ own, the GPUI one in this tree and the legacy one a submodule (see Directory Str
 - **Build (release):** `just build` (= `just legacy build`).
 - **GPUI frontend:** `just gpui run` builds it and `kopuzd` and starts both on
   a dev socket; `just gpui` lists the rest. See `apps/kopuz/CLAUDE.md`.
+- **Android app:** `cd apps/android && ./gradlew :app:assembleDebug` cross-compiles
+  the core through `scripts/build-core.sh` and builds the Compose app; it needs
+  the SDK (platform 37.1), NDK 26.3.11579264 and rustup's `aarch64-linux-android`
+  target, and runs outside the nix shell. See `apps/android/README.md`.
 - **Lint (gate):** `cargo clippy --workspace --all-targets -- -D warnings`. Run it
   in **both** debug and `--release` — some code is `cfg`-gated. Prefix with
   `SQLX_OFFLINE=true` if it tries to reach a live DB.
@@ -124,10 +128,14 @@ change to the legacy app is a commit in its repo, then a submodule bump here.
 - `daemon/server` — `MediaSource` backends, sync, cover resolution.
 - `apps/kopuz/` — the native GPUI frontend: `crates/app` (the `kopuz` binary)
   and its feature crates, a socket-only client, with its patched gpui platform
-  crate in `vendor/` and the Android app in `mobile/`.
+  crate in `vendor/`.
+- `apps/android/` — the native Android frontend: Jetpack Compose on Material 3
+  Expressive (`app/`, a Gradle build) over the daemon core, which `core/` (a
+  cdylib, its own Cargo workspace) boots in the app's process and serves on a
+  Unix socket; the UI speaks the gRPC contract to it like every other frontend.
 - `daemon/player` audio · `daemon/radio` · `daemon/scrobble` · `daemon/discord-presence`
   · `apps/common/i18n` · `shared/utils` (`CoverUrl`, image-URL builders; frontend utilities do not link SQLite).
-- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the GPUI Android app (`apps/kopuz/mobile`).
+- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the Android app (`apps/android`).
 - `packaging/` (flatpak / AUR / nix) · `scripts/` (codegen + vendor helpers).
 
 ## Issues and PRs

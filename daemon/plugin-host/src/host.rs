@@ -370,7 +370,13 @@ async fn fetch(
 impl http::Host for State {
     async fn send(&mut self, request: http::Request) -> HttpAnswer {
         let (builder, host) = self.prepare(request)?;
-        fetch(builder, Arc::clone(&self.plugin_id), host, MAX_BODY_BYTES).await
+        let task = tokio::spawn(fetch(
+            builder,
+            Arc::clone(&self.plugin_id),
+            host,
+            MAX_BODY_BYTES,
+        ));
+        AbortOnDrop(task).await
     }
 
     async fn start(&mut self, request: http::Request) -> Result<u64, http::HttpError> {
@@ -415,6 +421,33 @@ impl http::Host for State {
         if let Some(task) = self.background.tasks.remove(&id) {
             task.abort();
         }
+    }
+}
+
+/// A request run on a runtime worker instead of the wasm fiber: Android's TLS verifier calls into
+/// the JVM, and ART kills the process for a JNI call made off a thread's own stack.
+struct AbortOnDrop(tokio::task::JoinHandle<HttpAnswer>);
+
+impl std::future::Future for AbortOnDrop {
+    type Output = HttpAnswer;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<HttpAnswer> {
+        std::pin::Pin::new(&mut self.0).poll(cx).map(|joined| {
+            joined.unwrap_or_else(|error| {
+                Err(http::HttpError::Other(format!(
+                    "the request stopped: {error}"
+                )))
+            })
+        })
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

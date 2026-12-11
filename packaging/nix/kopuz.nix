@@ -85,7 +85,6 @@ let
         fs.unions [
           (s + /.cargo)
           (s + /shared)
-          # The Android app in apps/kopuz/mobile embeds the daemon, so pinning that workspace needs its crates.
           (s + /daemon)
           (s + /apps/common)
           (s + /apps/kopuz)
