@@ -4,7 +4,7 @@ using Page = Kopuz.V1.Page;
 
 namespace Kopuz.Pages;
 
-public sealed class AlbumsPage : GridPage
+public sealed partial class AlbumsPage : GridPage
 {
     private const uint PageSize = 90;
 
@@ -55,7 +55,7 @@ public sealed class AlbumsPage : GridPage
     }
 }
 
-public sealed class ArtistsPage : GridPage
+public sealed partial class ArtistsPage : GridPage
 {
     private const uint PageSize = 90;
 
@@ -98,7 +98,7 @@ public sealed class ArtistsPage : GridPage
     }
 }
 
-public sealed class GenresPage : GridPage
+public sealed partial class GenresPage : GridPage
 {
     public GenresPage()
     {
@@ -119,7 +119,7 @@ public sealed class GenresPage : GridPage
     }
 }
 
-public sealed class PlaylistsPage : GridPage
+public sealed partial class PlaylistsPage : GridPage
 {
     public PlaylistsPage()
     {

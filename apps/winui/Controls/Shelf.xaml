@@ -33,7 +33,7 @@
             </Button>
         </Grid>
         <GridView x:Name="Items" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnItemClick"
-                  Padding="30,0,30,0" ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                  Padding="30,0,30,0" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
                   ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                   ScrollViewer.IsHorizontalRailEnabled="True" Loaded="OnItemsLoaded">
             <GridView.ItemsPanel>

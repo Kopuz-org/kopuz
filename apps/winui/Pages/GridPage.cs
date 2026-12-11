@@ -6,11 +6,11 @@ using Microsoft.UI.Xaml.Navigation;
 namespace Kopuz.Pages;
 
 /// <summary>A page of cards: title, count, filter and sort over a wrapping grid that pages in as it scrolls.</summary>
-public abstract class GridPage : KopuzPage
+public class GridPage : KopuzPage
 {
     private readonly DispatcherQueueTimer _filterTimer;
-    private readonly TextBlock _title = new() { Style = Style("PageTitle") };
-    private readonly TextBlock _count = new() { Style = Style("Secondary") };
+    private readonly TextBlock _title = new() { Style = Res("PageTitle") };
+    private readonly TextBlock _count = new() { Style = Res("Secondary") };
     private readonly AutoSuggestBox _filter = new() { Width = 240, QueryIcon = new SymbolIcon(Symbol.Filter), VerticalAlignment = VerticalAlignment.Bottom };
     private readonly DropDownButton _sort = new();
     private readonly TextBlock _sortLabel = new();
@@ -25,7 +25,7 @@ public abstract class GridPage : KopuzPage
         IsItemClickEnabled = true,
         Padding = new Thickness(30, 8, 24, 32),
         ItemTemplate = (DataTemplate)Application.Current.Resources["TileTemplate"],
-        ItemContainerStyle = Style("TileItem"),
+        ItemContainerStyle = Res("TileItem"),
     };
 
     protected GridPage()
@@ -67,7 +67,7 @@ public abstract class GridPage : KopuzPage
         Content = root;
     }
 
-    private static Style Style(string key) => (Style)Application.Current.Resources[key];
+    private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
     protected string Title { set => _title.Text = value; }
     protected string FilterPlaceholder { set => _filter.PlaceholderText = value; }
@@ -114,7 +114,7 @@ public abstract class GridPage : KopuzPage
         {
             Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, new TextBlock { Text = label } } },
         };
-        if (accent) button.Style = Style("AccentButtonStyle");
+        if (accent) button.Style = Res("AccentButtonStyle");
         button.Click += (_, _) => action();
         _commands.Children.Add(button);
     }

@@ -24,6 +24,12 @@ internal static class Session
     public static bool FavoritesKnown { get; private set; }
     public static PlaylistCatalog Playlists { get; private set; } = new();
     public static NetworkStatus? Network { get; private set; }
+    /// <summary>Counts library changes, so a cached page knows whether what it shows is still current.</summary>
+    public static long LibraryGeneration { get; private set; }
+    public static bool HasGenres { get; private set; } = true;
+    public static ConfigView? ConfigView { get; private set; }
+    public static Config? Config => ConfigView?.Config;
+    public static event Action? ConfigChanged;
 
     public static bool CanEditPlaylists => Daemon.Connected &&
         Capabilities.Playlists is PlaylistCapability.AddRemove or PlaylistCapability.Reorder;
@@ -48,6 +54,7 @@ internal static class Session
             _refresh.Stop();
             _refresh.Start();
         };
+        daemon.ConfigChanged += () => _ = RefreshConfigAsync();
         daemon.NetworkChanged += network =>
         {
             Network = network;
@@ -78,8 +85,9 @@ internal static class Session
             Sources = sources.Sources;
             Source = sources.Sources.FirstOrDefault(source => source.Active);
             SourceChanged?.Invoke();
+            LibraryGeneration++;
             LibraryChanged?.Invoke();
-            await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token));
+            await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());
         }
         catch (RpcException error) when (!token.IsCancellationRequested)
         {
@@ -121,6 +129,32 @@ internal static class Session
             FavoritesKnown = false;
         }
         FavoritesChanged?.Invoke();
+    }
+
+    public static async Task RefreshConfigAsync()
+    {
+        try
+        {
+            ConfigView = await Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: Lifetime);
+            ConfigChanged?.Invoke();
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private static async Task RefreshGenresAsync(CancellationToken token)
+    {
+        try
+        {
+            var genres = await Daemon.Api.GetGenresAsync(new GetGenresRequest(), cancellationToken: token);
+            HasGenres = genres.Genres.Any(genre => genre.Length > 0);
+        }
+        catch (RpcException)
+        {
+            HasGenres = false;
+        }
+        SourceChanged?.Invoke();
     }
 
     private static async Task RefreshNetworkAsync(CancellationToken token)

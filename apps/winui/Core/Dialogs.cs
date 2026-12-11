@@ -35,7 +35,7 @@ internal static class Dialogs
     {
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
         body.Children.Add(error);
-        var dialog = Create(title, new ScrollViewer { Content = body, MaxHeight = 480, Padding = new Thickness(0, 0, 16, 0) }, button);
+        var dialog = Create(title, new ScrollViewer { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body, MaxHeight = 480, Padding = new Thickness(0, 0, 16, 0) }, button);
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             var deferral = args.GetDeferral();

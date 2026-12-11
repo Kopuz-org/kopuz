@@ -6,22 +6,24 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz.Pages;
 
 /// <summary>Settings the way Windows lays them out: grouped cards, each applying its change as it is made.</summary>
-public sealed class SettingsPage : KopuzPage
+public sealed partial class SettingsPage : KopuzPage
 {
-    private readonly StackPanel _body = new() { Spacing = 4, Padding = new Thickness(36, 28, 36, 48), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly StackPanel _body = new() { Spacing = 4, Padding = new Thickness(36, 28, 36, 48), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left };
     private ConfigView? _view;
 
     public SettingsPage()
     {
-        Content = new ScrollViewer { Content = _body };
+        Content = Column(_body);
     }
 
     public override string? Section => "Settings";
 
+    protected override bool ReloadsOnLibrary => false;
+
     protected override void ShowDisconnected()
     {
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = "Settings", Style = Style("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
+        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
         AddAppearance();
         _body.Children.Add(Disconnected());
     }
@@ -32,18 +34,18 @@ public sealed class SettingsPage : KopuzPage
         var devices = await OutputDevicesAsync(token);
         token.ThrowIfCancellationRequested();
         _body.Children.Clear();
-        _body.Children.Add(new TextBlock { Text = "Settings", Style = Style("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
+        _body.Children.Add(new TextBlock { Text = "Settings", Style = Res("PageTitle"), Margin = new Thickness(0, 0, 0, 16) });
         AddAppearance();
         if (_view.Config is { } config) AddPlayback(config, devices);
         AddLibrary();
         AddAbout();
     }
 
-    private static Style Style(string key) => (Style)Application.Current.Resources[key];
+    private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
     private void Header(string text) => _body.Children.Add(new TextBlock
     {
-        Text = text, Style = Style("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 24, 0, 6),
+        Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 24, 0, 6),
     });
 
     private Border Card(string glyph, string title, string? description, FrameworkElement? control, SettingKey? key = null)
@@ -69,7 +71,7 @@ public sealed class SettingsPage : KopuzPage
             note = $"Managed by {by}";
         }
         if (!string.IsNullOrEmpty(note))
-            text.Children.Add(new TextBlock { Text = note, Style = Style("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap,
+            text.Children.Add(new TextBlock { Text = note, Style = Res("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap,
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
@@ -80,7 +82,7 @@ public sealed class SettingsPage : KopuzPage
             grid.Children.Add(control);
             if (control is not ToggleSwitch) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, title);
         }
-        var card = new Border { Style = Style("Card"), Padding = new Thickness(16, 12, 16, 12), Child = grid, CornerRadius = new CornerRadius(4) };
+        var card = new Border { Style = Res("Card"), Padding = new Thickness(16, 12, 16, 12), Child = grid, CornerRadius = new CornerRadius(4) };
         _body.Children.Add(card);
         return card;
     }
@@ -127,13 +129,53 @@ public sealed class SettingsPage : KopuzPage
     private void AddAppearance()
     {
         Header("Appearance");
-        var themes = new[] { new Choice<ElementTheme>("Use system setting", ElementTheme.Default), new("Light", ElementTheme.Light), new("Dark", ElementTheme.Dark) };
-        var theme = new ComboBox { ItemsSource = themes, MinWidth = 220, SelectedItem = themes.First(choice => choice.Value == Session.Window.Theme) };
-        theme.SelectionChanged += (_, _) =>
+        var looks = new[] { new Choice<Look>("Windows", Look.Windows), new("Kopuz", Look.Kopuz) };
+        var look = new ComboBox { ItemsSource = looks, MinWidth = 220, SelectedItem = looks.First(choice => choice.Value == Session.Window.Look) };
+        look.SelectionChanged += (_, _) =>
         {
-            if (theme.SelectedItem is Choice<ElementTheme> chosen) Session.Window.Theme = chosen.Value;
+            if (look.SelectedItem is not Choice<Look> chosen || chosen.Value == Session.Window.Look) return;
+            Session.Window.Look = chosen.Value;
+            Reload();
         };
-        Card("", "App theme", "Kopuz uses your Windows accent color.", theme);
+        Card("", "Look", "Windows uses Mica and your accent colour. Kopuz uses the Kopuz app's themes.", look);
+        if (Session.Window.Look == Look.Windows)
+        {
+            var themes = new[] { new Choice<ElementTheme>("Use system setting", ElementTheme.Default), new("Light", ElementTheme.Light), new("Dark", ElementTheme.Dark) };
+            var theme = new ComboBox { ItemsSource = themes, MinWidth = 220, SelectedItem = themes.First(choice => choice.Value == Session.Window.Theme) };
+            theme.SelectionChanged += (_, _) =>
+            {
+                if (theme.SelectedItem is Choice<ElementTheme> chosen) Session.Window.Theme = chosen.Value;
+            };
+            Card("", "App theme", null, theme);
+            return;
+        }
+        var current = Session.Config?.Theme is { Length: > 0 } name ? name : "default";
+        var options = Palette.BuiltIn.Select(palette => new Choice<string>(Palette.Label(palette.Name), palette.Name)).ToList();
+        if (Session.Config?.CustomThemes is { } custom)
+            options.AddRange(custom.OrderBy(entry => entry.Value.Name.Length > 0 ? entry.Value.Name : entry.Key, StringComparer.CurrentCultureIgnoreCase)
+                .Select(entry => new Choice<string>(entry.Value.Name.Length > 0 ? entry.Value.Name : entry.Key, entry.Key)));
+        if (options.All(option => option.Value != current)) options.Insert(0, new Choice<string>(Palette.Label(current), current));
+        Card("", "Theme", "Shared with the Kopuz app on this PC.", Picker(current, options, value => new ConfigEdit { Theme = value }), SettingKey.Theme);
+        AddSwatches();
+    }
+
+    /// <summary>The palette's tokens as chips, so a theme can be judged before living with it.</summary>
+    private void AddSwatches()
+    {
+        var palette = Session.Window.CurrentPalette;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        foreach (var (label, hex) in new[] { ("Background", palette.Bg), ("Raised", palette.Raised), ("Text", palette.Text), ("Muted", palette.TextMuted),
+                     ("Accent", palette.Accent), ("Soft", palette.AccentSoft), ("Highlight", palette.Highlight), ("Progress", palette.Progress), ("Danger", palette.Danger) })
+        {
+            var chip = new Border
+            {
+                Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(hex)),
+                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], BorderThickness = new Thickness(1),
+            };
+            ToolTipService.SetToolTip(chip, $"{label} {hex}");
+            row.Children.Add(chip);
+        }
+        Card("", "Colours", null, row);
     }
 
     private void AddPlayback(Config config, List<Choice<string>> devices)

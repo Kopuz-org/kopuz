@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz.Pages;
 
 /// <summary>Internet radio: pinned stations first; the filter box searches the station directory.</summary>
-public sealed class RadioPage : GridPage
+public sealed partial class RadioPage : GridPage
 {
     public RadioPage()
     {
@@ -59,7 +59,7 @@ public sealed class RadioPage : GridPage
 }
 
 /// <summary>The source's own feed: its shelves of mixes, albums and playlists.</summary>
-public sealed class DiscoverPage : KopuzPage
+public sealed partial class DiscoverPage : KopuzPage
 {
     private readonly StackPanel _shelves = new() { Spacing = 28 };
     private readonly ContentPresenter _state = new();
@@ -78,7 +78,7 @@ public sealed class DiscoverPage : KopuzPage
             finally { _more.IsEnabled = true; }
         };
         Content = new ScrollViewer
-        {
+        { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = new StackPanel { Spacing = 28, Padding = new Thickness(0, 28, 0, 40), Children = { title, _shelves, _state, _more } },
         };
     }

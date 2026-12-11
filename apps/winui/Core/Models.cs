@@ -107,7 +107,11 @@ public class TrackSet
     internal void Play(int index = 0, bool shuffle = false)
     {
         if (Items.Count == 0 && Context is null) return;
-        if (shuffle) Session.Daemon.SetMode(new SetMode { Shuffle = true });
+        if (shuffle)
+        {
+            Session.Daemon.SetMode(new SetMode { Shuffle = true });
+            if (index == 0 && Items.Count > 1) index = Random.Shared.Next(Items.Count);
+        }
         if (Context is not null)
         {
             Session.Daemon.Play(Context(), (uint)Math.Max(0, index));

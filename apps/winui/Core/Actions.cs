@@ -491,7 +491,7 @@ internal static class Tiles
     public static Tile Station(RadioStationInfo station, Action<RadioStationInfo, RadioStreamInfo> play, Action<MenuFlyout> menu) => new()
     {
         Title = station.Name,
-        Subtitle = station.Description.Length > 0 ? station.Description : string.Join(", ", station.Tags.Take(3)),
+        Subtitle = station.Description.Length > 0 ? WireText.Key(station.Description) : string.Join(", ", station.Tags.Take(3)),
         ArtKey = Art.For(station),
         Glyph = "",
         Value = station,

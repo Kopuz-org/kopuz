@@ -6,10 +6,6 @@
     xmlns:controls="using:Kopuz.Controls"
     Title="Kopuz">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop Kind="Base" />
-    </Window.SystemBackdrop>
-
     <Grid x:Name="Root" KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
@@ -67,8 +63,8 @@
 
         <NavigationView x:Name="Nav" Grid.Row="1" PaneDisplayMode="Auto" IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="True" IsTitleBarAutoPaddingEnabled="False" OpenPaneLength="272"
-                        CompactModeThresholdWidth="640" ExpandedModeThresholdWidth="1100" IsPaneToggleButtonVisible="True"
-                        ItemInvoked="OnNavInvoked" PaneTitle="">
+                        CompactModeThresholdWidth="0" ExpandedModeThresholdWidth="1100" IsPaneToggleButtonVisible="True"
+                        ItemInvoked="OnNavInvoked" SelectionChanged="OnNavSelectionChanged" PaneTitle="">
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="HomeItem" Content="Home" Tag="Home" AccessKey="H">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE80F;" /></NavigationViewItem.Icon>
@@ -163,7 +159,8 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Style="{StaticResource SubtleButton}"
+            <Border x:Name="MiniDrag" Height="40" VerticalAlignment="Top" Margin="48,0,0,0" Background="Transparent" />
+            <Button HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Style="{StaticResource SubtleButton}"
                     Click="OnLeaveMiniPlayer" AutomationProperties.Name="Back to full view" ToolTipService.ToolTip="Back to full view">
                 <FontIcon Glyph="&#xE944;" FontSize="14" />
             </Button>

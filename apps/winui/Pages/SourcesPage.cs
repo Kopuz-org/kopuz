@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz.Pages;
 
 /// <summary>Where the music comes from: each source as a card with its state and commands, and adding new ones.</summary>
-public sealed class SourcesPage : KopuzPage
+public sealed partial class SourcesPage : KopuzPage
 {
     private readonly StackPanel _list = new() { Spacing = 8 };
     private readonly ContentPresenter _state = new();
@@ -22,14 +22,11 @@ public sealed class SourcesPage : KopuzPage
         var addFolder = Command("Add a music folder", "", () => _ = Actions.AddMusicFolderAsync(), accent: true);
         var addService = Command("Connect a service…", "", () => _ = AddSourceAsync());
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 8), Children = { addFolder, addService } };
-        Content = new ScrollViewer
+        Content = Column(new StackPanel
         {
-            Content = new StackPanel
-            {
-                Spacing = 8, Padding = new Thickness(36, 28, 36, 40), MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left,
-                Children = { title, subtitle, commands, _list, _state },
-            },
-        };
+            Spacing = 8, Padding = new Thickness(36, 28, 36, 40),
+            Children = { title, subtitle, commands, _list, _state },
+        });
     }
 
     public override string? Section => "Sources";
@@ -244,6 +241,12 @@ public sealed class SourcesPage : KopuzPage
                     created = await Session.Daemon.Api.UpsertSourceAsync(draft, cancellationToken: token);
                     return null;
                 }, "Connect")) return;
+            if (created is { Authenticated: false, Anonymous: false } && created.SignIn is SignInKind.Browser or SignInKind.Password)
+            {
+                await SignInAsync(created, created.SignIn);
+                var refreshed = await Session.Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: Session.Lifetime);
+                created = refreshed.Sources.FirstOrDefault(source => source.Id == created.Id) ?? created;
+            }
             if (created is { Active: false } &&
                 await Dialogs.ConfirmAsync($"Use {created.Name} now?", "Kopuz will switch to it and show its music.", "Use it"))
                 await Session.Daemon.Api.SelectSourceAsync(new SourceId { Id = created.Id }, cancellationToken: Session.Lifetime);

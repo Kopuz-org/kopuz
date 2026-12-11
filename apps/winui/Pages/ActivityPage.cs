@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 namespace Kopuz.Pages;
 
 /// <summary>Background tasks with progress, downloads, and the last 30 days of listening.</summary>
-public sealed class ActivityPage : KopuzPage
+public sealed partial class ActivityPage : KopuzPage
 {
     private readonly SelectorBar _tabs = new() { Margin = new Thickness(24, 8, 24, 0) };
     private readonly ContentPresenter _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
@@ -88,7 +88,7 @@ public sealed class ActivityPage : KopuzPage
         foreach (var job in ordered) list.Children.Add(JobCard(job));
         if (ordered.Count == 0)
             list.Children.Add(Message("", "All quiet", "Scans, syncs and downloads show their progress here."));
-        return new ScrollViewer { Content = list };
+        return new ScrollViewer { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = list };
     }
 
     private static UIElement JobCard(JobStatus job)

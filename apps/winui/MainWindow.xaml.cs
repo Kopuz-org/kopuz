@@ -54,10 +54,9 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1320, 860));
         SetUpTitleBar();
         _theme = ReadTheme();
-        Root.RequestedTheme = _theme;
-        Root.ActualThemeChanged += (_, _) => UpdateCaptionColors();
-        _colors.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(UpdateCaptionColors);
-        UpdateCaptionColors();
+        ApplyTheme();
+        _colors.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => ApplyTheme());
+        Session.ConfigChanged += () => ApplyTheme();
 
         Daemon.PropertyChanged += OnDaemonChanged;
         Daemon.TrackChanged += UpdateMiniPlayer;
@@ -88,8 +87,11 @@ public sealed partial class MainWindow : Window
     public Daemon Daemon { get; }
     internal CancellationToken Lifetime => _lifetime.Token;
 
+    private bool _closed;
+
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _closed = true;
         _noticeTimer.Stop();
         _jobsTimer.Stop();
         AppWindow.Changed -= OnAppWindowChanged;
@@ -107,15 +109,19 @@ public sealed partial class MainWindow : Window
         AppTitleBar.SizeChanged += (_, _) => UpdateDragRegions();
         AppTitleBar.Loaded += (_, _) => UpdateDragRegions();
         Nav.DisplayModeChanged += (_, _) => UpdateDragRegions();
+        SourceButton.SizeChanged += (_, _) => UpdateDragRegions();
+        SearchBox.SizeChanged += (_, _) => UpdateDragRegions();
     }
 
     private void UpdateDragRegions()
     {
+        if (_closed) return;
         if (AppTitleBar.XamlRoot is null) return;
         var scale = AppTitleBar.XamlRoot.RasterizationScale;
         RightInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
         LeftInset.Width = new GridLength(Math.Max(4, AppWindow.TitleBar.LeftInset / scale));
         var rects = new List<RectInt32>();
+        if (MiniPlayer.Visibility != Visibility.Visible)
         foreach (FrameworkElement element in new FrameworkElement[] { BackButton, SearchBox, SourceButton })
         {
             if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0) continue;
@@ -128,6 +134,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateCaptionColors()
     {
+        if (_closed) return;
         var bar = AppWindow.TitleBar;
         var immersive = NowPlayingHost.Visibility == Visibility.Visible || MiniPlayer.Visibility == Visibility.Visible;
         var dark = immersive || Root.ActualTheme == ElementTheme.Dark;
@@ -168,8 +175,7 @@ public sealed partial class MainWindow : Window
         set
         {
             _theme = value;
-            Root.RequestedTheme = value;
-            UpdateCaptionColors();
+            ApplyTheme();
             try
             {
                 Directory.CreateDirectory(SettingsDirectory);
@@ -179,6 +185,55 @@ public sealed partial class MainWindow : Window
             {
                 ShowNotice("Kopuz couldn't save the theme choice.", InfoBarSeverity.Error);
             }
+        }
+    }
+
+    private Look _look = global::Kopuz.Theme.ReadLook();
+    private bool _applyingTheme;
+    private string? _appliedKey;
+
+    /// <summary>Windows (Mica and the system accent) or Kopuz (the GPUI app's palettes, shared with it through the theme setting).</summary>
+    internal Look Look
+    {
+        get => _look;
+        set
+        {
+            _look = value;
+            global::Kopuz.Theme.SaveLook(value);
+            ApplyTheme();
+        }
+    }
+
+    internal Palette CurrentPalette => Palette.Resolve(Session.Config?.Theme, Session.Config);
+
+    internal void ApplyTheme(bool force = false)
+    {
+        if (_applyingTheme || _closed) return;
+        _applyingTheme = true;
+        try
+        {
+            var palette = _look == Look.Kopuz ? CurrentPalette : null;
+            var requested = palette is null ? _theme : palette.Dark ? ElementTheme.Dark : ElementTheme.Light;
+            var dark = requested switch
+            {
+                ElementTheme.Dark => true,
+                ElementTheme.Light => false,
+                _ => Palette.Luminance(_colors.GetColorValue(UIColorType.Background)) < 0.5,
+            };
+            var key = $"{palette?.Name}|{palette?.GetHashCode()}|{dark}|{requested}";
+            if (!force && key == _appliedKey) return;
+            _appliedKey = key;
+            global::Kopuz.Theme.Fill(Root.Resources, palette, dark);
+            SystemBackdrop = palette is null ? new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base } : null;
+            Root.Background = palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
+            // Theme resources re-resolve only on a theme change, so flip through the other theme.
+            Root.RequestedTheme = dark ? ElementTheme.Light : ElementTheme.Dark;
+            Root.RequestedTheme = requested == ElementTheme.Default ? (dark ? ElementTheme.Dark : ElementTheme.Light) : requested;
+            UpdateCaptionColors();
+        }
+        finally
+        {
+            _applyingTheme = false;
         }
     }
 
@@ -194,14 +249,27 @@ public sealed partial class MainWindow : Window
 
     private object? CurrentParameter { get; set; }
 
-    private void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    private void OnNavInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args) =>
+        NavigateTo(args.IsSettingsInvoked ? "Settings" : args.InvokedItemContainer?.Tag as string);
+
+    /// <summary>Selection changes that are not clicks (keyboard, Narrator, UI Automation) navigate too.</summary>
+    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (args.IsSettingsInvoked)
+        if (_selecting) return;
+        var tag = args.IsSettingsSelected ? "Settings" : args.SelectedItemContainer?.Tag as string;
+        if (tag is not null && tag != "NewPlaylist") NavigateTo(tag);
+    }
+
+    private bool _selecting;
+
+    private void NavigateTo(string? tag)
+    {
+        if (tag == "Settings")
         {
             Navigate(typeof(SettingsPage));
             return;
         }
-        if (args.InvokedItemContainer?.Tag is not string tag) return;
+        if (tag is null) return;
         if (tag.StartsWith("playlist:", StringComparison.Ordinal))
         {
             Navigate(typeof(DetailPage), new Detail.Playlist(tag["playlist:".Length..]));
@@ -241,13 +309,16 @@ public sealed partial class MainWindow : Window
 
     private void SelectSection(string? section)
     {
-        if (section == "Settings")
+        _selecting = true;
+        try
         {
-            Nav.SelectedItem = Nav.SettingsItem;
-            return;
+            Nav.SelectedItem = section == "Settings" ? Nav.SettingsItem : section is null ? null : Nav.MenuItems.Concat(Nav.FooterMenuItems)
+                .OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section);
         }
-        Nav.SelectedItem = section is null ? null : Nav.MenuItems.Concat(Nav.FooterMenuItems)
-            .OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section);
+        finally
+        {
+            _selecting = false;
+        }
     }
 
     private void OnNavigationFailed(object sender, NavigationFailedEventArgs args)
@@ -342,6 +413,7 @@ public sealed partial class MainWindow : Window
             !Daemon.Connected ? "SystemFillColorCautionBrush" : offline ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush"];
         OfflineBadge.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
         DiscoverItem.Visibility = Session.Capabilities.Discover ? Visibility.Visible : Visibility.Collapsed;
+        GenresItem.Visibility = Session.HasGenres ? Visibility.Visible : Visibility.Collapsed;
         if (!Session.Capabilities.Discover && ContentFrame.Content is DiscoverPage) Navigate(typeof(HomePage));
         UpdatePlaylists();
     }
@@ -499,15 +571,17 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (_closed) return;
         if (args.DidSizeChange) UpdateDragRegions();
         if (!args.DidPresenterChange) return;
         var mini = sender.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
         MiniPlayer.Visibility = mini ? Visibility.Visible : Visibility.Collapsed;
         Nav.Visibility = Player.Visibility = AppTitleBar.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
-        if (mini) SetTitleBar(MiniPlayer);
+        if (mini) SetTitleBar(MiniDrag);
         else SetTitleBar(AppTitleBar);
         UpdateMiniPlayer();
         UpdateCaptionColors();
+        UpdateDragRegions();
     }
 
     private void UpdateMiniPlayer()

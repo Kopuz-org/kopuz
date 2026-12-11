@@ -13,6 +13,10 @@ internal static class WireText
         return English.Value.GetValueOrDefault(text.Value) ?? (fallback.Length > 0 ? fallback : text.Value.Replace('_', ' '));
     }
 
+    /// <summary>The English for a bare key the daemon passes as a plain string (station descriptions), else the string itself.</summary>
+    internal static string Key(string value) =>
+        value.Length > 0 && !value.Contains(' ') ? English.Value.GetValueOrDefault(value) ?? value : value;
+
     private static Dictionary<string, string> ReadEnglish()
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -14,6 +14,7 @@ public class KopuzPage : Page
     private CancellationTokenSource? _visit;
     private CancellationTokenSource? _load;
     private readonly List<TrackSet> _sets = [];
+    private long _loaded = -1;
 
     protected object? Parameter { get; private set; }
 
@@ -34,7 +35,7 @@ public class KopuzPage : Page
         Session.FavoritesChanged += RefreshRows;
         Session.Daemon.TrackChanged += RefreshRows;
         Session.Daemon.PropertyChanged += OnDaemonChanged;
-        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled)
+        if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration)
         {
             RefreshRows();
             return;
@@ -59,7 +60,13 @@ public class KopuzPage : Page
         if (args.PropertyName == nameof(Daemon.Connected) && !Session.Daemon.Connected) ShowDisconnected();
     }
 
-    private void OnLibraryChanged() => Reload();
+    private void OnLibraryChanged()
+    {
+        if (ReloadsOnLibrary) Reload();
+    }
+
+    /// <summary>Settings and the like keep their state while scans and syncs change the library.</summary>
+    protected virtual bool ReloadsOnLibrary => true;
 
     private void OnPlaylistsChanged()
     {
@@ -85,7 +92,9 @@ public class KopuzPage : Page
         try
         {
             _sets.Clear();
+            var generation = Session.LibraryGeneration;
             await LoadAsync(load.Token);
+            if (!load.IsCancellationRequested) _loaded = generation;
         }
         catch (RpcException error) when (!load.IsCancellationRequested)
         {
@@ -146,6 +155,19 @@ public class KopuzPage : Page
             panel.Children.Add(row);
         }
         return panel;
+    }
+
+    /// <summary>A left-aligned column as wide as the page allows, up to <paramref name="max"/>, the way Windows Settings lays out.</summary>
+    protected static ScrollViewer Column(FrameworkElement body, double max = 1000)
+    {
+        body.HorizontalAlignment = HorizontalAlignment.Left;
+        body.MaxWidth = double.PositiveInfinity;
+        var scroller = new ScrollViewer
+        {
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = body,
+        };
+        scroller.SizeChanged += (_, args) => body.Width = Math.Min(max, args.NewSize.Width);
+        return scroller;
     }
 
     protected static StackPanel Disconnected() =>

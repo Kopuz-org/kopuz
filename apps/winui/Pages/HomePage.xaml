@@ -5,7 +5,7 @@
     xmlns:local="using:Kopuz.Pages"
     NavigationCacheMode="Required">
 
-    <ScrollViewer x:Name="Scroller">
+    <ScrollViewer x:Name="Scroller" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="Body" Spacing="28" Padding="0,28,0,40">
             <StackPanel Padding="{StaticResource PagePadding}" Spacing="4">
                 <TextBlock x:Name="Greeting" Style="{StaticResource PageTitle}" />
