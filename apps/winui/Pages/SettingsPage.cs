@@ -192,8 +192,37 @@ public sealed partial class SettingsPage : KopuzPage
             options.AddRange(custom.OrderBy(entry => entry.Value.Name.Length > 0 ? entry.Value.Name : entry.Key, StringComparer.CurrentCultureIgnoreCase)
                 .Select(entry => new Choice<string>(entry.Value.Name.Length > 0 ? entry.Value.Name : entry.Key, entry.Key)));
         if (options.All(option => option.Value != current)) options.Insert(0, new Choice<string>(Palette.Label(current), current));
-        Card("", "Theme", "Shared with the Kopuz app on this PC.", Picker(current, options, value => new ConfigEdit { Theme = value }), SettingKey.Theme);
+        Card("\uE790", "Theme", "Shared with the Kopuz app on this PC.", Picker(current, options, value => new ConfigEdit { Theme = value }), SettingKey.Theme);
         AddSwatches();
+        AddCustomThemes();
+    }
+
+    private void AddCustomThemes()
+    {
+        Header("Custom themes");
+        var create = new Button { Content = "New theme…" };
+        create.Click += async (_, _) =>
+        {
+            if (await ThemeEditor.EditAsync(null, null, Session.Window.CurrentPalette) is not null) Reload();
+        };
+        Card("\uE710", "Make your own", "Start from the current theme and change any of its 13 colours.", create, SettingKey.CustomThemes);
+        if (Session.Config?.CustomThemes is not { Count: > 0 } custom) return;
+        foreach (var (id, theme) in custom.OrderBy(entry => entry.Value.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var edit = new Button { Content = "Edit…" };
+            edit.Click += async (_, _) =>
+            {
+                if (await ThemeEditor.EditAsync(id, theme, null) is not null) Reload();
+            };
+            var delete = new Button { Content = "Delete" };
+            delete.Click += async (_, _) =>
+            {
+                await ThemeEditor.DeleteAsync(id, theme);
+                Reload();
+            };
+            Card("\uE790", theme.Name.Length > 0 ? theme.Name : id, Session.Config?.Theme == id ? "In use" : null,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { edit, delete } }, SettingKey.CustomThemes);
+        }
     }
 
     /// <summary>The palette's tokens as chips, so a theme can be judged before living with it.</summary>

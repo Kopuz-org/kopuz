@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window
         Session.PlaylistsChanged += UpdatePlaylists;
         Session.NetworkChanged += UpdateSource;
         AppWindow.Changed += OnAppWindowChanged;
+        AppWindow.Closing += OnAppWindowClosing;
         Root.PointerPressed += (_, args) =>
         {
             if (!args.GetCurrentPoint(Root).Properties.IsXButton1Pressed) return;
@@ -94,10 +95,37 @@ public sealed partial class MainWindow : Window
     internal CancellationToken Lifetime => _lifetime.Token;
 
     private bool _closed;
+    private Tray? _tray;
+    private bool _quitting;
+
+    /// <summary>With the tray setting on, closing hides the window and the music keeps playing.</summary>
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_quitting || Session.Config?.MinimizeToTray != true) return;
+        args.Cancel = true;
+        _tray ??= new Tray(ShowFromTray, () => { if (Daemon.CanTransport) Daemon.Toggle(); }, () => { if (Daemon.CanTransport) Daemon.Next(); }, QuitFromTray);
+        AppWindow.Hide();
+    }
+
+    private void ShowFromTray()
+    {
+        AppWindow.Show();
+        Activate();
+    }
+
+    private void QuitFromTray()
+    {
+        _quitting = true;
+        _tray?.Dispose();
+        _tray = null;
+        Close();
+    }
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closed = true;
+        _tray?.Dispose();
+        AppWindow.Closing -= OnAppWindowClosing;
         _noticeTimer.Stop();
         _jobsTimer.Stop();
         AppWindow.Changed -= OnAppWindowChanged;
