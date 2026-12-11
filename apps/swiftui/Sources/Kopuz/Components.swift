@@ -19,6 +19,7 @@ struct TrackRows: View {
     var move: ((Int, Int) -> Void)?
     /// Offer deleting the songs' files, where the page's source deletes from disk.
     var deletable = false
+    var oneClick = false
     var play: (Int) -> Void
 
     var body: some View {
@@ -30,7 +31,8 @@ struct TrackRows: View {
                     numbered: numbered,
                     showsAlbum: showsAlbum,
                     separator: separators && index < tracks.count - 1,
-                    edits: edits(index)
+                    edits: edits(index),
+                    oneClick: oneClick
                 ) {
                     play(index)
                 }
@@ -59,6 +61,8 @@ struct TrackRow: View {
     var edits = RowEdits()
     /// The catalog item the row stands for, when a source's listing handed one.
     var catalog: CatalogItem?
+    /// Play on one click, for a row that stands alone on a shelf rather than in a list to pick from.
+    var oneClick = false
     var play: () -> Void
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -131,7 +135,7 @@ struct TrackRow: View {
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .onDisappear { hovering = false }
-        .onTapGesture(count: 2, perform: play)
+        .onTapGesture(count: oneClick ? 1 : 2, perform: play)
         .draggable(track.key)
         .contextMenu { TrackMenu(track: track, play: play, edits: edits, catalog: catalog) }
         .accessibilityElement(children: .combine)
