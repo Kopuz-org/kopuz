@@ -181,7 +181,7 @@ struct SearchPage: View {
             }
         }
         ForEach(Array(results.shelves.enumerated()), id: \.offset) { _, shelf in
-            CatalogShelfView(shelf: shelf)
+            CatalogShelfView(shelf: shelf, searching: true)
         }
         if results.hasContinuation {
             HStack {
@@ -216,7 +216,13 @@ struct SearchPage: View {
             detail: String(localized: "Song · \(track.artist)"),
             artwork: track.hasArtwork ? track.artwork : nil,
             target: .track(track.key),
-            play: { Playback.shared.play(.track(track.key), tracks: results.tracks, at: 0) },
+            play: {
+                if daemon.capabilities.searchRadio {
+                    Playback.shared.playSong(track, radio: true)
+                } else {
+                    Playback.shared.play(row: 0, of: results.tracks, in: .songs("search"))
+                }
+            },
             open: track.albumID.isEmpty ? nil : { shell.openAlbum(of: track) }
         )
     }
@@ -242,7 +248,11 @@ struct SearchPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     TrackRows(tracks: Array(shown.dropFirst(start).prefix(perColumn)), showsAlbum: columns == 1 && width >= 1300) {
-                        Playback.shared.play(.track(tracks[start + $0].key), tracks: tracks, at: start + $0)
+                        if daemon.capabilities.searchRadio {
+                            Playback.shared.playSong(tracks[start + $0], radio: true)
+                        } else {
+                            Playback.shared.play(row: start + $0, of: tracks, in: .songs("search"))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
                 }

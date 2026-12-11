@@ -119,7 +119,8 @@ final class Playback {
 
     /// Play `tracks` from `index`. `list` names the page they came from when `target` is one of
     /// its songs, so that page's own Play button follows too.
-    func play(_ target: PlayTarget, tracks: [Track], at index: Int = 0, shuffle: Bool = false, list: PlayTarget? = nil) {
+    /// With no `index` the daemon picks the row: the first, or a random one while shuffle is on.
+    func play(_ target: PlayTarget, tracks: [Track], at index: Int? = nil, shuffle: Bool = false, list: PlayTarget? = nil) {
         let keys = tracks.map(\.key)
         run(target, shuffle: shuffle, list: list) { [daemon] in
             await daemon.start(.tracks(tracks), at: index, shuffle: shuffle ? true : nil) ? keys : nil
@@ -127,9 +128,37 @@ final class Playback {
     }
 
     /// Play the songs of `list` from the row at `index`, spinning on that row until it sounds.
+    /// When the queue already is this listing the row is jumped to, so shuffle re-pins around it
+    /// instead of the queue starting over.
     func play(row index: Int, of tracks: [Track], in list: PlayTarget) {
         guard tracks.indices.contains(index) else { return }
-        play(.track(tracks[index].key), tracks: tracks, at: index, list: list)
+        let keys = tracks.map(\.key)
+        run(.track(tracks[index].key), shuffle: false, list: list) { [daemon] in
+            if let queue = try? await daemon.api?.getQueueSnapshot(.init()), queue.holds(keys) {
+                let done = await daemon.perform { try await $0.editQueue(.with {
+                    $0.jumpPhysical = .with { $0.index = UInt32(index) }
+                }) }
+                return done == nil ? nil : keys
+            }
+            return await daemon.start(.tracks(tracks), at: index) ? keys : nil
+        }
+    }
+
+    /// A song a source lists: its station where the source mixes one, though never from an episode.
+    func playSong(_ item: Kopuz_V1_CatalogItem) {
+        guard item.hasTrack else { return }
+        playSong(item.track, radio: daemon.capabilities.trackRadio && item.kind != .episode)
+    }
+
+    /// One song from a source's shelf or a search: the station the source mixes from it when
+    /// `radio` says it does, else the song alone.
+    func playSong(_ track: Track, radio: Bool) {
+        let target = PlayTarget.track(track.key)
+        press(target) {
+            run(target, shuffle: false) { [daemon] in
+                await daemon.start(radio ? .trackRadio(track.key) : .tracks([track]), at: 0) ? [] : nil
+            }
+        }
     }
 
     /// Play an album, playlist, artist or genre from its song at `index`, one of `tracks`.
@@ -149,7 +178,26 @@ final class Playback {
                 daemon.raise(Notice(level: .error, text: String(localized: "Nothing to Play")))
                 return nil
             }
-            return await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) ? detail.tracks.map(\.key) : nil
+            guard await daemon.start(.tracks(detail.tracks), shuffle: shuffle ? true : nil) else { return nil }
+            var keys = detail.tracks.map(\.key)
+            // The rest of a long album or playlist follows page by page while the first plays.
+            var continuation = detail.hasContinuation ? detail.continuation : nil
+            while let token = continuation {
+                guard let next = await daemon.perform({ try await $0.getCatalogDetail(.with {
+                    $0.kind = kind
+                    $0.id = id
+                    $0.continuation = token
+                }) }) else { break }
+                if !next.tracks.isEmpty {
+                    _ = await daemon.perform { try await $0.setQueue(.with {
+                        $0.mode = .append
+                        $0.context = .tracks(next.tracks)
+                    }) }
+                    keys += next.tracks.map(\.key)
+                }
+                continuation = next.hasContinuation && next.continuation != token ? next.continuation : nil
+            }
+            return keys
         }
     }
 
@@ -219,6 +267,19 @@ extension Playback.State {
         case .paused: "Resume"
         case .loading: "Loading"
         case .idle: "Play"
+        }
+    }
+}
+
+extension Kopuz_V1_QueueSnapshot {
+    /// Whether the queue is exactly `keys`, in the listing's own order however shuffle plays it.
+    func holds(_ keys: [String]) -> Bool {
+        guard !items.isEmpty, items.count == keys.count else { return false }
+        // Items come in play order; the shuffle order maps each back to its row in the listing.
+        let shuffled = shuffleOrder.count == items.count
+        return items.enumerated().allSatisfy { at, item in
+            let row = shuffled ? Int(shuffleOrder[at]) : at
+            return keys.indices.contains(row) && keys[row] == item.key
         }
     }
 }

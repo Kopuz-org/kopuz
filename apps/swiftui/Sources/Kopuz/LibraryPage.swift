@@ -26,7 +26,7 @@ struct SongsTable: View {
     private static let list = PlayTarget.songs("library")
 
     private func playRow(_ index: Int) {
-        Playback.shared.play(.track(rows[index].key), tracks: rows, at: index, list: Self.list)
+        Playback.shared.play(row: index, of: rows, in: Self.list)
     }
 
     var body: some View {
@@ -189,7 +189,7 @@ struct AlbumsPage: View {
                                 subtitle: album.artist,
                                 artwork: album.hasArtwork ? album.artwork : nil,
                                 target: .album(album.id),
-                                play: { Playback.shared.play(.album(album.id)) },
+                                play: { Playback.shared.play(.album(album.id), .album(album.id), at: 0) },
                                 open: { shell.open(.album(id: album.id, title: album.title)) },
                                 menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                             )
@@ -325,7 +325,7 @@ struct PlaylistsPage: View {
                                 artwork: playlist.hasArtwork ? playlist.artwork : nil,
                                 symbol: "music.note.list",
                                 target: .playlist(playlist.id),
-                                play: { Playback.shared.play(.playlist(playlist.id)) },
+                                play: { Playback.shared.play(.playlist(playlist.id), .playlist(playlist.id), at: 0) },
                                 open: { shell.open(.playlist(playlist.id)) },
                                 menu: AnyView(PlaylistActions(playlist: playlist))
                             )

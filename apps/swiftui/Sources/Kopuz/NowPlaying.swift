@@ -669,6 +669,14 @@ struct NoticeToast: View {
             Text(notice.text)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
+            if let undo = notice.undo {
+                Button(fluent("undo")) {
+                    undo()
+                    Daemon.shared.notice = nil
+                }
+                .buttonStyle(.link)
+                .padding(.leading, 6)
+            }
         }
         .font(.callout.weight(.medium))
         .padding(.leading, 14)
@@ -676,7 +684,7 @@ struct NoticeToast: View {
         .padding(.vertical, 10)
         .glassCapsule()
         .frame(maxWidth: 520)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
     }
 
