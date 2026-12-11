@@ -1,0 +1,50 @@
+name: SwiftUI
+
+on:
+  pull_request:
+    paths:
+      - "apps/swiftui/**"
+      - "apps/common/i18n/locales/**"
+      - "shared/proto/proto/**"
+      - ".github/workflows/swiftui.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/swiftui/**"
+      - "apps/common/i18n/locales/**"
+      - "shared/proto/proto/**"
+      - ".github/workflows/swiftui.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build (macOS)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protoc for the gRPC code generator
+        run: brew install protobuf
+
+      - uses: actions/cache@v4
+        with:
+          path: apps/swiftui/.build-native
+          key: swiftui-${{ runner.os }}-${{ hashFiles('apps/swiftui/Package.resolved') }}
+
+      - name: Build the app bundle
+        working-directory: apps/swiftui
+        run: ./bundle.sh release
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          ditto -c -k --keepParent apps/swiftui/build/Kopuz.app dist/kopuz-swiftui-macos.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-swiftui-macos
+          path: dist/*.zip
+          if-no-files-found: error
