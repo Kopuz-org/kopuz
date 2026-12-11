@@ -1,0 +1,568 @@
+import KopuzProto
+import SwiftUI
+
+struct ContentView: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    var body: some View {
+        @Bindable var shell = shell
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+        } detail: {
+            NavigationStack(path: $shell.path) {
+                page
+                    .withPlayerBar()
+                    .navigationDestination(for: Route.self) { route in
+                        Group {
+                            switch route {
+                            case .album(let id, let title): AlbumPage(id: id, title: title)
+                            case .artist(let key, let name): ArtistPage(key: key, name: name)
+                            case .playlist(let id): PlaylistPage(id: id)
+                            case .genre(let name): GenrePage(genre: name)
+                            case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
+                            }
+                        }
+                        .withPlayerBar()
+                    }
+            }
+            // Search swaps the whole stack, results for the pages that were open; sliding those
+            // off as a pop would show the page under them for a moment.
+            .transaction(value: shell.searching) { $0.disablesAnimations = true }
+            .overlay(alignment: .bottom) {
+                if let notice = daemon.notice {
+                    NoticeToast(notice: notice)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, PlayerBar.clearance + 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { daemon.notice = nil }
+                }
+            }
+        }
+        .toolbar(removing: .title)
+        .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
+        .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
+        .searchSuggestions { SearchSuggestionList() }
+        .task(id: shell.query) { await shell.loadSuggestions() }
+        .inspector(isPresented: $shell.inspector) {
+            InspectorPane()
+                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
+        }
+        .clearToolbar()
+        .overlayScrollers()
+        .overlay {
+            if shell.fullPlayer {
+                NowPlayingView()
+                    .ignoresSafeArea()
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+            }
+        }
+        .overlay {
+            if Palette.shared.isOpen {
+                PaletteView()
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
+        .overlay {
+            if !daemon.connected {
+                Connecting()
+            } else if daemon.sources.isEmpty {
+                Welcome()
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
+        .transaction { if reduceMotion { $0.disablesAnimations = true } }
+        // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
+        .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
+        .sheet(item: $shell.prompt) { prompt in
+            PlaylistNamePrompt(prompt: prompt)
+        }
+        .sheet(item: $shell.editing) { track in
+            MetadataEditor(track: track)
+        }
+        .sheet(item: Bindable(TagSheets.shared).sheet) { $0 }
+        .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
+            await Preferences.shared.load()
+            await Plugins.shared.load()
+            await Hub.shared.load()
+        }
+    }
+
+    private var reduceMotion: Bool {
+        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        if shell.searching {
+            SearchPage(query: shell.query)
+        } else {
+            switch shell.section ?? .home {
+            case .home: HomePage()
+            case .artists: ArtistsPage()
+            case .albums: AlbumsPage()
+            case .library: SongsPage()
+            case .favorites: FavoritesPage()
+            case .playlists: PlaylistsPage()
+            case .discover: DiscoverPage()
+            case .radio: RadioPage()
+            case .genres: GenresPage()
+            case .stats: StatsPage()
+            case .downloads: DownloadsPage()
+            case .folders: FoldersPage()
+            case .playlist(let id): PlaylistPage(id: id)
+            }
+        }
+    }
+}
+
+/// Home, Discover and Radio, then the library and the playlists, each of those two folding
+/// away. A source's own pages are not listed here: Discover leads with them.
+struct Sidebar: View {
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+    @AppStorage("sidebar.library") private var libraryExpanded = true
+    @AppStorage("sidebar.playlists") private var playlistsExpanded = true
+
+    var body: some View {
+        @Bindable var shell = shell
+        List(selection: $shell.section) {
+            SourceMenu()
+            Section {
+                rows(listen)
+            }
+            Section("Library", isExpanded: $libraryExpanded) {
+                rows(library)
+            }
+            PinnedSection()
+            Section(isExpanded: $playlistsExpanded) {
+                rows([.playlists])
+                let filed = Set(daemon.folders.flatMap(\.playlistIds))
+                ForEach(daemon.folders, id: \.id) { folder in
+                    let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
+                    if !members.isEmpty {
+                        DisclosureGroup {
+                            ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
+                        } label: {
+                            Label {
+                                Text(folder.name)
+                            } icon: {
+                                SidebarIcon(symbol: "folder")
+                            }
+                            .lineLimit(1)
+                            .contextMenu { FolderMenu(folder: folder) }
+                        }
+                    }
+                }
+                ForEach(daemon.playlists.filter { !filed.contains($0.id) }, id: \.id) { playlist in
+                    PlaylistRow(playlist: playlist)
+                }
+            } header: {
+                HStack {
+                    Text("Playlists")
+                    Spacer()
+                    if daemon.capabilities.playlists != .none {
+                        Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("New Playlist")
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .bottomBar { SidebarStatus() }
+    }
+
+    private func rows(_ destinations: [Destination]) -> some View {
+        ForEach(destinations, id: \.self) { destination in
+            Label {
+                Text(destination.title)
+            } icon: {
+                SidebarIcon(symbol: destination.symbol)
+            }
+            .lineLimit(1)
+            .tag(destination)
+            .reselectable(destination)
+        }
+    }
+
+    private var listen: [Destination] { Self.listen(daemon.capabilities) }
+
+    private var library: [Destination] { Self.library(daemon.capabilities) }
+
+    static func listen(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
+        var destinations: [Destination] = [.home]
+        if capabilities.discover || !capabilities.pages.isEmpty { destinations.append(.discover) }
+        destinations.append(.radio)
+        return destinations
+    }
+
+    static func library(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
+        var destinations: [Destination] = [.artists, .albums, .library, .favorites, .genres]
+        if capabilities.scanFolders { destinations.append(.folders) }
+        destinations += [.downloads, .stats]
+        return destinations
+    }
+}
+
+private extension View {
+    /// The list only reports a selection that changed, so a click on the row already selected
+    /// would not take it back to its root without this.
+    func reselectable(_ destination: Destination) -> some View {
+        simultaneousGesture(TapGesture().onEnded { Shell.shared.select(destination) })
+    }
+}
+
+/// A sidebar glyph fitted to one box, so wide symbols such as the theatre masks line up with
+/// the rest instead of drawing at their natural, larger width.
+private struct SidebarIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 17, maxHeight: 15)
+            .frame(width: 20, height: 18)
+    }
+}
+
+/// A playlist with its cover, or its first song's when it has none of its own, so streaming
+/// playlists without artwork still read as playlists. Only an empty one shows a glyph.
+private struct PlaylistRow: View {
+    private var daemon: Daemon { .shared }
+    let playlist: Playlist
+
+    var body: some View {
+        Label {
+            Text(playlist.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        } icon: {
+            if let ref {
+                Artwork(ref: ref, symbol: "music.note.list")
+                    .cover(18, radius: 4)
+            } else {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(.tint.opacity(0.16))
+                    .frame(width: 18, height: 18)
+                    .overlay {
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tint)
+                    }
+            }
+        }
+        .tag(Destination.playlist(playlist.id))
+        .reselectable(.playlist(playlist.id))
+        .help(playlist.name)
+        .contextMenu { PlaylistActions(playlist: playlist) }
+        .dropDestination(for: String.self) { keys, _ in
+            Task {
+                guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
+                daemon.add(found.items, to: playlist)
+            }
+            return true
+        }
+    }
+
+    private var ref: Kopuz_V1_ArtworkRef? {
+        if playlist.hasArtwork { return playlist.artwork }
+        guard let first = playlist.trackKeys.first else { return nil }
+        return .with { $0.target = .with { $0.track = first } }
+    }
+}
+
+/// The foot of the sidebar: running jobs and the offline state when there are any, then
+/// Settings, so it does not hide in the app menu.
+private struct SidebarStatus: View {
+    private var daemon: Daemon { .shared }
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let job = daemon.jobs.values.first {
+                JobProgressView(job: job)
+                    .controlSize(.small)
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            }
+            if daemon.network.offlineMode != .off || daemon.network.internetDown {
+                Button {
+                    daemon.setOffline(false)
+                } label: {
+                    Label(daemon.network.offlineMode == .requested ? "Working Offline" : "No Internet", systemImage: "wifi.slash")
+                }
+                .buttonStyle(FooterRowStyle())
+                .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
+                .disabled(daemon.network.offlineMode != .requested)
+            }
+            Button {
+                openSettings()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .buttonStyle(FooterRowStyle())
+            .help("Settings (\u{2318},)")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+}
+
+/// A quiet sidebar row for the footer: secondary until hovered, a grey fill while pressed.
+private struct FooterRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(FooterLabelStyle())
+            .lineLimit(1)
+            .foregroundStyle(enabled && hovering ? .primary : .secondary)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, 8)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.quaternary.opacity(configuration.isPressed ? 1 : enabled && hovering ? 0.6 : 0))
+            }
+            .contentShape(.rect(cornerRadius: 8, style: .continuous))
+            .onHover { hovering = $0 }
+    }
+}
+
+private struct FooterLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon
+                .frame(width: 20)
+            configuration.title
+        }
+    }
+}
+
+extension Kopuz_V1_Icon {
+    /// The SF Symbol closest to a Font Awesome class a source names for one of its pages.
+    var symbol: String {
+        let name = value.split(separator: " ").last.map(String.init) ?? ""
+        return switch name {
+        case "fa-house": "house"
+        case "fa-compass": "safari"
+        case "fa-compact-disc": "opticaldisc"
+        case "fa-record-vinyl": "rectangle.stack"
+        case "fa-chart-simple", "fa-chart-line": "chart.line.uptrend.xyaxis"
+        case "fa-masks-theater": "theatermasks"
+        case "fa-podcast": "mic"
+        case "fa-microphone": "music.microphone"
+        case "fa-music": "music.note"
+        case "fa-heart": "heart"
+        case "fa-clock-rotate-left": "clock.arrow.circlepath"
+        case "fa-user-check": "person.crop.rectangle.stack"
+        case "fa-upload": "arrow.up.circle"
+        case "fa-user": "person"
+        case "fa-users": "person.2"
+        case "fa-radio", "fa-tower-broadcast": "dot.radiowaves.left.and.right"
+        case "fa-folder-tree": "folder"
+        case "fa-cloud": "cloud"
+        case "fa-list", "fa-list-ul": "list.bullet.rectangle"
+        case "fa-star": "star"
+        case "fa-fire": "flame"
+        default: "square.grid.2x2"
+        }
+    }
+}
+
+/// The active source and a switch to any other, where the current app keeps its source switcher.
+struct SourceMenu: View {
+    private var daemon: Daemon { .shared }
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Menu {
+            Picker("Source", selection: Binding(
+                get: { daemon.activeSource?.id ?? "" },
+                set: { daemon.selectSource($0) }
+            )) {
+                ForEach(daemon.sources, id: \.id) { source in
+                    Text(source.name).tag(source.id)
+                }
+            }
+            .pickerStyle(.inline)
+            SourceAccounts()
+            Divider()
+            Button("Add or Manage Sources…") {
+                UserDefaults.standard.set("sources", forKey: "settings.tab")
+                openSettings()
+            }
+            Button("Settings…") { openSettings() }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(stateColor)
+                    .frame(width: 20)
+                    .padding(.leading, 3)
+                Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Music source")
+    }
+
+    private var stateColor: Color {
+        guard let source = daemon.activeSource, source.hasState else { return .secondary }
+        return switch source.state {
+        case .online: .green
+        case .checking: .yellow
+        case .authExpired: .orange
+        case .offline: .red
+        default: .secondary
+        }
+    }
+}
+
+private struct Connecting: View {
+    private var daemon: Daemon { .shared }
+    @State private var details = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Connecting to Kopuz", systemImage: "music.note.house")
+        } description: {
+            Text("Kopuz is starting its music service. This takes a moment the first time.")
+        } actions: {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                if !daemon.status.isEmpty {
+                    DisclosureGroup("Details", isExpanded: $details) {
+                        Text(daemon.status)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: 420, alignment: .leading)
+                    }
+                    .frame(maxWidth: 420)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.windowBackground)
+    }
+}
+
+/// First run: nothing to play from until a source is added.
+private struct Welcome: View {
+    @State private var adding = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Welcome to Kopuz", systemImage: "music.note.house")
+        } description: {
+            Text("Add your music to get started: folders on this Mac, a server like Jellyfin or Navidrome, or a streaming service.")
+        } actions: {
+            Button("Add Music…") { adding = true }
+                .glassButton(prominent: true)
+                .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.windowBackground)
+        .sheet(isPresented: $adding) {
+            AddSourceSheet { _ in }
+        }
+    }
+}
+
+extension View {
+    /// Content runs under the window toolbar behind a soft scroll edge, its controls on their own
+    /// glass. The toolbar background stays the system's: hiding it also takes away the header
+    /// surface macOS 27 draws over the content.
+    @ViewBuilder
+    func clearToolbar() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
+}
+
+extension View {
+    /// Keeps the window's scroll views, other than lists and tables, on overlay scrollers, also
+    /// when the system setting shows scroll bars always: a legacy scroller sits in an opaque
+    /// track that cuts the page's wash and the toolbar glass off at the window's trailing edge.
+    /// SwiftUI offers no scroller style, so a probe sets the AppKit one on each scroll view in its
+    /// window when it lands in one, when SwiftUI updates it, and when the system preference
+    /// changes. Attach it where new scroll views appear: the window's root and each page.
+    func overlayScrollers() -> some View {
+        background(OverlayScrollers())
+    }
+}
+
+private struct OverlayScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) { probe.schedule() }
+
+    final class Probe: NSView {
+        private var observer: NSObjectProtocol?
+        private var pending = false
+        private static var lastPass: TimeInterval = 0
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard window != nil else { return }
+            // AppKit resets each scroll view's style to the preferred one when the setting changes.
+            observer = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.schedule() }
+            }
+            schedule()
+        }
+
+        /// Runs after the current update, once the views SwiftUI is adding are in the window.
+        /// Each pass walks every view in the window, and SwiftUI updates the probe on every frame
+        /// of a scroll through a long list, so passes come at most a few times a second.
+        func schedule() {
+            guard !pending else { return }
+            pending = true
+            let wait = max(0, Self.lastPass + 0.25 - ProcessInfo.processInfo.systemUptime)
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self else { return }
+                pending = false
+                Self.lastPass = ProcessInfo.processInfo.systemUptime
+                guard let root = window?.contentView?.superview ?? window?.contentView else { return }
+                Self.apply(in: root)
+            }
+        }
+
+        private static func apply(in view: NSView) {
+            // A List or Table puts the system style back on its next update, inside SwiftUI's
+            // graph update; with a legacy scroller showing, that resizes the table mid-update and
+            // lays out its row hosting views re-entrantly, which aborts on macOS 27.
+            if let scroll = view as? NSScrollView, !(scroll.documentView is NSTableView), scroll.scrollerStyle != .overlay {
+                scroll.scrollerStyle = .overlay
+            }
+            for subview in view.subviews { apply(in: subview) }
+        }
+    }
+}

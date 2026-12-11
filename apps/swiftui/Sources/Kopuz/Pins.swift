@@ -1,0 +1,288 @@
+import AppKit
+import KopuzProto
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Albums, artists, playlists and folders pinned to the sidebar. They live where the GPUI app
+/// keeps them, in the daemon's preferences for frontend "gpui" under "panel", so both apps share
+/// one list. Every change reads the stored panel again and writes it back with only the pins
+/// changed, keeping the GPUI app's other panel settings.
+@MainActor @Observable
+final class Pins {
+    static let shared = Pins()
+
+    struct Pin: Codable, Hashable, Identifiable {
+        enum Kind: String, Codable { case album, artist, playlist, folder }
+        var kind: Kind
+        var id: String
+        var name: String
+
+        var identity: String { "\(kind.rawValue)|\(id)" }
+        var symbol: String {
+            switch kind {
+            case .album: "square.stack"
+            case .artist: "music.microphone"
+            case .playlist: "music.note.list"
+            case .folder: "folder"
+            }
+        }
+    }
+
+    nonisolated static let frontend = "gpui"
+    nonisolated static let key = "panel"
+
+    private(set) var pins: [Pin] = []
+    /// The GPUI app's "show pinned" switch, honoured here too.
+    private(set) var shown = true
+    private var daemon: Daemon { .shared }
+
+    func isPinned(_ kind: Pin.Kind, _ id: String) -> Bool {
+        pins.contains { $0.kind == kind && $0.id == id }
+    }
+
+    func load() async {
+        guard let panel = await readPanel() else { return }
+        apply(panel)
+    }
+
+    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and
+    /// goes back to the stored list when the daemon refuses it; the write's own
+    /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
+    func toggle(_ pin: Pin) {
+        let before = pins
+        if isPinned(pin.kind, pin.id) {
+            pins.removeAll { $0.kind == pin.kind && $0.id == pin.id }
+        } else {
+            pins.append(pin)
+        }
+        Task {
+            guard var panel = await readPanel() else {
+                pins = before
+                return
+            }
+            var stored = Self.pins(in: panel)
+            if before.contains(where: { $0.kind == pin.kind && $0.id == pin.id }) {
+                stored.removeAll { $0.kind == pin.kind && $0.id == pin.id }
+            } else if !stored.contains(where: { $0.kind == pin.kind && $0.id == pin.id }) {
+                stored.append(pin)
+            }
+            panel["pins"] = stored.map { ["kind": $0.kind.rawValue, "id": $0.id, "name": $0.name] }
+            guard let data = try? JSONSerialization.data(withJSONObject: panel),
+                  let json = String(data: data, encoding: .utf8) else {
+                pins = before
+                return
+            }
+            let saved = await daemon.perform { try await $0.setFrontendPrefs(.with {
+                $0.frontend = Self.frontend
+                $0.entries = [.with {
+                    $0.key = Self.key
+                    $0.value = json
+                }]
+            }) }
+            if saved == nil {
+                pins = before
+                await load()
+            }
+        }
+    }
+
+    private func apply(_ panel: [String: Any]) {
+        let pins = Self.pins(in: panel)
+        if pins != self.pins { self.pins = pins }
+        let shown = panel["show_pins"] as? Bool ?? true
+        if shown != self.shown { self.shown = shown }
+    }
+
+    /// The stored panel object, empty when the GPUI app never wrote one; nil when it cannot be read.
+    private func readPanel() async -> [String: Any]? {
+        guard let list = await daemon.perform({ try await $0.getFrontendPrefs(.with { $0.frontend = Self.frontend }) }) else { return nil }
+        guard let pref = list.prefs.first(where: { $0.key == Self.key }) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: Data(pref.value.utf8))) as? [String: Any] ?? [:]
+    }
+
+    private static func pins(in panel: [String: Any]) -> [Pin] {
+        guard let raw = panel["pins"],
+              let data = try? JSONSerialization.data(withJSONObject: raw) else { return [] }
+        return (try? JSONDecoder().decode([Pin].self, from: data)) ?? []
+    }
+}
+
+/// Pin to Sidebar, or Unpin from Sidebar, for one object.
+struct PinItem: View {
+    let pin: Pins.Pin
+
+    var body: some View {
+        let pinned = Pins.shared.isPinned(pin.kind, pin.id)
+        Button(pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") {
+            Pins.shared.toggle(pin)
+        }
+    }
+}
+
+/// The sidebar's pinned items, above the playlists, as the GPUI app shows them.
+struct PinnedSection: View {
+    private var pins: Pins { .shared }
+    private var daemon: Daemon { .shared }
+    private var shell: Shell { .shared }
+
+    var body: some View {
+        Group {
+            if pins.shown, !pins.pins.isEmpty {
+                Section("Pinned") {
+                    ForEach(pins.pins) { pin in
+                        row(pin)
+                    }
+                }
+            }
+        }
+        .task(id: "\(daemon.connected)-\(daemon.activeSource?.id ?? "")") { await pins.load() }
+    }
+
+    @ViewBuilder
+    private func row(_ pin: Pins.Pin) -> some View {
+        let label = Label {
+            Text(pin.name).lineLimit(1)
+        } icon: {
+            Artwork(ref: artwork(pin), symbol: pin.symbol)
+                .cover(18, radius: pin.kind == .artist ? 9 : 4)
+        }
+        .help(pin.name)
+        switch pin.kind {
+        case .playlist:
+            label
+                .tag(Destination.playlist(pin.id))
+                .contextMenu {
+                    if let playlist = daemon.playlists.first(where: { $0.id == pin.id }) {
+                        PlaylistActions(playlist: playlist)
+                    } else {
+                        PinItem(pin: pin)
+                    }
+                }
+        case .album:
+            label
+                .onTapGesture { shell.open(.album(id: pin.id, title: pin.name)) }
+                .contextMenu { AlbumMenu(id: pin.id, title: pin.name) }
+        case .artist:
+            label
+                .onTapGesture { shell.open(.artist(key: pin.id, name: pin.name)) }
+                .contextMenu { ArtistMenu(key: pin.id, name: pin.name) }
+        case .folder:
+            label
+                .onTapGesture { shell.section = .playlists }
+                .contextMenu {
+                    if let folder = daemon.folders.first(where: { $0.id == pin.id }) {
+                        FolderMenu(folder: folder)
+                    } else {
+                        PinItem(pin: pin)
+                    }
+                }
+        }
+    }
+
+    private func artwork(_ pin: Pins.Pin) -> Kopuz_V1_ArtworkRef? {
+        switch pin.kind {
+        case .album: .with { $0.target.album = pin.id }
+        case .artist: .with { $0.target.artistKey = pin.id }
+        case .playlist: daemon.playlists.first { $0.id == pin.id }.flatMap { $0.hasArtwork ? $0.artwork : nil }
+        case .folder: nil
+        }
+    }
+}
+
+/// Copy Image and Save Image… for a cover, which the GPUI app adds to a menu opened on the
+/// picture itself.
+struct PictureItems: View {
+    let ref: Kopuz_V1_ArtworkRef
+    /// The suggested file name without its extension.
+    let name: String
+
+    var body: some View {
+        Divider()
+        Button("Copy Image", systemImage: "doc.on.doc") { Pictures.copy(ref) }
+        Button("Save Image…", systemImage: "square.and.arrow.down") { Pictures.save(ref, name: name) }
+    }
+}
+
+extension View {
+    /// `menu`, ending in the picture items, on a cover; the row or tile around it keeps its own.
+    func pictureMenu<Menu: View>(_ ref: Kopuz_V1_ArtworkRef?, name: String, @ViewBuilder menu: () -> Menu) -> some View {
+        let items = menu()
+        return contextMenu {
+            items
+            if let ref { PictureItems(ref: ref, name: name) }
+        }
+    }
+}
+
+@MainActor
+enum Pictures {
+    static func copy(_ ref: Kopuz_V1_ArtworkRef) {
+        Task {
+            let daemon = Daemon.shared
+            guard let (data, _) = await full(ref), let image = NSImage(data: data) else {
+                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": String(localized: "No picture")])))
+                return
+            }
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.writeObjects([image]) {
+                daemon.raise(Notice(level: .info, text: fluent("image_copied")))
+            } else {
+                daemon.raise(Notice(level: .error, text: fluent("image_copy_failed", ["error": String(localized: "The clipboard did not take the image")])))
+            }
+        }
+    }
+
+    static func save(_ ref: Kopuz_V1_ArtworkRef, name: String) {
+        Task {
+            let daemon = Daemon.shared
+            guard let (data, type) = await full(ref) else {
+                daemon.raise(Notice(level: .error, text: fluent("image_save_failed", ["error": String(localized: "No picture")])))
+                return
+            }
+            let ext = UTType(mimeType: type)?.preferredFilenameExtension ?? "jpg"
+            let unsafe = CharacterSet(charactersIn: "/\\:*?\"<>|")
+            let stem = name.unicodeScalars.map { unsafe.contains($0) ? "_" : String($0) }.joined()
+                .trimmingCharacters(in: .whitespaces)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = (stem.isEmpty ? "artwork" : stem) + "." + ext
+            panel.directoryURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url)
+                daemon.raise(Notice(level: .info, text: fluent("image_saved")))
+            } catch {
+                daemon.raise(Notice(level: .error, text: fluent("image_save_failed", ["error": error.localizedDescription])))
+            }
+        }
+    }
+
+    /// The full-size picture and its content type.
+    private static func full(_ ref: Kopuz_V1_ArtworkRef) async -> (Data, String)? {
+        var request = Kopuz_V1_ArtworkRequest()
+        request.hq = true
+        switch ref.target.entity {
+        case .track(let key): request.track = key
+        case .album(let id): request.album = id
+        case .playlist(let id): request.playlist = id
+        case .catalog(let id): request.catalog = id
+        case .station(let id): request.station = id
+        case .artistKey(let key): request.artistKey = key
+        case .account(let id): request.account = id
+        case nil: return nil
+        }
+        let sent = request
+        let answer = await Daemon.shared.perform { api in
+            try await api.getArtwork(sent) { response in
+                var data = Data()
+                var type = ""
+                for try await chunk in response.messages {
+                    if type.isEmpty { type = chunk.contentType }
+                    data.append(chunk.data)
+                }
+                return (data, type)
+            }
+        }
+        guard let answer, !answer.0.isEmpty else { return nil }
+        return answer
+    }
+}
