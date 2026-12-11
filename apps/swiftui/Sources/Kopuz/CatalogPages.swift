@@ -799,7 +799,7 @@ struct DiscoverPage: View {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeading(title: "Forgotten Favorites")
                         .padding(.horizontal, 28)
-                    TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20))) {
+                    TrackRows(tracks: Array(rows.forgottenFavorites.prefix(20)), oneClick: true) {
                         Playback.shared.playSong(rows.forgottenFavorites[$0], radio: daemon.capabilities.trackRadio)
                     }
                     .padding(.horizontal, 18)
