@@ -258,7 +258,7 @@ Builds:
         aarch64-linux-android
       - cd target/dx/kopuz/release/android/app && ./gradlew assembleRelease
 
-# Every build above is the legacy Dioxus app. Android now ships the GPUI app (apps/kopuz/mobile), which
+# Every build above is the legacy Dioxus app. Android now ships the Compose app (apps/android), which
 # needs a recipe of its own, so new tags are not copied from the last legacy build.
 AutoUpdateMode: None
 UpdateCheckMode: Tags ^v[0-9.]+$

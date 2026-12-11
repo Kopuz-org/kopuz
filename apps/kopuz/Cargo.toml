@@ -1,7 +1,6 @@
 [workspace]
 members = ["crates/*"]
-# The Android app is its own workspace (mobile/), with its own lockfile and [patch].
-exclude = ["vendor/*", "mobile"]
+exclude = ["vendor/*"]
 resolver = "3"
 
 [workspace.package]

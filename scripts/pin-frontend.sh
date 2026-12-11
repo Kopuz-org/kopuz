@@ -38,7 +38,6 @@ edit() {
 }
 
 workspaces=("$dir")
-[[ -f "$dir/mobile/Cargo.toml" ]] && workspaces+=("$dir/mobile")
 
 for workspace in "${workspaces[@]}"; do
   for manifest in "$workspace"/Cargo.toml "$workspace"/*/Cargo.toml; do

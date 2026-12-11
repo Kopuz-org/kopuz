@@ -8,6 +8,10 @@
 //! It is a sink, not a player. It holds one track, and kopuz's queue decides
 //! what follows: an end-of-track report advances the session, which loads the
 //! next track into whichever of the engine and this can play it.
+//!
+//! Android has no browser that runs the SDK, so there the phone's own Spotify
+//! app is the Connect device and the browser host is never built.
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -406,6 +410,57 @@ impl SpotifySink {
         self.start_uri(device, uri).await;
     }
 
+    /// Android has no Web Playback SDK, so the official Spotify app on the phone
+    /// plays as a Connect device that this follows like any other.
+    #[cfg(target_os = "android")]
+    async fn play_on_phone(&self, uri: String) {
+        let Some(sink) = self.arc() else {
+            return;
+        };
+        let Some(access) = self.access() else {
+            self.notice("Spotify session expired, sign in again from settings.".to_string());
+            return;
+        };
+        let Some(device) = self.phone_device(&access, &uri).await else {
+            sink.session.detach_external();
+            return;
+        };
+        self.with_state(|state| state.selected = Some(device.clone()));
+        sink.restart_poll(true);
+        self.start_uri(device, uri).await;
+    }
+
+    /// The phone's Spotify app as a Connect device, woken in the background
+    /// first and opened on the track only if that registers nothing.
+    #[cfg(target_os = "android")]
+    async fn phone_device(&self, access: &str, uri: &str) -> Option<String> {
+        if let Some(device) = phone_of(access).await {
+            return Some(device);
+        }
+        if !player::systemint::spotify_installed() {
+            self.notice(
+                "Spotify plays through the Spotify app on Android. Install it, sign in, and play the track again."
+                    .to_string(),
+            );
+            return None;
+        }
+        if player::systemint::spotify_wake_quietly()
+            && let Some(device) = await_phone(access, PHONE_QUIET_WAIT).await
+        {
+            return Some(device);
+        }
+        tracing::info!("spotify did not register in the background; opening it");
+        player::systemint::spotify_open(uri);
+        let device = await_phone(access, PHONE_OPEN_WAIT).await;
+        if device.is_none() {
+            self.notice(
+                "The Spotify app did not show up as a device. Open it, sign in with the same account, and play the track again."
+                    .to_string(),
+            );
+        }
+        device
+    }
+
     async fn start_uri(&self, device: String, uri: String) {
         let Some(access) = self.access() else {
             return;
@@ -555,22 +610,29 @@ impl ExternalPlayer for SpotifySink {
             return Ok(());
         }
 
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
-            host.set_now_playing(track, artwork.as_deref().unwrap_or_default());
+        #[cfg(target_os = "android")]
+        {
+            let _ = artwork;
+            self.play_on_phone(uri).await;
         }
-        let ready = self.with_state(|state| {
-            let ready = state.activated.then(|| state.device.clone()).flatten();
-            if ready.is_none() {
-                state.pending_uri = Some(uri.clone());
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Some(host) = self.with_state(|state| state.host.clone()) {
+                host.set_now_playing(track, artwork.as_deref().unwrap_or_default());
             }
-            ready
-        });
-        match ready {
-            Some(device) => self.start_uri(device, uri).await,
-
-            None => {
-                if let Some(sink) = self.arc() {
-                    sink.ensure_host();
+            let ready = self.with_state(|state| {
+                let ready = state.activated.then(|| state.device.clone()).flatten();
+                if ready.is_none() {
+                    state.pending_uri = Some(uri.clone());
+                }
+                ready
+            });
+            match ready {
+                Some(device) => self.start_uri(device, uri).await,
+                None => {
+                    if let Some(sink) = self.arc() {
+                        sink.ensure_host();
+                    }
                 }
             }
         }
@@ -654,6 +716,45 @@ impl crate::external::ExternalDeviceController for SpotifySink {
     }
 }
 
+/// How long a background wake of the Spotify app gets to register its device.
+#[cfg(target_os = "android")]
+const PHONE_QUIET_WAIT: Duration = Duration::from_secs(8);
+
+/// How long the opened Spotify app gets, which includes it starting cold.
+#[cfg(target_os = "android")]
+const PHONE_OPEN_WAIT: Duration = Duration::from_secs(20);
+
+/// This phone among the account's Connect devices: the active smartphone, else any.
+#[cfg(target_os = "android")]
+async fn phone_of(access: &str) -> Option<String> {
+    let devices = server::spotify::api::devices(access)
+        .await
+        .map_err(|error| tracing::debug!(%error, "spotify device list failed"))
+        .ok()?;
+    pick_phone(&devices)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn pick_phone(devices: &[server::spotify::api::ConnectDevice]) -> Option<String> {
+    let phones = || devices.iter().filter(|device| device.kind == "Smartphone");
+    phones()
+        .find(|device| device.is_active)
+        .or_else(|| phones().next())
+        .map(|device| device.id.clone())
+}
+
+#[cfg(target_os = "android")]
+async fn await_phone(access: &str, within: Duration) -> Option<String> {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if let Some(device) = phone_of(access).await {
+            return Some(device);
+        }
+    }
+    None
+}
+
 /// A glyph for one of Spotify's device kinds, so a client renders the picker
 /// without knowing that vocabulary.
 fn device_icon(kind: &str) -> api::schema::Icon {
@@ -666,4 +767,32 @@ fn device_icon(kind: &str) -> api::schema::Icon {
         }
         .to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_phone;
+    use server::spotify::api::ConnectDevice;
+
+    fn device(id: &str, kind: &str, active: bool) -> ConnectDevice {
+        ConnectDevice {
+            id: id.into(),
+            name: id.into(),
+            kind: kind.into(),
+            is_active: active,
+        }
+    }
+
+    #[test]
+    fn the_phone_is_a_smartphone_and_the_active_one_wins() {
+        assert_eq!(pick_phone(&[]), None);
+        assert_eq!(pick_phone(&[device("mac", "Computer", true)]), None);
+        let devices = [
+            device("mac", "Computer", true),
+            device("old", "Smartphone", false),
+            device("this", "Smartphone", true),
+        ];
+        assert_eq!(pick_phone(&devices).as_deref(), Some("this"));
+        assert_eq!(pick_phone(&devices[..2]).as_deref(), Some("old"));
+    }
 }
