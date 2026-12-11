@@ -382,17 +382,17 @@ struct PaletteView: View {
         let track = daemon.track
         if track != nil {
             add("toggle", daemon.playing ? String(localized: "Pause") : String(localized: "Play"), daemon.playing ? "pause.fill" : "play.fill", shortcut: "Space", keywords: ["play", "pause", "resume", "stop"]) { daemon.toggle() }
-            add("next", String(localized: "Next Song"), "forward.fill", shortcut: "\u{2318}\u{2192}", keywords: ["skip"]) { daemon.next() }
-            add("previous", String(localized: "Previous Song"), "backward.fill", shortcut: "\u{2318}\u{2190}", keywords: ["back"]) { daemon.previous() }
+            add("next", String(localized: "Next Song"), "forward.fill", shortcut: Shortcuts.shared.label(.next), keywords: ["skip"]) { daemon.next() }
+            add("previous", String(localized: "Previous Song"), "backward.fill", shortcut: Shortcuts.shared.label(.previous), keywords: ["back"]) { daemon.previous() }
         }
         add("shuffle", daemon.shuffle ? String(localized: "Turn Off Shuffle") : String(localized: "Turn On Shuffle"), "shuffle", keywords: ["random"]) { daemon.toggleShuffle() }
-        add("repeat", String(localized: "Change Repeat"), daemon.loop == .track ? "repeat.1" : "repeat", shortcut: "\u{2318}R", keywords: ["loop"]) { daemon.cycleLoop() }
+        add("repeat", String(localized: "Change Repeat"), daemon.loop == .track ? "repeat.1" : "repeat", shortcut: Shortcuts.shared.label(.loop), keywords: ["loop"]) { daemon.cycleLoop() }
         if let track {
             let favorite = daemon.isFavorite(track.key)
             add("favorite", favorite ? String(localized: "Remove Current Song from Favorites") : String(localized: "Add Current Song to Favorites"), favorite ? "heart.slash" : "heart", keywords: ["like", "love", "heart"], subtitle: track.title) {
                 daemon.setFavorite(track.key, !favorite)
             }
-            add("current", String(localized: "Go to Current Song"), "music.note", shortcut: "\u{2318}L", keywords: ["album", "reveal"], subtitle: track.title) {
+            add("current", String(localized: "Go to Current Song"), "music.note", shortcut: Shortcuts.shared.label(.currentSong), keywords: ["album", "reveal"], subtitle: track.title) {
                 shell.fullPlayer = false
                 shell.openAlbum(of: track)
             }
@@ -408,11 +408,11 @@ struct PaletteView: View {
                 }
             }
         }
-        add("nowplaying", shell.fullPlayer ? String(localized: "Close Now Playing") : String(localized: "Show Now Playing"), "play.rectangle", shortcut: "\u{21E7}\u{2318}F", keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
-        add("queue", String(localized: "Show Up Next"), "list.bullet", shortcut: "\u{2325}\u{2318}U", keywords: ["queue"]) { shell.show(.queue) }
-        add("lyrics", String(localized: "Show Lyrics"), "quote.bubble", shortcut: "\u{2325}\u{2318}L", keywords: ["words"]) { shell.show(.lyrics) }
+        add("nowplaying", shell.fullPlayer ? String(localized: "Close Now Playing") : String(localized: "Show Now Playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
+        add("queue", String(localized: "Show Up Next"), "list.bullet", shortcut: Shortcuts.shared.label(.queue), keywords: ["queue"]) { shell.show(.queue) }
+        add("lyrics", String(localized: "Show Lyrics"), "quote.bubble", shortcut: Shortcuts.shared.label(.lyrics), keywords: ["words"]) { shell.show(.lyrics) }
         if daemon.capabilities.playlists != .none {
-            add("newplaylist", String(localized: "New Playlist…"), "plus", shortcut: "\u{2318}N", keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
+            add("newplaylist", String(localized: "New Playlist…"), "plus", shortcut: Shortcuts.shared.label(.newPlaylist), keywords: ["create"]) { shell.prompt = .newPlaylist([]) }
         }
         add("mute", daemon.state.muted ? String(localized: "Unmute") : String(localized: "Mute"), daemon.state.muted ? "speaker.wave.2" : "speaker.slash", keywords: ["volume", "sound"]) { daemon.toggleMute() }
         let offline = daemon.network.offlineMode == .requested

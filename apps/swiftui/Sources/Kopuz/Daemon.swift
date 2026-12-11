@@ -333,6 +333,12 @@ final class Daemon {
         send { try await $0.seek(.with { $0.positionMs = ms }) }
     }
 
+    /// Move the playhead by `seconds`, never past the end of the song.
+    func skip(by seconds: TimeInterval) {
+        guard let track, track.seekable, duration > 0 else { return }
+        seek(to: min(max(0, position() + seconds), duration))
+    }
+
     func setVolume(_ volume: Float) {
         self.volume = volume
         muted = false

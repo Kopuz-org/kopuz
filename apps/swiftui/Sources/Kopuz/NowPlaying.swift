@@ -161,6 +161,21 @@ private struct PlayerColumn: View {
                         .foregroundStyle(.white.opacity(0.65))
                         .lineLimit(1)
                         .help("Go to Artist")
+                    if !track.albumID.isEmpty, !track.album.isEmpty {
+                        Button(track.album) { shell.openAlbum(of: track) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: cover >= 380 ? 15 : 13))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                            .help("Go to Album")
+                    }
+                    if let from = shell.playingFrom, from.route != .album(id: track.albumID, title: track.album) {
+                        Button("\(fluent("playing_from")) \(from.name)") { shell.open(from.route) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: cover >= 380 ? 13 : 12))
+                            .foregroundStyle(.white.opacity(0.4))
+                            .lineLimit(1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -75,6 +75,15 @@ private struct NowPlaying: View {
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .layoutPriority(1)
+                        if let from = shell.playingFrom {
+                            Button("\u{00B7} \(from.name)") { shell.open(from.route) }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .help("\(fluent("playing_from")) \(from.name)")
+                        }
                         Spacer(minLength: 0)
                         Clock(scrub: scrub, visible: hovering || scrub != nil)
                             .opacity(hovering || scrub != nil ? 1 : 0)

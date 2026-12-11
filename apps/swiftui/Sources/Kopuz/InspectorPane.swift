@@ -75,12 +75,41 @@ struct QueuePane: View {
     private var daemon: Daemon { .shared }
     @State private var items: [Kopuz_V1_QueueItem] = []
     @State private var selection: Set<UInt32> = []
+    @AppStorage("queue.history") private var showsHistory = false
 
     private var current: UInt32? { daemon.queueIndex }
+    /// How many played songs the pane reads back.
+    private static let historyWindow: UInt32 = 100
 
     var body: some View {
-        let upcoming = items.filter { $0.index != current }
+        let position = current ?? 0
+        let upcoming = items.filter { current == nil ? true : $0.index > position }
+        let history = current == nil ? [] : items.filter { $0.index < position }
         List(selection: $selection) {
+            if !history.isEmpty {
+                Section {
+                    if showsHistory {
+                        ForEach(history, id: \.index) { item in
+                            QueueRow(track: item.track, current: false)
+                                .opacity(0.6)
+                        }
+                    }
+                } header: {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { showsHistory.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            header(LocalizedStringKey(fluent("queue_history")))
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(showsHistory ? 90 : 0))
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             if let track = daemon.track {
                 Section {
                     QueueRow(track: track, current: true)
@@ -102,10 +131,19 @@ struct QueuePane: View {
                 }
                 .onMove { from, to in move(upcoming, from: from, to: to) }
                 .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
+                .dropDestination(for: String.self) { keys, offset in
+                    insert(keys, at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
+                }
             } header: {
                 HStack(spacing: 6) {
                     header("Playing Next")
                     Spacer()
+                    if daemon.track != nil, daemon.capabilities.playlists != .none {
+                        Button(fluent("save_queue_as_playlist"), systemImage: "text.badge.plus") { save() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help(fluent("save_queue_as_playlist"))
+                    }
                     if !upcoming.isEmpty {
                         Button("Clear") { clear(upcoming) }
                             .buttonStyle(.borderless)
@@ -151,12 +189,17 @@ struct QueuePane: View {
             if let index = indexes.first { daemon.jump(to: index) }
         }
         .onDeleteCommand { remove(Array(selection)) }
+        .dropDestination(for: String.self) { keys, _ in
+            insert(keys, at: (upcoming.last?.index ?? position) + 1)
+            return !keys.isEmpty
+        }
         .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")") {
             guard let api = daemon.api else { return }
             let start = current ?? 0
+            let from = start > Self.historyWindow ? start - Self.historyWindow : 0
             if let window = try? await api.getQueue(.with {
-                $0.offset = start
-                $0.limit = 200
+                $0.offset = from
+                $0.limit = 200 + (start - from)
             }) {
                 items = window.items
             }
@@ -214,6 +257,31 @@ struct QueuePane: View {
         })
     }
 
+    /// Songs dragged in land at `index`, or simply play when there is no queue to put them in.
+    private func insert(_ keys: [String], at index: UInt32) {
+        guard !keys.isEmpty else { return }
+        if daemon.track == nil {
+            daemon.play(.with { $0.tracks = .with { $0.keys = keys } })
+        } else {
+            daemon.editQueue(.insert(.with {
+                $0.index = index
+                $0.keys = keys
+            }))
+        }
+    }
+
+    /// The whole queue, played songs included, as the songs of a new playlist.
+    private func save() {
+        Task {
+            guard let queue = await daemon.perform({ try await $0.getQueueSnapshot(.init()) }) else { return }
+            let order = queue.shuffleOrder.count == queue.items.count ? queue.shuffleOrder.map(Int.init) : Array(queue.items.indices)
+            // Play order maps back to listing order, so the playlist reads as the queue was built.
+            var tracks = queue.items
+            for (at, row) in order.enumerated() where tracks.indices.contains(row) { tracks[row] = queue.items[at] }
+            Shell.shared.prompt = .newPlaylist(tracks)
+        }
+    }
+
     private func clear(_ upcoming: [Kopuz_V1_QueueItem]) {
         let keys = upcoming.map(\.track.key)
         daemon.editQueue(.clearUpcoming_p(.init()))
@@ -235,7 +303,7 @@ struct QueuePane: View {
         }))
         var reordered = upcoming
         reordered.move(fromOffsets: offsets, toOffset: destination)
-        items = items.filter { $0.index == current } + reordered
+        items = items.filter { $0.index <= (current ?? 0) && current != nil } + reordered
     }
 }
 
