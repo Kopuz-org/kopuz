@@ -120,6 +120,9 @@
                 <NavigationViewItemSeparator x:Name="PlaylistSeparator" />
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="DownloaderItem" Content="Downloader" Tag="Downloader">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE896;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="ActivityItem" Content="Activity" Tag="Activity">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon>
                     <NavigationViewItem.InfoBadge>

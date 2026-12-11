@@ -311,6 +311,7 @@ public sealed partial class MainWindow : Window
             case "Genres": Navigate(typeof(GenresPage)); break;
             case "Playlists": Navigate(typeof(PlaylistsPage)); break;
             case "Activity": Navigate(typeof(ActivityPage)); break;
+            case "Downloader": Navigate(typeof(DownloaderPage)); break;
             case "Sources": Navigate(typeof(SourcesPage)); break;
         }
     }
