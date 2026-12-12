@@ -293,7 +293,8 @@ fun ListPage(
 ) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.padding(bottom = padding.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(padding),
         topBar = {
             PageBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -466,7 +467,7 @@ fun ActivityScreen(viewModel: KopuzViewModel, padding: PaddingValues, nav: Navig
                 ListItem(
                     headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { Cover(Art.Track(track.key), false, viewModel::cover, MaterialTheme.shapes.small, Modifier.size(44.dp)) },
+                    leadingContent = rowImage { Cover(Art.Track(track.key), false, viewModel::cover, MaterialTheme.shapes.small, Modifier.size(44.dp)) },
                     trailingContent = { Text(t("plays", "count" to track.plays)) },
                     overlineContent = { Text("#${index + 1}") },
                 )

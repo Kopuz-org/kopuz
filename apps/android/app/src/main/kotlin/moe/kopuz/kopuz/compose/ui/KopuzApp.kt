@@ -6,10 +6,11 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material3.IconButtonDefaults
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedContent
 import androidx.activity.BackEventCompat
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,7 +18,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
@@ -62,6 +65,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,7 +114,19 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -304,6 +320,7 @@ fun KopuzApp(
     )
 
     CompositionLocalProvider(LocalFolderPicker provides pickFolder) {
+    val reduceMotion = LocalReduceMotion.current
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     fun select(tab: Tab) {
         if (stack.first() != tab.route) haptics.tick()
@@ -318,9 +335,12 @@ fun KopuzApp(
         if (wide && kopuz) {
             KopuzRail(entries, wide = LocalConfiguration.current.screenWidthDp >= 840)
         } else if (wide) {
-            val rail = rememberWideNavigationRailState(
-                if (LocalConfiguration.current.screenWidthDp >= 840) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
-            )
+            val expandedWidth = LocalConfiguration.current.screenWidthDp >= 840
+            val rail = androidx.compose.runtime.key(expandedWidth) {
+                rememberWideNavigationRailState(
+                    if (expandedWidth) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
+                )
+            }
             val railScope = rememberCoroutineScope()
             val railExpanded = rail.targetValue == WideNavigationRailValue.Expanded
             WideNavigationRail(
@@ -337,7 +357,7 @@ fun KopuzApp(
                         selected = stack.first() == tab.route,
                         onClick = { select(tab) },
                         icon = { Icon(tab.icon, null) },
-                        label = { Text(tab.label, maxLines = 1) },
+                        label = { Text(tab.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                         railExpanded = railExpanded,
                     )
                 }
@@ -347,7 +367,8 @@ fun KopuzApp(
             modifier = Modifier.weight(1f),
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                Column {
+                val bars = if (wide) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier
+                Column(bars) {
                     if (network?.offlineMode == OfflineMode.OFFLINE_MODE_REQUESTED) {
                         Banner(t("offline_mode_on"), t("offline_mode_turn_off")) { viewModel.setOffline(false) }
                     }
@@ -358,6 +379,8 @@ fun KopuzApp(
                             playing = playing,
                             playhead = playhead,
                             cover = viewModel::cover,
+                            favorite = track.key in favorites,
+                            onFavorite = { viewModel.toggleFavorite(track.key) },
                             onToggle = viewModel::toggle,
                             onNext = viewModel::next,
                             onOpen = { expanded = true },
@@ -366,14 +389,16 @@ fun KopuzApp(
                     }
                     if (!wide && kopuz) {
                         KopuzTabBar(entries)
-                    } else if (!wide) ShortNavigationBar {
+                    } else if (!wide) ShortNavigationBar(
+                        containerColor = if (track != null) MaterialTheme.colorScheme.background else ShortNavigationBarDefaults.containerColor,
+                    ) {
                         val root = stack.first()
                         tabs.forEach { tab ->
                             ShortNavigationBarItem(
                                 selected = root == tab.route,
                                 onClick = { select(tab) },
                                 icon = { Icon(tab.icon, null) },
-                                label = { Text(tab.label, maxLines = 1) },
+                                label = { Text(tab.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                             )
                         }
                     }
@@ -395,6 +420,7 @@ fun KopuzApp(
                 targetState = route,
                 transitionSpec = {
                     when {
+                        reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
                         direction > 0 -> (slideInHorizontally(slide) { it / 6 } + fadeIn(enter)) togetherWith
                             (slideOutHorizontally(slide) { -it / 6 } + fadeOut(exit))
                         direction < 0 -> (slideInHorizontally(slide) { -it / 6 } + fadeIn(enter)) togetherWith
@@ -417,7 +443,7 @@ fun KopuzApp(
             pages.SaveableStateProvider(pageKey(depth, route)) {
             when (route) {
                 Route.Home -> HomeScreen(
-                    viewModel, capabilities, library.tracks.size, padding,
+                    viewModel, capabilities, library, padding,
                     onAlbum = { open(Route.Album(it.id)) },
                     onCatalog = { open(Route.Catalog(it)) },
                 )
@@ -480,14 +506,12 @@ fun KopuzApp(
                     onBack = ::back,
                 )
                 is Route.Sources -> when (val editor = route.editor) {
-                    SourceEditor.PickService -> AboveBottomBar(padding) {
-                        ServicePicker(services, onPick = {
-                            back()
-                            open(Route.Sources(SourceEditor.New(it)))
-                        }, onBack = ::back)
-                    }
+                    SourceEditor.PickService -> ServicePicker(services, onPick = {
+                        back()
+                        open(Route.Sources(SourceEditor.New(it)))
+                    }, onBack = ::back, outer = padding)
                     is SourceEditor.Tools -> SourceToolsScreen(editor.source, viewModel, padding, ::back)
-                    else -> AboveBottomBar(padding) { SourceForm(viewModel, editor, onDone = ::back) }
+                    else -> SourceForm(viewModel, editor, onDone = ::back, outer = padding)
                 }
             }
             }
@@ -496,8 +520,8 @@ fun KopuzApp(
         }
         AnimatedVisibility(
             visible = expanded && track != null,
-            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it },
-            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
+            enter = if (reduceMotion) EnterTransition.None else slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it },
+            exit = if (reduceMotion) ExitTransition.None else slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
         ) {
             if (track != null) {
                 Box(
@@ -622,6 +646,70 @@ private enum class TrackOrder(val label: String) {
 
 private enum class LibraryTab(val label: String) { Tracks("tracks"), Albums("albums"), Artists("artists"), Playlists("playlists") }
 
+@Composable
+private fun LibrarySections(tab: LibraryTab, onSelect: (LibraryTab) -> Unit) {
+    if (kopuzLook()) {
+        PrimaryTabRow(selectedTabIndex = tab.ordinal) {
+            LibraryTab.entries.forEach { section ->
+                Tab(selected = tab == section, onClick = { onSelect(section) }, text = { Text(t(section.label)) })
+            }
+        }
+        return
+    }
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        LibraryTab.entries.forEach { section ->
+            val active = tab == section
+            FilledTonalToggleButton(
+                checked = active,
+                onCheckedChange = { if (!active) { haptics.tick(); onSelect(section) } },
+                shapes = when (section) {
+                    LibraryTab.Tracks -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    LibraryTab.Playlists -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.weight(1f).semantics { role = Role.Tab; selected = active },
+            ) {
+                Text(t(section.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryPlayback(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        Button(
+            onClick = onPlay,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            shapes = ButtonDefaults.shapes(
+                shape = ButtonGroupDefaults.connectedLeadingButtonShape,
+                pressedShape = ButtonGroupDefaults.connectedLeadingButtonPressShape,
+            ),
+        ) {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            Text(t("play"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        FilledTonalButton(
+            onClick = onShuffle,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            shapes = ButtonDefaults.shapes(
+                shape = ButtonGroupDefaults.connectedTrailingButtonShape,
+                pressedShape = ButtonGroupDefaults.connectedTrailingButtonPressShape,
+            ),
+        ) {
+            Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+            Text(t("shuffle"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LibraryScreen(
@@ -642,20 +730,31 @@ private fun LibraryScreen(
     var folderMenu by remember { mutableStateOf<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo?>(null) }
     folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val classic = kopuzLook()
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     Scaffold(
-        modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(outer),
         topBar = {
             Column {
                 PageBar(
-                    title = { Text(t("library")) },
+                    title = {
+                        if (classic) Text(t("library"))
+                        else Text(t("library"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    },
                     subtitle = if (library.tracks.isNotEmpty()) {
                         { Text(t("track_count", "count" to library.tracks.size)) }
                     } else {
                         null
                     },
                     actions = {
-                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { onBrowse(Route.Favorites) }) { Icon(Icons.Rounded.Favorite, t("favorites")) }
+                        if (classic) {
+                            IconButton(onClick = { onBrowse(Route.Favorites) }) { Icon(Icons.Rounded.Favorite, t("favorites")) }
+                        } else {
+                            FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { onBrowse(Route.Favorites) }) {
+                                Icon(Icons.Rounded.Favorite, t("favorites"))
+                            }
+                        }
                         Box {
                             var more by remember { mutableStateOf(false) }
                             IconButton(shapes = IconButtonDefaults.shapes(), onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
@@ -680,11 +779,7 @@ private fun LibraryScreen(
                     },
                     scrollBehavior = scroll,
                 )
-                PrimaryTabRow(selectedTabIndex = tab.ordinal) {
-                    LibraryTab.entries.forEach {
-                        Tab(selected = tab == it, onClick = { tab = it }, text = { Text(t(it.label)) })
-                    }
-                }
+                LibrarySections(tab) { tab = it }
             }
         },
     ) { padding ->
@@ -702,24 +797,41 @@ private fun LibraryScreen(
                     var descending by rememberSaveable { mutableStateOf(false) }
                     val sorted = remember(library.tracks, order, descending) { order.apply(library.tracks, descending) }
                     LazyColumn(contentPadding = padding) {
-                        item(key = "tools") {
+                        item(key = "tools", contentType = "tools") {
                             Row(
-                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                FilledTonalButton(onClick = { viewModel.shuffle(sorted) }, shapes = ButtonDefaults.shapes()) {
-                                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
-                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                    Text(t("shuffle"))
+                                if (classic) {
+                                    FilledTonalButton(onClick = { viewModel.shuffle(sorted) }) {
+                                        Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+                                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                        Text(t("shuffle"))
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                } else {
+                                    LibraryPlayback(
+                                        onPlay = { viewModel.play(sorted, 0) },
+                                        onShuffle = { viewModel.shuffle(sorted) },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
-                                Spacer(Modifier.weight(1f))
                                 Box {
                                     var sorting by remember { mutableStateOf(false) }
-                                    TextButton(onClick = { sorting = true }, shapes = ButtonDefaults.shapes()) {
-                                        Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(ButtonDefaults.IconSize))
-                                        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                        Text(t(if (order == TrackOrder.Library) "sort_by" else order.label))
+                                    if (classic) {
+                                        TextButton(onClick = { sorting = true }) {
+                                            Icon(Icons.AutoMirrored.Rounded.Sort, null, Modifier.size(ButtonDefaults.IconSize))
+                                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                            Text(t(if (order == TrackOrder.Library) "sort_by" else order.label))
+                                        }
+                                    } else {
+                                        FilledTonalIconButton(
+                                            onClick = { sorting = true }, shapes = IconButtonDefaults.shapes(),
+                                            modifier = Modifier.size(48.dp),
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Rounded.Sort, t("sort_by") + " · " + t(order.label))
+                                        }
                                     }
                                     DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
                                         TrackOrder.entries.forEach { option ->
@@ -743,7 +855,7 @@ private fun LibraryScreen(
                                 }
                             }
                         }
-                        itemsIndexed(sorted, key = { _, t -> t.key }) { index, t ->
+                        itemsIndexed(sorted, key = { _, t -> t.key }, contentType = { _, _ -> "track" }) { index, t ->
                             TrackRow(sorted, index, t.key == current, t.key in favorites, cover, actions)
                         }
                     }
@@ -759,7 +871,9 @@ private fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(library.albums, key = { it.id }) { album ->
-                        Column(Modifier.clickable { onAlbum(album) }) {
+                        val tile = if (classic) Modifier else Modifier.clip(MaterialTheme.shapes.extraLarge)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                        Column(tile.clickable { onAlbum(album) }.then(if (classic) Modifier else Modifier.padding(8.dp))) {
                             Cover(
                                 Art.Album(album.id), hq = false, cover = cover,
                                 shape = MaterialTheme.shapes.large,
@@ -775,16 +889,20 @@ private fun LibraryScreen(
                         }
                     }
                 }
-                LibraryTab.Artists -> LazyColumn(contentPadding = padding) {
-                    items(library.artists, key = { it.key }) { artist ->
-                        ListItem(
-                            modifier = Modifier.clickable { onArtist(artist) },
-                            headlineContent = { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                LibraryTab.Artists -> LazyColumn(
+                    contentPadding = padding,
+                    modifier = if (classic) Modifier else Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (classic) 0.dp else ListItemDefaults.SegmentedGap),
+                ) {
+                    itemsIndexed(library.artists, key = { _, artist -> artist.key }) { index, artist ->
+                        GroupItem(
+                            shapes = ListItemDefaults.segmentedShapes(index, library.artists.size),
+                            onClick = { onArtist(artist) },
                             supportingContent = { Text(t("track_count", "count" to artist.trackCount)) },
                             leadingContent = {
                                 Cover(Art.Artist(artist.key), false, cover, CircleShape, Modifier.size(56.dp), Icons.Rounded.Person)
                             },
-                        )
+                        ) { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 LibraryTab.Playlists -> LazyColumn(contentPadding = padding) {
@@ -826,7 +944,8 @@ fun DetailScreen(
     val tracks by produceState<List<TrackInfo>?>(null, art, reloadKey) { value = load() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -964,7 +1083,7 @@ private fun SearchScreen(
             loadingMore = false
         }
     }
-    Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
+    Column(Modifier.fillMaxSize()) {
         SearchField(query, { query = it }, t("search_placeholder"), Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
@@ -982,7 +1101,7 @@ private fun SearchScreen(
             }
         }
         val found = results
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding())) {
             if (query.isNotBlank() && suggestions.isNotEmpty()) {
                 item(key = "suggestions") {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1059,7 +1178,7 @@ private fun SearchScreen(
                             modifier = Modifier.clickable { onAlbum(album) },
                             headlineContent = { Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             supportingContent = { Text(album.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingContent = {
+                            leadingContent = rowImage {
                                 Cover(Art.Album(album.id), false, viewModel::cover, MaterialTheme.shapes.medium, Modifier.size(56.dp), Icons.Rounded.LibraryMusic)
                             },
                         )
@@ -1114,10 +1233,3 @@ private fun runtime(tracks: List<TrackInfo>): String? {
 
 /** Per stack slot, by hash: a route's text can hold a source's credentials, and keys reach the saved-state bundle. */
 private fun pageKey(depth: Int, route: Route): String = "$depth:${route::class.simpleName}:${route.hashCode()}"
-
-/** For a screen with a Scaffold of its own: it ends above the mini player and tab bar instead of running under them. */
-@Composable
-private fun AboveBottomBar(padding: PaddingValues, content: @Composable () -> Unit) {
-    val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
-    Box(Modifier.padding(bottom).consumeWindowInsets(bottom)) { content() }
-}

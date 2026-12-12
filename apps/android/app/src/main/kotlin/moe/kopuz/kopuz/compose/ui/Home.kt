@@ -3,6 +3,10 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,6 +61,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.Box
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import moe.kopuz.kopuz.compose.LibraryState
 import androidx.compose.material.icons.rounded.MoreVert
 import kopuz.v1.KopuzOuterClass.CatalogActions
 import kopuz.v1.KopuzOuterClass.Rating
@@ -90,7 +97,7 @@ import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
 
-/** Everything Home shows, read together so a refresh swaps it at once. */
+/** Local shelves can appear while the streaming catalog is still loading. */
 private data class HomeData(
     val history: List<CatalogItem>,
     val recent: List<TrackInfo>,
@@ -108,43 +115,63 @@ fun CatalogItem.art(): Art = when {
     else -> Art.Target(ArtworkTarget.newBuilder().setCatalog(id).build())
 }
 
+private suspend fun loadHistory(viewModel: KopuzViewModel, id: String): List<CatalogItem> {
+    val result = mutableListOf<CatalogItem>()
+    var page = viewModel.catalogDetail(CatalogItemKind.CATALOG_ITEM_PAGE, id) ?: return result
+    for (index in 0..5) {
+        page.tracksList.mapTo(result) { track ->
+            CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_TRACK)
+                .setId(track.key).setTitle(track.title).setTrack(track).build()
+        }
+        page.shelvesList.forEach { result.addAll(it.itemsList) }
+        if (!page.hasContinuation() || index == 5) break
+        val cursor = page.continuation
+        page = viewModel.fetch { catalogPage(CatalogItemKind.CATALOG_ITEM_PAGE, id, cursor) } ?: break
+    }
+    return result
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
     viewModel: KopuzViewModel,
     capabilities: SourceCapabilities,
-    libraryRevision: Int,
+    library: LibraryState,
     outer: PaddingValues,
     onAlbum: (AlbumInfo) -> Unit,
     onCatalog: (CatalogItem) -> Unit,
 ) {
     var reload by rememberSaveable { mutableIntStateOf(0) }
-    var data by remember { mutableStateOf<HomeData?>(null) }
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
+    val source = sources.firstOrNull { it.active }
+    var data by remember(source?.id) { mutableStateOf<HomeData?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(reload, libraryRevision, capabilities.discover) {
-        val page = if (capabilities.discover) viewModel.catalog() else null
-        val historyPage = capabilities.pagesList.firstOrNull { it.label.value == "catalog_page_history" }
-        var history = historyPage?.let { viewModel.catalogDetail(CatalogItemKind.CATALOG_ITEM_PAGE, it.id) }
-        var reads = 0
-        while (historyPage != null && history != null && history.hasContinuation() && reads < 5) {
-            val cursor = history.continuation
-            val next = viewModel.fetch { catalogPage(CatalogItemKind.CATALOG_ITEM_PAGE, historyPage.id, cursor) } ?: break
-            history = history.toBuilder().addAllTracks(next.tracksList).addAllShelves(next.shelvesList)
-                .apply { if (next.hasContinuation()) setContinuation(next.continuation) else clearContinuation() }.build()
-            reads++
+    LaunchedEffect(reload, library.loading, library.tracks.size, source?.id, capabilities) {
+        if (library.loading) return@LaunchedEffect
+        val catalog = async { if (capabilities.discover) viewModel.catalog() else null }
+        val history = async {
+            val page = capabilities.pagesList.firstOrNull { it.label.value == "catalog_page_history" }
+            if (page == null) emptyList() else loadHistory(viewModel, page.id)
         }
-        data = HomeData(
-            history = history?.let { page ->
-                page.tracksList.map { CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_TRACK).setId(it.key).setTitle(it.title).setTrack(it).build() } +
-                    page.shelvesList.flatMap { it.itemsList }
-            }.orEmpty(),
-            recent = viewModel.recentTracks(),
+        val discover = async { viewModel.discoverRows() }
+        val recent = async { viewModel.recentTracks() }
+        val local = HomeData(
+            history = emptyList(),
             added = viewModel.recentlyAdded(),
-            discover = viewModel.discoverRows(),
+            recent = recent.await(),
+            discover = null,
+            shelves = emptyList(),
+            continuation = null,
+        )
+        if (data == null && (local.recent.isNotEmpty() || local.added.isNotEmpty())) data = local
+        val page = catalog.await()
+        data = local.copy(
+            history = history.await(),
+            discover = discover.await(),
             shelves = page?.shelvesList.orEmpty(),
             continuation = page?.takeIf { it.hasContinuation() }?.continuation,
         )
@@ -172,10 +199,17 @@ fun HomeScreen(
     }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
-        modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(
-                title = { Text(t("home")) },
+                title = {
+                    if (kopuzLook()) Text(t("home"))
+                    else Text(t("home"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                },
+                subtitle = source?.name?.takeIf { it.isNotBlank() }?.let { name ->
+                    { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                },
                 actions = {
                     Box {
                         IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
@@ -196,14 +230,28 @@ fun HomeScreen(
         },
     ) { padding ->
         val home = data
-        if (home == null) {
+        if (home == null || library.loading) {
             Centered(padding) { LoadingIndicator() }
             return@Scaffold
         }
-        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty()
-        if (empty) {
-            Centered(padding) { Message(t("add_music_to_get_started"), null) }
+        val empty = home.recent.isEmpty() && home.added.isEmpty() && home.shelves.isEmpty() && home.history.isEmpty()
+        if (empty && capabilities.pagesCount == 0) {
+            if (library.tracks.isEmpty()) {
+                Centered(padding) { Message(t("add_music_to_get_started"), null) }
+            } else {
+                LazyColumn(contentPadding = padding) {
+                    trackShelf("tracks", t("tracks"), library.tracks, viewModel)
+                    albumShelf("albums", t("albums"), library.albums, viewModel, onAlbum)
+                }
+            }
             return@Scaffold
+        }
+        val dial = remember(home.history, home.added, home.shelves.firstOrNull()) { speedDial(home) }
+        val classic = kopuzLook()
+        val columns = if (classic || LocalConfiguration.current.screenWidthDp >= 720) 3 else 2
+        val recent = remember(dial, columns, home.recent) {
+            val visible = dial.take(columns * 3).mapNotNull { (it as? Dial.Catalog)?.item?.takeIf { item -> item.hasTrack() }?.track?.key }.toSet()
+            home.recent.filter { it.key !in visible }
         }
         val refresh = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
         PullToRefreshBox(
@@ -245,10 +293,11 @@ fun HomeScreen(
                         }
                     }
                 }
-                val dial = speedDial(home)
-                if (dial.size >= 3) item(key = "speed_dial") { SpeedDial(dial, viewModel, onAlbum, onCatalog) }
-                val dialed = dial.take(9).mapNotNull { (it as? Dial.Catalog)?.item?.takeIf { item -> item.hasTrack() }?.track?.key }.toSet()
-            trackShelf("recent", t("recently_played"), home.recent.filter { it.key !in dialed }, viewModel)
+                if (dial.size >= 3) item(key = "speed_dial") {
+                    if (!classic) ShelfTitle(t("jump_back_in"))
+                    SpeedDial(dial, columns, viewModel, onAlbum, onCatalog)
+                }
+                trackShelf("recent", t("recently_played"), if (dial.size < 3) home.recent else recent, viewModel)
                 albumShelf("added", t("recently_added"), home.added, viewModel, onAlbum)
                 home.discover?.let { rows ->
                     catalogShelf("mixes", t("for_you"), rows.mixesList, viewModel, onCatalog)
@@ -288,7 +337,10 @@ private fun Tile(
     placeholder: ImageVector = Icons.Rounded.LibraryMusic,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.width(150.dp).clickable(onClick = onClick)) {
+    val classic = kopuzLook()
+    val tile = if (classic) Modifier.width(150.dp) else Modifier.width(166.dp)
+        .clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceContainer)
+    Column(tile.clickable(onClick = onClick).then(if (classic) Modifier else Modifier.padding(8.dp))) {
         Cover(
             art, hq = false, cover = viewModel::cover,
             shape = if (round) CircleShape else MaterialTheme.shapes.large,
@@ -296,7 +348,7 @@ private fun Tile(
             placeholder = placeholder,
         )
         Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = if (classic) 2 else 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrBlank()) {
             Text(
                 subtitle, style = MaterialTheme.typography.bodySmall,
@@ -329,8 +381,9 @@ private fun speedDial(home: HomeData): List<Dial> {
 }
 
 @Composable
-private fun SpeedDial(dial: List<Dial>, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit) {
-    val pages = dial.chunked(9)
+private fun SpeedDial(dial: List<Dial>, columns: Int, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit) {
+    val pages = remember(dial, columns) { dial.chunked(columns * 3) }
+    val classic = kopuzLook()
     val pager = rememberPagerState { pages.size }
     val haptics = rememberHaptics()
     LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.drop(1).collect { haptics.tick() } }
@@ -341,19 +394,25 @@ private fun SpeedDial(dial: List<Dial>, viewModel: KopuzViewModel, onAlbum: (Alb
             pageSpacing = 12.dp,
             verticalAlignment = Alignment.Top,
         ) { index ->
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                pages[index].chunked(3).forEach { row ->
+            val page = pages[index]
+            Column(verticalArrangement = Arrangement.spacedBy(if (classic) 8.dp else ListItemDefaults.SegmentedGap)) {
+                page.chunked(columns).forEachIndexed { rowIndex, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        row.forEach { entry -> DialTile(entry, viewModel, onAlbum, onCatalog, Modifier.weight(1f)) }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        row.forEachIndexed { col, entry ->
+                            val rows = (page.lastIndex - col) / columns + 1
+                            DialTile(entry, rowIndex, rows, viewModel, onAlbum, onCatalog, Modifier.weight(1f))
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
         }
         if (pages.size > 1) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                repeat(pages.size) { index ->
-                    val selected = pager.currentPage == index
+                val count = minOf(pages.size, 7)
+                val first = (pager.currentPage - count / 2).coerceIn(0, pages.size - count)
+                repeat(count) { index ->
+                    val selected = pager.currentPage == first + index
                     val width by androidx.compose.animation.core.animateDpAsState(
                         if (selected) 18.dp else 6.dp,
                         MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -372,20 +431,44 @@ private fun SpeedDial(dial: List<Dial>, viewModel: KopuzViewModel, onAlbum: (Alb
 }
 
 @Composable
-private fun DialTile(entry: Dial, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit, modifier: Modifier) {
+private fun DialTile(entry: Dial, row: Int, rows: Int, viewModel: KopuzViewModel, onAlbum: (AlbumInfo) -> Unit, onCatalog: (CatalogItem) -> Unit, modifier: Modifier) {
     val (art, title) = when (entry) {
         is Dial.Catalog -> entry.item.art() to entry.item.title
         is Dial.Album -> Art.Album(entry.album.id) to entry.album.title
     }
-    Box(
-        modifier.aspectRatio(1f).clip(MaterialTheme.shapes.large).clickable {
-            when (entry) {
-                is Dial.Catalog -> openCatalog(entry.item, entry.shelf, viewModel, onCatalog)
-                is Dial.Album -> onAlbum(entry.album)
+    val open = {
+        when (entry) {
+            is Dial.Catalog -> openCatalog(entry.item, entry.shelf, viewModel, onCatalog)
+            is Dial.Album -> onAlbum(entry.album)
+        }
+    }
+    if (!kopuzLook()) {
+        val subtitle = when (entry) {
+            is Dial.Album -> entry.album.artist
+            is Dial.Catalog -> entry.item.subtitle.ifBlank { entry.item.track.artist }
+        }
+        Row(
+            modifier.clip(ListItemDefaults.segmentedShapes(row, rows).shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(onClick = open).heightIn(min = 64.dp).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Cover(art, false, viewModel::cover, MaterialTheme.shapes.medium, Modifier.size(48.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-        },
-    ) {
-        Cover(art, hq = false, cover = viewModel::cover, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxSize())
+        }
+        return
+    }
+    Box(modifier.aspectRatio(1f).clip(MaterialTheme.shapes.large).clickable(onClick = open)) {
+        Cover(art, hq = false, cover = viewModel::cover, shape = RectangleShape, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to MaterialTheme.colorScheme.scrim.copy(alpha = 0.75f))))
         Text(
             title, color = Color.White, style = MaterialTheme.typography.labelLarge,
@@ -505,7 +588,8 @@ fun CatalogScreen(
         viewModel.command(block)
     }
     Scaffold(
-        modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(
                 title = { Text(detail?.title ?: item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

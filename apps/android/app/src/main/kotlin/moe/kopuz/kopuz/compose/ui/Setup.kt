@@ -4,6 +4,8 @@ package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material3.IconButtonDefaults
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -136,12 +138,14 @@ fun SetupFlow(viewModel: KopuzViewModel, onDone: () -> Unit) {
             }
         },
     ) { padding ->
+        val reduceMotion = LocalReduceMotion.current
         val slide = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
         AnimatedContent(
             targetState = step,
             transitionSpec = {
                 val forward = targetState.ordinal > initialState.ordinal
-                slideInHorizontally(slide) { if (forward) it else -it } togetherWith slideOutHorizontally(slide) { if (forward) -it else it }
+                if (reduceMotion) EnterTransition.None togetherWith ExitTransition.None
+                else slideInHorizontally(slide) { if (forward) it else -it } togetherWith slideOutHorizontally(slide) { if (forward) -it else it }
             },
             label = "setup",
         ) { shown ->

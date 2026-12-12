@@ -46,7 +46,9 @@ fun LyricsView(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state by produceState<LyricsLoad>(LyricsLoad.Loading, trackKey) { value = LyricsLoad.Ready(load(trackKey)) }
+    val state by androidx.compose.runtime.key(trackKey) {
+        produceState<LyricsLoad>(LyricsLoad.Loading) { value = LyricsLoad.Ready(load(trackKey)) }
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         when (val current = state) {
             LyricsLoad.Loading -> LoadingIndicator()
@@ -74,7 +76,11 @@ private fun SyncedLyrics(lyrics: Lyrics, playhead: StateFlow<Playhead>, onSeek: 
         derivedStateOf { lines.indexOfLast { it.startMs <= position }.coerceAtLeast(0) }
     }
     val list = rememberLazyListState()
-    LaunchedEffect(active) { list.animateScrollToItem((active - 2).coerceAtLeast(0)) }
+    val reduceMotion = LocalReduceMotion.current
+    LaunchedEffect(active, lines, reduceMotion) {
+        val target = (active - 2).coerceAtLeast(0)
+        if (reduceMotion) list.scrollToItem(target) else list.animateScrollToItem(target)
+    }
     LazyColumn(state = list, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 24.dp)) {
         itemsIndexed(lines) { index, line ->
             val color by animateColorAsState(

@@ -104,7 +104,8 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val config = view?.config
     val scheme = MaterialTheme.colorScheme
     Scaffold(
-        modifier = Modifier.padding(bottom = outer.calculateBottomPadding()).nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = pageInsets(outer),
         topBar = { PageBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
     ) { padding ->
         LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
@@ -424,6 +425,18 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
         }
         item {
             SettingsGroup {
+                setting(
+                    t("reduce_animations"),
+                    config.reduceAnimations,
+                    locks.lock(SettingKey.SETTING_KEY_REDUCE_ANIMATIONS),
+                    t("reduce_animations_description"),
+                ) { viewModel.editConfig(ConfigEdit.newBuilder().setReduceAnimations(it).build()) }
+                setting(
+                    t("show_row_images"),
+                    config.showRowImages,
+                    locks.lock(SettingKey.SETTING_KEY_SHOW_ROW_IMAGES),
+                    t("show_row_images_description"),
+                ) { viewModel.editConfig(ConfigEdit.newBuilder().setShowRowImages(it).build()) }
                 setting(
                     t("cover_art_background"),
                     config.coverArtBackground,

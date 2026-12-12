@@ -233,8 +233,14 @@ fun LoginDialog(viewModel: KopuzViewModel, source: SourceInfo, onDone: () -> Uni
 /** The services a new source can be made from. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ServicePicker(services: List<ServiceInfo>, onPick: (ServiceInfo) -> Unit, onBack: () -> Unit) {
+fun ServicePicker(
+    services: List<ServiceInfo>,
+    onPick: (ServiceInfo) -> Unit,
+    onBack: () -> Unit,
+    outer: PaddingValues = PaddingValues(),
+) {
     Scaffold(
+        contentWindowInsets = pageInsets(outer),
         topBar = {
             PageBar(large = false, 
                 title = { Text(t("choose_service")) },
@@ -260,7 +266,7 @@ fun ServicePicker(services: List<ServiceInfo>, onPick: (ServiceInfo) -> Unit, on
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Unit) {
+fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Unit, outer: PaddingValues = PaddingValues()) {
     val existing = (editor as? SourceEditor.Edit)?.source
     val service = (editor as? SourceEditor.New)?.service
     val fields: List<FieldSpec> = existing?.settingsList ?: service?.fieldsList.orEmpty()
@@ -314,6 +320,7 @@ fun SourceForm(viewModel: KopuzViewModel, editor: SourceEditor, onDone: () -> Un
     }
 
     Scaffold(
+        contentWindowInsets = pageInsets(outer),
         modifier = Modifier.imePadding(),
         topBar = {
             PageBar(large = false, 

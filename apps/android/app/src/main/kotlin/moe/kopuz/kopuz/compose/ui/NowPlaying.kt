@@ -4,7 +4,6 @@ package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.SliderState
@@ -22,10 +21,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,11 +43,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,11 +75,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.rounded.MyLocation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,7 +97,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.background
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Brush
@@ -91,7 +104,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kopuz.v1.KopuzOuterClass.ConfigView
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.background
@@ -99,6 +111,7 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import kopuz.v1.KopuzOuterClass.LoopMode
 import kopuz.v1.KopuzOuterClass.Phase
 import kopuz.v1.KopuzOuterClass.PlayerState
@@ -122,6 +135,8 @@ fun MiniPlayer(
     onToggle: () -> Unit,
     onNext: () -> Unit,
     onOpen: () -> Unit,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
     onPrevious: () -> Unit = {},
 ) {
     if (kopuzLook()) {
@@ -129,43 +144,69 @@ fun MiniPlayer(
         return
     }
     val haptics = rememberHaptics()
-    val position by rememberPosition(playhead)
-    val duration = track.durationMs.coerceAtLeast(1)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpen)
-                    .trackSwipe(onNext = onNext, onPrevious = onPrevious, onUp = onOpen)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Cover(Art.Track(track.key), hq = false, cover = cover, shape = MaterialTheme.shapes.medium, modifier = Modifier.size(48.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .trackSwipe(onNext = onNext, onPrevious = onPrevious, onUp = onOpen),
+        shape = CircleShape,
+        color = colors.primaryContainer,
+        contentColor = colors.onPrimaryContainer,
+    ) {
+        Row(
+            Modifier.padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                Cover(Art.Track(track.key), false, cover, CircleShape, Modifier.size(46.dp))
+                if (track.durationMs > 0) MiniProgress(playhead, track.durationMs)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(track.title, style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    track.artist, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (LocalConfiguration.current.screenWidthDp >= 380) {
+                IconToggleButton(
+                    checked = favorite, onCheckedChange = { haptics.toggle(it); onFavorite() },
+                    shapes = IconButtonDefaults.toggleableShapes(),
+                    colors = IconButtonDefaults.iconToggleButtonColors(
+                        contentColor = colors.onPrimaryContainer, checkedContentColor = colors.onPrimaryContainer,
+                    ),
+                ) {
+                    Icon(
+                        if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
                     )
                 }
-                PlayPauseButton(playing, onToggle, large = false)
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { haptics.tick(); onNext() }) {
-                    Icon(Icons.Rounded.SkipNext, t("next_track"))
-                }
             }
-            LinearWavyProgressIndicator(
-                progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
-                
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
-                amplitude = { if (playing) 1f else 0f },
-            )
+            PlayPauseButton(playing, onToggle, large = false)
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { haptics.tick(); onNext() }) {
+                Icon(Icons.Rounded.SkipNext, t("next_track"))
+            }
         }
     }
+}
+
+/** A small ring advances by less than a pixel per tick on a typical track. */
+@Composable
+private fun MiniProgress(playhead: StateFlow<Playhead>, duration: Long) {
+    val progress by produceState(0f, playhead, duration) {
+        playhead.collectLatest { head ->
+            do {
+                value = (head.now().toFloat() / duration).coerceIn(0f, 1f)
+                if (!head.playing) break
+                delay(250)
+            } while (true)
+        }
+    }
+    CircularProgressIndicator(
+        progress = { progress }, modifier = Modifier.fillMaxSize(), strokeWidth = 3.dp,
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -187,20 +228,16 @@ fun NowPlaying(
         KopuzNowPlaying(track, player, playhead, favorite, queue, cover, onClose, viewModel, actions, playingFrom, onPlayingFrom)
         return
     }
-    val playing = player?.phase == Phase.PHASE_PLAYING
-    val shuffle = player?.queue?.shuffle == true
-    val loop = player?.queue?.loop ?: LoopMode.LOOP_MODE_NONE
-    var showQueue by remember { mutableStateOf(false) }
-    var showLyrics by remember { mutableStateOf(false) }
+    var pane by rememberSaveable { mutableStateOf<Pane?>(null) }
+    BackHandler(enabled = pane != null) { pane = null }
     val view by viewModel.config.collectAsStateWithLifecycle()
-    val haptics = rememberHaptics()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         if (coverCast(view)) Backdrop(track, cover, view)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .padding(horizontal = 24.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -225,23 +262,74 @@ fun NowPlaying(
                 }
                 NowPlayingMenu(viewModel, track, player, actions)
             }
-            if (showLyrics) {
-                LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxWidth().weight(1f))
-            } else {
-                Spacer(Modifier.weight(1f))
-                Cover(
-                    Art.Track(track.key),
-                    hq = true,
-                    cover = cover,
-                    shape = MaterialTheme.shapes.extraLargeIncreased,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                        .trackSwipe(onNext = viewModel::next, onPrevious = viewModel::previous, onDown = onClose),
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(bottom = 12.dp)) {
+                val split = maxWidth >= 560.dp && (maxWidth > maxHeight || maxWidth >= 840.dp)
+                val short = maxHeight < 560.dp
+                val controlHeight = maxHeight * 0.75f
+                val media: @Composable (Modifier) -> Unit = { modifier ->
+                    Box(modifier, contentAlignment = Alignment.Center) {
+                        when (pane) {
+                            Pane.Queue -> QueueSheet(
+                                queue, player?.queue?.takeIf { it.hasIndex() }?.index, cover,
+                                onJump = viewModel::jump, onRemove = viewModel::removeFromQueue,
+                            )
+                            Pane.Lyrics -> LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxSize())
+                            null -> Cover(
+                                Art.Track(track.key), hq = true, cover = cover,
+                                shape = MaterialTheme.shapes.extraLargeIncreased,
+                                modifier = Modifier.aspectRatio(1f)
+                                    .trackSwipe(onNext = viewModel::next, onPrevious = viewModel::previous, onDown = onClose),
+                            )
+                        }
+                    }
+                }
+                val controls: @Composable (Modifier) -> Unit = { modifier ->
+                    PlayerControls(
+                        track, player, playhead, favorite, viewModel, short, pane,
+                        onPaneChange = { pane = it },
+                        modifier = modifier,
+                    )
+                }
+                if (split) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        media(Modifier.weight(1f).fillMaxHeight())
+                        controls(Modifier.weight(1.2f).fillMaxHeight())
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        media(Modifier.fillMaxWidth().weight(1f))
+                        Spacer(Modifier.height(if (short) 8.dp else 20.dp))
+                        controls(Modifier.fillMaxWidth().heightIn(max = controlHeight))
+                    }
+                }
             }
-            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlayerControls(
+    track: TrackInfo,
+    player: PlayerState?,
+    playhead: StateFlow<Playhead>,
+    favorite: Boolean,
+    viewModel: KopuzViewModel,
+    short: Boolean,
+    pane: Pane?,
+    onPaneChange: (Pane?) -> Unit,
+    modifier: Modifier,
+) {
+    val haptics = rememberHaptics()
+    val playing = player?.phase == Phase.PHASE_PLAYING
+    val shuffle = player?.queue?.shuffle == true
+    val loop = player?.queue?.loop ?: LoopMode.LOOP_MODE_NONE
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        // Never let ButtonGroup overflow hide a transport action on small phones.
+        val compact = short || maxWidth < 360.dp
+        Column(Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState())) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(track.title, style = MaterialTheme.typography.headlineMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.title, style = if (short) MaterialTheme.typography.titleLargeEmphasized else MaterialTheme.typography.headlineMediumEmphasized, maxLines = if (short) 1 else 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         track.artist,
                         style = MaterialTheme.typography.titleMedium,
@@ -261,9 +349,9 @@ fun NowPlaying(
                     )
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (short) 4.dp else 16.dp))
             SeekBar(track, playing, playhead, viewModel::seek)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if (short) 4.dp else 12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -272,87 +360,89 @@ fun NowPlaying(
                 IconToggleButton(checked = shuffle, onCheckedChange = { haptics.toggle(it); viewModel.toggleShuffle() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(Icons.Rounded.Shuffle, t("shuffle"))
                 }
-                val previousPress = remember { MutableInteractionSource() }
-                val playPress = remember { MutableInteractionSource() }
-                val nextPress = remember { MutableInteractionSource() }
-                ButtonGroup(
-                    overflowIndicator = {},
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    customItem(
-                        buttonGroupContent = {
-                            FilledTonalIconButton(
-                                onClick = { haptics.tick(); viewModel.previous() },
-                                shapes = IconButtonDefaults.shapes(),
-                                interactionSource = previousPress,
-                                modifier = Modifier.animateWidth(previousPress).size(IconButtonDefaults.mediumContainerSize()),
-                            ) { Icon(Icons.Rounded.SkipPrevious, t("previous_track")) }
-                        },
-                        menuContent = {},
-                    )
-                    customItem(
-                        buttonGroupContent = { PlayPauseButton(playing, viewModel::toggle, large = true, interaction = playPress, modifier = Modifier.animateWidth(playPress)) },
-                        menuContent = {},
-                    )
-                    customItem(
-                        buttonGroupContent = {
-                            FilledTonalIconButton(
-                                onClick = { haptics.tick(); viewModel.next() },
-                                shapes = IconButtonDefaults.shapes(),
-                                interactionSource = nextPress,
-                                modifier = Modifier.animateWidth(nextPress).size(IconButtonDefaults.mediumContainerSize()),
-                            ) { Icon(Icons.Rounded.SkipNext, t("next_track")) }
-                        },
-                        menuContent = {},
-                    )
+                if (compact) {
+                    FilledTonalIconButton(onClick = { haptics.tick(); viewModel.previous() }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(Icons.Rounded.SkipPrevious, t("previous_track"))
+                    }
+                    PlayPauseButton(playing, viewModel::toggle, large = false)
+                    FilledTonalIconButton(onClick = { haptics.tick(); viewModel.next() }, shapes = IconButtonDefaults.shapes()) {
+                        Icon(Icons.Rounded.SkipNext, t("next_track"))
+                    }
+                } else {
+                    val previousPress = remember { MutableInteractionSource() }
+                    val playPress = remember { MutableInteractionSource() }
+                    val nextPress = remember { MutableInteractionSource() }
+                    ButtonGroup(
+                        overflowIndicator = {},
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        customItem(
+                            buttonGroupContent = {
+                                FilledTonalIconButton(
+                                    onClick = { haptics.tick(); viewModel.previous() },
+                                    shapes = IconButtonDefaults.shapes(),
+                                    interactionSource = previousPress,
+                                    modifier = Modifier.animateWidth(previousPress).size(IconButtonDefaults.mediumContainerSize()),
+                                ) { Icon(Icons.Rounded.SkipPrevious, t("previous_track")) }
+                            },
+                            menuContent = {},
+                        )
+                        customItem(
+                            buttonGroupContent = { PlayPauseButton(playing, viewModel::toggle, large = true, interaction = playPress, modifier = Modifier.animateWidth(playPress)) },
+                            menuContent = {},
+                        )
+                        customItem(
+                            buttonGroupContent = {
+                                FilledTonalIconButton(
+                                    onClick = { haptics.tick(); viewModel.next() },
+                                    shapes = IconButtonDefaults.shapes(),
+                                    interactionSource = nextPress,
+                                    modifier = Modifier.animateWidth(nextPress).size(IconButtonDefaults.mediumContainerSize()),
+                                ) { Icon(Icons.Rounded.SkipNext, t("next_track")) }
+                            },
+                            menuContent = {},
+                        )
+                    }
                 }
-                IconToggleButton(checked = loop != LoopMode.LOOP_MODE_NONE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }, shapes = IconButtonDefaults.toggleableShapes()) {
+                IconToggleButton(checked = loop == LoopMode.LOOP_MODE_TRACK || loop == LoopMode.LOOP_MODE_QUEUE, onCheckedChange = { haptics.tick(); viewModel.cycleLoop() }, shapes = IconButtonDefaults.toggleableShapes()) {
                     Icon(
                         if (loop == LoopMode.LOOP_MODE_TRACK) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        t("repeat_queue"),
+                        t(when (loop) {
+                            LoopMode.LOOP_MODE_TRACK -> "repeat_track"
+                            LoopMode.LOOP_MODE_QUEUE -> "repeat_queue"
+                            else -> "repeat_off"
+                        }),
                     )
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (short) 8.dp else 16.dp))
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
                 FilledTonalToggleButton(
-                    checked = showLyrics,
-                    onCheckedChange = { haptics.toggle(it); showLyrics = it },
+                    checked = pane == Pane.Lyrics,
+                    onCheckedChange = { haptics.toggle(it); onPaneChange(if (it) Pane.Lyrics else null) },
                     shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.Lyrics, null, Modifier.size(ToggleButtonDefaults.IconSize))
                     Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                    Text(t("lyrics"), maxLines = 1)
+                    Text(t("lyrics"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalToggleButton(
-                    checked = showQueue,
-                    onCheckedChange = { haptics.tick(); showQueue = it },
+                    checked = pane == Pane.Queue,
+                    onCheckedChange = { haptics.tick(); onPaneChange(if (it) Pane.Queue else null) },
                     shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(ToggleButtonDefaults.IconSize))
                     Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
-                    Text(t("up_next"), maxLines = 1)
+                    Text(t("shortcuts_queue"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (showLyrics) Spacer(Modifier.height(24.dp)) else Spacer(Modifier.weight(1f))
-        }
-    }
-    if (showQueue) {
-        ModalBottomSheet(onDismissRequest = { showQueue = false }) {
-            QueueSheet(
-                queue = queue,
-                currentIndex = player?.queue?.takeIf { it.hasIndex() }?.index,
-                cover = cover,
-                onJump = viewModel::jump,
-                onRemove = viewModel::removeFromQueue,
-            )
         }
     }
 }
@@ -361,7 +451,7 @@ fun NowPlaying(
 @Composable
 internal fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
     val config = view?.config
-    val blur = config?.coverArtBlur?.takeIf { it > 0 } ?: DEFAULT_BLUR
+    val blur = config?.coverArtBlur?.coerceIn(0, 100) ?: DEFAULT_BLUR
     val darkening = config?.coverArtDarkening?.coerceAtMost(95) ?: DEFAULT_DARKENING
     val canvas = MaterialTheme.colorScheme.surface
     Box(Modifier.fillMaxSize()) {
@@ -386,59 +476,92 @@ internal fun QueueSheet(
     onJump: (Int) -> Unit,
     onRemove: (Int) -> Unit,
 ) {
-    val list = rememberLazyListState()
     val haptics = rememberHaptics()
     val kopuz = kopuzLook()
-    LaunchedEffect(currentIndex) { if (currentIndex != null) list.scrollToItem(currentIndex.coerceAtLeast(0)) }
-    if (!kopuz) {
-        Text(
-            t("up_next"),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-        )
+    val removeLabel = t("remove_from_queue")
+    val currentPosition = remember(queue, currentIndex) { queue.indexOfFirst { it.index == currentIndex } }
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPosition.coerceAtLeast(0))
+    val scope = rememberCoroutineScope()
+    suspend fun centerCurrent() {
+        val height = snapshotFlow { list.layoutInfo.viewportSize.height }.first { it > 0 }
+        list.scrollToItem(currentPosition, -height / 3)
     }
-    LazyColumn(state = list) {
-        items(queue, key = { "${it.index}:${it.track.key}" }) { item ->
-            val current = item.index == currentIndex
-            val dismiss = rememberSwipeToDismissBoxState()
-            LaunchedEffect(dismiss.currentValue) {
-                if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
+    // Position once on entry, including when the queue arrives after the player state.
+    LaunchedEffect(currentPosition >= 0) {
+        if (currentPosition >= 0) centerCurrent()
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (!kopuz && currentPosition >= 0) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val upcoming = queue.lastIndex - currentPosition
+                TextButton(
+                    enabled = currentPosition > 0,
+                    onClick = { scope.launch { list.scrollToItem(currentPosition, -list.layoutInfo.viewportSize.height) } },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(t("queue_history") + " · " + currentPosition, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                FilledTonalIconButton(onClick = { scope.launch { centerCurrent() } }, shapes = IconButtonDefaults.shapes()) {
+                    Icon(Icons.Rounded.MyLocation, t("jump_to_current_song"))
+                }
+                TextButton(
+                    enabled = upcoming > 0,
+                    onClick = { scope.launch { list.scrollToItem(currentPosition + 1) } },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(t("queue_next_up") + " · " + upcoming, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(vertical = if (kopuz) 0.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (kopuz) 0.dp else ListItemDefaults.SegmentedGap),
+        ) {
+            itemsIndexed(queue, key = { _, item -> "${item.index}:${item.track.key}" }) { index, item ->
+                val current = item.index == currentIndex
+                val shapes = ListItemDefaults.segmentedShapes(index, queue.size)
+                val remove = {
                     haptics.confirm()
                     onRemove(item.index)
                 }
-            }
-            SwipeToDismissBox(
-                state = dismiss,
-                enableDismissFromStartToEnd = !current,
-                enableDismissFromEndToStart = !current,
-                backgroundContent = {
-                    Box(
-                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
-                        contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-                    ) { Icon(Icons.Rounded.Close, t("remove"), tint = MaterialTheme.colorScheme.onErrorContainer) }
-                },
-            ) {
-            ListItem(
-                modifier = Modifier.clickable { haptics.tick(); onJump(item.index) },
-                headlineContent = { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = {
-                    Cover(Art.Track(item.track.key), false, cover, if (kopuz) RoundedCornerShape(6.dp) else MaterialTheme.shapes.medium, Modifier.size(if (kopuz) 40.dp else 48.dp))
-                },
-                colors = if (kopuz) {
-                    ListItemDefaults.colors(
-                        containerColor = if (current) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.background,
-                        headlineColor = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else ListItemDefaults.colors(
-                    containerColor = if (current) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                    headlineColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                    supportingColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    leadingIconColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    trailingIconColor = if (current) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
+                val dismiss = rememberSwipeToDismissBoxState()
+                LaunchedEffect(dismiss.currentValue) {
+                    if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
+                        if (!current) remove()
+                        dismiss.reset()
+                    }
+                }
+                SwipeToDismissBox(
+                    state = dismiss,
+                    modifier = if (current) Modifier else Modifier.semantics {
+                        customActions = listOf(CustomAccessibilityAction(removeLabel) { remove(); true })
+                    },
+                    enableDismissFromStartToEnd = !current,
+                    enableDismissFromEndToStart = !current,
+                    backgroundContent = {
+                        if (dismiss.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
+                            Modifier.fillMaxSize().clip(if (kopuz) RectangleShape else shapes.shape)
+                                .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
+                            contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                        ) { Icon(Icons.Rounded.Close, t("remove"), tint = MaterialTheme.colorScheme.onErrorContainer) }
+                    },
+                ) {
+                    GroupItem(
+                        shapes = shapes,
+                        selected = current,
+                        onClick = { haptics.tick(); onJump(item.index) },
+                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        leadingContent = rowImage {
+                            Cover(
+                                Art.Track(item.track.key), false, cover,
+                                if (kopuz) RoundedCornerShape(6.dp) else MaterialTheme.shapes.medium,
+                                Modifier.size(if (kopuz) 40.dp else 48.dp),
+                            )
+                        },
+                        supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    ) { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
             }
         }
     }
@@ -454,12 +577,13 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: StateFlow<Play
     val position = rememberPosition(playhead)
     val seconds by rememberSeconds(position)
     val duration = track.durationMs.coerceAtLeast(1)
-    var scrub by remember { mutableStateOf<Float?>(null) }
+    var scrub by remember(track.key) { mutableStateOf<Float?>(null) }
     val seekable = track.seekable && track.hasDurationMs()
     val haptics = rememberHaptics()
     val interaction = remember { MutableInteractionSource() }
+    val reduceMotion = LocalReduceMotion.current
     val amplitudeState = animateFloatAsState(
-        if (playing && scrub == null) 1f else 0f,
+        if (playing && !reduceMotion && scrub == null) 1f else 0f,
         MaterialTheme.motionScheme.slowEffectsSpec(),
         label = "wave",
     )
@@ -476,7 +600,7 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: StateFlow<Play
     val active = MaterialTheme.colorScheme.primary
     val inactive = MaterialTheme.colorScheme.secondaryContainer
     val slider = remember { SliderState() }
-    LaunchedEffect(slider, duration) {
+    LaunchedEffect(slider, duration, track.key) {
         snapshotFlow { scrub ?: (position.value.toFloat() / duration).coerceIn(0f, 1f) }.collect { slider.value = it }
     }
     Column(Modifier.fillMaxWidth()) {
@@ -503,8 +627,8 @@ private fun SeekBar(track: TrackInfo, playing: Boolean, playhead: StateFlow<Play
                 )
             },
             track = { state: SliderState ->
-                val fraction = state.value
                 Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    val fraction = state.value
                     val stroke = 4.dp.toPx()
                     val gap = 6.dp.toPx() + 2.dp.toPx()
                     val mid = size.height / 2

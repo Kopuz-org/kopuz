@@ -167,8 +167,8 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         }.onFailure { Log.w(TAG, "sources", it) }
     }
 
-    private suspend fun loadLibrary(daemon: Daemon) {
-        val result = runCatching {
+    private suspend fun loadLibrary(daemon: Daemon) = withContext(Dispatchers.Default) {
+        val result = catching {
             LibraryState(
                 loading = false,
                 tracks = daemon.tracks(),
@@ -186,8 +186,11 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadQueue(daemon: Daemon) {
-        runCatching { _queue.value = daemon.queue() }.onFailure { Log.w(TAG, "queue", it) }
+    private suspend fun loadQueue(daemon: Daemon) = withContext(Dispatchers.Default) {
+        catching { daemon.queue() }
+            .onSuccess { _queue.value = it }
+            .onFailure { Log.w(TAG, "queue", it) }
+        Unit
     }
 
     /** The daemon's event stream, resubscribed after a drop; every reconnect starts from a fresh read. */
@@ -513,7 +516,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         val daemon = daemon ?: return null
         val bitmap = withContext(Dispatchers.IO) {
             daemon.artwork(art, hq)?.let { bytes ->
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.apply { prepareToDraw() }?.asImageBitmap()
             }
         } ?: return null
         covers.put(id, bitmap)

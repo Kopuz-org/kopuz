@@ -257,6 +257,8 @@ enum class UiStyle(val key: String) {
 
 /** The style the tree under [KopuzTheme] draws in, for the components that have a Kopuz look of their own. */
 val LocalUiStyle = staticCompositionLocalOf { UiStyle.MaterialYou }
+val LocalReduceMotion = staticCompositionLocalOf { false }
+val LocalShowRowImages = staticCompositionLocalOf { true }
 
 /** Whether the desktop app's look applies here, in place of Material's components. */
 @Composable
@@ -337,7 +339,12 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Uni
             }
         }
     }
-    CompositionLocalProvider(LocalKopuzColors provides extra, LocalUiStyle provides style) {
+    CompositionLocalProvider(
+        LocalKopuzColors provides extra,
+        LocalUiStyle provides style,
+        LocalReduceMotion provides (view?.config?.reduceAnimations == true),
+        LocalShowRowImages provides (view?.config?.showRowImages != false),
+    ) {
         MaterialExpressiveTheme(
             colorScheme = scheme,
             motionScheme = if (style == UiStyle.Kopuz) MotionScheme.standard() else MotionScheme.expressive(),

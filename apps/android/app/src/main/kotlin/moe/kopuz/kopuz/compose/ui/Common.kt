@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.union
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +64,11 @@ import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 
+/** Keep the last row reachable while allowing the list to draw behind the floating mini-player. */
+@Composable
+internal fun pageInsets(outer: PaddingValues): WindowInsets =
+    ScaffoldDefaults.contentWindowInsets.union(WindowInsets(bottom = outer.calculateBottomPadding()))
+
 /** A Fluent message, resolved in the current language. */
 fun t(key: String, vararg args: Pair<String, Any>): String = I18n.t(key, *args)
 
@@ -91,7 +99,9 @@ fun Cover(
     modifier: Modifier = Modifier,
     placeholder: ImageVector = Icons.Rounded.MusicNote,
 ) {
-    val image by produceState<ImageBitmap?>(null, art, hq) { value = cover(art, hq) }
+    val image by androidx.compose.runtime.key(art, hq) {
+        produceState<ImageBitmap?>(null) { value = cover(art, hq) }
+    }
     Box(
         modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
@@ -111,6 +121,10 @@ fun Cover(
 }
 
 @Composable
+internal fun rowImage(content: @Composable () -> Unit): (@Composable () -> Unit)? =
+    if (LocalShowRowImages.current) content else null
+
+@Composable
 fun TrackRow(
     tracks: List<TrackInfo>,
     index: Int,
@@ -124,15 +138,25 @@ fun TrackRow(
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
+    val row = if (kopuz) Modifier else {
+        val shapes = ListItemDefaults.segmentedShapes(index, tracks.size)
+        Modifier.padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)
+            .clip(if (current) shapes.selectedShape else shapes.shape)
+    }
     ListItem(
-        modifier = Modifier.combinedClickable(
+        modifier = row.combinedClickable(
             onClick = { actions.play(tracks, index) },
             onLongClick = {
                 haptics.longPress()
                 menu = true
             },
         ),
-        headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = {
+            Text(
+                track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = if (current && !kopuz) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.bodyLarge,
+            )
+        },
         supportingContent = {
             Text(
                 listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
@@ -140,7 +164,7 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
         },
-        leadingContent = {
+        leadingContent = rowImage {
             Cover(Art.Track(track.key), hq = false, cover = cover, shape = MaterialTheme.shapes.medium, modifier = Modifier.size(56.dp))
         },
         trailingContent = {
@@ -148,7 +172,7 @@ fun TrackRow(
                 IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
                     Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to track.title))
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
                     MenuEntry(t("play_next"), Icons.AutoMirrored.Rounded.QueueMusic) {
                         menu = false
                         actions.playNext(track)
@@ -221,7 +245,7 @@ fun TrackRow(
         },
         colors = ListItemDefaults.colors(
             containerColor = when {
-                !current -> Color.Transparent
+                !current -> if (kopuz) Color.Transparent else colors.surfaceContainer
                 kopuz -> colors.primary.copy(alpha = 0.12f)
                 else -> colors.secondaryContainer
             },

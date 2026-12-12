@@ -4,6 +4,7 @@ package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -58,21 +59,25 @@ fun Modifier.trackSwipe(
     val down by rememberUpdatedState(onDown)
     val x = remember { Animatable(0f) }
     val y = remember { Animatable(0f) }
-    val snapBack = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val snapBack = if (LocalReduceMotion.current) snap<Float>() else MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val threshold = with(LocalDensity.current) { 72.dp.toPx() }
     return this
         .graphicsLayer {
             translationX = x.value
-            translationY = y.value.coerceAtLeast(if (onUp != null) -threshold else 0f)
+            translationY = y.value.coerceIn(if (up != null) -threshold else 0f, if (down != null) threshold else 0f)
             alpha = 1f - (abs(x.value) / (threshold * 4)).coerceIn(0f, 0.5f)
         }
-        .pointerInput(onUp, onDown) {
+        .pointerInput(threshold, snapBack) {
             var armed = false
+            var dx = 0f
+            var dy = 0f
             detectDragGestures(
-                onDragStart = { armed = false },
+                onDragStart = {
+                    dx = 0f
+                    dy = 0f
+                    armed = false
+                },
                 onDragEnd = {
-                    val dx = x.value
-                    val dy = y.value
                     when {
                         abs(dx) > threshold && abs(dx) > abs(dy) -> {
                             haptics.confirm()
@@ -90,9 +95,12 @@ fun Modifier.trackSwipe(
                 },
             ) { change, drag ->
                 change.consume()
-                scope.launch { x.snapTo(x.value + drag.x) }
-                if (onUp != null || onDown != null) scope.launch { y.snapTo(y.value + drag.y) }
-                val past = abs(x.value + drag.x) > threshold || (onUp != null && y.value < -threshold) || (onDown != null && y.value > threshold)
+                dx += drag.x
+                dy += drag.y
+                scope.launch { x.snapTo(dx) }
+                scope.launch { y.snapTo(dy) }
+                val past = if (abs(dx) > abs(dy)) abs(dx) > threshold
+                    else (up != null && dy < -threshold) || (down != null && dy > threshold)
                 if (past != armed) {
                     armed = past
                     if (past) haptics.threshold()

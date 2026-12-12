@@ -72,7 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** The desktop's phone bar: cover, two lines, and bare play and next glyphs under a hairline. */
+/** The compact Kopuz player keeps its bare transport glyphs and smaller corner radius. */
 @Composable
 internal fun KopuzMiniPlayer(
     track: TrackInfo,
@@ -87,11 +87,12 @@ internal fun KopuzMiniPlayer(
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .height(64.dp)
-            .background(MaterialTheme.colorScheme.background)
-            .hairline(wash(Wash.BORDER_SOFT), top = true)
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
             .trackSwipe(onNext = onNext, onPrevious = onPrevious, onUp = onOpen)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onOpen)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -117,7 +118,7 @@ private fun TwoLines(track: TrackInfo, modifier: Modifier = Modifier) {
     }
 }
 
-private enum class Pane { Queue, Lyrics }
+internal enum class Pane { Queue, Lyrics }
 
 /**
  * The desktop's phone sheet: the cover over a centred title, a thin seek bar between its clocks,

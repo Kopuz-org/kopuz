@@ -64,7 +64,7 @@ fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
         failed = found == null
         directory = found.orEmpty()
     }
-    Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
+    Column(Modifier.fillMaxSize()) {
         SearchField(query, { query = it }, t("radio_search_stations"), Modifier
                 .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
@@ -79,7 +79,7 @@ fun RadioScreen(viewModel: KopuzViewModel, padding: PaddingValues) {
         val server = if (searching) emptyList() else ours.filter { it.fromSource }
         val shown = remember(ours) { ours.filter { it.pinned }.map { it.id }.toSet() }
         val listed = directory?.filter { searching || it.id !in shown }
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding())) {
             if (pinned.isNotEmpty()) {
                 item(key = "h:pinned") { Header(t("radio_selected")) }
                 items(pinned, key = { "p:${it.id}" }) { StationRow(it, viewModel) { reload++ } }
