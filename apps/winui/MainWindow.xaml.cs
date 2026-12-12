@@ -358,9 +358,6 @@ public sealed partial class MainWindow : Window
             case "NewPlaylist":
                 _ = NewPlaylistAsync();
                 return;
-            case "Queue":
-                SetPane(SidePane.Queue);
-                return;
             case "Home": Navigate(typeof(HomePage)); break;
             case "Discover": Navigate(typeof(DiscoverPage)); break;
             case "Radio": Navigate(typeof(RadioPage)); break;
