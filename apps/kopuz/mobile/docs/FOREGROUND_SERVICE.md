@@ -123,7 +123,8 @@ code path for desktop and mobile. A stays the fallback if two processes turn out
    `WifiManager.WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`, as ExoPlayer's `WAKE_MODE_NETWORK` does) while a
    remote source (Jellyfin, Navidrome, radio) plays, so the radio does not doze mid-stream.
 9. **Audio focus and becoming-noisy.** `MediaSessionHelper` requests `AUDIOFOCUS_GAIN` for music and lets
-   Android lower the volume during notifications. It pauses on focus loss, resumes after a transient
+   Android lower the volume during notifications. When Android delegates ducking to the app, the player
+   lowers its output until focus returns. It pauses on focus loss, resumes after a transient
    loss, and pauses on `ACTION_AUDIO_BECOMING_NOISY`.
 10. **MediaSession.** Keep the framework `MediaSession` that legacy uses. No AndroidX is needed, so the
     APK can still be built with `aapt2`, `javac` and `d8`. media3's `MediaSessionService` would add

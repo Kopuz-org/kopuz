@@ -31,6 +31,10 @@ use std::time::Duration;
 use config::{ChannelMode, EqualizerSettings, ReplayGainInfo, ReplayGainSettings};
 use symphonia::core::formats::probe::Hint;
 
+#[cfg(target_os = "android")]
+pub(crate) static DUCKING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Builds the media source on the decode worker thread, so slow constructions
 /// (HTTP buffering, HLS assembly) never block the actor or an async executor.
 pub type SourceFactory = Box<
