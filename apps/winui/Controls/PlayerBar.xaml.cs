@@ -37,6 +37,23 @@ public sealed partial class PlayerBar : UserControl
     {
         Root.Background = kopuz ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) : global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
         TransportBar.ApplyLook(kopuz);
+        // Media Player keeps the seek bar the full width of the window over the controls; GPUI keeps it under them.
+        var seek = TransportBar.SeekRow;
+        if (!kopuz && seek.Parent != Root)
+        {
+            TransportBar.Stack.Children.Remove(seek);
+            Root.Children.Add(seek);
+            Grid.SetColumnSpan(seek, 3);
+            Grid.SetRow(seek, 0);
+            seek.Margin = new Thickness(0, 10, 0, 0);
+        }
+        else if (kopuz && seek.Parent == Root)
+        {
+            Root.Children.Remove(seek);
+            TransportBar.Stack.Children.Add(seek);
+            seek.Margin = new Thickness(0, 2, 0, 0);
+        }
+        Root.Height = kopuz ? 92 : 112;
     }
 
     public bool BorderOnTop

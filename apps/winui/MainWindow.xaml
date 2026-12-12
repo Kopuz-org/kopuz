@@ -114,8 +114,11 @@
                 <NavigationViewItem x:Name="FavoritesItem" Content="Favorites" Tag="Favorites">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xEB51;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="PlaylistsItem" Content="Playlists" Tag="Playlists" SelectsOnInvoked="True">
+                <NavigationViewItem x:Name="QueueItem" Content="Play queue" Tag="Queue" SelectsOnInvoked="False">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE90B;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="PlaylistsItem" Content="Playlists" Tag="Playlists" SelectsOnInvoked="True">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8FD;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItemSeparator x:Name="PlaylistSeparator" />
             </NavigationView.MenuItems>

@@ -83,6 +83,18 @@ public sealed partial class MainWindow : Window
         };
         Banners.CollapseWhenClosed(ConnectionBar);
         TopBars.Children.Add(new Banners());
+        _taskbar = new Taskbar(WinRT.Interop.WindowNative.GetWindowHandle(this),
+            () => { if (Daemon.CanTransport) Daemon.Previous(); },
+            () => { if (Daemon.CanTransport) Daemon.Toggle(); },
+            () => { if (Daemon.CanTransport) Daemon.Next(); });
+        _taskbarClock = DispatcherQueue.CreateTimer();
+        _taskbarClock.Interval = TimeSpan.FromSeconds(1);
+        _taskbarClock.Tick += (_, _) => UpdateTaskbar();
+        _taskbarClock.Start();
+        Daemon.StateChanged += UpdateTaskbar;
+        if (SongToasts.Enabled) SongToasts.Register();
+        Activated += (_, args) => _active = args.WindowActivationState != WindowActivationState.Deactivated;
+        Daemon.TrackChanged += () => { if (Daemon.Track is { } track) _ = SongToasts.ShowAsync(track, _active); };
         Root.KeyDown += OnRootKeyDown;
         Closed += OnClosed;
 
@@ -96,6 +108,17 @@ public sealed partial class MainWindow : Window
     internal CancellationToken Lifetime => _lifetime.Token;
 
     private bool _closed;
+    private Taskbar? _taskbar;
+    private bool _active = true;
+    private DispatcherQueueTimer? _taskbarClock;
+
+    private void UpdateTaskbar()
+    {
+        if (_closed || _taskbar is null) return;
+        _taskbar.Update(Daemon.Playing, Daemon.CanTransport);
+        var track = Daemon.Connected ? Daemon.Track : null;
+        _taskbar.Progress(Daemon.PositionMs, track is { HasDurationMs: true } ? track.DurationMs : 0, Daemon.Playing);
+    }
     private Tray? _tray;
     private bool _quitting;
 
@@ -125,6 +148,9 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closed = true;
+        _taskbarClock?.Stop();
+        _taskbar?.Dispose();
+        SongToasts.Unregister();
         _tray?.Dispose();
         AppWindow.Closing -= OnAppWindowClosing;
         _noticeTimer.Stop();
@@ -331,6 +357,9 @@ public sealed partial class MainWindow : Window
             case "NewPlaylist":
                 _ = NewPlaylistAsync();
                 return;
+            case "Queue":
+                SetPane(SidePane.Queue);
+                return;
             case "Home": Navigate(typeof(HomePage)); break;
             case "Discover": Navigate(typeof(DiscoverPage)); break;
             case "Radio": Navigate(typeof(RadioPage)); break;
@@ -365,7 +394,7 @@ public sealed partial class MainWindow : Window
         _selecting = true;
         try
         {
-            Nav.SelectedItem = section == "Settings" ? Nav.SettingsItem : section is null ? null : Nav.MenuItems.Concat(Nav.FooterMenuItems)
+            Nav.SelectedItem = section == "Settings" ? Nav.SettingsItem : section is null ? null : Nav.MenuItems.Concat(Nav.FooterMenuItems).Concat(PlaylistsItem.MenuItems)
                 .OfType<NavigationViewItem>().FirstOrDefault(item => item.Tag as string == section);
         }
         finally
@@ -402,8 +431,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePlaylists()
     {
-        var start = Nav.MenuItems.IndexOf(PlaylistSeparator) + 1;
-        while (Nav.MenuItems.Count > start) Nav.MenuItems.RemoveAt(start);
+        // Under an expandable Playlists item, as Media Player keeps them.
+        PlaylistsItem.MenuItems.Clear();
         var playlists = Session.Playlists.Playlists;
         foreach (var playlist in playlists)
         {
@@ -420,15 +449,15 @@ public sealed partial class MainWindow : Window
                 Actions.Show(menu, item, args.TryGetPosition(item, out var point) ? point : null);
                 args.Handled = true;
             };
-            Nav.MenuItems.Add(item);
+            PlaylistsItem.MenuItems.Add(item);
         }
         if (Session.CanEditPlaylists)
-            Nav.MenuItems.Add(new NavigationViewItem
+            PlaylistsItem.MenuItems.Add(new NavigationViewItem
             {
                 Content = "New playlist", Tag = "NewPlaylist", SelectsOnInvoked = false,
                 Icon = new FontIcon { Glyph = "" },
             });
-        PlaylistSeparator.Visibility = Nav.MenuItems.Count > start ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistSeparator.Visibility = Visibility.Collapsed;
         SelectSection((ContentFrame.Content as KopuzPage)?.Section);
     }
 

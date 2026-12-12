@@ -810,6 +810,9 @@ public sealed partial class SettingsPage : KopuzPage
             SettingKey.AutoCheckUpdates);
         Card("", "Keep running in the notification area", "Closing the window keeps Kopuz playing from the tray.",
             Toggle(config.MinimizeToTray, value => new ConfigEdit { MinimizeToTray = value }), SettingKey.MinimizeToTray);
+        var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "", OffContent = "", MinWidth = 0 };
+        songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
+        Card("\uE7E7", "Notify me when the song changes", "Shows a Windows notification with the cover while Kopuz is in the background.", songToasts);
 
         Header("Troubleshooting");
         Card("", "Detailed logs", "Record more to the log files. Slower; turn it off when you're done.",

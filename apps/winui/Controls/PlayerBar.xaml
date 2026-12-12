@@ -9,13 +9,17 @@
     <Grid x:Name="Root" Height="92" Padding="16,0,12,0" ColumnSpacing="16"
           Background="{ThemeResource LayerFillColorDefaultBrush}"
           BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="LeftColumn" Width="*" MinWidth="200" />
             <ColumnDefinition x:Name="CenterColumn" Width="2*" MaxWidth="640" />
             <ColumnDefinition x:Name="RightColumn" Width="*" />
         </Grid.ColumnDefinitions>
 
-        <Grid ColumnSpacing="12" VerticalAlignment="Center">
+        <Grid Grid.Row="1" ColumnSpacing="12" VerticalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -59,9 +63,9 @@
             </StackPanel>
         </Grid>
 
-        <controls:Transport x:Name="TransportBar" Grid.Column="1" VerticalAlignment="Center" />
+        <controls:Transport x:Name="TransportBar" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" />
 
-        <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+        <StackPanel x:Name="Extras" Grid.Row="1" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
             <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="9" Visibility="Collapsed"
                     AutomationProperties.Name="Play on another device" ToolTipService.ToolTip="Play on another device">
                 <FontIcon x:Name="DevicesGlyph" Glyph="&#xE8B5;" FontSize="16" />
