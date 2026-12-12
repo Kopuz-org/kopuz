@@ -185,6 +185,11 @@ private sealed interface Route {
     data class Sources(val editor: SourceEditor) : Route
 }
 
+// AnimatedContent keeps both destinations composed. Each must retain its own saved scroll state.
+private data class Page(val route: Route, val depth: Int) {
+    val stateKey = pageKey(depth, route)
+}
+
 private data class Tab(val route: Route, val label: String, val icon: ImageVector)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -214,7 +219,7 @@ fun KopuzApp(
     val snackbar = remember { SnackbarHostState() }
     val track = player?.takeIf { it.hasRow() }?.row
     val playing = player?.phase == Phase.PHASE_PLAYING
-    val route = stack.last()
+    val destination = Page(stack.last(), stack.lastIndex)
 
     LaunchedEffect(Unit) { viewModel.notices.collect { snackbar.showSnackbar(it) } }
     val context = LocalContext.current
@@ -442,21 +447,20 @@ fun KopuzApp(
             },
         ) { padding ->
             val current = track?.key
-            val depth = stack.lastIndex
             val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-            var shownDepth by remember { mutableIntStateOf(depth) }
-            val direction = if (gestureBack) 0 else depth.compareTo(shownDepth)
-            SideEffect {
-                shownDepth = depth
-                gestureBack = false
-            }
+            val predictive = remember(destination) { gestureBack }
+            SideEffect { gestureBack = false }
             AnimatedContent(
-                targetState = route,
+                targetState = destination,
                 transitionSpec = {
+                    val direction = targetState.depth.compareTo(initialState.depth)
                     when {
                         reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
+                        predictive -> fadeIn(enter) togetherWith ExitTransition.None
+                        initialState.route == Route.Settings && direction > 0 ->
+                            slideInHorizontally(slide) { it / 12 } togetherWith ExitTransition.None
                         direction > 0 -> (slideInHorizontally(slide) { it / 6 } + fadeIn(enter)) togetherWith
                             (slideOutHorizontally(slide) { -it / 6 } + fadeOut(exit))
                         direction < 0 -> (slideInHorizontally(slide) { -it / 6 } + fadeIn(enter)) togetherWith
@@ -475,9 +479,9 @@ fun KopuzApp(
                     clip = progress > 0f
                 },
                 label = "page",
-            ) { route ->
-            pages.SaveableStateProvider(pageKey(depth, route)) {
-            when (route) {
+            ) { page ->
+            pages.SaveableStateProvider(page.stateKey) {
+            when (val route = page.route) {
                 Route.Home -> HomeScreen(
                     viewModel, capabilities, library, padding,
                     onAlbum = { open(Route.Album(it.id)) },
