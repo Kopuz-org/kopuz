@@ -1,0 +1,163 @@
+using System.ComponentModel;
+using Kopuz.V1;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+
+namespace Kopuz.Controls;
+
+/// <summary>A song in a list: number or playing glyph, cover, title, artist, album, favorite, length, more.</summary>
+public sealed partial class TrackRow : UserControl
+{
+    private bool _hover;
+
+    public TrackRow()
+    {
+        InitializeComponent();
+        DataContextChanged += OnDataContextChanged;
+        SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
+    }
+
+    public TrackItem? Item { get; private set; }
+
+    private void OnDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (ReferenceEquals(Item, args.NewValue)) return;
+        if (Item is not null) Item.PropertyChanged -= OnItemChanged;
+        Item = args.NewValue as TrackItem;
+        if (Item is not null) Item.PropertyChanged += OnItemChanged;
+        Bindings.Update();
+        Art.SetKey(Cover, Item?.Columns.Cover == true && Session.Config?.ShowRowImages != false ? Item.ArtKey : null);
+        ExplicitBadge.Visibility = Item?.Explicit == true ? Visibility.Visible : Visibility.Collapsed;
+        OfflineGlyph.Visibility = Item?.Offline == true ? Visibility.Visible : Visibility.Collapsed;
+        AlbumLink.IsEnabled = Item?.Track.AlbumId.Length > 0;
+        ArtistLink.IsEnabled = Item?.Track.Credits.Any(credit => credit.HasKey) == true;
+        ApplyWidth(ActualWidth);
+        UpdateState();
+    }
+
+    private void OnItemChanged(object? sender, PropertyChangedEventArgs args) => UpdateState();
+
+    private void ApplyWidth(double width)
+    {
+        if (Item is null || width <= 0) return;
+        var columns = Item.Columns;
+        var showArtist = columns.Artist && width >= 560;
+        var showAlbum = columns.Album && width >= 760;
+        ArtistColumn.Width = showArtist ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+        AlbumColumn.Width = showAlbum ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+        ArtistLink.Visibility = showArtist ? Visibility.Visible : Visibility.Collapsed;
+        AlbumLink.Visibility = showAlbum ? Visibility.Visible : Visibility.Collapsed;
+        SubtitleText.Visibility = columns.Artist && !showArtist ? Visibility.Visible : Visibility.Collapsed;
+        var cover = columns.Cover && Session.Config?.ShowRowImages != false;
+        CoverColumn.Width = cover ? new GridLength(40) : new GridLength(0);
+        CoverFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        Root.ColumnSpacing = width < 420 ? 8 : 12;
+    }
+
+    private void UpdateState()
+    {
+        if (Item is null) return;
+        var playing = Item.Playing;
+        PlayingGlyph.Visibility = playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
+        PlayHover.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
+        IndexText.Visibility = !playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
+        TitleText.Foreground = playing
+            ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
+            : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
+        var favorite = Item.Favorite;
+        FavoriteButton.IsChecked = favorite;
+        FavoriteGlyph.Glyph = favorite ? "" : "";
+        FavoriteButton.Visibility = Session.FavoritesKnown ? Visibility.Visible : Visibility.Collapsed;
+        FavoriteButton.Opacity = favorite || _hover ? 1 : 0;
+        MoreButton.Opacity = _hover ? 1 : 0;
+        AutomationProperties.SetName(FavoriteButton, favorite ? "Remove from favorites" : "Add to favorites");
+    }
+
+    private void OnPointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        _hover = true;
+        UpdateState();
+    }
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        _hover = false;
+        UpdateState();
+    }
+
+    private void OnPlay(object sender, RoutedEventArgs args)
+    {
+        if (Item is not null) Item.Owner.Play(Item);
+    }
+
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if (Item is null || args.OriginalSource is DependencyObject source && IsInButton(source)) return;
+        Item.Owner.Play(Item);
+        args.Handled = true;
+    }
+
+    private bool IsInButton(DependencyObject element)
+    {
+        for (var node = element; node is not null && !ReferenceEquals(node, this); node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase) return true;
+        }
+        return false;
+    }
+
+    private void OnFavorite(object sender, RoutedEventArgs args)
+    {
+        if (Item is null) return;
+        var favorite = !Item.Favorite;
+        Item.Favorite = favorite;
+        Session.SetFavorite(Item.Key, favorite);
+    }
+
+    private void OnMore(object sender, RoutedEventArgs args)
+    {
+        if (Item is null) return;
+        Actions.Show(MenuFor(Item), MoreButton);
+    }
+
+    private void OnContextRequested(UIElement sender, ContextRequestedEventArgs args)
+    {
+        if (Item is null) return;
+        var menu = MenuFor(Item);
+        Actions.Show(menu, Root, args.TryGetPosition(Root, out var point) ? point : null);
+        args.Handled = true;
+    }
+
+    /// <summary>The selection's menu when this row is part of a multi-row selection, else this row's.</summary>
+    private MenuFlyout MenuFor(TrackItem item)
+    {
+        if (FindList() is { SelectedItems.Count: > 1 } list && list.SelectedItems.Contains(item))
+            return Actions.SelectionMenu(list.SelectedItems.OfType<TrackItem>().ToList());
+        return Actions.TrackMenu(item);
+    }
+
+    private ListViewBase? FindList()
+    {
+        for (DependencyObject? node = this; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is ListViewBase list) return list;
+        }
+        return null;
+    }
+
+    private void OnArtist(object sender, RoutedEventArgs args)
+    {
+        if (Item?.Track.Credits.FirstOrDefault(credit => credit.HasKey) is { } credit)
+            Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
+    }
+
+    private void OnAlbum(object sender, RoutedEventArgs args)
+    {
+        if (Item?.Track.AlbumId is { Length: > 0 } album)
+            Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(album));
+    }
+}

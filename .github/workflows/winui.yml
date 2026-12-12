@@ -1,0 +1,30 @@
+name: WinUI
+
+on:
+  pull_request:
+    paths:
+      - "apps/winui/**"
+      - "shared/proto/proto/**"
+      - ".github/workflows/winui.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/winui/**"
+      - "shared/proto/proto/**"
+      - ".github/workflows/winui.yml"
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build
+        run: dotnet build apps/winui/Kopuz.WinUI.csproj -c Release -p:Platform=${{ matrix.platform }}

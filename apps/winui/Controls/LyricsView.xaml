@@ -1,0 +1,31 @@
+<UserControl
+    x:Class="Kopuz.Controls.LyricsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
+    IsTabStop="False">
+    <Grid>
+        <ListView x:Name="Synced" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnLineClick" Visibility="Collapsed"
+                  Padding="0,24,0,160" AutomationProperties.Name="Synced lyrics">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="12,6" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:LyricItem">
+                    <controls:LyricLineView />
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <ScrollViewer x:Name="PlainScroller" Visibility="Collapsed" Padding="16,16,16,48">
+            <TextBlock x:Name="Plain" TextWrapping="Wrap" IsTextSelectionEnabled="True" LineHeight="28" />
+        </ScrollViewer>
+        <StackPanel x:Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="10" Padding="24">
+            <FontIcon Glyph="&#xE8BD;" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <TextBlock x:Name="EmptyText" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource Secondary}" TextTrimming="None" />
+        </StackPanel>
+    </Grid>
+</UserControl>

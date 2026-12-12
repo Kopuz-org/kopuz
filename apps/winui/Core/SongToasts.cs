@@ -1,0 +1,99 @@
+using Grpc.Core;
+using Kopuz.V1;
+using Microsoft.Windows.AppNotifications;
+using Microsoft.Windows.AppNotifications.Builder;
+
+namespace Kopuz;
+
+/// <summary>A Windows notification with the cover when the song changes while Kopuz is in the background, if the user wants one.</summary>
+internal static class SongToasts
+{
+    private static readonly string FlagPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "song-notifications");
+
+    private static readonly string CoverPath = Path.Combine(Path.GetTempPath(), "kopuz-now-playing.png");
+    private static bool _registered;
+    private static string? _lastKey;
+
+    public static bool Enabled
+    {
+        get
+        {
+            try { return File.ReadAllText(FlagPath).Trim() == "on"; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+        }
+        set
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FlagPath)!);
+                File.WriteAllText(FlagPath, value ? "on" : "off");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+            }
+            if (value) Register();
+        }
+    }
+
+    public static void Register()
+    {
+        if (_registered) return;
+        try
+        {
+            AppNotificationManager.Default.Register();
+            _registered = true;
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+        }
+    }
+
+    public static void Unregister()
+    {
+        if (!_registered) return;
+        try { AppNotificationManager.Default.Unregister(); }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
+    }
+
+    public static async Task ShowAsync(TrackInfo track, bool windowActive)
+    {
+        if (track.Key == _lastKey) return;
+        _lastKey = track.Key;
+        if (windowActive || !Enabled || !_registered) return;
+        var builder = new AppNotificationBuilder()
+            .AddText(track.Title)
+            .AddText(Format.Join(track.Artist, track.Album))
+            .MuteAudio()
+            .SetTag("now-playing")
+            .SetGroup("kopuz");
+        if (track.Artwork is not null && await SaveCoverAsync(track)) builder.SetAppLogoOverride(new Uri(CoverPath), AppNotificationImageCrop.Default);
+        try
+        {
+            AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask().Wait(500);
+            AppNotificationManager.Default.Show(builder.BuildNotification());
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)
+        {
+        }
+    }
+
+    private static async Task<bool> SaveCoverAsync(TrackInfo track)
+    {
+        try
+        {
+            using var response = Session.Daemon.Api.GetArtwork(new ArtworkRequest { Track = track.Key }, cancellationToken: Session.Lifetime);
+            await using var file = File.Create(CoverPath);
+            await foreach (var chunk in response.ResponseStream.ReadAllAsync(Session.Lifetime))
+            {
+                chunk.Data.WriteTo(file);
+                if (file.Length > 8 * 1024 * 1024) return false;
+            }
+            return file.Length > 0;
+        }
+        catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+}
