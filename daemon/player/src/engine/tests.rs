@@ -16,6 +16,7 @@ struct FakeShared {
     play_calls: usize,
     pause_calls: usize,
     open_calls: usize,
+    fail_reopen: bool,
     /// The `desired_sample_rate` passed to the most recent open().
     last_open_request: Option<Option<u32>>,
     /// What the next open() lands on — a "device" whose config tests can
@@ -35,6 +36,7 @@ impl Default for FakeShared {
             play_calls: 0,
             pause_calls: 0,
             open_calls: 0,
+            fail_reopen: false,
             last_open_request: None,
             device_config: TEST_CONFIG,
             device: None,
@@ -101,6 +103,10 @@ impl AudioSink for FakeSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
+        if self.0.0.lock().unwrap().fail_reopen {
+            self.close();
+            return Err("device unavailable".into());
+        }
         let config = self.0.0.lock().unwrap().device_config;
         let callback = make_cb(config);
         let mut shared = self.0.0.lock().unwrap();
@@ -940,6 +946,27 @@ fn seek_after_end_of_queue_pause_resumes_playback() {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });
 
+    engine.shutdown();
+}
+
+#[test]
+fn failed_reopen_retires_a_paused_track_and_allows_a_later_load() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 1, factory, duration);
+    engine.send(Command::Pause);
+    wait_until("paused", || engine.status().phase == Phase::Paused);
+    sink.0.lock().unwrap().fail_reopen = true;
+    let (factory, duration) = wav_factory(2.0);
+    assert!(try_load_with(&engine, 2, factory, duration, Transition::Immediate).is_err());
+    assert_eq!(engine.status().phase, Phase::Idle);
+    assert!(!engine.status().paused);
+    sink.0.lock().unwrap().fail_reopen = false;
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 3, factory, duration);
+    wait_until("audio recovered", || {
+        sink.pull(512).iter().any(|s| *s != 0.0)
+    });
     engine.shutdown();
 }
 

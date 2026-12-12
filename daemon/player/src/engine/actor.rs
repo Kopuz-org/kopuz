@@ -766,6 +766,9 @@ impl Actor {
     /// Stop and detach a worker whose session never started.
     fn abort_start(&mut self, worker: WorkerHandle, error: String) -> String {
         self.retire_worker(worker);
+        if self.current.is_some() && self.sink.config().is_none() {
+            self.handle_stop(false);
+        }
         error
     }
 
