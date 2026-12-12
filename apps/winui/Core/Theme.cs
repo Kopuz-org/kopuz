@@ -162,6 +162,11 @@ internal static class Theme
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
         // No accent bar beside the selected sidebar item: the soft highlight behind it marks it.
+        // No underline under the selected tab either; a soft highlight marks it.
+        themed["SelectorBarItemPillFill"] = Brush(Color.FromArgb(0, 0, 0, 0));
+        themed["SelectorBarItemBackgroundSelected"] = Brush(Alpha(ink, .06));
+        themed["SelectorBarItemBackgroundPointerOver"] = Brush(Alpha(ink, .04));
+        themed["SelectorBarItemBackgroundPressed"] = Brush(Alpha(ink, .03));
         foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush", "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
     }
@@ -199,7 +204,7 @@ internal static class Theme
         Set(muted, "TextFillColorSecondaryBrush");
         Set(Alpha(muted, .7), "TextFillColorTertiaryBrush");
         Set(Alpha(muted, .45), "TextFillColorDisabledBrush");
-        Set(accent, "SelectorBarItemPillFill", "AccentFillColorDefaultBrush", "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
+        Set(accent, "AccentFillColorDefaultBrush", "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
             "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed", "ToggleSwitchFillOn",
             "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed",
             "ProgressBarForeground", "ProgressRingForegroundThemeBrush",
