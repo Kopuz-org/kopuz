@@ -56,6 +56,7 @@
   "exclusive_output": false,
   "fullscreen_use_player_bar": false,
   "hub_remote_control_enabled": true,
+  "hub_public_remote_control_enabled": false,
   "hub_sync_enabled": true,
   "hub_url": "https://public-sync.kopuz.moe",
   "language": "tr",

@@ -147,6 +147,7 @@ pub enum HubEdit {
     HubUrl(String),
     HubSyncEnabled(bool),
     HubRemoteControlEnabled(bool),
+    HubPublicRemoteControlEnabled(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, EnumDiscriminants)]
@@ -510,6 +511,9 @@ impl Hub {
             HubEdit::HubUrl(value) => self.hub_url = value,
             HubEdit::HubSyncEnabled(value) => self.hub_sync_enabled = value,
             HubEdit::HubRemoteControlEnabled(value) => self.hub_remote_control_enabled = value,
+            HubEdit::HubPublicRemoteControlEnabled(value) => {
+                self.hub_public_remote_control_enabled = value
+            }
         }
     }
 }
@@ -637,6 +641,7 @@ pub fn edit_samples() -> Vec<SettingsEdit> {
         SettingsEdit::Hub(HubEdit::HubUrl("https://hub.example.org".into())),
         SettingsEdit::Hub(HubEdit::HubSyncEnabled(false)),
         SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(false)),
+        SettingsEdit::Hub(HubEdit::HubPublicRemoteControlEnabled(true)),
         SettingsEdit::System(SystemEdit::TracingEnabled(true)),
         SettingsEdit::System(SystemEdit::AutoCheckUpdates(false)),
         SettingsEdit::System(SystemEdit::MinimizeToTray(true)),

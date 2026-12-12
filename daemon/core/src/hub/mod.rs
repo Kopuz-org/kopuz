@@ -7,6 +7,7 @@
 
 pub(crate) mod crypto;
 pub(crate) mod jam;
+pub(crate) mod profile;
 pub(crate) mod remote;
 pub(crate) mod sync;
 
@@ -229,7 +230,7 @@ impl HubService {
     async fn require_self_hosted(&self) -> Result<(), ApiError> {
         if config::is_public_hub(&self.hub_url().await) {
             return Err(ApiError::unsupported(
-                "The public Kopuz server only supports email sign-in and sync. This feature requires a self-hosted hub.",
+                "This feature requires a self-hosted Kopuzer server.",
             ));
         }
         Ok(())

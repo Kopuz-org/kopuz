@@ -808,13 +808,24 @@ impl Render for HubAccount {
                 ))
         });
 
+        let remote_key = if public {
+            "hub_public_remote_control_enabled"
+        } else {
+            "hub_remote_control_enabled"
+        };
         let remote_row = toggle_row(
-            "hub_remote_control_enabled",
+            remote_key,
             t("hub_remote_control_enabled"),
-            hub_cfg.hub_remote_control_enabled,
-            ConfigModel::writer(|on| SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(on))),
+            hub_cfg.remote_control_enabled(),
+            ConfigModel::writer(move |on| {
+                SettingsEdit::Hub(if public {
+                    HubEdit::HubPublicRemoteControlEnabled(on)
+                } else {
+                    HubEdit::HubRemoteControlEnabled(on)
+                })
+            }),
         )
-        .bind("hub_remote_control_enabled", cx);
+        .bind(remote_key, cx);
 
         let account_card = ui::card(cx)
             .when(public, |card| card.child(ui::label(t("hub_public_title"))))
@@ -1085,6 +1096,6 @@ impl Render for HubAccount {
             .child(url_row)
             .child(sync_row)
             .children(sync_action_row)
-            .when(!public, |section| section.child(remote_row))
+            .child(remote_row)
     }
 }

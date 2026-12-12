@@ -1256,11 +1256,17 @@ pub struct Hub {
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub hub_remote_control_enabled: bool,
+    #[garde(skip)]
+    pub hub_public_remote_control_enabled: bool,
 }
 
 impl Hub {
     pub fn remote_control_enabled(&self) -> bool {
-        self.hub_remote_control_enabled && !is_public_hub(&self.hub_url)
+        if is_public_hub(&self.hub_url) {
+            self.hub_public_remote_control_enabled
+        } else {
+            self.hub_remote_control_enabled
+        }
     }
 }
 
@@ -1270,6 +1276,7 @@ impl Default for Hub {
             hub_url: default_hub_url(),
             hub_sync_enabled: true,
             hub_remote_control_enabled: true,
+            hub_public_remote_control_enabled: false,
         }
     }
 }
@@ -1466,7 +1473,7 @@ mod tests {
     };
 
     #[test]
-    fn hosted_accounts_sync_without_remote_control() {
+    fn hosted_remote_control_requires_a_separate_opt_in() {
         let mut hub = super::Hub::default();
         assert_eq!(hub.hub_url, "https://public-sync.kopuz.moe");
         assert!(hub.hub_sync_enabled);
@@ -1479,6 +1486,8 @@ mod tests {
             hub.hub_url = url.into();
             assert!(!hub.remote_control_enabled());
         }
+        hub.hub_public_remote_control_enabled = true;
+        assert!(hub.remote_control_enabled());
         hub.hub_url = "https://public-sync.kopuz.moe.example.org".into();
         assert!(hub.remote_control_enabled());
         hub.hub_remote_control_enabled = false;

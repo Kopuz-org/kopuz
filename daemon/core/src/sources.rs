@@ -522,7 +522,7 @@ impl SourceService {
 
     /// A source id reserved for local libraries must not be claimed by a
     /// server, or the two namespaces collide.
-    fn validate_server_id(id: &str) -> Result<(), ApiError> {
+    pub(crate) fn validate_server_id(id: &str) -> Result<(), ApiError> {
         if id.is_empty()
             || id == "local"
             || id.starts_with("local:")

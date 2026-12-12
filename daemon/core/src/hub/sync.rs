@@ -84,6 +84,8 @@ pub struct HubSyncService {
     db: db::Db,
     session: SessionHandle,
     sync_lock: AsyncMutex<()>,
+    profile: std::sync::OnceLock<super::profile::ProfileSync>,
+    profile_wake: tokio::sync::Notify,
     state: Mutex<SyncRuntime>,
 }
 
@@ -94,8 +96,16 @@ impl HubSyncService {
             db,
             session,
             sync_lock: AsyncMutex::new(()),
+            profile: std::sync::OnceLock::new(),
+            profile_wake: tokio::sync::Notify::new(),
             state: Mutex::new(SyncRuntime::default()),
         })
+    }
+
+    pub(crate) fn attach_profile(&self, profile: super::profile::ProfileSync) {
+        if self.profile.set(profile).is_ok() {
+            self.profile_wake.notify_one();
+        }
     }
 
     fn with_state<T>(&self, edit: impl FnOnce(&mut SyncRuntime) -> T) -> T {
@@ -309,6 +319,12 @@ impl HubSyncService {
         self.capture_local_changes().await?;
         self.push_pending().await?;
         self.pull_all().await?;
+        if let Some(profile) = self.profile.get()
+            && self.hub.is_sync_enabled()
+            && config::is_public_hub(&self.hub.hub_url().await)
+        {
+            profile.sync(&self.hub).await?;
+        }
         Ok(())
     }
 
@@ -628,6 +644,9 @@ impl HubSyncService {
 
         let mut periodic = tokio::time::interval(PERIODIC_SYNC_INTERVAL);
         periodic.tick().await;
+        let mut profile_dirty = false;
+        let delay = tokio::time::sleep(Duration::ZERO);
+        tokio::pin!(delay);
 
         loop {
             tokio::select! {
@@ -665,6 +684,12 @@ impl HubSyncService {
                             self.session.invalidate(Table::Hub);
                         }
                     }
+                    Ok(ApiEvent::FrontendPrefsChanged { .. } | ApiEvent::ConfigChanged { .. }
+                        | ApiEvent::LibraryInvalidated { table: Table::Servers | Table::Plugins })
+                        if self.profile.get().is_some() && config::is_public_hub(&hub_url) => {
+                        profile_dirty = true;
+                        delay.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(2));
+                    }
                     Ok(ApiEvent::LibraryInvalidated { table: Table::Hub }) => {
                         if !self.hub.is_sync_enabled()
                             || self.hub.e2ee_key(SYNC_DOMAIN).ok().map(|(_, k)| k) != Some(key)
@@ -682,6 +707,13 @@ impl HubSyncService {
                     if !self.hub.is_sync_enabled() || self.hub.hub_url().await != hub_url {
                         return WatchExit::ConfigChanged;
                     }
+                }
+                _ = self.profile_wake.notified() => {
+                    let _ = self.sync_now().await;
+                }
+                _ = &mut delay, if profile_dirty => {
+                    profile_dirty = false;
+                    let _ = self.sync_now().await;
                 }
                 _ = periodic.tick() => {
                     let _ = self.sync_now().await;
@@ -731,6 +763,7 @@ mod tests {
 
     #[derive(Default)]
     struct MockSyncStore {
+        snapshot: SnapshotResponse,
         ops: Vec<EncryptedOp>,
     }
 
@@ -813,16 +846,29 @@ mod tests {
 
         async fn put_snapshot(
             &self,
-            _request: Request<PutSnapshotRequest>,
+            request: Request<PutSnapshotRequest>,
         ) -> Result<Response<SnapshotMeta>, Status> {
-            Ok(Response::new(SnapshotMeta::default()))
+            let req = request.into_inner();
+            let meta = SnapshotMeta {
+                kind: req.kind,
+                device_id: req.device_id,
+                key_version: req.key_version,
+                ..Default::default()
+            };
+            self.store.lock().await.snapshot = SnapshotResponse {
+                found: true,
+                meta: Some(meta.clone()),
+                ciphertext: req.ciphertext,
+                nonce: req.nonce,
+            };
+            Ok(Response::new(meta))
         }
 
         async fn get_snapshot(
             &self,
             _request: Request<GetSnapshotRequest>,
         ) -> Result<Response<SnapshotResponse>, Status> {
-            Ok(Response::new(SnapshotResponse::default()))
+            Ok(Response::new(self.store.lock().await.snapshot.clone()))
         }
     }
 
@@ -853,6 +899,11 @@ mod tests {
         let mut settings = config::Settings::default();
         settings.hub.hub_url = url.into();
         settings.hub.hub_sync_enabled = true;
+        std::fs::write(
+            dir.path().join("settings.toml"),
+            format!("hub_url = {url:?}\n"),
+        )
+        .unwrap();
         let config_service = Arc::new(crate::ConfigService::new(
             database.clone(),
             dir.path().join("settings.toml"),
@@ -875,9 +926,124 @@ mod tests {
                 ..Default::default()
             },
         );
+        config_service.attach_session(session.clone());
         let hub = HubService::new(config_service, creds, session.clone());
         let sync = HubSyncService::new(hub, database.clone(), session);
         (dir, database, sync)
+    }
+
+    async fn attach_test_profile(sync: &HubSyncService, seed: bool) -> Arc<crate::SourceService> {
+        let sources = crate::SourceService::new(
+            sync.db.clone(),
+            sync.session.clone(),
+            sync.hub.config.clone(),
+            sync.session.sources(),
+        );
+        let prefs = crate::PrefsService::new(sync.db.clone(), sync.session.clone());
+        if seed {
+            sync.hub
+                .config
+                .edit(vec![
+                    config::SettingsEdit::Ui(config::UiEdit::Theme("ocean".into())),
+                    config::SettingsEdit::Ui(config::UiEdit::CustomThemes(
+                        config::CustomThemeOp::Put {
+                            name: "ocean".into(),
+                            theme: config::CustomTheme {
+                                name: "Ocean".into(),
+                                ..Default::default()
+                            },
+                        },
+                    )),
+                    config::SettingsEdit::Ui(config::UiEdit::CustomFontPath("/local/font".into())),
+                    config::SettingsEdit::Hub(config::HubEdit::HubPublicRemoteControlEnabled(true)),
+                ])
+                .await
+                .unwrap();
+            sources
+                .mutate(|s| {
+                    let mut yt = config::SavedServer::new(
+                        "Music".into(),
+                        String::new(),
+                        config::MusicService::YtMusic,
+                    );
+                    yt.yt_profile = Some("local-profile".into());
+                    yt.account = Some("private-account".into());
+                    s.servers.push(yt);
+                    s.servers.push(config::SavedServer::new(
+                        "Spotify".into(),
+                        "client123".into(),
+                        config::MusicService::Spotify,
+                    ));
+                })
+                .await
+                .unwrap();
+            prefs
+                .set(
+                    "gpui",
+                    vec![
+                        api::PrefEntry {
+                            key: "accent".into(),
+                            value: Some("\"blue\"".into()),
+                        },
+                        api::PrefEntry {
+                            key: "window".into(),
+                            value: Some("{}".into()),
+                        },
+                    ],
+                )
+                .await
+                .unwrap();
+        }
+        sync.attach_profile(crate::hub::profile::ProfileSync::new(
+            prefs,
+            sources.clone(),
+            Arc::new(crate::PluginService::default()),
+        ));
+        sources
+    }
+
+    async fn check_profile(sync: &HubSyncService, sources: &crate::SourceService) {
+        let restored = sync.hub.config.snapshot().await;
+        assert_eq!(restored.ui.theme, "ocean");
+        assert_eq!(restored.ui.custom_themes["ocean"].name, "Ocean");
+        assert!(restored.ui.custom_font_path.is_empty());
+        assert!(!restored.hub.hub_public_remote_control_enabled);
+        let providers = sources.snapshot().await;
+        assert_eq!(providers.servers.len(), 2);
+        assert_eq!(providers.servers[0].service, config::MusicService::YtMusic);
+        assert!(
+            providers.servers[0].yt_profile.is_none() && providers.servers[0].account.is_none()
+        );
+        assert_eq!(providers.servers[1].url, "client123");
+        assert_eq!(
+            sync.db.frontend_prefs("gpui").await.unwrap(),
+            vec![("accent".into(), "\"blue\"".into())]
+        );
+        assert!(sync.db.frontend_prefs("legacy").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn another_gpui_device_restores_only_portable_settings() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir_a, _a, first) = build_device(&url, "device-a").await;
+        let (_dir_b, _b, second) = build_device(&url, "device-b").await;
+        attach_test_profile(&first, true).await;
+        let sources = attach_test_profile(&second, false).await;
+        first.profile.get().unwrap().sync(&first.hub).await.unwrap();
+        let encrypted = server.store.lock().await.snapshot.clone();
+        assert!(encrypted.found);
+        assert!(
+            !encrypted
+                .ciphertext
+                .windows(5)
+                .any(|chunk| chunk == b"ocean")
+        );
+        let target = second.profile.get().unwrap();
+        target.sync(&second.hub).await.unwrap();
+        target.sync(&second.hub).await.unwrap();
+        check_profile(&second, &sources).await;
+        assert_eq!(server.store.lock().await.snapshot.nonce, encrypted.nonce);
     }
 
     async fn serve_sync(server: MockSyncServer) -> String {

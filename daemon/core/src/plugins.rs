@@ -373,7 +373,7 @@ impl PluginService {
     }
 }
 
-fn installed() -> Vec<PluginInfo> {
+pub(crate) fn installed() -> Vec<PluginInfo> {
     let registry = server::plugins::registry();
     registry
         .plugins()

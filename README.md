@@ -206,16 +206,25 @@ Every way to install Kopuz is in the
 
 ## Kopuz Account
 
-**The central Kopuz server is for sync only.** In Settings → Connectivity,
-create an account with your email and password at
-`https://public-sync.kopuz.moe`. Create an encryption key on your first device
-and enter its recovery code on your other devices to sync favorites and play
-counts.
+**The central Kopuz server does not support Jam or music sharing.** It does not
+host, stream or transfer music files. Do not use it to share copyrighted
+material. Jam requires a self-hosted Kopuzer server.
 
-The central server does not support Jam, remote control, social sign-in or
-passkeys. It does not host, stream or share music files. Do not use it to share
-copyrighted material. To use Jam or remote control, enter the URL of your own
-Kopuzer server before signing in.
+In Settings → Connectivity, register at `https://public-sync.kopuz.moe` using
+your email and password. Create an encryption key on your first device. Sign in
+and enter its recovery code on each additional device to sync favorites and play
+counts. Keep the code somewhere safe.
+
+The native Kopuz app also restores your sources, themes, layout, playback and
+lyrics settings, and compatible Marketplace plugins on other devices using the
+same frontend. Sign in to each music provider separately. Browser sessions,
+local folders, audio devices and window positions stay on the device.
+
+Remote control is off by default on the central server. Turn it on separately on
+each device to control playback on your own account. Kopuz exchanges encrypted
+commands and playback details, including track metadata and cover URLs. Each
+device needs its own access to the music. Social sign-in and passkeys are only
+available on self-hosted servers that support them.
 
 ## YouTube Music Setup
 

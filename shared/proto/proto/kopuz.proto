@@ -2214,6 +2214,7 @@ message ConfigEdit {
     string hub_url = 94;
     bool hub_sync_enabled = 95;
     bool hub_remote_control_enabled = 96;
+    bool hub_public_remote_control_enabled = 97;
   }
   reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
@@ -2348,6 +2349,7 @@ enum SettingKey {
   SETTING_KEY_HUB_URL = 94;
   SETTING_KEY_HUB_SYNC_ENABLED = 95;
   SETTING_KEY_HUB_REMOTE_CONTROL_ENABLED = 96;
+  SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
 }
 
 message GetFrontendPrefsRequest {
@@ -2685,6 +2687,7 @@ message Config {
   optional string hub_url = 94;
   optional bool hub_sync_enabled = 95;
   optional bool hub_remote_control_enabled = 96;
+  optional bool hub_public_remote_control_enabled = 97;
 }
 
 message DownloaderOptions {
