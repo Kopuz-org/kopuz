@@ -94,7 +94,8 @@ impl HubAccount {
             Query::new(
                 &[Table::Hub],
                 |api| async move {
-                    if api.hub_status().await?.signed_in {
+                    let status = api.hub_status().await?;
+                    if status.signed_in && !config::is_public_hub(&status.hub_url) {
                         api.hub_list_passkeys().await
                     } else {
                         Ok(Vec::new())
@@ -137,6 +138,12 @@ impl HubAccount {
                 let url = config.read(cx).config().hub.hub_url.clone();
                 if url != this.last_hub_url {
                     this.last_hub_url = url.clone();
+                    this.error = None;
+                    this.recovery_code = None;
+                    this.password
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                    this.recovery_input
+                        .update(cx, |state, cx| state.set_value("", window, cx));
                     this.hub_url
                         .update(cx, |state, cx| state.set_value(url, window, cx));
                     this.refresh(cx);
@@ -498,7 +505,7 @@ impl HubAccount {
         .detach();
     }
 
-    fn signed_out_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn signed_out_view(&self, public: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy;
         let register = self.register_mode;
         v_flex()
@@ -559,33 +566,43 @@ impl HubAccount {
                         cx,
                     )),
             )
-            .child(
-                h_flex().w_full().gap_2().flex_wrap().children(
-                    [
-                        HubOauthProvider::Google,
-                        HubOauthProvider::Apple,
-                        HubOauthProvider::Facebook,
-                    ]
-                    .into_iter()
-                    .map(|provider| {
-                        let name = provider_name(provider);
-                        components::phone::touch_height(
-                            Button::new(SharedString::from(format!("hub-oauth-{name}")))
-                                .custom(style::soft_button(cx.theme().foreground, cx))
-                                .small()
-                                .disabled(busy)
-                                .label(t_with("hub_continue_with", &[("provider", name.into())]))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.oauth_login(provider, cx);
-                                })),
-                            cx,
-                        )
-                    }),
-                ),
-            )
+            .when(!public, |panel| {
+                panel.child(
+                    h_flex().w_full().gap_2().flex_wrap().children(
+                        [
+                            HubOauthProvider::Google,
+                            HubOauthProvider::Apple,
+                            HubOauthProvider::Facebook,
+                        ]
+                        .into_iter()
+                        .map(|provider| {
+                            let name = provider_name(provider);
+                            components::phone::touch_height(
+                                Button::new(SharedString::from(format!("hub-oauth-{name}")))
+                                    .custom(style::soft_button(cx.theme().foreground, cx))
+                                    .small()
+                                    .disabled(busy)
+                                    .label(t_with(
+                                        "hub_continue_with",
+                                        &[("provider", name.into())],
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.oauth_login(provider, cx);
+                                    })),
+                                cx,
+                            )
+                        }),
+                    ),
+                )
+            })
     }
 
-    fn signed_in_view(&self, status: &HubStatus, cx: &mut Context<Self>) -> impl IntoElement {
+    fn signed_in_view(
+        &self,
+        status: &HubStatus,
+        public: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let busy = self.busy;
         let user = status.user.clone().unwrap_or_default();
         let heading = if user.display_name.is_empty() {
@@ -623,7 +640,7 @@ impl HubAccount {
                         cx,
                     )),
             )
-            .when(!user.linked_identities.is_empty(), |panel| {
+            .when(!public && !user.linked_identities.is_empty(), |panel| {
                 let names = user
                     .linked_identities
                     .iter()
@@ -673,34 +690,36 @@ impl HubAccount {
                             ))
                     })),
             )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_2()
-                    .child(ui::label(t("hub_passkeys")))
-                    .when(passkeys.is_empty(), |list| {
-                        list.child(ui::hint(t("hub_no_passkeys"), cx))
-                    })
-                    .children(passkeys.into_iter().map(|passkey| {
-                        let id = passkey.id.clone();
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(ui::label(SharedString::from(passkey.name)))
-                            .child(components::phone::touch_height(
-                                Button::new(SharedString::from(format!("hub-del-pk-{id}")))
-                                    .outline()
-                                    .small()
-                                    .label(t("delete"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.delete_passkey(id.clone(), cx);
-                                    })),
-                                cx,
-                            ))
-                    })),
-            )
+            .when(!public, |panel| {
+                panel.child(
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(ui::label(t("hub_passkeys")))
+                        .when(passkeys.is_empty(), |list| {
+                            list.child(ui::hint(t("hub_no_passkeys"), cx))
+                        })
+                        .children(passkeys.into_iter().map(|passkey| {
+                            let id = passkey.id.clone();
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(ui::label(SharedString::from(passkey.name)))
+                                .child(components::phone::touch_height(
+                                    Button::new(SharedString::from(format!("hub-del-pk-{id}")))
+                                        .outline()
+                                        .small()
+                                        .label(t("delete"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.delete_passkey(id.clone(), cx);
+                                        })),
+                                    cx,
+                                ))
+                        })),
+                )
+            })
     }
 }
 
@@ -708,6 +727,7 @@ impl Render for HubAccount {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = ConfigModel::global(cx).read(cx);
         let hub_cfg = cfg.config().hub.clone();
+        let public = config::is_public_hub(&hub_cfg.hub_url);
         let url_locked = cfg.is_locked("hub_url");
         let status = self.status.read(cx).value().cloned().unwrap_or_default();
 
@@ -741,7 +761,9 @@ impl Render for HubAccount {
         let sync_status = self.sync.read(cx).value().cloned().unwrap_or_default();
         let sync_summary: SharedString = if !hub_cfg.hub_sync_enabled {
             t("hub_sync_status_off")
-        } else if status.signed_in && !key_status.present {
+        } else if !status.signed_in {
+            t("source_signed_out")
+        } else if !key_status.present {
             t("hub_key_needed")
         } else if sync_status.syncing {
             t("hub_sync_status_syncing")
@@ -786,20 +808,39 @@ impl Render for HubAccount {
                 ))
         });
 
+        let remote_key = if public {
+            "hub_public_remote_control_enabled"
+        } else {
+            "hub_remote_control_enabled"
+        };
         let remote_row = toggle_row(
-            "hub_remote_control_enabled",
+            remote_key,
             t("hub_remote_control_enabled"),
-            hub_cfg.hub_remote_control_enabled,
-            ConfigModel::writer(|on| SettingsEdit::Hub(HubEdit::HubRemoteControlEnabled(on))),
+            hub_cfg.remote_control_enabled(),
+            ConfigModel::writer(move |on| {
+                SettingsEdit::Hub(if public {
+                    HubEdit::HubPublicRemoteControlEnabled(on)
+                } else {
+                    HubEdit::HubRemoteControlEnabled(on)
+                })
+            }),
         )
-        .bind("hub_remote_control_enabled", cx);
+        .bind(remote_key, cx);
 
         let account_card = ui::card(cx)
-            .child(ui::hint(t("hub_account_description"), cx))
+            .when(public, |card| card.child(ui::label(t("hub_public_title"))))
+            .child(ui::hint(
+                if public {
+                    t("hub_public_description")
+                } else {
+                    t("hub_account_description")
+                },
+                cx,
+            ))
             .child(if status.signed_in {
-                self.signed_in_view(&status, cx).into_any_element()
+                self.signed_in_view(&status, public, cx).into_any_element()
             } else {
-                self.signed_out_view(cx).into_any_element()
+                self.signed_out_view(public, cx).into_any_element()
             });
 
         let key_card = status.signed_in.then(|| {
@@ -866,45 +907,54 @@ impl Render for HubAccount {
                     );
                 }
             } else {
-                card = card.child(ui::hint(t("hub_key_missing"), cx)).child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .child(components::phone::touch_height(
-                            Button::new("hub-key-create")
-                                .custom(style::soft_button(cx.theme().foreground, cx))
-                                .small()
-                                .disabled(self.busy)
-                                .label(t("hub_key_create"))
-                                .on_click(cx.listener(|this, _, _, cx| this.create_key(cx))),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.recovery_input)),
-                        )
-                        .child(components::phone::touch_height(
-                            Button::new("hub-key-import")
-                                .outline()
-                                .small()
-                                .disabled(self.busy)
-                                .label(t("hub_key_import"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.import_key(window, cx)),
-                                ),
-                            cx,
-                        )),
-                );
+                card = card
+                    .child(ui::hint(
+                        if public {
+                            t("hub_public_key_missing")
+                        } else {
+                            t("hub_key_missing")
+                        },
+                        cx,
+                    ))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .child(components::phone::touch_height(
+                                Button::new("hub-key-create")
+                                    .custom(style::soft_button(cx.theme().foreground, cx))
+                                    .small()
+                                    .disabled(self.busy)
+                                    .label(t("hub_key_create"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.create_key(cx))),
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.recovery_input)),
+                            )
+                            .child(components::phone::touch_height(
+                                Button::new("hub-key-import")
+                                    .outline()
+                                    .small()
+                                    .disabled(self.busy)
+                                    .label(t("hub_key_import"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.import_key(window, cx)
+                                    })),
+                                cx,
+                            )),
+                    );
             }
             card
         });
 
         let jam_status = self.jam.read(cx).value().cloned().unwrap_or_default();
         let has_track = PlayerModel::global(cx).read(cx).track().is_some();
-        let jam_card = status.signed_in.then(|| {
+        let jam_card = (status.signed_in && !public).then(|| {
             let mut card = ui::card(cx)
                 .child(ui::label(t("hub_jam")))
                 .child(ui::hint(t("hub_jam_description"), cx));

@@ -1039,7 +1039,18 @@ impl api::ConfigApi for LocalApi {
 #[async_trait::async_trait]
 impl api::PrefsApi for LocalApi {
     async fn frontend_prefs(&self, frontend: String) -> Result<Vec<api::FrontendPref>, ApiError> {
-        self.prefs()?.get(&frontend).await
+        let prefs = self.prefs()?.get(&frontend).await?;
+        if frontend == crate::hub::profile::FRONTEND
+            && let (Some(sync), Some(sources), Some(store)) =
+                (&self.hub_sync, &self.sources, &self.prefs)
+        {
+            sync.attach_profile(crate::hub::profile::ProfileSync::new(
+                store.clone(),
+                sources.clone(),
+                self.plugins.clone(),
+            ));
+        }
+        Ok(prefs)
     }
 
     async fn set_frontend_prefs(

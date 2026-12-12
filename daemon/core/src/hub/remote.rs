@@ -1181,19 +1181,24 @@ async fn run_device_tunnel(
     };
 
     let (tx, rx) = mpsc::channel::<DeviceTunnelFrame>(64);
-    if tx
-        .send(DeviceTunnelFrame {
-            payload: Some(device_tunnel_frame::Payload::Hello(DeviceHello {
-                device_id: device_id.clone(),
-                name,
-                platform,
-                public_key,
-            })),
-        })
-        .await
-        .is_err()
-    {
-        return TunnelExit::CleanClose;
+    for payload in [
+        device_tunnel_frame::Payload::Hello(DeviceHello {
+            device_id: device_id.clone(),
+            name,
+            platform,
+            public_key,
+        }),
+        device_tunnel_frame::Payload::PingUnixMs(unix_now_ms()),
+    ] {
+        if tx
+            .send(DeviceTunnelFrame {
+                payload: Some(payload),
+            })
+            .await
+            .is_err()
+        {
+            return TunnelExit::CleanClose;
+        }
     }
 
     let mut inbound = match open_connect_stream(hub, rx).await {

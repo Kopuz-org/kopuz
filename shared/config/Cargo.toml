@@ -24,6 +24,7 @@ garde = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 directories = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
