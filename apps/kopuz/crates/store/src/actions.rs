@@ -141,12 +141,21 @@ pub fn play_next(keys: Vec<String>, cx: &mut App) {
 
 /// Play something the daemon materializes itself: an album, an artist, a playlist, a station.
 pub fn play_context(context: QueueContext, start: Option<u32>, cx: &mut App) {
+    play_context_with_shuffle(context, start, None, cx);
+}
+
+pub fn play_context_with_shuffle(
+    context: QueueContext,
+    start: Option<u32>,
+    shuffle: Option<bool>,
+    cx: &mut App,
+) {
     replace_queue(
         SetQueueRequest {
             mode: QueueMode::Replace,
             context,
             start_index: start,
-            shuffle: None,
+            shuffle,
         },
         cx,
     );

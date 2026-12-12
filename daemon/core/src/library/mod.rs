@@ -880,10 +880,18 @@ impl QueueMaterializer for LibraryService {
                         .await
                         .map_err(missing_as("playlist"));
                 };
-                self.db
+                let mut tracks = self
+                    .db
                     .tracks_by_keys(&self.query_source(), &playlist.tracks)
                     .await
-                    .map_err(db_error)
+                    .map_err(db_error)?;
+                if !tracks.is_empty() {
+                    self.keep_offline(&mut tracks);
+                    if tracks.is_empty() {
+                        return Err(crate::session::offline_refusal());
+                    }
+                }
+                Ok(tracks)
             }
             QueueContext::Filter { filter } => Ok(self
                 .tracks_raw(
@@ -1680,6 +1688,19 @@ mod tests {
             })
             .collect();
         database.upsert_tracks(&yt, &songs).await.expect("seed");
+        database
+            .set_playlist_tracks(
+                &yt,
+                "mix",
+                &[
+                    "gone".into(),
+                    "kept".into(),
+                    "downloaded".into(),
+                    "kept".into(),
+                ],
+            )
+            .await
+            .expect("playlist");
         let download = dir.path().join("downloaded.webm");
         std::fs::write(&download, b"audio").expect("a download");
         database
@@ -1784,6 +1805,14 @@ mod tests {
             .await
             .expect("by key");
         assert_eq!(keyed.len(), 1);
+        let playlist = library
+            .materialize(&QueueContext::Playlist { id: "mix".into() })
+            .await
+            .expect("offline playlist");
+        assert_eq!(
+            self::titles(&playlist),
+            ["remote kept", "remote downloaded", "remote kept"]
+        );
 
         let refused = catalog.catalog(None).await.expect_err("no live home");
         assert_eq!(refused.reason, Some(api::ErrorReason::OfflineMode));

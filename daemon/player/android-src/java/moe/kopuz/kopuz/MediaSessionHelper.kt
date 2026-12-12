@@ -41,8 +41,16 @@ object MediaSessionHelper {
     // Set when a *transient* loss (call, nav prompt) paused us, so we resume on the
     // matching AUDIOFOCUS_GAIN. A permanent loss clears it.
     private var resumeOnFocusGain = false
+    private var ducking = false
+
+    private fun duck(enabled: Boolean) {
+        if (ducking == enabled) return
+        ducking = enabled
+        MediaReceiver.nativeOnAction(if (enabled) "duck" else "unduck")
+    }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        duck(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // Another app took over for good — pause, don't auto-resume, and drop
@@ -51,9 +59,7 @@ object MediaSessionHelper {
                 hasFocus = false
                 MediaReceiver.nativeOnAction("pause")
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // We requested willPauseWhenDucked, so duck collapses into pause.
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 resumeOnFocusGain = wasPlaying
                 MediaReceiver.nativeOnAction("pause")
             }
@@ -484,9 +490,6 @@ object MediaSessionHelper {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)
-                // We can't lower volume from here (cpal writes the device directly),
-                // so collapse "duck" into a clean pause.
-                .setWillPauseWhenDucked(true)
                 .build()
             focusRequest = req
             am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -501,6 +504,7 @@ object MediaSessionHelper {
     }
 
     private fun abandonFocus() {
+        duck(false)
         val am = audioManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest?.let { am.abandonAudioFocusRequest(it) }

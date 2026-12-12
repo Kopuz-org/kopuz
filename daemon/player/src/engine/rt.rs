@@ -154,6 +154,7 @@ pub(crate) struct RtState {
     eq: Equalizer,
     channel_mode: ChannelMode,
     volume: Arc<AtomicU32>,
+    duck_gain: GainRamp,
     paused: Arc<AtomicBool>,
     scratch_active: Vec<f32>,
     scratch_fading: Vec<f32>,
@@ -194,6 +195,7 @@ impl RtState {
             eq,
             channel_mode,
             volume,
+            duck_gain: GainRamp::new(1.0),
             paused,
             scratch_active: vec![0.0; SCRATCH_FRAMES * channels],
             scratch_fading: vec![0.0; SCRATCH_FRAMES * channels],
@@ -204,6 +206,14 @@ impl RtState {
     }
 
     pub(crate) fn process(&mut self, data: &mut [f32]) {
+        #[cfg(target_os = "android")]
+        let ducked = super::DUCKING.load(Ordering::Relaxed);
+        #[cfg(not(target_os = "android"))]
+        let ducked = false;
+        self.process_with_focus(data, ducked);
+    }
+
+    fn process_with_focus(&mut self, data: &mut [f32], ducked: bool) {
         self.drain_commands();
 
         if self.paused.load(Ordering::Relaxed) {
@@ -245,6 +255,12 @@ impl RtState {
             // Before the volume, so turning it down does not quiet what follows the music.
             self.meter.measure(&data[..read]);
 
+            self.duck_gain.apply(
+                &mut data[..read],
+                if ducked { 0.2 } else { 1.0 },
+                channels,
+                ramp_frames,
+            );
             let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
             for sample in data[..read].iter_mut() {
                 *sample *= volume;
@@ -788,6 +804,25 @@ mod tests {
             })
             .unwrap();
         start
+    }
+
+    #[test]
+    fn ducking_keeps_draining_and_restores_the_latest_volume() {
+        let (tx, _retired, mut state) = unity_state();
+        tx.send(RtCmd::Swap {
+            session: filled(1.0, 48),
+            fade: None,
+        })
+        .unwrap();
+        let mut samples = [0.0; 16];
+        state.process_with_focus(&mut samples, true);
+        assert!(samples[0] > samples[15] && samples[0] < 1.0);
+        assert!((samples[15] - 0.2).abs() < 1e-6);
+        state.volume.store(0.5_f32.to_bits(), Ordering::Relaxed);
+        state.process_with_focus(&mut samples, true);
+        assert!((samples[15] - 0.1).abs() < 1e-6);
+        state.process_with_focus(&mut samples, false);
+        assert!((samples[15] - 0.5).abs() < 1e-6);
     }
 
     #[test]

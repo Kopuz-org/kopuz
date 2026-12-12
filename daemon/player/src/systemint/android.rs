@@ -766,6 +766,8 @@ pub extern "system" fn Java_moe_kopuz_kopuz_MediaReceiver_nativeOnAction(
         Err(_) => return,
     };
     match action_str.as_str() {
+        "duck" => crate::engine::DUCKING.store(true, Ordering::Relaxed),
+        "unduck" => crate::engine::DUCKING.store(false, Ordering::Relaxed),
         "play" => dispatch_event(SystemEvent::Play),
         "pause" => dispatch_event(SystemEvent::Pause),
         "toggle" => dispatch_event(SystemEvent::Toggle),

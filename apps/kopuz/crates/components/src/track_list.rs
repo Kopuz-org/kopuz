@@ -156,6 +156,7 @@ pub struct TrackList {
     /// Where the rows were last painted, in window coordinates, and the page offset they were painted at.
     painted: Rc<Cell<(Bounds<Pixels>, Pixels)>>,
     playing: Option<String>,
+    queue_context: Option<api::QueueContext>,
     /// Whether the queue is exactly these rows, which `NowPlaying::WhenQueued` waits for.
     queued: bool,
     row_images: bool,
@@ -203,6 +204,7 @@ impl TrackList {
             page: None,
             painted: Rc::default(),
             playing: None,
+            queue_context: None,
             queued: false,
             row_images: true,
             stored: HashSet::new(),
@@ -220,11 +222,22 @@ impl TrackList {
         }
     }
 
+    pub fn with_queue_context(mut self, context: api::QueueContext) -> Self {
+        self.queue_context = Some(context);
+        self
+    }
+
+    pub fn matches_queue(&self, cx: &gpui_kit::App) -> bool {
+        let queue = store::QueueModel::global(cx).read(cx);
+        self.queue_context
+            .as_ref()
+            .is_none_or(|context| queue.built_from(context, self.rows.len()))
+            && queue.holds_tracks(&self.rows)
+    }
+
     /// Look at the queue again; the owner's binding calls this whenever it changes.
     pub fn refresh_queued(&mut self, cx: &mut Context<Self>) {
-        let queued = store::QueueModel::global(cx)
-            .read(cx)
-            .holds_tracks(&self.rows);
+        let queued = self.matches_queue(cx);
         if self.queued != queued {
             self.queued = queued;
             cx.notify();
@@ -291,9 +304,7 @@ impl TrackList {
             self.selection.clear();
         }
         self.rows = rows;
-        self.queued = store::QueueModel::global(cx)
-            .read(cx)
-            .holds_tracks(&self.rows);
+        self.queued = self.matches_queue(cx);
         cx.notify();
         if was_selecting != self.selection.is_active() {
             cx.emit(TrackListEvent::SelectionChanged);
