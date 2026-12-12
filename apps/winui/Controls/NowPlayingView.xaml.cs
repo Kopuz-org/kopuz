@@ -135,6 +135,8 @@ public sealed partial class NowPlayingView : UserControl
         ApplySide();
     }
 
+    private void OnMoreOpening(object? sender, object args) => Actions.PlayingMenu(MoreMenu);
+
     private void OnClose(object sender, RoutedEventArgs args) => Session.Window.ShowNowPlaying(false);
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs args)

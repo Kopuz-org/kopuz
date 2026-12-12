@@ -88,6 +88,34 @@ internal static class Actions
         return menu;
     }
 
+    /// <summary>The playing song's menu, shared by the player bar and the full-screen player.</summary>
+    public static void PlayingMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        if (Session.Daemon.Track is not { } track) return;
+        if (Session.CanEditPlaylists) AddPlaylistSubmenu(menu, [track]);
+        if (Session.Capabilities.TrackRadio)
+            Add(menu, "Start track radio", "\uE93E", () => Session.Daemon.Play(new QueueContext { TrackRadio = new QueueContext.Types.Key { Key_ = track.Key } }));
+        if (Session.Capabilities.DontRecommend && !Session.IsFavorite(track.Key))
+            Add(menu, "Don't recommend this", "\uE8E0", () => _ = DontRecommendAsync(track));
+        Separate(menu);
+        if (track.AlbumId.Length > 0)
+            Add(menu, "Go to album", "\uE93C", () =>
+            {
+                Session.Window.ShowNowPlaying(false);
+                Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId));
+            });
+        if (track.Credits.FirstOrDefault(credit => credit.HasKey) is { } credit)
+            Add(menu, "Go to artist", "\uE77B", () =>
+            {
+                Session.Window.ShowNowPlaying(false);
+                Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name });
+            });
+        Separate(menu);
+        Add(menu, "Share", "\uE72D", () => _ = ShareAsync(track));
+        Add(menu, "Song info", "\uE946", () => _ = ShowInfoAsync(track));
+    }
+
     public static MenuFlyout SelectionMenu(IReadOnlyList<TrackItem> items)
     {
         var menu = new MenuFlyout();

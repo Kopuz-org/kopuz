@@ -167,18 +167,27 @@ public sealed class LyricItem : Observable
 {
     private bool _current;
     private bool _past;
+    private long _position;
 
-    internal LyricItem(LyricLine line, double size)
+    internal LyricItem(LyricLine line, double size, bool romanize, ulong? end = null)
     {
         Line = line;
-        Size = size;
+        Size = line.Background ? size * .8 : size;
+        Romanized = romanize && line.HasRomanized && line.Romanized.Length > 0 ? line.Romanized : null;
+        End = end;
     }
 
     internal LyricLine Line { get; }
     public double Size { get; }
+    internal string? Romanized { get; }
+    /// <summary>When the line stops being sung; an instrumental break fills over its whole span.</summary>
+    internal ulong? End { get; }
+    internal bool Interlude => Line.Text.Length == 0;
     public string Text => Line.Text.Length == 0 ? "♪" : Line.Text;
     public bool Current { get => _current; set => Set(ref _current, value); }
     public bool Past { get => _past; set => Set(ref _past, value); }
+    /// <summary>The playhead, while this line is current, so its words can fill as they are sung.</summary>
+    public long Position { get => _position; set => Set(ref _position, value); }
 }
 
 public static class LyricStyle

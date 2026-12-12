@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Kopuz"
+    xmlns:controls="using:Kopuz.Controls"
     IsTabStop="False">
     <Grid>
         <ListView x:Name="Synced" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnLineClick" Visibility="Collapsed"
@@ -15,9 +16,7 @@
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:LyricItem">
-                    <TextBlock Text="{x:Bind Text}" TextWrapping="WrapWholeWords" FontWeight="SemiBold"
-                               Opacity="{x:Bind local:LyricStyle.Opacity(Current, Past), Mode=OneWay}"
-                               FontSize="{x:Bind Size}" />
+                    <controls:LyricLineView />
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>

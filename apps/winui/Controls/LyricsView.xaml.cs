@@ -19,7 +19,7 @@ public sealed partial class LyricsView : UserControl
     {
         InitializeComponent();
         _clock = DispatcherQueue.CreateTimer();
-        _clock.Interval = TimeSpan.FromMilliseconds(200);
+        _clock.Interval = TimeSpan.FromMilliseconds(100);
         _clock.Tick += (_, _) => Follow();
         Loaded += (_, _) =>
         {
@@ -90,8 +90,7 @@ public sealed partial class LyricsView : UserControl
         {
             var lyrics = await Session.Daemon.Api.GetLyricsAsync(new TrackRef { Key = key }, cancellationToken: request.Token);
             if (request.IsCancellationRequested) return;
-            _lines = lyrics.Synced.Where(line => !line.Background).OrderBy(line => line.StartMs)
-                .Select(line => new LyricItem(line, LineSize)).ToList();
+            _lines = BuildLines(lyrics.Synced);
             if (_lines.Count > 0)
             {
                 Show(null);
@@ -125,11 +124,33 @@ public sealed partial class LyricsView : UserControl
         }
     }
 
+    /// <summary>Synced lines in order, with a note filling over any instrumental break of five seconds or more, the intro included.</summary>
+    private List<LyricItem> BuildLines(IEnumerable<LyricLine> synced)
+    {
+        var romanize = Session.Config?.RomanizeLyrics == true;
+        var lines = synced.OrderBy(line => line.StartMs).ToList();
+        var items = new List<LyricItem>();
+        var main = lines.Where(line => !line.Background).ToList();
+        if (main.Count > 0 && main[0].StartMs >= 5000)
+            items.Add(new LyricItem(new LyricLine { StartMs = 0, Text = "" }, LineSize, false, main[0].StartMs));
+        for (var at = 0; at < lines.Count; at++)
+        {
+            var line = lines[at];
+            items.Add(new LyricItem(line, LineSize, romanize));
+            if (line.Background || !line.HasEndMs) continue;
+            var next = lines.Skip(at + 1).FirstOrDefault(other => !other.Background);
+            if (next is not null && next.StartMs >= line.EndMs + 5000)
+                items.Add(new LyricItem(new LyricLine { StartMs = line.EndMs, Text = "" }, LineSize, false, next.StartMs));
+        }
+        return items;
+    }
+
     private void Follow()
     {
         if (_lines.Count == 0) return;
         var position = (long)Session.Daemon.PositionMs - Offset();
         var index = _lines.FindLastIndex(item => (long)item.Line.StartMs <= position);
+        if (index >= 0) _lines[index].Position = position;
         if (index == _current) return;
         _current = index;
         for (var at = 0; at < _lines.Count; at++)

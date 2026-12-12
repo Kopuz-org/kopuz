@@ -23,7 +23,7 @@
             </Rectangle.Fill>
         </Rectangle>
 
-        <Grid Padding="32,12,32,24" RowSpacing="12">
+        <Grid Padding="32,52,32,24" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -84,6 +84,13 @@
                               Margin="0,4,0,0" Click="OnFavorite" AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
                     <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="18" />
                 </ToggleButton>
+                <Button Style="{StaticResource SubtleButton}" Padding="10" VerticalAlignment="Top" Margin="48,4,0,0"
+                        AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
+                    <FontIcon Glyph="&#xE712;" FontSize="18" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="MoreMenu" Placement="Top" Opening="OnMoreOpening" />
+                    </Button.Flyout>
+                </Button>
                 <controls:Transport Grid.Column="1" />
                 <controls:VolumeControl Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,0,0" />
             </Grid>

@@ -76,27 +76,7 @@ public sealed partial class PlayerBar : UserControl
         ApplyWidth(ActualWidth);
     }
 
-    private void OnMoreOpening(object? sender, object args)
-    {
-        MoreMenu.Items.Clear();
-        if (Session.Daemon.Track is not { } track) return;
-        if (Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(MoreMenu, [track]);
-        if (Session.Capabilities.TrackRadio)
-            Actions.Add(MoreMenu, "Start track radio", "", () => Session.Daemon.Play(new QueueContext
-            {
-                TrackRadio = new QueueContext.Types.Key { Key_ = track.Key },
-            }));
-        if (Session.Capabilities.DontRecommend && !Session.IsFavorite(track.Key))
-            Actions.Add(MoreMenu, "Don't recommend this", "", () => _ = Actions.DontRecommendAsync(track));
-        Actions.Separate(MoreMenu);
-        if (track.AlbumId.Length > 0)
-            Actions.Add(MoreMenu, "Go to album", "", () => Session.Navigate(typeof(Pages.DetailPage), new Detail.Album(track.AlbumId)));
-        if (track.Credits.FirstOrDefault(credit => credit.HasKey) is { } credit)
-            Actions.Add(MoreMenu, "Go to artist", "", () => Session.Navigate(typeof(Pages.ArtistPage), new ArtistInfo { Key = credit.Key, Name = credit.Name }));
-        Actions.Separate(MoreMenu);
-        Actions.Add(MoreMenu, "Share", "", () => _ = Actions.ShareAsync(track));
-        Actions.Add(MoreMenu, "Song info", "", () => _ = Actions.ShowInfoAsync(track));
-    }
+    private void OnMoreOpening(object? sender, object args) => Actions.PlayingMenu(MoreMenu);
 
     private void UpdateDevices()
     {
