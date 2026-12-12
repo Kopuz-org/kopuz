@@ -161,6 +161,9 @@ internal static class Theme
         themed["ToggleButtonForegroundCheckedPressed"] = Brush(Alpha(lit, .8));
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
+        // No accent bar beside the selected sidebar item: the soft highlight behind it marks it.
+        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush", "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush" })
+            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
     }
 
     private static void Kopuz(ResourceDictionary themed, Palette palette)
@@ -198,8 +201,8 @@ internal static class Theme
         Set(Alpha(muted, .45), "TextFillColorDisabledBrush");
         Set(accent, "SelectorBarItemPillFill", "AccentFillColorDefaultBrush", "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
             "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed", "ToggleSwitchFillOn",
-            "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed", "NavigationViewSelectionIndicatorForeground",
-            "ListViewItemSelectionIndicatorBrush", "ProgressBarForeground", "ProgressRingForegroundThemeBrush",
+            "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed",
+            "ProgressBarForeground", "ProgressRingForegroundThemeBrush",
             "AccentControlElevationBorderBrush", "SystemControlHighlightAccentBrush", "TextControlBorderBrushFocused",
             "RadioButtonOuterEllipseCheckedFill", "CheckBoxCheckBackgroundFillChecked", "InfoBadgeBackground");
         Set(Alpha(accent, .9), "AccentFillColorSecondaryBrush", "RadioButtonOuterEllipseCheckedFillPointerOver",
