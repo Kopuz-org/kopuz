@@ -149,6 +149,7 @@ dependencies {
     val bom = platform(libs.compose.bom)
     implementation(bom)
     implementation(libs.compose.material3)
+    implementation(libs.material.kolor)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)

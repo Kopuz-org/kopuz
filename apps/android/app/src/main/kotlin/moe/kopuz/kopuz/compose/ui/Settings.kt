@@ -398,6 +398,7 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
                 }
             }
         } else {
+            item { MaterialColorOptions() }
             item {
                 SettingsGroup(t("theme")) {
                     cell {
@@ -471,9 +472,21 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
     }
 }
 
+@Composable
+internal fun MaterialColorOptions() {
+    val context = LocalContext.current
+    val selected by UiStyles.colors.collectAsStateWithLifecycle()
+    SettingsGroup(t("colors")) {
+        MaterialColors.entries.forEach { source ->
+            option(t(source.label), selected == source) { UiStyles.setColors(context, source) }
+        }
+    }
+}
+
 /** The wallpaper's own scheme, for previewing Material You while the Kopuz style is showing. */
 @Composable
 internal fun wallpaperScheme(): androidx.compose.material3.ColorScheme {
+    if (!kopuzLook()) return MaterialTheme.colorScheme
     val context = LocalContext.current
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     return remember(dark, androidx.compose.ui.platform.LocalConfiguration.current) {

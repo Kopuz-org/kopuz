@@ -1,31 +1,44 @@
 package moe.kopuz.kopuz.compose.ui
 
+import android.app.WallpaperColors
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import android.content.Context
+import androidx.core.content.edit
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.materialkolor.material3.dynamicColorScheme
+import kopuz.v1.KopuzOuterClass.ConfigView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kopuz.v1.KopuzOuterClass.ConfigView
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withContext
+import moe.kopuz.kopuz.compose.Art
+import moe.kopuz.kopuz.compose.KopuzViewModel
 
 /** One of Kopuz's thirteen-color themes, the same ones the desktop app draws with. */
 @Immutable
@@ -269,6 +282,9 @@ object UiStyles {
     private const val PREFS = "kopuz"
     private const val KEY = "ui_style"
     private const val MODE = "dark_mode"
+    private const val COLORS = "material_colors"
+    private val colorsState = MutableStateFlow(MaterialColors.Phone)
+    val colors: StateFlow<MaterialColors> = colorsState
     private val state = MutableStateFlow(UiStyle.MaterialYou)
     val style: StateFlow<UiStyle> = state
     private val modeState = MutableStateFlow(DarkMode.System)
@@ -277,18 +293,29 @@ object UiStyles {
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         state.value = UiStyle.entries.firstOrNull { it.key == prefs.getString(KEY, null) } ?: UiStyle.MaterialYou
+        colorsState.value = MaterialColors.entries.firstOrNull { it.key == prefs.getString(COLORS, null) } ?: MaterialColors.Phone
         modeState.value = DarkMode.entries.firstOrNull { it.key == prefs.getString(MODE, null) } ?: DarkMode.System
     }
 
     fun set(context: Context, style: UiStyle) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, style.key).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY, style.key) }
         state.value = style
     }
 
+    fun setColors(context: Context, colors: MaterialColors) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(COLORS, colors.key) }
+        colorsState.value = colors
+    }
+
     fun setMode(context: Context, mode: DarkMode) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(MODE, mode.key).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(MODE, mode.key) }
         modeState.value = mode
     }
+}
+
+enum class MaterialColors(val key: String, val label: String) {
+    Phone("phone", "phone_colors"),
+    Album("album", "album_colors"),
 }
 
 /** Whether Material You draws light or dark: with the system, or pinned to one. */
@@ -310,13 +337,28 @@ private val KopuzShapes = Shapes(
     extraExtraLarge = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
 )
 
-/**
- * Material You draws with the wallpaper's dynamic colors and Expressive motion; the Kopuz style
- * draws with the theme the config names, the desktop's copper on black by default.
- */
+/** Only collect artwork in album mode. A track change cancels any in-flight palette work. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@Composable
+private fun albumScheme(viewModel: KopuzViewModel, dark: Boolean): ColorScheme? {
+    val schemes = remember(viewModel, dark) {
+        viewModel.player.map { player -> player?.takeIf { it.hasRow() }?.row?.key }
+            .distinctUntilChanged()
+            .mapLatest { key ->
+                if (key.isNullOrBlank()) return@mapLatest null
+                val cover = viewModel.cover(Art.Track(key), hq = false) ?: return@mapLatest null
+                withContext(Dispatchers.Default) {
+                    val seed = WallpaperColors.fromBitmap(cover.asAndroidBitmap()).primaryColor.toArgb()
+                    dynamicColorScheme(seedColor = Color(seed), isDark = dark)
+                }
+            }
+    }
+    return schemes.collectAsStateWithLifecycle(initialValue = null).value
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Unit) {
+fun KopuzTheme(view: ConfigView?, style: UiStyle, viewModel: KopuzViewModel, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val mode by UiStyles.mode.collectAsState()
     val dark = when (mode) {
@@ -325,8 +367,10 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Uni
         DarkMode.Dark -> true
     }
     val choice = if (style == UiStyle.Kopuz) resolveTheme(view) else ThemeChoice.System
+    val colors by UiStyles.colors.collectAsStateWithLifecycle()
+    val album = if (style == UiStyle.MaterialYou && colors == MaterialColors.Album) albumScheme(viewModel, dark) else null
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val (scheme, extra) = remember(choice, dark, configuration) {
+    val (scheme, extra) = remember(choice, dark, configuration, album) {
         when (choice) {
             is ThemeChoice.Fixed -> choice.palette.colorScheme() to KopuzColors(
                 progress = Color(choice.palette.progress),
@@ -334,7 +378,7 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, content: @Composable () -> Uni
                 accentSoft = Color(choice.palette.accentSoft),
             )
             ThemeChoice.System -> {
-                val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                val scheme = album ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
                 scheme to KopuzColors(progress = scheme.primary, highlight = scheme.tertiary, accentSoft = scheme.inversePrimary)
             }
         }

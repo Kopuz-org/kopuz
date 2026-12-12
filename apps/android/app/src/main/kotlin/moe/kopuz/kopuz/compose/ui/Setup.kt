@@ -229,7 +229,9 @@ private fun LazyListScope.lookStep(viewModel: KopuzViewModel) {
         val context = LocalContext.current
         val wallpaper = wallpaperScheme()
         SettingsGroup(t("ui_style")) { styleOptions(style, view, wallpaper) { UiStyles.set(context, it) } }
-        if (style == UiStyle.Kopuz) {
+        if (style == UiStyle.MaterialYou) {
+            MaterialColorOptions()
+        } else {
             val current = view?.config?.theme.orEmpty().ifBlank { DEFAULT_THEME }
             Text(
                 t("theme"),
