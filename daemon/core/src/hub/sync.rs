@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use api::{ApiError, ApiEvent, ErrorCode, HubSyncStatus, Table};
 use config::Source;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryFutureExt};
 use hub_proto::tonic::Code;
 use hub_proto::v1::sync_service_client::SyncServiceClient;
 use hub_proto::v1::{EncryptedOp, IncomingOp, PullOpsRequest, PushOpsRequest, WatchOpsRequest};
@@ -613,23 +613,18 @@ impl HubSyncService {
             Err(status) => return WatchExit::Failed(map_hub_status(status)),
         };
 
-        let mut stream = match client.watch_ops(request).await {
-            Ok(resp) => resp.into_inner(),
-            Err(status) if status.code() == Code::Unauthenticated => {
-                let _ = self.hub.refresh_access_token(&token).await;
-                return WatchExit::Failed(ApiError::new(
-                    ErrorCode::SourceAuthExpired,
-                    "hub access token refreshed; reconnecting WatchOps",
-                ));
-            }
-            Err(status) => return WatchExit::Failed(map_hub_status(status)),
-        };
-
-        self.with_state(|s| {
-            s.connected = true;
-            s.last_error = None;
-        });
-        self.session.invalidate(Table::Hub);
+        let stream = client
+            .watch_ops(request)
+            .map_ok(|response| {
+                self.with_state(|s| {
+                    s.connected = true;
+                    s.last_error = None;
+                });
+                self.session.invalidate(Table::Hub);
+                response.into_inner()
+            })
+            .try_flatten_stream();
+        tokio::pin!(stream);
 
         let mut periodic = tokio::time::interval(PERIODIC_SYNC_INTERVAL);
         periodic.tick().await;
@@ -648,6 +643,13 @@ impl HubSyncService {
                             .hub_sync_advance_cursor(&user_id, &hub_url, op.server_seq, unix_now_secs())
                             .await;
                         self.session.invalidate(Table::Hub);
+                    }
+                    Some(Err(status)) if status.code() == Code::Unauthenticated => {
+                        let _ = self.hub.refresh_access_token(&token).await;
+                        return WatchExit::Failed(ApiError::new(
+                            ErrorCode::SourceAuthExpired,
+                            "hub access token refreshed; reconnecting WatchOps",
+                        ));
                     }
                     Some(Err(status)) => return WatchExit::Failed(map_hub_status(status)),
                     None => return WatchExit::ConfigChanged,
@@ -735,6 +737,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct MockSyncServer {
         store: Arc<AsyncMutex<MockSyncStore>>,
+        watch_started: Arc<tokio::sync::Notify>,
     }
 
     #[hub_proto::tonic::async_trait]
@@ -804,7 +807,8 @@ mod tests {
             &self,
             _request: Request<WatchOpsRequest>,
         ) -> Result<Response<Self::WatchOpsStream>, Status> {
-            Ok(Response::new(Box::pin(tokio_stream::empty())))
+            self.watch_started.notify_one();
+            std::future::pending().await
         }
 
         async fn put_snapshot(
@@ -876,10 +880,7 @@ mod tests {
         (dir, database, sync)
     }
 
-    #[tokio::test]
-    async fn e2ee_sync_pushes_ciphertext_and_converges_on_peer_device() {
-        let server = MockSyncServer::default();
-        let store = server.store.clone();
+    async fn serve_sync(server: MockSyncServer) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let incoming = TcpListenerStream::new(listener);
@@ -889,7 +890,36 @@ mod tests {
                 .serve_with_incoming(incoming)
                 .await;
         });
-        let url = format!("http://{addr}");
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn pending_watch_does_not_block_local_favorites() {
+        let server = MockSyncServer::default();
+        let url = serve_sync(server.clone()).await;
+        let (_dir, db, sync) = build_device(&url, "device-a").await;
+        let worker = sync.spawn();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            server.watch_started.notified().await;
+            db.set_favorite(Source::default().as_str(), "first-song", true)
+                .await
+                .unwrap();
+            sync.session.invalidate(Table::Favorites);
+            while server.store.lock().await.ops.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a favorite must sync before the first watch response");
+        worker.abort();
+        assert_eq!(server.store.lock().await.ops[0].namespace, NS_FAVORITES);
+    }
+
+    #[tokio::test]
+    async fn e2ee_sync_pushes_ciphertext_and_converges_on_peer_device() {
+        let server = MockSyncServer::default();
+        let store = server.store.clone();
+        let url = serve_sync(server).await;
 
         let (_dir_a, db_a, sync_a) = build_device(&url, "device-a").await;
         let (_dir_b, db_b, sync_b) = build_device(&url, "device-b").await;

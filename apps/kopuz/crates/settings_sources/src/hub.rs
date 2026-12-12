@@ -761,7 +761,9 @@ impl Render for HubAccount {
         let sync_status = self.sync.read(cx).value().cloned().unwrap_or_default();
         let sync_summary: SharedString = if !hub_cfg.hub_sync_enabled {
             t("hub_sync_status_off")
-        } else if status.signed_in && !key_status.present {
+        } else if !status.signed_in {
+            t("source_signed_out")
+        } else if !key_status.present {
             t("hub_key_needed")
         } else if sync_status.syncing {
             t("hub_sync_status_syncing")
