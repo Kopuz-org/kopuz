@@ -12,6 +12,12 @@ grpcKotlin = "1.5.0"
 javascriptengine = "1.0.0"
 
 [libraries]
+exoplayer = { module = "androidx.media3:media3-exoplayer", version = "1.10.1" }
+translate = { module = "com.google.mlkit:translate", version = "17.0.3" }
+language-id = { module = "com.google.mlkit:language-id", version = "17.0.6" }
+tasks = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "coroutines" }
+reorderable = { module = "sh.calvin.reorderable:reorderable", version = "3.1.0" }
+junit = { module = "junit:junit", version = "4.13.2" }
 material-kolor = { module = "com.materialkolor:material-kolor-material3", version = "6.1.0" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }

@@ -2,6 +2,14 @@
 
 package moe.kopuz.kopuz.compose.ui
 
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material3.Checkbox
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
@@ -158,7 +166,9 @@ fun MiniPlayer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                Cover(Art.Track(track.key), false, cover, CircleShape, Modifier.size(46.dp))
+                androidx.compose.animation.Crossfade(track.key, animationSpec = if (LocalReduceMotion.current) androidx.compose.animation.core.snap() else tween(260), label = "mini art") {
+                    Cover(Art.Track(it), false, cover, CircleShape, Modifier.size(46.dp))
+                }
                 if (track.durationMs > 0) MiniProgress(playhead, track.durationMs)
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -224,6 +234,12 @@ fun NowPlaying(
     playingFrom: String? = null,
     onPlayingFrom: (() -> Unit)? = null,
 ) {
+    val pip = (androidx.activity.compose.LocalActivity.current as? moe.kopuz.kopuz.compose.MainActivity)?.inPicture == true
+    if (pip) {
+        if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.fillMaxSize())
+        else Cover(Art.Track(track.key), true, cover, RectangleShape, Modifier.fillMaxSize())
+        return
+    }
     if (kopuzLook()) {
         KopuzNowPlaying(track, player, playhead, favorite, queue, cover, onClose, viewModel, actions, playingFrom, onPlayingFrom)
         return
@@ -240,26 +256,11 @@ fun NowPlaying(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = onClose, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Rounded.KeyboardArrowDown, t("close"))
                 }
-                Column(
-                    Modifier.weight(1f).padding(horizontal = 8.dp)
-                        .then(if (onPlayingFrom != null) Modifier.clickable(onClick = onPlayingFrom) else Modifier),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        t(if (playingFrom != null) "playing_from" else "now_playing"), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                    )
-                    if (playingFrom != null) {
-                        Text(
-                            playingFrom, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        )
-                    }
-                }
+                PlayerHeading(track, viewModel, playingFrom, onPlayingFrom) { pane = null }
                 NowPlayingMenu(viewModel, track, player, actions)
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(bottom = 12.dp)) {
@@ -272,12 +273,13 @@ fun NowPlaying(
                             Pane.Queue -> QueueSheet(
                                 queue, player?.queue?.takeIf { it.hasIndex() }?.index, cover,
                                 onJump = viewModel::jump, onRemove = viewModel::removeFromQueue,
+                                onMove = viewModel::moveQueue, onSave = actions?.saveSelection,
                             )
-                            Pane.Lyrics -> LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxSize())
-                            null -> Cover(
-                                Art.Track(track.key), hq = true, cover = cover,
-                                shape = MaterialTheme.shapes.extraLargeIncreased,
-                                modifier = Modifier.aspectRatio(1f)
+                            Pane.Lyrics -> LyricsView(track, player, viewModel, Modifier.fillMaxSize())
+                            null -> if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.fillMaxSize())
+                            else PlayerArtwork(
+                                track, player?.phase == Phase.PHASE_PLAYING, viewModel, cover,
+                                Modifier.aspectRatio(1f)
                                     .trackSwipe(onNext = viewModel::next, onPrevious = viewModel::previous, onDown = onClose),
                             )
                         }
@@ -468,6 +470,12 @@ internal fun Backdrop(track: TrackInfo, cover: CoverLoader, view: ConfigView?) {
 private const val DEFAULT_BLUR = 80
 private const val DEFAULT_DARKENING = 60
 
+internal fun List<QueueItem>.moved(from: Int, to: Int): List<QueueItem> =
+    toMutableList().apply { add(to, removeAt(from)) }
+
+internal fun List<QueueItem>.selectedTracks(positions: Set<Int>): List<TrackInfo> =
+    filter { it.index in positions }.map { it.track }
+
 @Composable
 internal fun QueueSheet(
     queue: List<QueueItem>,
@@ -475,6 +483,8 @@ internal fun QueueSheet(
     cover: CoverLoader,
     onJump: (Int) -> Unit,
     onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
+    onSave: ((List<TrackInfo>) -> Unit)?,
 ) {
     val haptics = rememberHaptics()
     val kopuz = kopuzLook()
@@ -482,6 +492,16 @@ internal fun QueueSheet(
     val currentPosition = remember(queue, currentIndex) { queue.indexOfFirst { it.index == currentIndex } }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = currentPosition.coerceAtLeast(0))
     val scope = rememberCoroutineScope()
+    // Queue indexes are occurrence IDs for this snapshot, including repeated tracks.
+    var selected by remember(queue) { mutableStateOf<Set<Int>?>(null) }
+    var order by remember(queue) { mutableStateOf(queue) }
+    val reorder = rememberReorderableLazyListState(list) { from, to ->
+        if (from.index in order.indices && to.index in order.indices) {
+            order = order.moved(from.index, to.index)
+            haptics.tick()
+        }
+    }
+    BackHandler(enabled = selected != null) { selected = null }
     suspend fun centerCurrent() {
         val height = snapshotFlow { list.layoutInfo.viewportSize.height }.first { it > 0 }
         list.scrollToItem(currentPosition, -height / 3)
@@ -491,7 +511,25 @@ internal fun QueueSheet(
         if (currentPosition >= 0) centerCurrent()
     }
     Column(Modifier.fillMaxSize()) {
-        if (!kopuz && currentPosition >= 0) {
+        val selection = selected
+        if (selection != null && onSave != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { selected = null }) { Icon(Icons.Rounded.Close, t("cancel")) }
+                Text(t("library_selected", "count" to selection.size), Modifier.weight(1f), maxLines = 1)
+                val all = selection.size == queue.size
+                IconButton(onClick = { selected = if (all) emptySet() else queue.map { it.index }.toSet() }) {
+                    Icon(if (all) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                        t(if (all) "deselect_all_tracks" else "select_all_tracks"))
+                }
+                FilledTonalIconButton(
+                    enabled = selection.isNotEmpty(),
+                    onClick = {
+                        onSave(queue.selectedTracks(selection))
+                        selected = null
+                    },
+                ) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, t("add_to_playlist")) }
+            }
+        } else if (currentPosition >= 0) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val upcoming = queue.lastIndex - currentPosition
                 TextButton(
@@ -511,6 +549,11 @@ internal fun QueueSheet(
                 ) {
                     Text(t("queue_next_up") + " · " + upcoming, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (onSave != null) {
+                    IconButton(onClick = { selected = queue.map { it.index }.toSet() }) {
+                        Icon(Icons.Rounded.Checklist, t("save_queue_as_playlist"))
+                    }
+                }
             }
         }
         LazyColumn(
@@ -518,49 +561,77 @@ internal fun QueueSheet(
             contentPadding = PaddingValues(vertical = if (kopuz) 0.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(if (kopuz) 0.dp else ListItemDefaults.SegmentedGap),
         ) {
-            itemsIndexed(queue, key = { _, item -> "${item.index}:${item.track.key}" }) { index, item ->
-                val current = item.index == currentIndex
-                val shapes = ListItemDefaults.segmentedShapes(index, queue.size)
-                val remove = {
-                    haptics.confirm()
-                    onRemove(item.index)
-                }
-                val dismiss = rememberSwipeToDismissBoxState()
-                LaunchedEffect(dismiss.currentValue) {
-                    if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
-                        if (!current) remove()
-                        dismiss.reset()
+            itemsIndexed(order, key = { _, item -> "${item.index}:${item.track.key}" }) { index, item ->
+                ReorderableItem(reorder, key = "${item.index}:${item.track.key}") {
+                    val current = item.index == currentIndex
+                    val shapes = ListItemDefaults.segmentedShapes(index, queue.size)
+                    val remove = {
+                        haptics.confirm()
+                        onRemove(item.index)
                     }
-                }
-                SwipeToDismissBox(
-                    state = dismiss,
-                    modifier = if (current) Modifier else Modifier.semantics {
-                        customActions = listOf(CustomAccessibilityAction(removeLabel) { remove(); true })
-                    },
-                    enableDismissFromStartToEnd = !current,
-                    enableDismissFromEndToStart = !current,
-                    backgroundContent = {
-                        if (dismiss.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
-                            Modifier.fillMaxSize().clip(if (kopuz) RectangleShape else shapes.shape)
-                                .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
-                            contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
-                        ) { Icon(Icons.Rounded.Close, t("remove"), tint = MaterialTheme.colorScheme.onErrorContainer) }
-                    },
-                ) {
-                    GroupItem(
-                        shapes = shapes,
-                        selected = current,
-                        onClick = { haptics.tick(); onJump(item.index) },
-                        colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        leadingContent = rowImage {
-                            Cover(
-                                Art.Track(item.track.key), false, cover,
-                                if (kopuz) RoundedCornerShape(6.dp) else MaterialTheme.shapes.medium,
-                                Modifier.size(if (kopuz) 40.dp else 48.dp),
-                            )
+                    val dismiss = rememberSwipeToDismissBoxState()
+                    LaunchedEffect(dismiss.currentValue) {
+                        if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
+                            if (!current) remove()
+                            dismiss.reset()
+                        }
+                    }
+                    SwipeToDismissBox(
+                        state = dismiss,
+                        modifier = if (selection != null) Modifier else Modifier.semantics {
+                            customActions = buildList {
+                                if (!current) add(CustomAccessibilityAction(removeLabel) { remove(); true })
+                                if (index > 0) add(CustomAccessibilityAction(t("move_up")) { onMove(item.index, queue[index - 1].index); true })
+                                if (index < queue.lastIndex) add(CustomAccessibilityAction(t("move_down")) { onMove(item.index, queue[index + 1].index); true })
+                            }
                         },
-                        supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    ) { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        enableDismissFromStartToEnd = !current && selection == null,
+                        enableDismissFromEndToStart = !current && selection == null,
+                        backgroundContent = {
+                            if (dismiss.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
+                                Modifier.fillMaxSize().clip(if (kopuz) RectangleShape else shapes.shape)
+                                    .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 24.dp),
+                                contentAlignment = if (dismiss.dismissDirection == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
+                            ) { Icon(Icons.Rounded.Close, t("remove"), tint = MaterialTheme.colorScheme.onErrorContainer) }
+                        },
+                    ) {
+                        GroupItem(
+                            shapes = shapes,
+                            selected = selection?.contains(item.index) ?: current,
+                            onClick = {
+                                haptics.tick()
+                                if (selection == null) onJump(item.index)
+                                else selected = if (item.index in selection) selection - item.index else selection + item.index
+                            },
+                            trailingContent = {
+                                if (selection != null) {
+                                    Checkbox(checked = item.index in selection, onCheckedChange = null)
+                                } else if (queue.size > 1) {
+                                    Box(
+                                        Modifier.size(48.dp).draggableHandle(
+                                            onDragStarted = { haptics.longPress() },
+                                            onDragStopped = {
+                                                val destination = order.indexOfFirst { it.index == item.index }
+                                                if (destination >= 0 && queue[destination].index != item.index) {
+                                                    onMove(item.index, queue[destination].index)
+                                                }
+                                                order = queue
+                                            },
+                                        ), contentAlignment = Alignment.Center,
+                                    ) { Icon(Icons.Rounded.DragHandle, t("palette_hint_move")) }
+                                }
+                            },
+                            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                            leadingContent = rowImage {
+                                Cover(
+                                    Art.Track(item.track.key), false, cover,
+                                    if (kopuz) RoundedCornerShape(6.dp) else MaterialTheme.shapes.medium,
+                                    Modifier.size(if (kopuz) 40.dp else 48.dp),
+                                )
+                            },
+                            supportingContent = { Text(item.track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        ) { Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
                 }
             }
         }

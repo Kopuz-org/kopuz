@@ -860,6 +860,13 @@ impl api::LibraryApi for LocalApi {
         self.catalog()?.search_suggestions(&query).await
     }
 
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<api::SponsorSegment>, ApiError> {
+        let Some(url) = self.library()?.track_web_url(&key).await? else {
+            return Ok(Vec::new());
+        };
+        crate::sponsorblock::lookup(&url).await
+    }
+
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError> {
         self.library()?.track_web_url(&key).await
     }

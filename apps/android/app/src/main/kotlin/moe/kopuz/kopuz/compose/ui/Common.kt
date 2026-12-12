@@ -83,6 +83,7 @@ data class TrackActions(
     val openAlbum: ((TrackInfo) -> Unit)?,
     val openArtist: ((TrackInfo) -> Unit)?,
     val addToPlaylist: ((TrackInfo) -> Unit)? = null,
+    val saveSelection: ((List<TrackInfo>) -> Unit)? = null,
     val startRadio: ((TrackInfo) -> Unit)? = null,
     val download: ((TrackInfo) -> Unit)? = null,
     val removeAt: ((Int) -> Unit)? = null,
@@ -98,9 +99,10 @@ fun Cover(
     shape: Shape,
     modifier: Modifier = Modifier,
     placeholder: ImageVector = Icons.Rounded.MusicNote,
+    preview: ImageBitmap? = null,
 ) {
     val image by androidx.compose.runtime.key(art, hq) {
-        produceState<ImageBitmap?>(null) { value = cover(art, hq) }
+        produceState(preview) { cover(art, hq)?.let { value = it } }
     }
     Box(
         modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -275,7 +277,7 @@ private fun MenuEntry(label: String, icon: ImageVector, onClick: () -> Unit) {
  * anchor from the daemon recomposes only what reads the position, never the screen that holds it.
  */
 @Composable
-fun rememberPosition(playhead: StateFlow<Playhead>): State<Long> = produceState(playhead.value.now(), playhead) {
+fun rememberPosition(playhead: StateFlow<Playhead>): State<Long> = produceState(0L, playhead) {
     playhead.collectLatest { head ->
         value = head.now()
         while (head.playing) {

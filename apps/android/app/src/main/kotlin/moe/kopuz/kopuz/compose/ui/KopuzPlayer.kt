@@ -154,24 +154,14 @@ internal fun KopuzNowPlaying(
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton(Icons.Rounded.KeyboardArrowDown, t("close"), onClick = onClose, tone = Tone.Scrim)
-                Column(
-                    Modifier.weight(1f).then(if (onPlayingFrom != null) Modifier.clickable(onClick = onPlayingFrom) else Modifier),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        t(if (playingFrom != null) "playing_from" else "now_playing"),
-                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    playingFrom?.let {
-                        Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
-                }
+                PlayerHeading(track, viewModel, playingFrom, onPlayingFrom) { pane = null }
                 NowPlayingMenu(viewModel, track, player, actions)
             }
             when (pane) {
-                null -> Stage(track, cover, favorite, viewModel, Modifier.weight(1f).fillMaxWidth(), onClose)
+                null -> if (track.isVideo) MusicVideo(track, player, viewModel, Modifier.weight(1f).fillMaxWidth())
+                else Stage(track, cover, favorite, viewModel, Modifier.weight(1f).fillMaxWidth(), onClose)
                 else -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Cover(Art.Track(track.key), hq = false, cover = cover, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(56.dp))
@@ -179,7 +169,7 @@ internal fun KopuzNowPlaying(
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (pane) {
-                            Pane.Lyrics -> LyricsView(track.key, playhead, viewModel::lyrics, viewModel::seek, Modifier.fillMaxSize())
+                            Pane.Lyrics -> LyricsView(track, player, viewModel, Modifier.fillMaxSize())
                             else -> Column {
                                 QueueSheet(
                                     queue = queue,
@@ -187,6 +177,8 @@ internal fun KopuzNowPlaying(
                                     cover = cover,
                                     onJump = viewModel::jump,
                                     onRemove = viewModel::removeFromQueue,
+                                    onMove = viewModel::moveQueue,
+                                    onSave = actions?.saveSelection,
                                 )
                             }
                         }

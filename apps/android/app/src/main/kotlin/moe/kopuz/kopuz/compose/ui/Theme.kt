@@ -1,6 +1,5 @@
 package moe.kopuz.kopuz.compose.ui
 
-import android.app.WallpaperColors
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -20,14 +19,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.materialkolor.hct.Hct
+import com.materialkolor.ktx.themeColorOrNull
 import com.materialkolor.material3.dynamicColorScheme
+import com.materialkolor.material3.ktx.animateColorScheme
+import com.materialkolor.palettes.TonalPalette
 import kopuz.v1.KopuzOuterClass.ConfigView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -337,6 +340,27 @@ private val KopuzShapes = Shapes(
     extraExtraLarge = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
 )
 
+/** Give surfaces a stronger share of the cover hue while keeping distinct Material tone steps. */
+internal fun artworkColors(seed: Color, dark: Boolean): ColorScheme {
+    val scheme = dynamicColorScheme(seedColor = seed, isDark = dark)
+    val color = Hct.fromInt(seed.toArgb())
+    val palette = TonalPalette.fromHueAndChroma(color.hue, color.chroma.coerceIn(24.0, 38.0))
+    fun tone(night: Int, day: Int) = Color(palette.tone(if (dark) night else day))
+    val surface = tone(8, 95)
+    return scheme.copy(
+        background = surface,
+        surface = surface,
+        surfaceDim = tone(6, 86),
+        surfaceBright = tone(24, 98),
+        surfaceContainerLowest = tone(4, 99),
+        surfaceContainerLow = tone(11, 93),
+        surfaceContainer = tone(14, 91),
+        surfaceContainerHigh = tone(18, 88),
+        surfaceContainerHighest = tone(22, 85),
+        surfaceVariant = tone(26, 83),
+    )
+}
+
 /** Only collect artwork in album mode. A track change cancels any in-flight palette work. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
@@ -348,8 +372,7 @@ private fun albumScheme(viewModel: KopuzViewModel, dark: Boolean): ColorScheme? 
                 if (key.isNullOrBlank()) return@mapLatest null
                 val cover = viewModel.cover(Art.Track(key), hq = false) ?: return@mapLatest null
                 withContext(Dispatchers.Default) {
-                    val seed = WallpaperColors.fromBitmap(cover.asAndroidBitmap()).primaryColor.toArgb()
-                    dynamicColorScheme(seedColor = Color(seed), isDark = dark)
+                    cover.themeColorOrNull(maxColors = 64, sampleArea = 128 * 128)?.let { artworkColors(it, dark) }
                 }
             }
     }
@@ -383,14 +406,20 @@ fun KopuzTheme(view: ConfigView?, style: UiStyle, viewModel: KopuzViewModel, con
             }
         }
     }
+    val reduceMotion = view?.config?.reduceAnimations == true
+    val rendered = if (style == UiStyle.MaterialYou && colors == MaterialColors.Album && !reduceMotion) {
+        androidx.compose.runtime.key(dark) {
+            animateColorScheme(scheme, animationSpec = { androidx.compose.animation.core.tween(320) })
+        }
+    } else scheme
     CompositionLocalProvider(
         LocalKopuzColors provides extra,
         LocalUiStyle provides style,
-        LocalReduceMotion provides (view?.config?.reduceAnimations == true),
+        LocalReduceMotion provides reduceMotion,
         LocalShowRowImages provides (view?.config?.showRowImages != false),
     ) {
         MaterialExpressiveTheme(
-            colorScheme = scheme,
+            colorScheme = rendered,
             motionScheme = if (style == UiStyle.Kopuz) MotionScheme.standard() else MotionScheme.expressive(),
             shapes = if (style == UiStyle.Kopuz) KopuzShapes else Shapes(),
             content = content,

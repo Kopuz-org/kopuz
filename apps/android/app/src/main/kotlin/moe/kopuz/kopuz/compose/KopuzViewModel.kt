@@ -72,6 +72,10 @@ data class LibraryState(
 )
 
 class KopuzViewModel(app: Application) : AndroidViewModel(app) {
+    val sponsorBlock = PhoneOption(app, "skip_sponsors")
+    val hideGenerated = PhoneOption(app, "hide_generated")
+    val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
+    val motionArtwork = PhoneOption(app, "motion_artwork")
     private var daemon: Daemon? = null
 
     private val _library = MutableStateFlow(LibraryState())
@@ -135,6 +139,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
             }
             daemon = started.getOrNull() ?: return@launch
             launch { followEvents() }
+            launch { followSponsors() }
             refresh()
         }
     }
@@ -414,6 +419,7 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     fun play(tracks: List<TrackInfo>, index: Int) = command { play(tracks.map { it.key }, index) }
     fun shuffle(tracks: List<TrackInfo>) = command { play(tracks.map { it.key }, 0, shuffle = true) }
     fun jump(index: Int) = command { jump(index) }
+    fun moveQueue(from: Int, to: Int) = command { moveQueue(from, to) }
     fun removeFromQueue(index: Int) = command { removeFromQueue(index) }
 
     fun playNext(track: TrackInfo) = command {
@@ -508,6 +514,9 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
         _playhead.update { it.copy(ms = positionMs, atElapsed = SystemClock.elapsedRealtime()) }
         command { seek(positionMs) }
     }
+
+    fun cachedCover(art: Art, hq: Boolean): ImageBitmap? =
+        covers.get("${art.id}:$hq") ?: if (hq) covers.get("${art.id}:false") else null
 
     /** A cover, decoded once and kept while it is in use. */
     suspend fun cover(art: Art, hq: Boolean): ImageBitmap? {

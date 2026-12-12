@@ -60,6 +60,8 @@ service Kopuz {
   rpc Search(SearchRequest) returns (SearchResults);
   rpc GetSearchSuggestions(SearchSuggestionsRequest) returns (SearchSuggestions);
   rpc GetTrackWebUrl(TrackWebUrlRequest) returns (WebUrl);
+  // Only requested when the listener enables SponsorBlock.
+  rpc GetSponsorSegments(TrackRef) returns (SponsorSegments);
   rpc GetAlbumWebUrl(AlbumWebUrlRequest) returns (WebUrl);
   rpc GetCatalog(CatalogRequest) returns (CatalogPage);
   rpc GetCatalogDetail(CatalogDetailRequest) returns (CatalogDetail);
@@ -2868,6 +2870,14 @@ message ArtworkRequest {
 }
 
 // The picture follows the playing cut's position anchor one to one.
+message SponsorSegments {
+  message Segment {
+    uint64 start_ms = 1;
+    uint64 end_ms = 2;
+  }
+  repeated Segment items = 1;
+}
+
 message VideoRequest {
   // A queued track whose version is the video.
   string key = 1;

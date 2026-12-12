@@ -155,7 +155,12 @@ import kopuz.v1.KopuzOuterClass.SearchResults
 import kopuz.v1.KopuzOuterClass.TrackInfo
 import moe.kopuz.kopuz.compose.Art
 import moe.kopuz.kopuz.compose.KopuzViewModel
+import moe.kopuz.kopuz.compose.filtered
 import moe.kopuz.kopuz.compose.LibraryState
+import moe.kopuz.kopuz.compose.PlaylistWidget
+import moe.kopuz.kopuz.compose.identifySong
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.ui.platform.LocalContext
 
 private sealed interface Route {
     data object Home : Route
@@ -171,6 +176,7 @@ private sealed interface Route {
     data class Folder(val path: String, val name: String) : Route
     data object Favorites : Route
     data object Activity : Route
+    data object Podcasts : Route
     data object Downloads : Route
     data object DownloaderSettings : Route
     data class SettingsSub(val page: SettingsPage) : Route
@@ -211,9 +217,18 @@ fun KopuzApp(
     val route = stack.last()
 
     LaunchedEffect(Unit) { viewModel.notices.collect { snackbar.showSnackbar(it) } }
-    LaunchedEffect(shortcut, library.tracks.isNotEmpty()) {
+    val context = LocalContext.current
+    var choosing by rememberSaveable { mutableStateOf<Int?>(null) }
+    choosing?.let { id ->
+        PlaylistPicker(library.playlists, viewModel::cover, { choosing = null }, {
+            PlaylistWidget.bind(context, id, it)
+            choosing = null
+        }, null)
+    }
+    LaunchedEffect(shortcut, library.loading, library.tracks.isNotEmpty()) {
         when (shortcut) {
             null -> return@LaunchedEffect
+            "identify" -> identifySong(context)
             "search" -> { expanded = false; stack.clear(); stack += Route.Search }
             "library" -> { expanded = false; stack.clear(); stack += Route.Library }
             "shuffle" -> {
@@ -221,7 +236,25 @@ fun KopuzApp(
                 viewModel.shuffle(library.tracks)
                 expanded = true
             }
-            else -> if (shortcut.startsWith("shared:")) {
+            else -> if (shortcut.startsWith("voice:")) {
+                if (library.loading) return@LaunchedEffect
+                if (!moe.kopuz.kopuz.KopuzBrowserService.playSearch(shortcut.removePrefix("voice:"))) {
+                    moe.kopuz.kopuz.MediaSessionHelper.showNotReady()
+                }
+            } else if (shortcut.startsWith("playlist:") || shortcut.startsWith("choose:")) {
+                if (library.loading) return@LaunchedEffect
+                val id = shortcut.substringAfter(':').toIntOrNull()
+                if (id != null && PlaylistWidget.active(context, id)) {
+                    val target = PlaylistWidget.target(context, id)
+                    val item = library.playlists.find { it.id == target }
+                    if (item == null || shortcut.startsWith("choose:")) {
+                        if (library.playlists.isEmpty()) viewModel.notify(t("no_playlists_yet"))
+                        else choosing = id
+                    } else {
+                        viewModel.playContext(QueueContext.newBuilder().setPlaylist(QueueContext.Id.newBuilder().setId(item.id)).build())
+                    }
+                }
+            } else if (shortcut.startsWith("shared:")) {
                 val text = shortcut.removePrefix("shared:")
                 val link = Regex("https?://\\S+").find(text)?.value ?: text
                 val opened = viewModel.attempt { openListenLink(link) }.isSuccess
@@ -245,6 +278,9 @@ fun KopuzApp(
         openArtist = { t ->
             t.creditsList.firstNotNullOfOrNull { it.key.takeIf { _ -> it.hasKey() } }?.let { stack += Route.Artist(it) }
         },
+        saveSelection = if (capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE) {
+            { tracks -> adding = tracks }
+        } else null,
         addToPlaylist = if (capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE) {
             { t -> adding = listOf(t) }
         } else {
@@ -490,6 +526,7 @@ fun KopuzApp(
                 is Route.Folder -> FolderScreen(route.path, route.name, viewModel, current, favorites, actions, padding, nav)
                 Route.Favorites -> FavoritesScreen(viewModel, current, favorites, actions, padding, nav)
                 Route.Activity -> ActivityScreen(viewModel, padding, nav)
+                Route.Podcasts -> Podcasts(viewModel, padding, actions, current, favorites, ::back) { open(Route.Catalog(it)) }
                 Route.Downloads -> DownloadsScreen(viewModel, current, favorites, actions, padding, nav) { open(Route.DownloaderSettings) }
                 Route.DownloaderSettings -> DownloaderSettingsScreen(viewModel, padding, ::back)
                 is Route.Playlist -> {
@@ -726,6 +763,7 @@ private fun LibraryScreen(
     downloads: Boolean,
     viewModel: KopuzViewModel,
 ) {
+    val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     var openFolders by rememberSaveable { mutableStateOf(setOf<String>()) }
     var folderMenu by remember { mutableStateOf<kopuz.v1.KopuzOuterClass.PlaylistFolderInfo?>(null) }
     folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
@@ -760,6 +798,9 @@ private fun LibraryScreen(
                             IconButton(shapes = IconButtonDefaults.shapes(), onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
                             DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                                 listOfNotNull(
+                                    if (capabilities.podcastPages().isNotEmpty()) {
+                                        Triple(Route.Podcasts, "catalog_page_podcasts", Icons.Rounded.Radio)
+                                    } else null,
                                     Triple(Route.Genres, "genres", Icons.Rounded.Sell),
                                     Triple(Route.Folders, "folders", Icons.Rounded.Folder),
                                     Triple(Route.Activity, "activity", Icons.Rounded.BarChart),
@@ -1084,10 +1125,14 @@ private fun SearchScreen(
         }
     }
     Column(Modifier.fillMaxSize()) {
-        SearchField(query, { query = it }, t("search_placeholder"), Modifier
-                .fillMaxWidth()
-                .padding(top = padding.calculateTopPadding())
-                .padding(horizontal = 16.dp, vertical = 12.dp))
+        Row(Modifier.fillMaxWidth().padding(top = padding.calculateTopPadding()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchField(query, { query = it }, t("search_placeholder"), Modifier.weight(1f))
+            val context = LocalContext.current
+            FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { identifySong(context) }) {
+                Icon(Icons.Rounded.GraphicEq, t("identify_song"))
+            }
+        }
         val filters = capabilities.searchFiltersList
         if (filters.isNotEmpty()) {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1100,7 +1145,8 @@ private fun SearchScreen(
                 }
             }
         }
-        val found = results
+        val hideGenerated by viewModel.hideGenerated.enabled.collectAsStateWithLifecycle()
+        val found = remember(results, hideGenerated) { if (hideGenerated) results?.filtered() else results }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding())) {
             if (query.isNotBlank() && suggestions.isNotEmpty()) {
                 item(key = "suggestions") {

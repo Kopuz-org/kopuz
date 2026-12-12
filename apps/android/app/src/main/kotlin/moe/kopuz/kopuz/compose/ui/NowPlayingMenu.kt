@@ -17,7 +17,6 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,14 +46,13 @@ import moe.kopuz.kopuz.compose.Sleep
 import moe.kopuz.kopuz.compose.externalDevices
 import moe.kopuz.kopuz.compose.selectDevice
 import moe.kopuz.kopuz.compose.setSpeed
-import moe.kopuz.kopuz.compose.setVersion
 import moe.kopuz.kopuz.compose.stop
 
 private enum class Sheet { Speed, Sleep, Devices, Panels }
 
 private val SLEEP_MINUTES = listOf(5, 15, 30, 45, 60)
 
-/** Now Playing's overflow: speed, sleep timer, output device, song or video, stop, plugin panels, and the track's own menu. */
+/** Now Playing's overflow: speed, sleep timer, output device, stop, plugin panels, and the track's own menu. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.PlayerState?, actions: TrackActions?) {
@@ -63,6 +61,7 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
     val source = sources.firstOrNull { it.active }
     var menu by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<Sheet?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val sleep by viewModel.sleep.collectAsStateWithLifecycle()
     val panels by produceState(emptyList<K.PluginPanel>()) {
         value = viewModel.pluginPanels().filter { K.PanelPlace.PANEL_PLACE_NOW_PLAYING in it.placesList }
@@ -88,23 +87,21 @@ fun NowPlayingMenu(viewModel: KopuzViewModel, track: K.TrackInfo, player: K.Play
                     sheet = Sheet.Sleep
                 },
             )
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                DropdownMenuItem(text = { Text(t("system_output")) }, leadingIcon = { Icon(Icons.Rounded.Cast, null) }, onClick = {
+                    close()
+                    if (!android.media.MediaRouter2.getInstance(context).showSystemOutputSwitcher()) {
+                        viewModel.notify(t("system_output_unavailable"))
+                    }
+                })
+            }
             if (capabilities.externalDevices && source != null) {
                 DropdownMenuItem(text = { Text(t("output_device")) }, leadingIcon = { Icon(Icons.Rounded.Cast, null) }, onClick = {
                     close()
                     sheet = Sheet.Devices
                 })
             }
-            if (track.hasCounterpart()) {
-                val target = track.counterpart.version
-                DropdownMenuItem(
-                    text = { Text(t(if (target == K.TrackVersion.TRACK_VERSION_VIDEO) "track_version_video" else "track_version_song")) },
-                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, null) },
-                    onClick = {
-                        close()
-                        viewModel.command { setVersion(target) }
-                    },
-                )
-            }
+            ArtworkMenu(track, viewModel, close)
             if (panels.isNotEmpty()) {
                 DropdownMenuItem(text = { Text(t("plugins")) }, leadingIcon = { Icon(Icons.Rounded.Extension, null) }, onClick = {
                     close()

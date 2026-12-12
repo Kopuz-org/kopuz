@@ -85,6 +85,11 @@ class NowPlayingWidget : AppWidgetProvider() {
             I18n.ensure(context)
             val state = NowPlayingSurfaces.state
             return RemoteViews(context.packageName, R.layout.widget_now_playing).apply {
+                // Launcher RemoteViews use framework views and cannot read AppCompat tints.
+                setInt(R.id.widget_play, "setColorFilter", context.getColor(android.R.color.system_accent1_0))
+                for (id in listOf(R.id.widget_previous, R.id.widget_next)) {
+                    setInt(id, "setColorFilter", context.getColor(android.R.color.system_accent1_700))
+                }
                 setTextViewText(R.id.widget_title, state?.title ?: I18n.t("nothing_playing"))
                 setTextViewText(R.id.widget_artist, state?.artist ?: context.getString(R.string.app_name))
                 val art = state?.art
@@ -124,12 +129,11 @@ class PlaybackTile : TileService() {
     override fun onClick() {
         val state = NowPlayingSurfaces.state
         if (state == null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startActivityAndCollapse(NowPlayingSurfaces.openApp(this))
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+            val wrapper = androidx.core.service.quicksettings.PendingIntentActivityWrapper(
+                this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT, false,
+            )
+            androidx.core.service.quicksettings.TileServiceCompat.startActivityAndCollapse(this, wrapper)
             return
         }
         KopuzCore.load()

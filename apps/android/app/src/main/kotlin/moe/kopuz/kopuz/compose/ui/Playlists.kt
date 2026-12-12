@@ -84,19 +84,19 @@ fun PlaylistPicker(
     cover: CoverLoader,
     onDismiss: () -> Unit,
     onPick: (PlaylistInfo) -> Unit,
-    onNew: (String) -> Unit,
+    onNew: ((String) -> Unit)?,
 ) {
     var naming by remember { mutableStateOf(false) }
-    if (naming) {
+    if (naming && onNew != null) {
         NameDialog(t("add_playlist"), "", t("create"), onDismiss) { onNew(it) }
         return
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("add_to_playlist")) },
+        title = { Text(t(if (onNew == null) "playlists" else "add_to_playlist")) },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                item {
+                if (onNew != null) item {
                     ListItem(
                         modifier = Modifier.clickable { naming = true },
                         headlineContent = { Text(t("add_playlist")) },

@@ -164,6 +164,11 @@ class Daemon(socketPath: String) {
         stub.editQueue(QueueEditRequest.newBuilder().setJump(QueueEditRequest.Jump.newBuilder().setIndex(index)).build())
     }
 
+    suspend fun moveQueue(from: Int, to: Int) {
+        val move = QueueEditRequest.Move.newBuilder().setFrom(from).setTo(to)
+        stub.editQueue(QueueEditRequest.newBuilder().setMove(move).build())
+    }
+
     suspend fun removeFromQueue(index: Int) {
         stub.editQueue(QueueEditRequest.newBuilder().setRemove(QueueEditRequest.Remove.newBuilder().setIndex(index)).build())
     }

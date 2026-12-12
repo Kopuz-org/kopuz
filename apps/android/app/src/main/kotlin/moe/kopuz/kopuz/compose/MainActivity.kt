@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
@@ -17,6 +18,7 @@ import androidx.activity.SystemBarStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.luminance
@@ -32,12 +34,21 @@ import moe.kopuz.kopuz.compose.ui.KopuzTheme
 
 class MainActivity : ComponentActivity(), AppHost {
     private val viewModel: KopuzViewModel by viewModels()
+    var inPicture by androidx.compose.runtime.mutableStateOf(false)
+        private set
+
+    override fun onPictureInPictureModeChanged(active: Boolean, configuration: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(active, configuration)
+        inPicture = active
+    }
+
     private var resumed = false
     private var batteryExemptionPending = false
 
     private val mediaPermission =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            val granted = grants[Manifest.permission.READ_MEDIA_AUDIO] == true
+            if (grants.keys.none { it == audioPermission }) return@registerForActivityResult
+            val granted = MediaSessionHelper.hasMediaPermission(this)
             MediaReceiver.nativeOnAction(if (granted) "media-granted" else "media-denied")
             if (granted) viewModel.rescan()
         }
@@ -70,7 +81,7 @@ class MainActivity : ComponentActivity(), AppHost {
         moe.kopuz.kopuz.compose.ui.UiStyles.load(this)
         MediaSessionHelper.init(this)
         askForPermissions()
-        shortcut.value = intent?.let(::shortcutOf)
+        if (savedInstanceState == null) shortcut.value = intent?.let(::shortcutOf)
         publishShortcuts()
         setContent {
             val config by viewModel.config.collectAsStateWithLifecycle()
@@ -109,6 +120,7 @@ class MainActivity : ComponentActivity(), AppHost {
 
     /** A launcher shortcut, or text shared to Kopuz from another app. */
     private fun shortcutOf(intent: Intent): String? = when (intent.action) {
+        android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> "voice:" + intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
         Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { SHARED + it.trim() }
         else -> intent.getStringExtra(SHORTCUT)
     }
@@ -146,9 +158,14 @@ class MainActivity : ComponentActivity(), AppHost {
         super.onDestroy()
     }
 
+    private val audioPermission: String
+        get() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
     private fun askForPermissions() {
-        val wanted = listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val wanted = buildList {
+            add(audioPermission)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) mediaPermission.launch(wanted.toTypedArray())
     }
 
