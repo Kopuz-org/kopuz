@@ -82,6 +82,7 @@ pub struct ServerInfo {
 pub struct SubsonicClient {
     http: reqwest::Client,
     base_url: String,
+    pub(crate) bandcamp: bool,
     username: String,
     password: String,
     /// Memoized OpenSubsonic extension probe.
@@ -583,13 +584,19 @@ struct JukeboxPlaylistData {
 
 impl SubsonicClient {
     pub fn new(base_url: &str, username: &str, password: &str) -> Self {
+        let base_url = base_url.trim_end_matches('/');
+        let bandcamp = reqwest::Url::parse(base_url).is_ok_and(|url| {
+            matches!(url.host_str(), Some("bandcamp.com" | "www.bandcamp.com"))
+                && url.path() == "/api/subsonic"
+        });
         let http = utils::http::builder()
             .timeout(DEFAULT_TIMEOUT)
             .build()
             .unwrap_or_else(|_| utils::http::client());
         Self {
             http,
-            base_url: base_url.trim_end_matches('/').to_string(),
+            base_url: base_url.to_string(),
+            bandcamp,
             username: username.to_string(),
             password: if password.is_empty() {
                 "__missing_subsonic_secret__".to_string()
@@ -784,7 +791,9 @@ impl SubsonicClient {
                 vec![
                     ("query".to_string(), String::new()),
                     ("artistCount".to_string(), "0".to_string()),
+                    ("artistOffset".to_string(), "0".to_string()),
                     ("albumCount".to_string(), "0".to_string()),
+                    ("albumOffset".to_string(), "0".to_string()),
                     ("songCount".to_string(), count.to_string()),
                     ("songOffset".to_string(), offset.to_string()),
                 ],
@@ -1157,17 +1166,19 @@ impl SubsonicClient {
                 pairs.append_pair(&key, &value);
             }
             pairs.append_pair("id", item_id);
-            match quality {
-                StreamQuality::High => {
-                    pairs.append_pair("format", "raw");
-                }
-                StreamQuality::Normal => {
-                    pairs.append_pair("maxBitRate", "256");
-                    pairs.append_pair("format", "opus");
-                }
-                StreamQuality::Low => {
-                    pairs.append_pair("maxBitRate", "128");
-                    pairs.append_pair("format", "opus");
+            if !self.bandcamp {
+                match quality {
+                    StreamQuality::High => {
+                        pairs.append_pair("format", "raw");
+                    }
+                    StreamQuality::Normal => {
+                        pairs.append_pair("maxBitRate", "256");
+                        pairs.append_pair("format", "opus");
+                    }
+                    StreamQuality::Low => {
+                        pairs.append_pair("maxBitRate", "128");
+                        pairs.append_pair("format", "opus");
+                    }
                 }
             }
         }
@@ -1718,6 +1729,26 @@ mod tests {
         assert!(ext.sonic_similarity);
         assert!(ext.form_post);
         assert!(ext.index_based_queue);
+    }
+
+    #[test]
+    fn bandcamp_streams_use_the_purchase_id_and_native_format() {
+        let client = SubsonicClient::new("https://bandcamp.com/api/subsonic/", "alice", "pw");
+        let url = client
+            .stream_url_for_quality("track/42", StreamQuality::Low)
+            .unwrap();
+        let url = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(url.path(), "/api/subsonic/rest/stream.view");
+        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["id"], "track/42");
+        assert_eq!(params["f"], "json");
+        assert_eq!(
+            params["t"],
+            format!("{:x}", md5::compute(format!("pw{}", params["s"])))
+        );
+        assert!(!params.contains_key("format"));
+        assert!(!params.contains_key("maxBitRate"));
+        assert!(!SubsonicClient::new("https://example.org/api/subsonic", "alice", "pw").bandcamp);
     }
 
     #[test]

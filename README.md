@@ -93,6 +93,9 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
   exposed through one unified `MediaSource` layer, and the UI adapts to each
   source's capabilities (search, downloads, radio, discover, favorites sync,
   etc.) rather than hardcoding per-service behavior.
+- **Bandcamp** lets you stream purchases through its Subsonic beta. Generate
+  Subsonic credentials in Bandcamp's Fan Settings, then add a Subsonic source in
+  Kopuz with `https://bandcamp.com/api/subsonic` and those credentials.
 - **Clippsly Listener**: Add Clippsly in source settings, then sign in with your
   username and an App Password created at [clippsly.app](https://clippsly.app).
   Browse and stream your locker, download tracks, and upload audio files from
