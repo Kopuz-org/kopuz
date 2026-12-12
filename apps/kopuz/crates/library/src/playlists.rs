@@ -48,11 +48,11 @@ impl Library {
     pub(crate) fn playlist_tiles(&self, cx: &Context<Self>) -> Vec<Tile> {
         let query = self.filters().search.trim().to_lowercase();
         let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
-        let playing = self.playing.track();
         let capabilities = SourcesModel::global(cx).read(cx).capabilities();
         let model = PlaylistsModel::global(cx).read(cx);
         let playlist = |playlist: &PlaylistInfo| {
-            let mut tile = crate::grid::playlist_tile(playlist, playing);
+            let mut tile =
+                crate::grid::playlist_tile(playlist, self.playing.is_playlist(&playlist.id));
             tile.offline = self.playlist_offline.get(&playlist.id).cloned();
             // A server's playlists all come from it, which the Dioxus flat layout said on every card.
             if !capabilities.folders {
