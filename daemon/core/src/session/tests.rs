@@ -312,7 +312,7 @@ fn wav_bytes(seconds: u64) -> Vec<u8> {
     bytes
 }
 
-fn wav_factory(seconds: u64) -> SourceFactory {
+pub(crate) fn wav_factory(seconds: u64) -> SourceFactory {
     let bytes = wav_bytes(seconds);
     Box::new(move || Ok(player::decoder::from_stream(Cursor::new(bytes))))
 }
@@ -669,7 +669,7 @@ async fn drive_until(
     }
 }
 
-async fn wait_committed(api: &LocalApi) -> PlayerState {
+pub(crate) async fn wait_committed(api: &LocalApi) -> PlayerState {
     wait_state(api, "committed playback", |state| {
         state.phase == ApiPhase::Playing && matches!(state.intent, Intent::Committed { .. })
     })

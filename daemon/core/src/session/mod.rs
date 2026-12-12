@@ -2896,4 +2896,4 @@ mod local_api;
 pub use local_api::LocalApi;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
