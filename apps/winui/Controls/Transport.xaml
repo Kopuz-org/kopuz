@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
 
-    <StackPanel x:Name="Stack" x:FieldModifier="internal" Spacing="0">
+    <StackPanel Spacing="0">
         <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="6">
             <ToggleButton x:Name="ShuffleButton" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnShuffle"
                           AutomationProperties.Name="Shuffle" ToolTipService.ToolTip="Shuffle">
@@ -27,7 +27,7 @@
                 <FontIcon x:Name="RepeatGlyph" Glyph="&#xE8EE;" FontSize="16" />
             </ToggleButton>
         </StackPanel>
-        <Grid x:Name="SeekRow" x:FieldModifier="internal" ColumnSpacing="10" Margin="0,2,0,0">
+        <Grid x:Name="SeekRow" ColumnSpacing="10" Margin="0,2,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" MinWidth="40" />
                 <ColumnDefinition Width="*" />
