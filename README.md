@@ -204,6 +204,19 @@ Every way to install Kopuz is in the
   dependencies, the three repositories and releases
 - [Where Kopuz Keeps Its Files](https://github.com/Kopuz-org/kopuz/wiki/Where-Kopuz-Keeps-Its-Files)
 
+## Kopuz Account
+
+**The central Kopuz server is for sync only.** In Settings → Connectivity,
+create an account with your email and password at
+`https://public-sync.kopuz.moe`. Create an encryption key on your first device
+and enter its recovery code on your other devices to sync favorites and play
+counts.
+
+The central server does not support Jam, remote control, social sign-in or
+passkeys. It does not host, stream or share music files. Do not use it to share
+copyrighted material. To use Jam or remote control, enter the URL of your own
+Kopuzer server before signing in.
+
 ## YouTube Music Setup
 
 Signing in, the anonymous mode and Premium tracks are on the

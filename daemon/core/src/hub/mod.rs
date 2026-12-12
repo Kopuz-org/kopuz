@@ -104,8 +104,7 @@ impl HubService {
             configured.as_str()
         };
         let snap = self.credentials.snapshot().hub;
-        (!snap.access_token.is_empty() || !snap.refresh_token.is_empty())
-            && (snap.url.is_empty() || snap.url == hub_url)
+        (!snap.access_token.is_empty() || !snap.refresh_token.is_empty()) && snap.url == hub_url
     }
 
     pub(crate) fn is_remote_control_enabled(&self) -> bool {
@@ -116,7 +115,7 @@ impl HubService {
                 .settings_watch()
                 .borrow()
                 .hub
-                .hub_remote_control_enabled
+                .remote_control_enabled()
     }
 
     pub(crate) fn is_sync_enabled(&self) -> bool {
@@ -225,6 +224,15 @@ impl HubService {
         } else {
             trimmed
         }
+    }
+
+    async fn require_self_hosted(&self) -> Result<(), ApiError> {
+        if config::is_public_hub(&self.hub_url().await) {
+            return Err(ApiError::unsupported(
+                "The public Kopuz server only supports email sign-in and sync. This feature requires a self-hosted hub.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) async fn channel(&self) -> Result<(String, Channel), ApiError> {
@@ -425,7 +433,7 @@ impl HubService {
                 "not signed in to Kopuzer hub",
             ));
         }
-        if !snap.url.is_empty() && snap.url != url {
+        if snap.url != url {
             return Err(ApiError::new(
                 ErrorCode::SourceAuthExpired,
                 "hub URL changed; sign in again",
@@ -464,6 +472,12 @@ impl HubService {
             ));
         }
         let (url, mut client) = self.auth_client().await?;
+        if snap.url != url {
+            return Err(ApiError::new(
+                ErrorCode::SourceAuthExpired,
+                "hub URL changed; sign in again",
+            ));
+        }
         let response = match client
             .refresh_token(RefreshTokenRequest {
                 refresh_token: snap.refresh_token,
@@ -514,7 +528,7 @@ impl HubService {
         let hub_url = self.hub_url().await;
         let snap = self.credentials.snapshot().hub;
         let has_session = (!snap.access_token.is_empty() || !snap.refresh_token.is_empty())
-            && (snap.url.is_empty() || snap.url == hub_url);
+            && snap.url == hub_url;
         if !has_session {
             return Ok(HubStatus {
                 signed_in: false,
@@ -623,6 +637,7 @@ impl HubService {
         redirect_uri: String,
         code_challenge: String,
     ) -> Result<HubOauthStart, ApiError> {
+        self.require_self_hosted().await?;
         let (_, mut client) = self.auth_client().await?;
         let response = client
             .begin_oauth(BeginOauthRequest {
@@ -643,6 +658,7 @@ impl HubService {
         &self,
         request: HubOauthCompleteRequest,
     ) -> Result<HubAuthResult, ApiError> {
+        self.require_self_hosted().await?;
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
         let (url, mut client) = self.auth_client().await?;
@@ -670,6 +686,7 @@ impl HubService {
     /// Runs the full desktop browser OAuth PKCE flow with a temporary loopback
     /// HTTP listener on `127.0.0.1:<ephemeral>`.
     pub async fn oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError> {
+        self.require_self_hosted().await?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
             ApiError::internal(format!("bind OAuth loopback listener: {error}"))
         })?;
@@ -717,6 +734,7 @@ impl HubService {
         &self,
         passkey_name: String,
     ) -> Result<HubPasskeyChallenge, ApiError> {
+        self.require_self_hosted().await?;
         let resp = self
             .authed_rpc(|mut client, token| {
                 let passkey_name = passkey_name.clone();
@@ -742,6 +760,7 @@ impl HubService {
         passkey_name: String,
         credential_json: String,
     ) -> Result<HubPasskeyInfo, ApiError> {
+        self.require_self_hosted().await?;
         let resp = self
             .authed_rpc(|mut client, token| {
                 let challenge_id = challenge_id.clone();
@@ -771,6 +790,7 @@ impl HubService {
         &self,
         email: Option<String>,
     ) -> Result<HubPasskeyChallenge, ApiError> {
+        self.require_self_hosted().await?;
         let (_, mut client) = self.auth_client().await?;
         let resp = client
             .begin_passkey_login(BeginPasskeyLoginRequest {
@@ -790,6 +810,7 @@ impl HubService {
         challenge_id: String,
         credential_json: String,
     ) -> Result<HubAuthResult, ApiError> {
+        self.require_self_hosted().await?;
         let (device_id, device_name, device_platform, device_public_key) =
             self.ensure_device_identity().await?;
         let (url, mut client) = self.auth_client().await?;
@@ -809,6 +830,7 @@ impl HubService {
     }
 
     pub async fn list_passkeys(&self) -> Result<Vec<HubPasskeyInfo>, ApiError> {
+        self.require_self_hosted().await?;
         let resp = self
             .authed_rpc(|mut client, token| async move {
                 let req = authed_request(ListPasskeysRequest {}, &token)?;
@@ -819,6 +841,7 @@ impl HubService {
     }
 
     pub async fn delete_passkey(&self, passkey_id: String) -> Result<(), ApiError> {
+        self.require_self_hosted().await?;
         self.authed_rpc(|mut client, token| {
             let passkey_id = passkey_id.clone();
             async move {
@@ -834,7 +857,8 @@ impl HubService {
     pub async fn logout(&self) -> Result<(), ApiError> {
         let snap = self.credentials.snapshot().hub;
         if !snap.refresh_token.is_empty()
-            && let Ok((_, mut client)) = self.auth_client().await
+            && let Ok((url, mut client)) = self.auth_client().await
+            && snap.url == url
         {
             let _ = client
                 .logout(LogoutRequest {
@@ -1393,6 +1417,7 @@ mod tests {
         let credentials = CredentialStore::load(&database).await.unwrap();
         credentials
             .update(|c| {
+                c.hub.url = config::DEFAULT_HUB_URL.into();
                 c.hub.access_token = "access".into();
                 c.hub.access_expires_at_unix = utils::unix_now() + 3600;
                 c.hub.user_id = "user-1".into();
@@ -1422,6 +1447,23 @@ mod tests {
 
         let created = hub.create_account_key().await.unwrap();
         assert!(created.present);
+        assert!(hub.is_sync_enabled());
+        assert!(!hub.is_remote_control_enabled());
+        assert_eq!(
+            hub.require_self_hosted().await.unwrap_err().code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            hub.begin_oauth(HubOauthProvider::Google, String::new(), String::new())
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::Unsupported
+        );
+        assert_eq!(
+            hub.begin_passkey_login(None).await.unwrap_err().code,
+            ErrorCode::Unsupported
+        );
         assert!(hub.create_account_key().await.is_err());
         let (_, sync_key) = hub.e2ee_key("sync").unwrap();
         let code = hub.export_account_key().await.unwrap();

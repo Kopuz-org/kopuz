@@ -34,7 +34,7 @@ pub(crate) fn device_source(cx: &App) -> Option<String> {
             .read(cx)
             .config()
             .hub
-            .hub_remote_control_enabled;
+            .remote_control_enabled();
     if hub_ready {
         return Some(active.map(|s| s.id).unwrap_or_else(|| "hub".to_string()));
     }

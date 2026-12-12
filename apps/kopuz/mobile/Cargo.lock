@@ -6099,6 +6099,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.20.2",
  "tracing",
+ "url",
  "uuid 1.23.5",
 ]
 
@@ -6192,6 +6193,7 @@ name = "kopuz-i18n"
 version = "1.2.0"
 dependencies = [
  "fluent-bundle",
+ "kopuz-utils",
  "unic-langid",
 ]
 
