@@ -15,6 +15,24 @@ public class KopuzPage : Page
     private CancellationTokenSource? _load;
     private readonly List<TrackSet> _sets = [];
     private long _loaded = -1;
+    private bool _styled;
+
+    /// <summary>The Kopuz look sets page titles heavy and large, as the GPUI app does; Windows keeps Segoe's title ramp.</summary>
+    private static void StyleTitles(DependencyObject root)
+    {
+        var kopuz = Session.Window.Look == Look.Kopuz;
+        var title = (Style)Application.Current.Resources["PageTitle"];
+        for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, index);
+            if (child is TextBlock block && ReferenceEquals(block.Style, title))
+            {
+                block.FontWeight = kopuz ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
+                block.FontSize = kopuz ? 34 : 28;
+            }
+            StyleTitles(child);
+        }
+    }
 
     protected object? Parameter { get; private set; }
 
@@ -27,6 +45,11 @@ public class KopuzPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs args)
     {
         base.OnNavigatedTo(args);
+        if (!_styled)
+        {
+            _styled = true;
+            Loaded += (_, _) => StyleTitles(this);
+        }
         var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
         _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
@@ -138,10 +161,10 @@ public class KopuzPage : Page
     protected static StackPanel Message(string glyph, string title, string detail, params (string Label, Action Run, bool Accent)[] actions)
     {
         var panel = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(24, 48, 24, 48) };
-        panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Margin = new Thickness(0, 0, 0, 8), Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"] });
+        panel.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Margin = new Thickness(0, 0, 0, 8), Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") });
         panel.Children.Add(new TextBlock { Text = title, Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 });
         if (detail.Length > 0)
-            panel.Children.Add(new TextBlock { Text = detail, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+            panel.Children.Add(new TextBlock { Text = detail, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
         if (actions.Length > 0)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 0) };

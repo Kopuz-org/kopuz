@@ -136,22 +136,114 @@
 
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="LibraryColumn" Width="0" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition x:Name="PaneColumn" Width="0" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <StackPanel x:Name="TopBars" Spacing="8" Padding="0,0,0,4">
-                <InfoBar x:Name="ConnectionBar" Margin="24,8,24,0" IsClosable="False" Severity="Warning" IsOpen="False"
-                         Title="Connecting to Kopuz" Message="Starting the Kopuz service…">
-                    <InfoBar.Content>
-                        <ProgressBar IsIndeterminate="True" Margin="0,0,0,12" />
-                    </InfoBar.Content>
-                </InfoBar>
+
+                <!-- The Kopuz look's top bar, as the GPUI app draws it: history, section tabs, search, tools, source, settings. -->
+                <Grid x:Name="KopuzTopBar" Grid.ColumnSpan="3" Visibility="Collapsed" Height="52" Padding="8,0,8,0" ColumnSpacing="12"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button x:Name="KopuzBack" Style="{StaticResource SubtleButton}" Click="OnBack" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back">
+                            <FontIcon Glyph="&#xE76B;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="KopuzForward" Style="{StaticResource SubtleButton}" Click="OnForward" AutomationProperties.Name="Forward" ToolTipService.ToolTip="Forward">
+                            <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                    <StackPanel x:Name="KopuzTabs" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+                    <Grid x:Name="KopuzSearchSlot" Grid.Column="2" MaxWidth="520" VerticalAlignment="Center" />
+                    <StackPanel x:Name="KopuzTools" Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <ToggleButton x:Name="KopuzPlaylistsToggle" Style="{StaticResource SubtleToggle}" Click="OnKopuzPlaylists"
+                                      AutomationProperties.Name="Playlists" ToolTipService.ToolTip="Playlists">
+                            <FontIcon Glyph="&#xE90B;" FontSize="15" />
+                        </ToggleButton>
+                        <Button Style="{StaticResource SubtleButton}" Click="OnKopuzActivity" AutomationProperties.Name="Activity" ToolTipService.ToolTip="Activity">
+                            <Grid>
+                                <FontIcon Glyph="&#xE9D9;" FontSize="15" />
+                                <InfoBadge x:Name="KopuzActivityBadge" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-8,0" />
+                            </Grid>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButton}" Click="OnKopuzDownloader" AutomationProperties.Name="Downloader" ToolTipService.ToolTip="Downloader">
+                            <FontIcon Glyph="&#xE896;" FontSize="15" />
+                        </Button>
+                        <Grid x:Name="KopuzSourceSlot" />
+                        <Button Style="{StaticResource SubtleButton}" Click="OnKopuzSettings" AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings">
+                            <FontIcon Glyph="&#xE713;" FontSize="15" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel x:Name="TopBars" Grid.Row="1" Grid.Column="1" Spacing="8" Padding="0,0,0,4">
+                    <StackPanel x:Name="LibraryFacets" Orientation="Horizontal" Spacing="6" Margin="36,16,36,0" Visibility="Collapsed" />
+                    <InfoBar x:Name="ConnectionBar" Margin="24,8,24,0" IsClosable="False" Severity="Warning" IsOpen="False"
+                             Title="Connecting to Kopuz" Message="Starting the Kopuz service…">
+                        <InfoBar.Content>
+                            <ProgressBar IsIndeterminate="True" Margin="0,0,0,12" />
+                        </InfoBar.Content>
+                    </InfoBar>
                 </StackPanel>
-                <Border Grid.Row="1" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8,0,0,0"
+
+                <!-- The Kopuz look's playlists panel, beside the page. -->
+                <Grid x:Name="PlaylistsPanel" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed" Padding="8,10,8,8" RowSpacing="4"
+                      BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,1,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid Padding="8,0,0,0">
+                        <TextBlock Text="Playlists" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource SubtleButton}" Padding="6" Click="OnKopuzPlaylistsClose"
+                                AutomationProperties.Name="Close playlists" ToolTipService.ToolTip="Close">
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                    <ListView x:Name="PlaylistsList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnPanelPlaylist">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="8,0" />
+                                <Setter Property="MinHeight" Value="36" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:Tile">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE90B;" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind Subtitle}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <Button x:Name="PanelNewPlaylist" Grid.Row="2" HorizontalAlignment="Stretch" Click="OnPanelNewPlaylist" Style="{StaticResource SubtleButton}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                            <TextBlock Text="New playlist" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <Border x:Name="FrameHost" Grid.Row="2" Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="8,0,0,0"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
                     <Frame x:Name="ContentFrame" Navigated="OnNavigated" NavigationFailed="OnNavigationFailed">
                         <Frame.ContentTransitions>
@@ -161,7 +253,7 @@
                         </Frame.ContentTransitions>
                     </Frame>
                 </Border>
-                <Border x:Name="PaneHost" Grid.Column="1" Grid.RowSpan="2" Visibility="Collapsed"
+                <Border x:Name="PaneHost" Grid.Column="2" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
                     <controls:SidePanel x:Name="Side" />

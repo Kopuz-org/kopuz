@@ -65,7 +65,7 @@ public sealed partial class SourcesPage : KopuzPage
         var avatar = new Grid { Width = 44, Height = 44, VerticalAlignment = VerticalAlignment.Center };
         avatar.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(8), Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            CornerRadius = new CornerRadius(8), Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
             Child = new FontIcon { Glyph = source.Service?.Id == "folders" ? "" : "", FontSize = 20 },
         });
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -74,11 +74,11 @@ public sealed partial class SourcesPage : KopuzPage
             name.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 2), VerticalAlignment = VerticalAlignment.Center,
-                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
+                Background = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
                 Child = new TextBlock
                 {
                     Text = "In use", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextOnAccentFillColorPrimaryBrush"],
+                    Foreground = global::Kopuz.Theme.Brush("TextOnAccentFillColorPrimaryBrush"),
                 },
             });
         var signIn = source.Authenticated ? source.Reauth : source.SignIn;

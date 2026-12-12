@@ -466,7 +466,7 @@ internal static class Actions
             if (string.IsNullOrWhiteSpace(value)) return;
             var row = facts.RowDefinitions.Count;
             facts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var name = new TextBlock { Text = label, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
+            var name = new TextBlock { Text = label, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") };
             var text = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             Grid.SetRow(name, row);
             Grid.SetRow(text, row);
@@ -494,7 +494,7 @@ internal static class Actions
         {
             Spacing = 16, MinWidth = 420,
             Children = { new Border { Width = 120, Height = 120, CornerRadius = new CornerRadius(8), Child = cover,
-                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"] }, facts },
+                Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush") }, facts },
         };
         var editable = Session.Capabilities.EditTags && track.Kind == TrackKind.Normal;
         var dialog = Dialogs.Create("Song info", new ScrollViewer { Content = body, MaxHeight = 520 }, editable ? "Edit…" : "", "Close");
@@ -581,7 +581,7 @@ internal static class Actions
         var coverFrame = new Border
         {
             Width = 96, Height = 96, CornerRadius = new CornerRadius(6), Child = cover,
-            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
         };
         var coverNote = new TextBlock { Text = track.Artwork is null ? "No cover" : "Current cover", Opacity = .7 };
         var choose = new Button { Content = "Choose image…" };

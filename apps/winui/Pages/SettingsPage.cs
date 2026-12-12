@@ -109,7 +109,7 @@ public sealed partial class SettingsPage : KopuzPage
         }
         if (!string.IsNullOrEmpty(note))
             text.Children.Add(new TextBlock { Text = note, Style = Res("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap,
-                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] });
+                Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") });
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
         if (control is not null)
@@ -236,7 +236,7 @@ public sealed partial class SettingsPage : KopuzPage
             var chip = new Border
             {
                 Width = 28, Height = 28, CornerRadius = new CornerRadius(14), Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(hex)),
-                BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], BorderThickness = new Thickness(1),
+                BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
             };
             ToolTipService.SetToolTip(chip, $"{label} {hex}");
             row.Children.Add(chip);
@@ -521,7 +521,7 @@ public sealed partial class SettingsPage : KopuzPage
                 {
                     slider,
                     new TextBlock { Text = Bands[band], HorizontalAlignment = HorizontalAlignment.Center, Style = Res("CaptionTextBlockStyle"),
-                        Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] },
+                        Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
                 },
             };
             Grid.SetColumn(column, band);

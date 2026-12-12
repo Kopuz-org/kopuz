@@ -194,7 +194,7 @@ internal sealed class SchemaForm
             {
                 Text = WireText.Render(spec.Help), TextWrapping = TextWrapping.Wrap,
                 Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
-                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
             });
     }
 

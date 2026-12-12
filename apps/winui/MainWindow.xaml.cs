@@ -279,6 +279,7 @@ public sealed partial class MainWindow : Window
             Root.RequestedTheme = dark ? ElementTheme.Light : ElementTheme.Dark;
             Root.RequestedTheme = requested == ElementTheme.Default ? (dark ? ElementTheme.Dark : ElementTheme.Light) : requested;
             UpdateCaptionColors();
+            ApplyShell();
         }
         finally
         {
@@ -355,6 +356,7 @@ public sealed partial class MainWindow : Window
         CurrentParameter = args.Parameter;
         BackButton.IsEnabled = ContentFrame.CanGoBack;
         SelectSection((args.Content as KopuzPage)?.Section);
+        UpdateKopuzChrome((args.Content as KopuzPage)?.Section);
     }
 
     private void SelectSection(string? section)
@@ -459,8 +461,8 @@ public sealed partial class MainWindow : Window
         var source = Session.Source;
         var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
         SourceText.Text = !Daemon.Connected ? "Connecting…" : source?.Name ?? "No source";
-        StatusDot.Fill = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[
-            !Daemon.Connected ? "SystemFillColorCautionBrush" : offline ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush"];
+        StatusDot.Fill = global::Kopuz.Theme.Brush(
+            !Daemon.Connected ? "SystemFillColorCautionBrush" : offline ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush");
         OfflineBadge.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
         DiscoverItem.Visibility = Session.Capabilities.Discover ? Visibility.Visible : Visibility.Collapsed;
         GenresItem.Visibility = Session.HasGenres ? Visibility.Visible : Visibility.Collapsed;

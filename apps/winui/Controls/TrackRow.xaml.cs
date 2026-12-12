@@ -66,8 +66,8 @@ public sealed partial class TrackRow : UserControl
         PlayHover.Visibility = _hover ? Visibility.Visible : Visibility.Collapsed;
         IndexText.Visibility = !playing && !_hover ? Visibility.Visible : Visibility.Collapsed;
         TitleText.Foreground = playing
-            ? (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-            : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
+            : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
         var favorite = Item.Favorite;
         FavoriteButton.IsChecked = favorite;
         FavoriteGlyph.Glyph = favorite ? "" : "";

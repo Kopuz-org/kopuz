@@ -32,6 +32,13 @@ public sealed partial class PlayerBar : UserControl
     }
 
     /// <summary>The divider faces the page: on top when the bar sits at the bottom, below when it sits at the top.</summary>
+    /// <summary>The Kopuz look draws the bar flat on the page with an outlined play button, as the GPUI app does.</summary>
+    public void ApplyLook(bool kopuz)
+    {
+        Root.Background = kopuz ? new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) : global::Kopuz.Theme.Brush("LayerFillColorDefaultBrush");
+        TransportBar.ApplyLook(kopuz);
+    }
+
     public bool BorderOnTop
     {
         set => Root.BorderThickness = value ? new Thickness(0, 1, 0, 0) : new Thickness(0, 0, 0, 1);
@@ -84,8 +91,8 @@ public sealed partial class PlayerBar : UserControl
         DevicesButton.Visibility = source is { Authenticated: true } && Session.Capabilities.ExternalDevices ? Visibility.Visible : Visibility.Collapsed;
         var remote = Session.Daemon.State?.External is { HasDevice: true };
         DevicesGlyph.Foreground = remote
-            ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-            : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+            ? global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush")
+            : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
     }
 
     private async void OnDevicesOpening(object? sender, object args)

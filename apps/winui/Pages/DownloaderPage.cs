@@ -125,7 +125,7 @@ public sealed partial class DownloaderPage : KopuzPage
         grid.Children.Add(new FontIcon
         {
             Glyph = failed ? "" : "", FontSize = 18, VerticalAlignment = VerticalAlignment.Center,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[failed ? "SystemFillColorCriticalBrush" : "SystemFillColorSuccessBrush"],
+            Foreground = global::Kopuz.Theme.Brush(failed ? "SystemFillColorCriticalBrush" : "SystemFillColorSuccessBrush"),
         });
         var text = new StackPanel { Spacing = 2 };
         text.Children.Add(new TextBlock { Text = entry.Title.Length > 0 ? entry.Title : entry.Url, TextTrimming = TextTrimming.CharacterEllipsis });

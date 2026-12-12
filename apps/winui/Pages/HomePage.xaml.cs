@@ -29,8 +29,11 @@ public sealed partial class HomePage : KopuzPage
 
     protected override async Task LoadAsync(CancellationToken token)
     {
-        Greeting.Text = Format.Greeting();
-        Subtitle.Text = Session.Source is { } source ? $"Listening from {source.Name}" : "";
+        var kopuz = Session.Window.Look == Look.Kopuz;
+        Greeting.Text = kopuz ? "Home" : Format.Greeting();
+        Subtitle.Text = kopuz ? "" : Session.Source is { } source ? $"Listening from {source.Name}" : "";
+        Subtitle.Visibility = kopuz ? Visibility.Collapsed : Visibility.Visible;
+        CustomizeButton.Visibility = kopuz ? Visibility.Visible : Visibility.Collapsed;
         if (Shelves.Children.Count == 0) State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 48, 0, 0) };
         var sections = HomeSections.Load().Where(section => section.Shown).Select(section => section.Key).ToList();
 
@@ -61,7 +64,7 @@ public sealed partial class HomePage : KopuzPage
             switch (key)
             {
                 case "hero" when (await recentTracks)?.Items.FirstOrDefault(track => track.AlbumId.Length > 0) is { } latest:
-                    built.Add(Hero(latest));
+                    built.Add(kopuz ? ContinueCard((await recentTracks)!.Items[0]) : Hero(latest));
                     break;
                 case "continue_listening" when (await recentTracks)?.Items is { Count: > 0 } played:
                     built.Add(new Shelf("Jump back in", played.Where(track => track.AlbumId.Length > 0).DistinctBy(track => track.AlbumId).Take(12)
@@ -130,7 +133,7 @@ public sealed partial class HomePage : KopuzPage
 
         Shelves.Children.Clear();
         foreach (var element in built) Shelves.Children.Add(element);
-        Shelves.Children.Add(CustomizeLink());
+        if (!kopuz) Shelves.Children.Add(CustomizeLink());
         State.Content = built.Count > 0 ? null : Welcome();
 
         bool Want(string key) => sections.Contains(key);
@@ -161,7 +164,7 @@ public sealed partial class HomePage : KopuzPage
         var coverFrame = new Border
         {
             Width = height - 64, Height = height - 64, CornerRadius = new CornerRadius(8), Child = cover,
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorSecondaryBrush"],
+            Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"),
         };
         var start = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(20, 8, 20, 8),
             Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, new TextBlock { Text = "Start listening" } } } };
@@ -196,6 +199,61 @@ public sealed partial class HomePage : KopuzPage
         };
         var hero = new Grid { Height = height, Children = { backdrop, wash, content }, RequestedTheme = ElementTheme.Dark };
         return new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(36, 0, 36, 0), Child = hero };
+    }
+
+    private async void OnCustomize(object sender, RoutedEventArgs args)
+    {
+        if (await HomeSections.EditAsync()) Reload();
+    }
+
+    /// <summary>The GPUI home's Continue card: the last song, its cover, and a white Play pill that picks it back up.</summary>
+    private static UIElement ContinueCard(TrackInfo track)
+    {
+        var cover = new Image { Stretch = Stretch.UniformToFill };
+        Art.SetSize(cover, 320);
+        Art.SetKey(cover, Art.For(track));
+        var coverFrame = new Border { Width = 132, Height = 132, CornerRadius = new CornerRadius(8), Child = cover,
+            Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush") };
+        var text = new StackPanel
+        {
+            Spacing = 4, VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = "Continue", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = global::Kopuz.Theme.Brush("AccentTextFillColorPrimaryBrush") },
+                new TextBlock { Text = track.Title, Style = (Style)Application.Current.Resources["TitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap },
+                new TextBlock { Text = track.Artist, Style = (Style)Application.Current.Resources["Secondary"] },
+            },
+        };
+        var play = new Button
+        {
+            CornerRadius = new CornerRadius(22), Padding = new Thickness(22, 10, 22, 10), VerticalAlignment = VerticalAlignment.Center,
+            Background = global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush"),
+            Foreground = global::Kopuz.Theme.Brush("SolidBackgroundFillColorBaseBrush"), BorderThickness = new Thickness(0),
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 },
+                new TextBlock { Text = "Play", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold } } },
+        };
+        play.Click += (_, _) =>
+        {
+            if (Session.Daemon.Track?.Key == track.Key) Session.Daemon.Toggle();
+            else Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } });
+        };
+        var grid = new Grid { ColumnSpacing = 20, Padding = new Thickness(18) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(play, 2);
+        grid.Children.Add(coverFrame);
+        grid.Children.Add(text);
+        grid.Children.Add(play);
+        return new Border
+        {
+            Margin = new Thickness(36, 0, 36, 0), CornerRadius = new CornerRadius(12), Child = grid, BorderThickness = new Thickness(1),
+            Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"),
+        };
     }
 
     private UIElement CustomizeLink()

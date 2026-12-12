@@ -122,6 +122,12 @@ internal static class Theme
     }
 
     /// <summary>Fills <paramref name="resources"/> with the brushes for one look; the caller re-themes the tree after.</summary>
+    private static ResourceDictionary? Overrides;
+
+    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the app's own.</summary>
+    public static Brush Brush(string key) =>
+        Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush ? brush : (Brush)Application.Current.Resources[key];
+
     public static void Fill(ResourceDictionary resources, Palette? palette, bool dark)
     {
         resources.ThemeDictionaries.Clear();
@@ -129,6 +135,7 @@ internal static class Theme
         Toggles(themed, palette, dark);
         if (palette is not null) Kopuz(themed, palette);
         resources.ThemeDictionaries[dark ? "Dark" : "Light"] = themed;
+        Overrides = themed;
     }
 
     private static SolidColorBrush Brush(Color color) => new(color);
@@ -184,7 +191,7 @@ internal static class Theme
         Set(muted, "TextFillColorSecondaryBrush");
         Set(Alpha(muted, .7), "TextFillColorTertiaryBrush");
         Set(Alpha(muted, .45), "TextFillColorDisabledBrush");
-        Set(accent, "AccentFillColorDefaultBrush", "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
+        Set(accent, "SelectorBarItemPillFill", "AccentFillColorDefaultBrush", "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
             "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed", "ToggleSwitchFillOn",
             "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed", "NavigationViewSelectionIndicatorForeground",
             "ListViewItemSelectionIndicatorBrush", "ProgressBarForeground", "ProgressRingForegroundThemeBrush",

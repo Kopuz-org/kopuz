@@ -103,7 +103,7 @@ internal static partial class ThemeEditor
             var row = rows.RowDefinitions.Count;
             rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var swatch = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Brush(key), BorderThickness = new Thickness(1),
-                BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], VerticalAlignment = VerticalAlignment.Center };
+                BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), VerticalAlignment = VerticalAlignment.Center };
             var text = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
             var box = new TextBox { Text = values[key], FontFamily = new FontFamily("Consolas") };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, label);

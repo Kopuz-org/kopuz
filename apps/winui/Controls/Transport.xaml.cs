@@ -109,6 +109,27 @@ public sealed partial class Transport : UserControl
         _seek.Start();
     }
 
+    /// <summary>Windows fills the play button with the accent; Kopuz outlines it, as the GPUI player bar does.</summary>
+    public void ApplyLook(bool kopuz)
+    {
+        if (kopuz)
+        {
+            ToggleButton.Style = (Style)Application.Current.Resources["SubtleButton"];
+            ToggleButton.Width = ToggleButton.Height = 44;
+            ToggleButton.CornerRadius = new CornerRadius(22);
+            ToggleButton.BorderThickness = new Thickness(1.5);
+            ToggleButton.BorderBrush = global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
+            ToggleGlyph.FontSize = 18;
+        }
+        else
+        {
+            ToggleButton.Style = (Style)Application.Current.Resources["PlayButton"];
+            ToggleButton.ClearValue(BorderThicknessProperty);
+            ToggleButton.ClearValue(BorderBrushProperty);
+            ToggleGlyph.FontSize = 16;
+        }
+    }
+
     private void OnToggle(object sender, RoutedEventArgs args) => Session.Daemon.Toggle();
     private void OnNext(object sender, RoutedEventArgs args) => Session.Daemon.Next();
     private void OnPrevious(object sender, RoutedEventArgs args) => Session.Daemon.Previous();

@@ -64,11 +64,11 @@ public sealed class LyricLineView : StackPanel
     private void Paint()
     {
         if (_item is null) return;
-        var lit = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-        var dim = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
+        var lit = global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
+        var dim = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
         var baseOpacity = _item.Line.Background ? .75 : 1;
         Opacity = (_item.Current ? 1 : _item.Past ? .45 : .6) * baseOpacity;
-        _romanized.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        _romanized.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
         if (_item.Interlude && _item.Current && _item.End is { } end && end > _item.Line.StartMs)
         {
             var share = Math.Clamp((double)(_item.Position - (long)_item.Line.StartMs) / (end - _item.Line.StartMs), 0, 1);
