@@ -796,6 +796,8 @@ impl Actor {
             Transition::Crossfade(fade) if !fade.is_zero() => Some(fade),
             _ => None,
         };
+        let paused = self.paused.load(Ordering::Relaxed);
+        let honor_pause = paused && (fade.is_some() || transition == Transition::Gapless);
         // Crossfade needs a live, audible outgoing session and an open stream.
         // The fade runs at the LIVE config — the incoming worker resamples to it
         // — so a source-rate mismatch (YT mixes 48kHz Opus and 44.1kHz AAC
@@ -806,7 +808,7 @@ impl Actor {
         // so the invariant ("a fade has an outgoing") is local.
         let live_config = self.sink.config();
         let outgoing = fade
-            .filter(|_| !self.paused.load(Ordering::Relaxed) && self.rt_tx.is_some())
+            .filter(|_| !paused && self.rt_tx.is_some())
             .and_then(|fade| Some((fade, live_config?)))
             .and_then(|(fade, config)| {
                 self.current
@@ -859,7 +861,7 @@ impl Actor {
                 Ok(config) => config,
                 Err(e) => return Err(self.abort_start(worker, e)),
             };
-            if (self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
+            if (paused || self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
                 && let Err(e) = self.open_output(desired_rate)
             {
                 return Err(self.abort_start(worker, e));
@@ -873,18 +875,6 @@ impl Actor {
             }
             self.stop_fading();
 
-            // A load un-pauses, including the device — a paused stream would
-            // play the new track silently. Exception: a crossfade that fell
-            // back *because* the user is paused honors the pause instead of
-            // blasting the next track through it; it starts on Resume.
-            let honor_pause = (fade.is_some() || transition == Transition::Gapless)
-                && self.paused.load(Ordering::Relaxed);
-            if !honor_pause {
-                self.paused.store(false, Ordering::Relaxed);
-                if let Err(e) = self.sink.play() {
-                    tracing::warn!(error = %e, "failed to start output stream");
-                }
-            }
             (config, None, false)
         };
 
@@ -962,6 +952,14 @@ impl Actor {
             });
             self.current = Some(session);
             self.last_token = token;
+            if honor_pause {
+                self.sink.pause();
+            } else if !crossfaded {
+                self.paused.store(false, Ordering::Relaxed);
+                if let Err(e) = self.sink.play() {
+                    tracing::warn!(error = %e, "failed to start output stream");
+                }
+            }
         }
         Ok(LoadOutcome {
             crossfaded,
@@ -1297,11 +1295,15 @@ impl Actor {
             self.retire_session(current);
         }
         self.stop_fading();
-        self.send_rt(RtCmd::DropAll);
-        self.paused.store(false, Ordering::Relaxed);
-        if pause_device {
-            self.sink.pause();
+        if self.paused.load(Ordering::Relaxed) {
+            self.close_output();
+        } else {
+            self.send_rt(RtCmd::DropAll);
+            if pause_device {
+                self.sink.pause();
+            }
         }
+        self.paused.store(false, Ordering::Relaxed);
         self.publish();
     }
 
@@ -1776,6 +1778,13 @@ impl Actor {
         Ok(config)
     }
 
+    fn close_output(&mut self) {
+        self.sink.close();
+        self.rt_tx = None;
+        self.retire_rx = None;
+        self.rt_rings_outstanding = 0;
+    }
+
     fn teardown(&mut self) {
         // Detach every remaining worker into the graveyard, then join the lot.
         // A pending probe's cmd channel closes when its handle drops, so it
@@ -1795,9 +1804,7 @@ impl Actor {
         }
         // Closing the sink drops the stream and with it the RT state and any
         // consumers it still owns, unblocking workers stuck on full rings.
-        self.sink.close();
-        self.rt_tx = None;
-        self.retire_rx = None;
+        self.close_output();
 
         let joins = std::mem::take(&mut self.graveyard);
         for join in joins {

@@ -944,6 +944,38 @@ fn seek_after_end_of_queue_pause_resumes_playback() {
 }
 
 #[test]
+fn replacing_a_paused_track_discards_buffered_device_audio() {
+    for remote in [false, true] {
+        let (sink, engine) = spawn_engine();
+        let (factory, duration) = segments_factory(&[(2.0, 8000)]);
+        load(&engine, 1, factory, duration);
+        wait_until("first track audible", || {
+            sink.pull(512).iter().any(|s| *s > 0.0)
+        });
+        engine.send(Command::Pause);
+        wait_until("paused", || engine.status().phase == Phase::Paused);
+        let opens = sink.open_calls();
+        if remote {
+            engine.send(Command::Stop {
+                pause_device: false,
+            });
+        }
+        let (factory, duration) = segments_factory(&[(2.0, -8000)]);
+        load(&engine, 2, factory, duration);
+        assert!(
+            sink.open_calls() > opens,
+            "paused device buffers must be discarded"
+        );
+        wait_until("second track audible", || {
+            let samples = sink.pull(512);
+            assert!(samples.iter().all(|s| *s <= 0.0));
+            samples.iter().any(|s| *s < 0.0)
+        });
+        engine.shutdown();
+    }
+}
+
+#[test]
 fn pause_freezes_drain_and_blocks_ended() {
     let (sink, engine) = spawn_engine();
     let (factory, duration) = wav_factory(0.25);
