@@ -2821,7 +2821,7 @@ struct ExternalState {
     completed_key: Option<String>,
 }
 
-fn offline_refusal() -> ApiError {
+pub(crate) fn offline_refusal() -> ApiError {
     ApiError::new(
         api::ErrorCode::SourceUnreachable,
         "offline mode is on, and what was asked for has no copy that plays offline",
