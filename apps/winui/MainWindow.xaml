@@ -37,7 +37,7 @@
                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
             </Button>
             <StackPanel x:Name="Identity" Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Kopuz.png" Width="18" Height="18" />
+                <Image Source="ms-appx:///Kopuz.png" Width="16" Height="16" />
                 <TextBlock x:Name="AppTitle" Text="Kopuz" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                 <Border x:Name="OfflineBadge" Visibility="Collapsed" CornerRadius="4" Padding="6,1"
                         Background="{ThemeResource SystemFillColorCautionBackgroundBrush}">

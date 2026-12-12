@@ -260,6 +260,7 @@ public sealed partial class MainWindow : Window
         set
         {
             _look = value;
+            global::Kopuz.Theme.Current = value;
             global::Kopuz.Theme.SaveLook(value);
             ApplyTheme();
         }

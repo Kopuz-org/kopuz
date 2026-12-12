@@ -48,7 +48,7 @@
                     <ColumnDefinition x:Name="SideColumn" Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel x:Name="ArtStack" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="20" MaxWidth="520">
-                    <Border x:Name="CoverFrame" CornerRadius="12" Background="#22FFFFFF" HorizontalAlignment="Center"
+                    <Border x:Name="CoverFrame" CornerRadius="8" Background="#22FFFFFF" HorizontalAlignment="Center"
                             Width="420" Height="420">
                         <Grid>
                             <FontIcon Glyph="&#xE8D6;" FontSize="96" Foreground="#55FFFFFF" />

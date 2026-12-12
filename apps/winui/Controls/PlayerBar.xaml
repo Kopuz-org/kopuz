@@ -25,7 +25,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="6" BorderThickness="1"
+            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="4" BorderThickness="1"
                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     Click="OnOpenNowPlaying" AutomationProperties.Name="Open now playing" ToolTipService.ToolTip="Now playing">
                 <Grid>

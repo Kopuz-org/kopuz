@@ -92,7 +92,7 @@ public sealed partial class DetailPage : KopuzPage
 
     private void ShowHero(string kind, string title, string? artist, string? artistKey, string meta, string? art, string glyph, string? description = null)
     {
-        KindText.Text = kind.ToUpperInvariant();
+        KindText.Text = global::Kopuz.Theme.Windows && kind.Length > 0 ? char.ToUpperInvariant(kind[0]) + kind[1..].ToLowerInvariant() : kind.ToUpperInvariant();
         TitleText.Text = title;
         ToolTipService.SetToolTip(TitleText, title);
         ArtistText.Text = artist ?? "";

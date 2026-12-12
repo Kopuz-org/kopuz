@@ -97,6 +97,11 @@ internal static class Theme
     private static readonly string LookPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "look");
 
+    /// <summary>The look the window shows now, for code-built pieces that differ between the two.</summary>
+    public static Look Current { get; set; } = ReadLook();
+
+    public static bool Windows => Current == Look.Windows;
+
     public static Look ReadLook()
     {
         try

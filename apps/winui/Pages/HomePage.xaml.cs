@@ -191,7 +191,7 @@ public sealed partial class HomePage : KopuzPage
             Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "FEATURED ALBUM", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .8 },
+                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .8 },
                 new TextBlock { Text = track.Album.Length > 0 ? track.Album : track.Title, Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Opacity = .85 },
@@ -213,7 +213,7 @@ public sealed partial class HomePage : KopuzPage
             },
         };
         var hero = new Grid { Height = height, Children = { backdrop, wash, content }, RequestedTheme = ElementTheme.Dark };
-        return new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(36, 0, 36, 0), Child = hero };
+        return new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(36, 0, 36, 0), Child = hero };
     }
 
     /// <summary>The source's moods and genres as chips over the first row, each opening its own page, as GPUI's home does.</summary>
@@ -224,7 +224,7 @@ public sealed partial class HomePage : KopuzPage
         {
             var button = new Button
             {
-                Content = chip.Label, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 5, 12, 6), FontSize = 13,
+                Content = chip.Label, CornerRadius = new CornerRadius(global::Kopuz.Theme.Windows ? 4 : 8), Padding = new Thickness(12, 5, 12, 6), FontSize = global::Kopuz.Theme.Windows ? 14 : 13,
                 Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"), BorderThickness = new Thickness(0),
             };
             button.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Catalog(CatalogItemKind.CatalogItemPage, chip.Id, chip.Label));

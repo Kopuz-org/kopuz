@@ -82,7 +82,7 @@ public sealed partial class SettingsPage : KopuzPage
 
     private void Header(string text) => _body.Children.Add(new TextBlock
     {
-        Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 24, 0, 6),
+        Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(1, 30, 0, 6),
     });
 
     private Border Card(string glyph, string title, string? description, FrameworkElement? control, SettingKey? key = null)
@@ -91,7 +91,7 @@ public sealed partial class SettingsPage : KopuzPage
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 18, VerticalAlignment = VerticalAlignment.Center });
+        grid.Children.Add(new FontIcon { Glyph = glyph, FontSize = 20, VerticalAlignment = VerticalAlignment.Center });
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
         text.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
         var note = description;
@@ -810,7 +810,7 @@ public sealed partial class SettingsPage : KopuzPage
             SettingKey.AutoCheckUpdates);
         Card("", "Keep running in the notification area", "Closing the window keeps Kopuz playing from the tray.",
             Toggle(config.MinimizeToTray, value => new ConfigEdit { MinimizeToTray = value }), SettingKey.MinimizeToTray);
-        var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "", OffContent = "", MinWidth = 0 };
+        var songToasts = new ToggleSwitch { IsOn = SongToasts.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         songToasts.Toggled += (_, _) => SongToasts.Enabled = songToasts.IsOn;
         Card("\uE7E7", "Notify me when the song changes", "Shows a Windows notification with the cover while Kopuz is in the background.", songToasts);
 

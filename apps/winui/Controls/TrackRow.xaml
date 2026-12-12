@@ -45,7 +45,7 @@
                            FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" />
                 <Border x:Name="ExplicitBadge" Visibility="Collapsed" CornerRadius="2" Padding="4,0" VerticalAlignment="Center"
                         Background="{ThemeResource ControlStrongFillColorDefaultBrush}" AutomationProperties.Name="Explicit">
-                    <TextBlock Text="E" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                    <TextBlock Text="E" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                 </Border>
                 <FontIcon x:Name="OfflineGlyph" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" ToolTipService.ToolTip="Downloaded" />

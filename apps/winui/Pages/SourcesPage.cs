@@ -77,7 +77,7 @@ public sealed partial class SourcesPage : KopuzPage
                 Background = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
                 Child = new TextBlock
                 {
-                    Text = "In use", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Text = "In use", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                     Foreground = global::Kopuz.Theme.Brush("TextOnAccentFillColorPrimaryBrush"),
                 },
             });

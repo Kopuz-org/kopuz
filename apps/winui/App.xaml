@@ -73,7 +73,7 @@
                 <Setter Property="CornerRadius" Value="22" />
             </Style>
 
-            <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleLargeTextBlockStyle}">
+            <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="AutomationProperties.HeadingLevel" Value="Level1" />
