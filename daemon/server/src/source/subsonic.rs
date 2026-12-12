@@ -591,12 +591,26 @@ impl MediaSource for SubsonicSource {
             .await?
         {
             if self.client.bandcamp {
-                let mut listed: HashSet<_> = albums.iter().map(|album| album.id.clone()).collect();
+                let listed: HashSet<_> = fallbacks.values().map(|(id, _, _)| id.as_str()).collect();
+                let mut synthesized = HashMap::<&str, usize>::new();
                 for track in &tracks {
-                    if track.album_id.is_empty() || !listed.insert(track.album_id.clone()) {
+                    if track.album_id.is_empty() || listed.contains(track.album_id.as_str()) {
                         continue;
                     }
                     let artist_id = track.credits.first().and_then(|credit| credit.id.clone());
+                    if let Some(&index) = synthesized.get(track.album_id.as_str()) {
+                        let album = &mut albums[index];
+                        if album.title.trim().is_empty() {
+                            album.title.clone_from(&track.album);
+                        }
+                        if album.artist.trim().is_empty() && !track.artist.trim().is_empty() {
+                            album.artist.clone_from(&track.artist);
+                            album.artist_key = artist_id.clone();
+                            album.artist_id = artist_id;
+                        }
+                        continue;
+                    }
+                    synthesized.insert(&track.album_id, albums.len());
                     albums.push(Album {
                         id: track.album_id.clone(),
                         title: track.album.clone(),
@@ -1545,6 +1559,33 @@ mod tests {
         assert_eq!(release_kind(&["EP".into()]), Some(ReleaseKind::Ep));
         assert_eq!(release_kind(&["Album".into()]), Some(ReleaseKind::Album));
         assert_eq!(release_kind(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn bandcamp_fills_missing_album_fields_only_for_unlisted_albums() {
+        let (url, _) = fake_subsonic(HashMap::from([
+            ("/rest/getAlbumList2.view", subsonic_ok(serde_json::json!({
+                "albumList2": {"album": [{"id": "a", "name": "Listed"}]}
+            }))),
+            ("/rest/search3.view", subsonic_ok(serde_json::json!({
+                "searchResult3": {"song": [
+                    {"id": "1", "title": "First", "albumId": "b"},
+                    {"id": "2", "title": "Second", "albumId": "b", "album": "Found"},
+                    {"id": "3", "title": "Third", "albumId": "b", "album": "Other", "artist": "Ada", "artistId": "ar"},
+                    {"id": "4", "title": "Fourth", "albumId": "a", "album": "Other", "artist": "Guest"}
+                ]}
+            }))),
+        ])).await;
+        let mut source = source_for(&url).await;
+        source.client.bandcamp = true;
+        let albums = source.fetch_library().await.unwrap().albums;
+        assert_eq!(albums.len(), 2);
+        assert_eq!(albums[0].title, "Listed");
+        assert!(albums[0].artist.is_empty());
+        assert_eq!(albums[1].title, "Found");
+        assert_eq!(albums[1].artist, "Ada");
+        assert_eq!(albums[1].artist_id.as_deref(), Some("ar"));
+        assert_eq!(albums[1].artist_key, albums[1].artist_id);
     }
 
     #[tokio::test]
