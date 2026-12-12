@@ -153,6 +153,15 @@ public sealed partial class DetailPage : KopuzPage
             Actions.Separate(menu);
             Actions.Add(menu, "Share", "", () => _ = Actions.ShareAlbumAsync(target.Id, tracks.Items.FirstOrDefault()));
             AddDownloads(menu, tracks.Items.ToArray());
+            if (Session.Capabilities.RipAudio)
+                Actions.Add(menu, "Rip to FLAC…", "\uE958", async () =>
+                {
+                    if (await Dialogs.PickFolderAsync() is not { } folder) return;
+                    var rip = new RipAudioRequest { OutputDir = folder.Path };
+                    rip.Keys.AddRange(tracks.Items.Select(track => track.Key));
+                    if (await Session.Try(cancel => Session.Daemon.Api.RipAudioAsync(rip, cancellationToken: cancel).ResponseAsync))
+                        Session.Notify($"Ripping {Format.Count(rip.Keys.Count, "track")} to {folder.Name}…");
+                });
             if (Session.Capabilities.EditTags)
             {
                 var cover = new ArtworkTarget { Album = target.Id };

@@ -187,7 +187,7 @@
                 </Grid>
 
                 <StackPanel x:Name="TopBars" Grid.Row="1" Grid.Column="1" Spacing="8" Padding="0,0,0,4">
-                    <StackPanel x:Name="LibraryFacets" Orientation="Horizontal" Spacing="6" Margin="36,16,36,0" Visibility="Collapsed" />
+                    <StackPanel x:Name="LibraryFacets" Orientation="Horizontal" Spacing="6" Margin="36,14,36,0" Visibility="Collapsed" />
                     <InfoBar x:Name="ConnectionBar" Margin="24,8,24,0" IsClosable="False" Severity="Warning" IsOpen="False"
                              Title="Connecting to Kopuz" Message="Starting the Kopuz service…">
                         <InfoBar.Content>

@@ -53,9 +53,13 @@ public sealed partial class HomePage : KopuzPage
         var stats = Want("on_repeat") ? Safe(Session.Daemon.Api.GetListeningStatsAsync(new ListeningStatsRequest { Days = 30 }, cancellationToken: token).ResponseAsync) : Null<ListeningStats>();
         var forYou = Want("for_you") && !(Session.Network is { } network && network.OfflineMode != OfflineMode.Off)
             ? Safe(Session.Daemon.Api.GetForYouAsync(new GetForYouRequest(), cancellationToken: token).ResponseAsync) : Null<ForYou>();
-        var feed = Want("source_feed") && Session.Capabilities.Discover
+        var landing = Session.Capabilities.Pages.FirstOrDefault();
+        var home = landing is not null
+            ? Safe(Session.Daemon.Api.GetCatalogDetailAsync(new CatalogDetailRequest { Kind = CatalogItemKind.CatalogItemPage, Id = landing.Id }, cancellationToken: token).ResponseAsync)
+            : Null<CatalogDetail>();
+        var feed = Want("source_feed") && Session.Capabilities.Discover && landing is null
             ? Safe(Session.Daemon.Api.GetCatalogAsync(new CatalogRequest(), cancellationToken: token).ResponseAsync) : Null<CatalogPage>();
-        await Task.WhenAll(recentTracks, recentAlbums, artists, newest, topGenre, stats, forYou, feed);
+        await Task.WhenAll(recentTracks, recentAlbums, artists, newest, topGenre, stats, forYou, feed, home);
         token.ThrowIfCancellationRequested();
 
         var built = new List<UIElement>();
@@ -84,7 +88,7 @@ public sealed partial class HomePage : KopuzPage
                         Open = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
                         Play = () => Session.Daemon.Play(new QueueContext { Tracks = mixKeys }, (uint)index),
                         Menu = menu => TrackTileMenu(menu, track),
-                    }).ToList(), strapline: "A mix from radios of the songs you like"));
+                    }).ToList(), strapline: "A mix from radios of the songs you like") { Tag = "for_you" });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
                     built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Title.ToLowerInvariant()).Select(Tiles.Album).ToList(),
@@ -124,6 +128,10 @@ public sealed partial class HomePage : KopuzPage
                     built.Add(new Shelf("Playlists", Session.Playlists.Playlists.Reverse().Take(12).Select(Tiles.Playlist).ToList(),
                         () => Session.Navigate(typeof(PlaylistsPage))));
                     break;
+                case "source_feed" when (await home)?.Shelves is { Count: > 0 } landingShelves:
+                    foreach (var shelf in landingShelves.Where(shelf => shelf.Items.Count > 0).Take(10))
+                        built.Add(new Shelf(shelf.Title, shelf.Items.Select(Tiles.Catalog).ToList(), strapline: shelf.HasStrapline ? shelf.Strapline : null) { Tag = "source_feed" });
+                    break;
                 case "source_feed" when (await feed)?.Shelves is { Count: > 0 } catalog:
                     foreach (var shelf in catalog.Where(shelf => shelf.Items.Count > 0).Take(8))
                         built.Add(new Shelf(shelf.Title, shelf.Items.Select(Tiles.Catalog).ToList(), strapline: shelf.HasStrapline ? shelf.Strapline : null));
@@ -131,6 +139,13 @@ public sealed partial class HomePage : KopuzPage
             }
         }
 
+        if ((await home)?.Chips is { Count: > 0 } chips)
+        {
+            var at = built.FindIndex(element => (element as FrameworkElement)?.Tag as string == "for_you");
+            if (at < 0) at = built.FindIndex(element => (element as FrameworkElement)?.Tag as string == "source_feed");
+            if (at < 0) at = built.FindIndex(element => element is Shelf);
+            built.Insert(at < 0 ? built.Count : at, Chips(chips));
+        }
         Shelves.Children.Clear();
         foreach (var element in built) Shelves.Children.Add(element);
         if (!kopuz) Shelves.Children.Add(CustomizeLink());
@@ -199,6 +214,27 @@ public sealed partial class HomePage : KopuzPage
         };
         var hero = new Grid { Height = height, Children = { backdrop, wash, content }, RequestedTheme = ElementTheme.Dark };
         return new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(36, 0, 36, 0), Child = hero };
+    }
+
+    /// <summary>The source's moods and genres as chips over the first row, each opening its own page, as GPUI's home does.</summary>
+    private static UIElement Chips(IEnumerable<CatalogChip> chips)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(36, 0, 36, 0) };
+        foreach (var chip in chips)
+        {
+            var button = new Button
+            {
+                Content = chip.Label, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 5, 12, 6), FontSize = 13,
+                Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush"), BorderThickness = new Thickness(0),
+            };
+            button.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Catalog(CatalogItemKind.CatalogItemPage, chip.Id, chip.Label));
+            row.Children.Add(button);
+        }
+        return new ScrollViewer
+        {
+            Content = row, HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
     }
 
     private async void OnCustomize(object sender, RoutedEventArgs args)

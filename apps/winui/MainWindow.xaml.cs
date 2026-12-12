@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
             GoBack();
             args.Handled = true;
         };
+        Banners.CollapseWhenClosed(ConnectionBar);
         TopBars.Children.Add(new Banners());
         Root.KeyDown += OnRootKeyDown;
         Closed += OnClosed;

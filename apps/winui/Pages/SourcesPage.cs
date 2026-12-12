@@ -89,6 +89,7 @@ public sealed partial class SourcesPage : KopuzPage
             Style = (Style)Application.Current.Resources["Secondary"], TextWrapping = TextWrapping.Wrap,
         };
         var report = new TextBlock { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+        if (source.Capabilities?.StorageQuota == true && source.Authenticated) _ = ShowQuotaAsync(source, detail);
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { name, detail, report } };
 
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -110,6 +111,8 @@ public sealed partial class SourcesPage : KopuzPage
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         if (source.Settings.Count > 0) Actions.Add(menu, "Settings…", "", () => _ = ConfigureAsync(source));
         Actions.Add(menu, "Test connection", "", () => _ = TestAsync(source, report));
+        if (source.Capabilities?.Accounts == true && source.Authenticated) Actions.Add(menu, "Switch account…", "\uE748", () => _ = SwitchAccountAsync(source));
+        if (source.Capabilities?.Uploads == true && source.Authenticated) Actions.Add(menu, "Upload songs…", "\uE898", () => _ = UploadAsync(source, report));
         if (source.Authenticated && signIn is SignInKind.Password or SignInKind.Browser)
             Actions.Add(menu, "Sign in again…", "", () => _ = SignInAsync(source, signIn));
         if (!source.Permanent)
@@ -136,6 +139,89 @@ public sealed partial class SourcesPage : KopuzPage
     {
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, name);
         ToolTipService.SetToolTip(element, name);
+    }
+
+    private static async Task ShowQuotaAsync(SourceInfo source, TextBlock detail)
+    {
+        try
+        {
+            var quota = await Session.Daemon.Api.GetStorageQuotaAsync(new SourceId { Id = source.Id }, cancellationToken: Session.Lifetime);
+            const double gb = 1024d * 1024 * 1024;
+            detail.Text = Format.Join(detail.Text, $"{quota.UsedBytes / gb:0.#} GB of {quota.QuotaBytes / gb:0.#} GB used");
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private async Task SwitchAccountAsync(SourceInfo source)
+    {
+        try
+        {
+            var accounts = await Session.Daemon.Api.GetSourceAccountsAsync(new SourceId { Id = source.Id }, cancellationToken: Session.Lifetime);
+            var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MinWidth = 360, MaxHeight = 360,
+                ItemsSource = accounts.Accounts.Select(account => new Choice<SourceAccount>(Format.Join(account.Name, account.HasHandle ? account.Handle : null), account)).ToList() };
+            list.SelectedIndex = accounts.Accounts.ToList().FindIndex(account => account.Active);
+            if (await Dialogs.Create($"Switch {source.Name} account", list, "Switch").ShowAsync() != ContentDialogResult.Primary ||
+                list.SelectedItem is not Choice<SourceAccount> { Value: var chosen } || chosen.Active) return;
+            var request = new SwitchSourceAccountRequest { Id = source.Id };
+            if (chosen.HasId) request.Account = chosen.Id;
+            if (await Session.Try(token => Session.Daemon.Api.SwitchSourceAccountAsync(request, cancellationToken: token).ResponseAsync))
+            {
+                Art.Clear();
+                await Session.RefreshAsync();
+                Reload();
+            }
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
+    }
+
+    /// <summary>Streams picked audio files to the source in chunks, one call per file.</summary>
+    private static async Task UploadAsync(SourceInfo source, TextBlock report)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Session.Window));
+        foreach (var extension in new[] { ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma" }) picker.FileTypeFilter.Add(extension);
+        var files = await picker.PickMultipleFilesAsync();
+        if (files.Count == 0) return;
+        report.Visibility = Visibility.Visible;
+        var done = 0;
+        foreach (var file in files)
+        {
+            report.Text = $"Uploading {file.Name} ({done + 1} of {files.Count})…";
+            try
+            {
+                using var stream = await file.OpenStreamForReadAsync();
+                using var call = Session.Daemon.Api.UploadTrack(cancellationToken: Session.Lifetime);
+                var buffer = new byte[256 * 1024];
+                int read;
+                var first = true;
+                while ((read = await stream.ReadAsync(buffer)) > 0)
+                {
+                    var chunk = new TrackUploadChunk { Content = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) };
+                    if (first)
+                    {
+                        chunk.SourceId = source.Id;
+                        chunk.Filename = file.Name;
+                        chunk.TotalBytes = (ulong)stream.Length;
+                        first = false;
+                    }
+                    await call.RequestStream.WriteAsync(chunk);
+                }
+                await call.RequestStream.CompleteAsync();
+                await call.ResponseAsync;
+                done++;
+            }
+            catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
+            {
+                report.Text = $"{file.Name}: {(error is RpcException rpc ? rpc.Status.Detail : error.Message)}";
+                return;
+            }
+        }
+        report.Text = done == 1 ? "Uploaded 1 song." : $"Uploaded {done} songs.";
     }
 
     private async Task TestAsync(SourceInfo source, TextBlock report)

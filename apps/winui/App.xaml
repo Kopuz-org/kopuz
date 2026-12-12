@@ -115,6 +115,25 @@
                 <controls:TileView />
             </DataTemplate>
 
+            <DataTemplate x:Key="TileRowTemplate">
+                <controls:TileRowView />
+            </DataTemplate>
+
+            <ItemsPanelTemplate x:Key="TileWrapPanel">
+                <ItemsWrapGrid Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+
+            <ItemsPanelTemplate x:Key="TileStackPanel">
+                <ItemsStackPanel />
+            </ItemsPanelTemplate>
+
+            <Style x:Key="TileRowItem" TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="Margin" Value="0,0,0,2" />
+                <Setter Property="Padding" Value="8,0" />
+            </Style>
+
             <DataTemplate x:Key="TrackTemplate">
                 <controls:TrackRow />
             </DataTemplate>

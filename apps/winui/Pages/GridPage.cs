@@ -13,6 +13,47 @@ public class GridPage : KopuzPage
     private readonly TextBlock _count = new() { Style = Res("Secondary") };
     private readonly AutoSuggestBox _filter = new() { Width = 240, QueryIcon = new SymbolIcon(Symbol.Filter), VerticalAlignment = VerticalAlignment.Bottom };
     private readonly DropDownButton _sort = new();
+    private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _gridView = ViewToggle("\uF0E2", "Grid view");
+    private readonly Microsoft.UI.Xaml.Controls.Primitives.ToggleButton _listView = ViewToggle("\uE8FD", "List view");
+
+    private static readonly string ViewsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "list-views");
+    private static readonly HashSet<string> ListModes = ReadListModes();
+
+    private static HashSet<string> ReadListModes()
+    {
+        try { return File.ReadAllLines(ViewsPath).Where(line => line.Length > 0).ToHashSet(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    private static Microsoft.UI.Xaml.Controls.Primitives.ToggleButton ViewToggle(string glyph, string name)
+    {
+        var toggle = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = new FontIcon { Glyph = glyph, FontSize = 14 }, Style = Res("SubtleToggle") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, name);
+        ToolTipService.SetToolTip(toggle, name);
+        return toggle;
+    }
+
+    /// <summary>Cards in a wrapping grid, or as rows: GPUI's view toggle, remembered per page.</summary>
+    private void SetList(bool list, bool save = true)
+    {
+        _gridView.IsChecked = !list;
+        _listView.IsChecked = list;
+        Cards.ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources[list ? "TileStackPanel" : "TileWrapPanel"];
+        Cards.ItemTemplate = (DataTemplate)Application.Current.Resources[list ? "TileRowTemplate" : "TileTemplate"];
+        Cards.ItemContainerStyle = Res(list ? "TileRowItem" : "TileItem");
+        Cards.Padding = list ? new Thickness(28, 8, 28, 32) : new Thickness(30, 8, 24, 32);
+        if (!save) return;
+        if (list) ListModes.Add(GetType().Name);
+        else ListModes.Remove(GetType().Name);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ViewsPath)!);
+            File.WriteAllLines(ViewsPath, ListModes);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
     private readonly TextBlock _sortLabel = new();
     private readonly MenuFlyout _sortMenu = new() { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly StackPanel _commands = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -51,7 +92,14 @@ public class GridPage : KopuzPage
         Microsoft.UI.Xaml.Controls.Grid.SetColumn(_filter, 1);
         top.Children.Add(_filter);
 
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Padding = new Thickness(36, 16, 36, 8), Children = { _commands, _sort } };
+        _gridView.Click += (_, _) => SetList(false);
+        _listView.Click += (_, _) => SetList(true);
+        var views = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _gridView, _listView } };
+        var bar = new Grid { Padding = new Thickness(36, 16, 36, 8) };
+        bar.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _commands, _sort } });
+        views.HorizontalAlignment = HorizontalAlignment.Right;
+        bar.Children.Add(views);
+        Loaded += (_, _) => SetList(ListModes.Contains(GetType().Name), save: false);
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

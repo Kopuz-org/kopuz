@@ -48,6 +48,7 @@ public sealed class Banners : StackPanel
         foreach (var bar in new[] { _job, _error, _offline, _update })
         {
             bar.IsOpen = false;
+            CollapseWhenClosed(bar);
             Children.Add(bar);
         }
 
@@ -67,6 +68,14 @@ public sealed class Banners : StackPanel
                 foreach (Microsoft.UI.Xaml.Controls.InfoBar bar in Children) bar.IsOpen = false;
             }
         };
+    }
+
+    /// <summary>A closed InfoBar still takes its margin and the stack's spacing, so a closed one leaves the layout entirely.</summary>
+    public static void CollapseWhenClosed(InfoBar bar)
+    {
+        bar.Visibility = bar.IsOpen ? Visibility.Visible : Visibility.Collapsed;
+        bar.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (sender, _) =>
+            ((InfoBar)sender).Visibility = ((InfoBar)sender).IsOpen ? Visibility.Visible : Visibility.Collapsed);
     }
 
     private async Task SeedAsync()
