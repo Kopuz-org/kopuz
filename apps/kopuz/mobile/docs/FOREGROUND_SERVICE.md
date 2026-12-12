@@ -122,9 +122,9 @@ code path for desktop and mobile. A stays the fallback if two processes turn out
 8. **Locks.** Keep `PARTIAL_WAKE_LOCK` while playing (legacy `MusicService.acquireWakeLock`). Add a
    `WifiManager.WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`, as ExoPlayer's `WAKE_MODE_NETWORK` does) while a
    remote source (Jellyfin, Navidrome, radio) plays, so the radio does not doze mid-stream.
-9. **Audio focus and becoming-noisy.** Reuse legacy as it is. `MediaSessionHelper` requests `AUDIOFOCUS_GAIN`
-   with `setWillPauseWhenDucked(true)`, because cpal cannot duck. It pauses on loss and resumes after a
-   transient loss, and pauses on `ACTION_AUDIO_BECOMING_NOISY`.
+9. **Audio focus and becoming-noisy.** `MediaSessionHelper` requests `AUDIOFOCUS_GAIN` for music and lets
+   Android lower the volume during notifications. It pauses on focus loss, resumes after a transient
+   loss, and pauses on `ACTION_AUDIO_BECOMING_NOISY`.
 10. **MediaSession.** Keep the framework `MediaSession` that legacy uses. No AndroidX is needed, so the
     APK can still be built with `aapt2`, `javac` and `d8`. media3's `MediaSessionService` would add
     automatic notifications and foreground handling, media resumption on Android 13+ and a route to

@@ -51,9 +51,7 @@ object MediaSessionHelper {
                 hasFocus = false
                 MediaReceiver.nativeOnAction("pause")
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // We requested willPauseWhenDucked, so duck collapses into pause.
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 resumeOnFocusGain = wasPlaying
                 MediaReceiver.nativeOnAction("pause")
             }
@@ -484,9 +482,6 @@ object MediaSessionHelper {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)
-                // We can't lower volume from here (cpal writes the device directly),
-                // so collapse "duck" into a clean pause.
-                .setWillPauseWhenDucked(true)
                 .build()
             focusRequest = req
             am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
