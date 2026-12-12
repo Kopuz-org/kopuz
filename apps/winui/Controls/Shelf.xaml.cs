@@ -36,6 +36,7 @@ public sealed partial class Shelf : UserControl
     {
         _scroller ??= Find<ScrollViewer>(Items);
         if (_scroller is null) return;
+        SideScroll.Attach(_scroller);
         _scroller.ViewChanged += (_, _) => UpdateArrows();
         _scroller.SizeChanged += (_, _) => UpdateArrows();
         UpdateArrows();

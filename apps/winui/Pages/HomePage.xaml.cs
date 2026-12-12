@@ -230,11 +230,12 @@ public sealed partial class HomePage : KopuzPage
             button.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Catalog(CatalogItemKind.CatalogItemPage, chip.Id, chip.Label));
             row.Children.Add(button);
         }
-        return new ScrollViewer
+        var scroller = new ScrollViewer
         {
-            Content = row, HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
+        SideScroll.Attach(scroller);
+        return scroller;
     }
 
     private async void OnCustomize(object sender, RoutedEventArgs args)
