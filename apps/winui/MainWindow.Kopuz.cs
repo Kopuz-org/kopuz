@@ -96,7 +96,7 @@ public sealed partial class MainWindow
         Move(SearchBox, kopuz ? KopuzSearchSlot : AppTitleBar, 3);
         Move(SourceButton, kopuz ? KopuzSourceSlot : AppTitleBar, 4);
         SearchBox.MaxWidth = kopuz ? 520 : 520;
-        SearchBox.PlaceholderText = kopuz ? "Search for artists, albums or tracks…   Ctrl+K" : "Search songs, albums, artists";
+        SearchBox.PlaceholderText = kopuz ? "Search for artists, albums or tracks…   Ctrl+E" : "Search songs, albums, artists";
         Nav.IsPaneVisible = !kopuz;
         Root.RowDefinitions[0].Height = new GridLength(kopuz ? 36 : 48);
         AppTitleBar.Height = kopuz ? 36 : 48;

@@ -512,32 +512,16 @@ public sealed partial class MainWindow : Window
             {
                 Text = source.Name, GroupName = "sources", IsChecked = source.Active,
             };
-            item.Click += async (_, _) =>
+            item.Click += (_, _) =>
             {
-                if (source.Active) return;
-                if (await Session.Try(token => Daemon.Api.SelectSourceAsync(new SourceId { Id = source.Id }, cancellationToken: token).ResponseAsync))
-                {
-                    Art.Clear();
-                    await Session.RefreshAsync();
-                }
+                if (!source.Active) _ = SelectSourceAsync(source.Id);
             };
             SourceMenu.Items.Add(item);
         }
         SourceMenu.Items.Add(new MenuFlyoutSeparator());
         var offline = Session.Network is { } network && network.OfflineMode != OfflineMode.Off;
         var offlineItem = new ToggleMenuFlyoutItem { Text = "Offline mode", IsChecked = offline, Icon = new FontIcon { Glyph = "" } };
-        offlineItem.Click += async (_, _) =>
-        {
-            try
-            {
-                await Daemon.Api.SetOfflineAsync(new SetOfflineRequest { Offline = offlineItem.IsChecked }, cancellationToken: Lifetime);
-                await Session.RefreshAsync();
-            }
-            catch (RpcException error)
-            {
-                Session.Error(error);
-            }
-        };
+        offlineItem.Click += (_, _) => _ = SetOfflineAsync(offlineItem.IsChecked);
         SourceMenu.Items.Add(offlineItem);
         Actions.Add(SourceMenu, "Manage music sources…", "", () => Navigate(typeof(SourcesPage)));
     }
@@ -746,9 +730,15 @@ public sealed partial class MainWindow : Window
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        _palette?.Close(restoreFocus: false);
+        FocusSearch();
+        args.Handled = true;
+    }
+
+    private void FocusSearch()
+    {
         if (NowPlayingHost.Visibility == Visibility.Visible) ShowNowPlaying(false);
         SearchBox.Focus(FocusState.Keyboard);
-        args.Handled = true;
     }
 
     // ---- Keys ----

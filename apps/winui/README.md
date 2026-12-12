@@ -17,6 +17,9 @@ dotnet build apps/winui/Kopuz.WinUI.csproj -c Release -p:Platform=x64
 The project is unpackaged and includes the Windows App SDK runtime. The `WinUI` workflow
 builds x64 and ARM64 on changes to this folder or the proto.
 
+To build a debug daemon and the app and start them in one step, run `.\scripts\winui.ps1` from the repo root
+(`-Configuration Debug` and `-Platform ARM64` are optional). The debug daemon keeps its own `kopuz-debug.db`.
+
 Run the frontend with `kopuzd.exe` already on `PATH`, or point it at a daemon built from this checkout:
 
 ```powershell
@@ -102,6 +105,10 @@ field numbers, so the wire is unchanged.
   The native library supports playlist folders and moving or removing individual playlist
   entries. Playback settings use typed daemon edits, expose Windows audio output selection,
   and identify the layer managing a locked setting.
+- Ctrl+K opens the command palette, as in the GPUI app: transport and queue commands, places, playlists, and
+  library search in one box. A leading `>`, `@`, `#` or `:` narrows it to commands, artists, albums or
+  playlists. Recent commands and searches are kept in `%LOCALAPPDATA%\Kopuz\WinUI\palette.json`. Ctrl+E still
+  focuses the search box.
 - The track details editor supports metadata and cover art on sources that allow tag editing.
   Listening history shows the last 30 days of plays and top tracks.
 

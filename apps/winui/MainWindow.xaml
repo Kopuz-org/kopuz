@@ -17,7 +17,7 @@
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnNextKey" />
             <KeyboardAccelerator Key="B" Modifiers="Control" Invoked="OnPreviousKey" />
             <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnSearchKey" />
-            <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnSearchKey" />
+            <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnPaletteKey" />
             <KeyboardAccelerator Key="M" Modifiers="Control" Invoked="OnMiniKey" />
             <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackKey" />
         </Grid.KeyboardAccelerators>
