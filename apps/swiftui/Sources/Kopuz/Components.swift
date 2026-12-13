@@ -372,8 +372,7 @@ private struct CoverGlyph<Glyph: View>: View {
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(.white)
             .frame(width: 30, height: 30)
-            .background(.ultraThinMaterial, in: .circle)
-            .background(.black.opacity(0.25), in: .circle)
+            .glassCircle()
             .environment(\.colorScheme, .dark)
             .contentShape(.circle)
     }
@@ -582,10 +581,6 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
-/// Every button of a page's action row: one height, type, glyph size and padding. Play is the
-/// one accent fill and the rest sit on glass. Prominent and tinted glass both lose their tint and
-/// grey their label while the window is not key, which made Play read as disabled, so it takes a
-/// solid fill and the label colours are set here.
 struct ActionButtonStyle: ButtonStyle {
     static let height: CGFloat = 32
     static let spacing: CGFloat = 10
@@ -620,7 +615,6 @@ private struct ActionButtonBody: View {
             .padding(.horizontal, circle ? 0 : 16)
             .frame(width: circle ? ActionButtonStyle.height : nil, height: ActionButtonStyle.height)
             .modifier(ActionButtonBacking(prominent: prominent))
-            // Interactive glass lights up under the pointer on its own; the solid fill needs it here.
             .brightness(prominent && hovering && enabled && !configuration.isPressed ? 0.06 : 0)
             .contentShape(.capsule)
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
@@ -644,10 +638,11 @@ private struct ActionButtonBacking: ViewModifier {
     let prominent: Bool
 
     func body(content: Content) -> some View {
-        if prominent {
+        if #available(macOS 26.0, *) {
+            let glass = prominent ? Glass.regular.tint(accent ?? .accentColor) : .regular
+            content.glassEffect(glass.interactive(), in: .capsule)
+        } else if prominent {
             content.background(accent ?? Color.accentColor, in: .capsule)
-        } else if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: .capsule)
         } else {
             content.background(.quaternary, in: .capsule)
         }

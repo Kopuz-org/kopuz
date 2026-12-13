@@ -191,7 +191,7 @@ private struct PlayerColumn: View {
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                     .font(.system(size: 13, weight: .semibold))
                     .frame(width: 30, height: 30)
-                    .background(.white.opacity(0.14), in: .circle)
+                    .glassCircle()
                 Menu {
                     TrackMenu(track: track, play: nil)
                     Divider()
@@ -200,7 +200,7 @@ private struct PlayerColumn: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 30, height: 30)
-                        .background(.white.opacity(0.14), in: .circle)
+                        .glassCircle()
                         .contentShape(.circle)
                 }
                 .menuStyle(.button)
