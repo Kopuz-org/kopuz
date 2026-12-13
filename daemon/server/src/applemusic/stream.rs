@@ -674,55 +674,97 @@ async fn start_playback(
     let init_data = super::widevine::build_pssh(&licensing.key_id);
 
     let phase = std::time::Instant::now();
+    const PROVISIONING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
     let (drm, challenge) = {
-        let mut provisioned = false;
-        loop {
-            let pssh = init_data.clone();
-            let outcome =
-                tokio::task::spawn_blocking(move || DrmSession::open_and_challenge(&pssh))
+        let mut last_err = None;
+        let mut ready = None;
+        for force_l3 in [true, false] {
+            let attempt = async {
+                let mut provisioned = false;
+                loop {
+                    let pssh = init_data.clone();
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        DrmSession::open_and_challenge_with_level(&pssh, force_l3)
+                    })
                     .await
                     .map_err(joined)??;
-            match outcome {
-                ChallengeOutcome::Ready { drm, challenge } => break (drm, challenge),
-                ChallengeOutcome::NeedsProvisioning(req) => {
-                    if provisioned {
-                        return Err(
-                            "MediaDrm still requires provisioning after provisioning succeeded"
-                                .to_string(),
-                        );
+                    match outcome {
+                        ChallengeOutcome::Ready { drm, challenge } => {
+                            return Ok((drm, challenge));
+                        }
+                        ChallengeOutcome::NeedsProvisioning(req) => {
+                            if provisioned {
+                                return Err(
+                                    "MediaDrm still requires provisioning after provisioning succeeded"
+                                        .to_string(),
+                                );
+                            }
+                            tracing::info!(
+                                force_l3,
+                                "am.mediadrm: provisioning Widevine device certificate"
+                            );
+                            let signed = String::from_utf8(req.request.clone()).map_err(|_| {
+                                "MediaDrm provisioning request was not valid UTF-8".to_string()
+                            })?;
+                            let sep = if req.server_url.contains('?') {
+                                '&'
+                            } else {
+                                '?'
+                            };
+                            let url = format!("{}{sep}signedRequest={signed}", req.server_url);
+                            let body = tokio::time::timeout(PROVISIONING_TIMEOUT, async {
+                                let resp = utils::http::client()
+                                    .post(&url)
+                                    .header("Content-Type", "application/json")
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!("MediaDrm provisioning HTTP: {}", e.without_url())
+                                    })?;
+                                if !resp.status().is_success() {
+                                    return Err(format!(
+                                        "MediaDrm provisioning server returned HTTP {}",
+                                        resp.status()
+                                    ));
+                                }
+                                resp.bytes()
+                                    .await
+                                    .map_err(|e| format!("MediaDrm provisioning body: {e}"))
+                            })
+                            .await
+                            .map_err(|_| {
+                                format!(
+                                    "MediaDrm provisioning timed out after {}s",
+                                    PROVISIONING_TIMEOUT.as_secs()
+                                )
+                            })??;
+                            tokio::task::spawn_blocking(move || req.complete(&body))
+                                .await
+                                .map_err(joined)??;
+                            provisioned = true;
+                        }
                     }
-                    tracing::info!("am.mediadrm: provisioning Widevine device certificate");
-                    let signed = String::from_utf8(req.request.clone()).map_err(|_| {
-                        "MediaDrm provisioning request was not valid UTF-8".to_string()
-                    })?;
-                    let sep = if req.server_url.contains('?') {
-                        '&'
-                    } else {
-                        '?'
-                    };
-                    let url = format!("{}{sep}signedRequest={signed}", req.server_url);
-                    let resp = utils::http::client()
-                        .post(&url)
-                        .header("Content-Type", "application/json")
-                        .send()
-                        .await
-                        .map_err(|e| format!("MediaDrm provisioning HTTP: {}", e.without_url()))?;
-                    if !resp.status().is_success() {
-                        return Err(format!(
-                            "MediaDrm provisioning server returned HTTP {}",
-                            resp.status()
-                        ));
-                    }
-                    let body = resp
-                        .bytes()
-                        .await
-                        .map_err(|e| format!("MediaDrm provisioning body: {e}"))?;
-                    tokio::task::spawn_blocking(move || req.complete(&body))
-                        .await
-                        .map_err(joined)??;
-                    provisioned = true;
                 }
             }
+            .await;
+            match attempt {
+                Ok(pair) => {
+                    ready = Some(pair);
+                    break;
+                }
+                Err(err) if force_l3 => {
+                    tracing::warn!(
+                        error = %err,
+                        "am.mediadrm: L3 session/provisioning failed, retrying with device default security level"
+                    );
+                    last_err = Some(err);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        match ready {
+            Some(pair) => pair,
+            None => return Err(last_err.unwrap_or_else(|| "MediaDrm challenge failed".into())),
         }
     };
     tracing::info!(

@@ -421,7 +421,8 @@ impl ProgressiveTrack {
 
     /// Wait for the init segment, whose length sets where the prebuffer ends.
     fn wait_for_init(&self) -> Result<usize, String> {
-        let deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut seen = 0;
         loop {
             {
                 let mut s = self
@@ -437,6 +438,10 @@ impl ProgressiveTrack {
                 }
                 if s.complete {
                     return Err("no moov in the downloaded track".to_string());
+                }
+                if s.downloaded != seen {
+                    seen = s.downloaded;
+                    deadline = Instant::now() + WAIT_TIMEOUT;
                 }
             }
             if Instant::now() >= deadline {

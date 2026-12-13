@@ -321,7 +321,7 @@ impl DrmSession {
         }
     }
 
-    fn open_and_challenge_with_level(
+    pub fn open_and_challenge_with_level(
         pssh_box: &[u8],
         force_l3: bool,
     ) -> Result<ChallengeOutcome, String> {

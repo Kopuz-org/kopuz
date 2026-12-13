@@ -58,9 +58,17 @@ impl PcmFormat {
     }
 
     /// Bytes of PCM in `duration`, rounded to whole frames.
-    fn bytes_for(self, duration: Duration) -> u64 {
-        let frames = (duration.as_secs_f64() * f64::from(self.sample_rate)).round() as u64;
-        frames * self.frame_bytes()
+    fn bytes_for(self, duration: Duration) -> Result<u64, String> {
+        let frames_f = (duration.as_secs_f64() * f64::from(self.sample_rate)).round();
+        if !frames_f.is_finite() || frames_f < 0.0 || frames_f > u64::MAX as f64 {
+            return Err(format!(
+                "track duration ({duration:?}) exceeds representable PCM frame count"
+            ));
+        }
+        let frames = frames_f as u64;
+        frames
+            .checked_mul(self.frame_bytes())
+            .ok_or_else(|| format!("track PCM byte count overflows u64 ({frames} frames)"))
     }
 }
 
@@ -131,7 +139,8 @@ impl Shared {
     }
 
     fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        let _guard = self.decoded.lock();
+        self.cancelled.store(true, Ordering::Release);
         self.changed.notify_all();
     }
 }
@@ -233,9 +242,8 @@ impl PcmTrack {
         let (format, total) = loop {
             if let (Some(format), Some(total)) = (decoded.format, decoded.total) {
                 let have = decoded.base + decoded.pcm.len() as u64;
-                if have >= format.bytes_for(PREBUFFER)
-                    || (decoded.done && decoded.error.is_none() && have > 0)
-                {
+                let prebuffer = format.bytes_for(PREBUFFER)?;
+                if have >= prebuffer || (decoded.done && decoded.error.is_none() && have > 0) {
                     break (format, total);
                 }
             }
@@ -300,8 +308,6 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
     let mut reported = 0u64;
     let mut index = 0usize;
     let mut discard = 0u64;
-    let mut emitted_samples = 0u64;
-    let mut emitted_bytes = 0u64;
 
     loop {
         let mut append = |pcm: Vec<u8>, format: Option<PcmFormat>| -> Result<(), String> {
@@ -312,7 +318,7 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
             if d.format.is_none()
                 && let Some(format) = format
             {
-                let data_len = format.bytes_for(duration);
+                let data_len = format.bytes_for(duration)?;
                 validate_wav_data_len(data_len)?;
                 d.format = Some(format);
                 d.total = Some(HEADER_LEN + data_len);
@@ -344,7 +350,7 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
 
         let mut seek_requested = None;
         let outcome = loop {
-            if shared.cancelled.load(Ordering::Relaxed) {
+            if shared.cancelled.load(Ordering::Acquire) {
                 return;
             }
             // Wait if we are far enough ahead of the reader, waking immediately
@@ -354,7 +360,7 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
                     return;
                 };
                 loop {
-                    if shared.cancelled.load(Ordering::Relaxed) {
+                    if shared.cancelled.load(Ordering::Acquire) {
                         return;
                     }
                     if let Some(target) = d.seek_to.take() {
@@ -384,10 +390,6 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
                         index as u64 * AAC_FRAME_SAMPLES * 1_000_000 / u64::from(input_rate.max(1));
                     match decoder.decode(&sample, &data, pts_us) {
                         Ok(pcm) => {
-                            if !pcm.is_empty() {
-                                emitted_samples += 1;
-                                emitted_bytes += pcm.len() as u64;
-                            }
                             if let Err(e) = append(pcm, decoder.format()) {
                                 break Err(e);
                             }
@@ -410,15 +412,7 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
         };
 
         if let Some(target) = seek_requested {
-            if let Err(e) = restart_at(
-                &mut decoder,
-                shared,
-                target,
-                emitted_samples,
-                emitted_bytes,
-                &mut index,
-                &mut discard,
-            ) {
+            if let Err(e) = restart_at(&mut decoder, shared, target, &mut index, &mut discard) {
                 fail_decoded(shared, e);
                 return;
             }
@@ -448,20 +442,14 @@ fn decode_all<S: SampleSource, D: AacDecoder>(
                 // Otherwise wait cheaply for either drop or a backward seek
                 // behind `d.base`.
                 loop {
-                    if shared.cancelled.load(Ordering::Relaxed) {
+                    if shared.cancelled.load(Ordering::Acquire) {
                         return;
                     }
                     if let Some(target) = d.seek_to.take() {
                         drop(d);
-                        if let Err(e) = restart_at(
-                            &mut decoder,
-                            shared,
-                            target,
-                            emitted_samples,
-                            emitted_bytes,
-                            &mut index,
-                            &mut discard,
-                        ) {
+                        if let Err(e) =
+                            restart_at(&mut decoder, shared, target, &mut index, &mut discard)
+                        {
                             fail_decoded(shared, e);
                             return;
                         }
@@ -501,8 +489,6 @@ fn restart_at<D: AacDecoder>(
     decoder: &mut D,
     shared: &Shared,
     target: u64,
-    emitted_samples: u64,
-    emitted_bytes: u64,
     index: &mut usize,
     discard: &mut u64,
 ) -> Result<(), String> {
@@ -511,19 +497,11 @@ fn restart_at<D: AacDecoder>(
         .decoded
         .lock()
         .map_err(|_| "PCM state poisoned".to_string())?;
-    let bytes_per_sample = if emitted_samples > 0 && emitted_bytes >= emitted_samples {
-        emitted_bytes / emitted_samples
-    } else if let Some(format) = d.format {
-        AAC_FRAME_SAMPLES * format.frame_bytes()
-    } else {
-        1
-    }
-    .max(1);
-
-    let target_sample = (target / bytes_per_sample) as usize;
-    let preroll = target_sample.min(1);
-    *index = target_sample - preroll;
-    *discard = target.saturating_sub(*index as u64 * bytes_per_sample);
+    // Restart from sample 0 and discard exactly `target` decoded PCM bytes so
+    // the re-decode lands on the exact byte offset regardless of codec frame
+    // size, priming delay, or output batching.
+    *index = 0;
+    *discard = target;
 
     d.pcm.clear();
     d.base = target;
@@ -663,10 +641,10 @@ impl Read for PcmTrack {
 impl Seek for PcmTrack {
     /// Free: the reader waits for the decoder only when it reads.
     fn seek(&mut self, from: SeekFrom) -> IoResult<u64> {
-        let target = match from {
-            SeekFrom::Start(n) => n as i64,
-            SeekFrom::Current(d) => self.pos as i64 + d,
-            SeekFrom::End(d) => self.total as i64 + d,
+        let target: i128 = match from {
+            SeekFrom::Start(n) => i128::from(n),
+            SeekFrom::Current(d) => i128::from(self.pos) + i128::from(d),
+            SeekFrom::End(d) => i128::from(self.total) + i128::from(d),
         };
         if target < 0 {
             return Err(IoError::new(
@@ -674,7 +652,7 @@ impl Seek for PcmTrack {
                 "seek before start of track",
             ));
         }
-        self.pos = (target as u64).min(self.total);
+        self.pos = target.min(i128::from(self.total)) as u64;
         self.shared.read_pos.store(self.pos, Ordering::Relaxed);
         self.shared.changed.notify_all();
         Ok(self.pos)
