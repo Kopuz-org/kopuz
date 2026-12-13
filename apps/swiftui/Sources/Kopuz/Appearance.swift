@@ -138,15 +138,15 @@ struct AppAppearance: ViewModifier {
         let path = config.theme == "live" ? config.liveThemePath : nil
         let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
-        let accent = config.theme == "album-art" ? coverAccent :
-            (config.theme == "live" ? live["accent"] : ThemeColors.vars(for: config)["accent"]).flatMap(Color.init(hex:))
+        let accent = bg != nil && contrast != .increased
+            ? (config.theme == "live" ? live["accent"] : ThemeColors.vars(for: config)["accent"]).flatMap(Color.init(hex:))
+            : nil
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
             .background(bg ?? Color.clear)
-            .tint(coverAccent)
             .environment(\.artworkAccent, coverAccent)
-            .environment(\.playerAccent, (bg != nil || art != nil) && contrast != .increased ? accent : nil)
+            .environment(\.playerAccent, accent)
             .task(id: art) {
                 guard let art else { samples = []; return }
                 let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
