@@ -12,9 +12,14 @@ struct HomePage: View {
     @State private var forYou: [Track] = []
 
     struct Feed {
+        var playingKey: String?
         var recents: [Track] = []
         var jumpBackIn: [Album] = []
         var added: [Album] = []
+
+        func showsContinueCard(for track: Track) -> Bool {
+            track.key == playingKey && (track.albumID.isEmpty || track.albumID != jumpBackIn.first?.id)
+        }
     }
 
     var body: some View {
@@ -32,7 +37,7 @@ struct HomePage: View {
                 VStack(alignment: .leading, spacing: 34) {
                     PageHeader("Home")
                         .padding(.bottom, -18)
-                    if let track = daemon.track, track.albumID.isEmpty || track.albumID != feed.jumpBackIn.first?.id {
+                    if let track = daemon.track, feed.showsContinueCard(for: track) {
                         ContinueCard(track: track)
                     }
                     if let hero = feed.jumpBackIn.first {
@@ -122,6 +127,7 @@ struct HomePage: View {
 
     private func load() async {
         guard let api = daemon.api else { return }
+        let playingKey = daemon.track?.key
         do {
             async let recents = api.getRecentTracks(.with { $0.limit = 60 })
             async let added = api.getRecentlyAddedAlbums(.with { $0.limit = 20 })
@@ -136,10 +142,13 @@ struct HomePage: View {
                 $0.page.limit = UInt32(order.count)
             }).albums
             let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let recentAdditions = try await added.albums
+            guard !Task.isCancelled else { return }
             feed = Feed(
+                playingKey: playingKey,
                 recents: tracks,
                 jumpBackIn: order.compactMap { byID[$0] },
-                added: try await added.albums
+                added: recentAdditions
             )
             error = nil
         } catch {
@@ -172,7 +181,7 @@ private struct Hero: View {
             // the hero never holds the page wider than the window. 640 fits the tallest cover
             // beside the buttons.
             if width >= 640 {
-                Artwork(ref: ref, symbol: "square.stack")
+                Artwork(ref: ref, symbol: "square.stack", retainWhileLoading: true)
                     .cover(radius: 10)
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
             }
@@ -184,7 +193,7 @@ private struct Hero: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            Artwork(ref: ref, symbol: "square.stack")
+            Artwork(ref: ref, symbol: "square.stack", retainWhileLoading: true)
                 .scaleEffect(1.4)
                 .blur(radius: 50, opaque: true)
                 .saturation(1.3)

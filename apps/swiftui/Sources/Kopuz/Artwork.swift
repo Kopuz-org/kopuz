@@ -173,6 +173,7 @@ struct Artwork: View {
     let ref: Kopuz_V1_ArtworkRef?
     var symbol = "music.note"
     var hq = false
+    var retainWhileLoading = false
     @State private var image: NSImage?
     @State private var shown: Kopuz_V1_ArtworkRef?
     @State private var pixels: CGFloat = 0
@@ -182,7 +183,7 @@ struct Artwork: View {
             let needed = max(proxy.size.width, proxy.size.height) * scale
             let drawn = (shown == ref ? image : nil) ?? ref.flatMap {
                 ArtworkStore.shared.cached(for: $0, hq: hq, pixels: max(needed, pixels), scale: scale)
-            }
+            } ?? (retainWhileLoading && ref != nil ? image : nil)
             ZStack {
                 // Dropped once the cover covers it, so a list of loaded covers does not keep
                 // drawing a gradient and a shadowed glyph under each one. The unit scale is a

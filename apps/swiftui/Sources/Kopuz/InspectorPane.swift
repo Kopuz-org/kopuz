@@ -315,6 +315,13 @@ private struct QueueRow: View {
 /// dimmed and softened. Synced lyrics follow the playhead and a click on a line seeks there;
 /// plain lyrics read as one block of the same type.
 struct LyricsPane: View {
+    static func transitionDuration(for index: Int, in lines: [Kopuz_V1_LyricLine]) -> TimeInterval {
+        guard lines.indices.contains(index + 1) else { return 0.35 }
+        let start = index < 0 ? 0 : Double(lines[index].startMs)
+        let gap = Double(lines[index + 1].startMs) - start
+        return min(0.35, max(0, gap / 2000))
+    }
+
     private var daemon: Daemon { .shared }
     var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
@@ -335,6 +342,7 @@ struct LyricsPane: View {
         Group {
             if let lyrics, !lyrics.synced.isEmpty {
                 SyncedLyrics(lines: lyrics.synced, large: large)
+                    .id(daemon.track?.key)
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
                 ScrollView {
                     Text(lyrics.plain)
@@ -426,6 +434,7 @@ private struct SyncedLyrics: View {
     @State private var active: Int?
     /// Off until the column has scrolled to the current line, so it is never seen getting there.
     @State private var placed = false
+    @State private var detached = false
     @State private var hovering = false
     @State private var scrolling = false
     /// Stays on a moment after the pointer leaves or the scroll settles, so the blur does not
@@ -462,7 +471,7 @@ private struct SyncedLyrics: View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: large ? 30 : 22) {
+                    VStack(alignment: .leading, spacing: large ? 30 : 22) {
                         if intro {
                             LyricLineView(
                                 line: nil,
@@ -507,13 +516,18 @@ private struct SyncedLyrics: View {
                 }
                 .onScrollPhaseChange { _, phase in
                     scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                    if scrolling { browsing = true }
+                    if scrolling {
+                        browsing = true
+                        detached = true
+                    }
                 }
                 .task(id: hovering || scrolling) {
                     guard !hovering, !scrolling, browsing else { return }
                     try? await Task.sleep(for: .seconds(0.6))
                     guard !Task.isCancelled else { return }
                     browsing = false
+                    guard detached else { return }
+                    detached = false
                     follow(proxy, animated: true)
                 }
                 .background {
@@ -524,7 +538,7 @@ private struct SyncedLyrics: View {
                     }
                 }
                 .onChange(of: active) { old, new in
-                    guard !scrolling else { return }
+                    guard !detached else { return }
                     // A line or two glides; a longer way (a seek, or a pane coming back after the
                     // song moved on while it was hidden) lands at once.
                     let near = old.flatMap { old in new.map { abs($0 - old) <= 2 } } ?? false
@@ -543,7 +557,7 @@ private struct SyncedLyrics: View {
         if !animated || reduceMotion {
             proxy.scrollTo(active, anchor: target)
         } else {
-            withAnimation(.smooth(duration: 0.45)) {
+            withAnimation(.smooth(duration: LyricsPane.transitionDuration(for: active, in: lines))) {
                 proxy.scrollTo(active, anchor: target)
             }
         }
