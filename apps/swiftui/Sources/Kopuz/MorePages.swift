@@ -129,7 +129,7 @@ private struct StationCard: View {
             }
         }
         .padding(10)
-        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 12, style: .continuous))
+        .glassCard(radius: 12)
         .contentShape(.rect)
         .scrollQuietHover($hovering)
         .onTapGesture {
@@ -350,6 +350,8 @@ struct StatsPage: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
+                    .padding(4)
+                    .glassPanel(radius: 12)
                 }
                 Loadable(value: stats, error: error, isEmpty: { $0.plays == 0 }, empty: ("Nothing Played Yet", "chart.bar")) { stats in
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 12) {

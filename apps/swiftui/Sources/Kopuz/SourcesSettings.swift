@@ -21,7 +21,7 @@ struct SourcesSettings: View {
             }
             .listStyle(.bordered)
             .alternatingRowBackgrounds()
-            .frame(height: 170)
+            .frame(height: 200)
             HStack(spacing: 0) {
                 Button {
                     adding = true
@@ -36,9 +36,10 @@ struct SourcesSettings: View {
                 }
                 .help("Remove the selected source")
                 .disabled(selected?.permanent ?? true)
-                Spacer()
             }
             .buttonStyle(.borderless)
+            .padding(4)
+            .glassCapsule()
             .padding(.top, 4)
             Divider().padding(.vertical, 10)
             if let source = selected {
@@ -111,11 +112,21 @@ struct SourceStateBadge: View {
     let state: Kopuz_V1_SourceState
 
     var body: some View {
-        Label(title, systemImage: "circle.fill")
+        Label(title, systemImage: symbol)
             .labelStyle(.iconOnly)
-            .font(.system(size: 7))
+            .font(.system(size: 12))
             .foregroundStyle(color)
             .help(title)
+    }
+
+    private var symbol: String {
+        switch state {
+        case .online: "checkmark.circle.fill"
+        case .authExpired: "person.crop.circle.badge.exclamationmark"
+        case .offline: "wifi.slash"
+        case .checking: "clock"
+        default: "questionmark.circle"
+        }
     }
 
     var title: String {

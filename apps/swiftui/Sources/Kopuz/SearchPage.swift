@@ -299,7 +299,6 @@ private struct TopResultCard: View {
     let target: PlayTarget
     let play: () -> Void
     var open: (() -> Void)?
-    @State private var hovering = false
     private var playback: Playback { .shared }
 
     var body: some View {
@@ -325,9 +324,8 @@ private struct TopResultCard: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
+        .glassCard(radius: 14)
         .contentShape(.rect(cornerRadius: 14))
-        .scrollQuietHover($hovering)
         .onTapGesture(count: 2) { if !playback.isCurrent(target) { play() } }
         .onTapGesture { open?() }
     }

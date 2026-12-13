@@ -132,7 +132,7 @@ struct SettingsForm<Content: View>: View {
     var body: some View {
         Form { content }
             .formStyle(.grouped)
-            .buttonStyle(.bordered)
+            .glassButton()
             .frame(minHeight: 460, idealHeight: 560)
     }
 }

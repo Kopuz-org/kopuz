@@ -251,7 +251,9 @@ private struct Hero: View {
             } label: {
                 PlayLabel(state: state)
             }
-            .buttonStyle(HeroButtonStyle(filled: true))
+            .glassButton(prominent: true)
+            .tint(.white)
+            .foregroundStyle(.black)
             .help(state.help)
             Button {
                 Playback.shared.play(target, shuffle: true)
@@ -262,40 +264,11 @@ private struct Hero: View {
                     if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
                 }
             }
-            .buttonStyle(HeroButtonStyle(filled: false))
+            .glassButton()
             .help("Shuffle")
         }
-    }
-}
-
-/// The hero's buttons sit on a cover, not on window chrome: a solid white Play and a translucent
-/// Shuffle stay legible over light and dark art alike, where glass would melt into it.
-private struct HeroButtonStyle: ButtonStyle {
-    let filled: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        HeroButtonBody(configuration: configuration, filled: filled)
-    }
-
-    private struct HeroButtonBody: View {
-        let configuration: Configuration
-        let filled: Bool
-        @State private var hovering = false
-
-        var body: some View {
-            configuration.label
-                .font(.body.weight(.semibold))
-                .foregroundStyle(filled ? Color.black : Color.white)
-                .padding(.horizontal, 18)
-                .frame(height: 34)
-                .background(
-                    filled ? AnyShapeStyle(.white.opacity(hovering ? 0.88 : 1)) : AnyShapeStyle(.white.opacity(hovering ? 0.3 : 0.22)),
-                    in: .capsule
-                )
-                .opacity(configuration.isPressed ? 0.7 : 1)
-                .contentShape(.capsule)
-                .scrollQuietHover($hovering)
-        }
+        .controlSize(.large)
+        .buttonBorderShape(.capsule)
     }
 }
 
@@ -328,7 +301,6 @@ private struct ContinueCard: View {
     private var shell: Shell { .shared }
     let track: Track
     @State private var left = 0
-    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 16) {
@@ -355,9 +327,8 @@ private struct ContinueCard: View {
             .buttonStyle(ActionButtonStyle(prominent: true))
         }
         .padding(14)
-        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quinary), in: .rect(cornerRadius: 14, style: .continuous))
+        .glassCard(radius: 14)
         .contentShape(.rect(cornerRadius: 14))
-        .scrollQuietHover($hovering)
         .onTapGesture {
             if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
         }

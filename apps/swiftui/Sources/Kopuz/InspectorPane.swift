@@ -15,6 +15,8 @@ struct InspectorPane: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.large)
+            .padding(4)
+            .glassPanel(radius: 12)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             Group {
