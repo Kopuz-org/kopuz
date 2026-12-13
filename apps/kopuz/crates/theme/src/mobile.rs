@@ -10,8 +10,14 @@ pub const TOUCH_TARGET: Pixels = px(48.);
 /// The phone's bottom tab bar, not counting the gesture bar's inset under it (see [`bottom_chrome`]).
 pub const TAB_BAR_HEIGHT: Pixels = px(64.);
 
+/// Material 3 Expressive flexible short navigation bar height (64dp–72dp, here 72dp with pill indicator).
+pub const M3_TAB_BAR_HEIGHT: Pixels = px(72.);
+
 /// The phone's slim header over the page, not counting the status bar's inset above it.
 pub const HEADER_HEIGHT: Pixels = px(52.);
+
+/// Material 3 Expressive small top app bar height (64dp).
+pub const M3_HEADER_HEIGHT: Pixels = px(64.);
 
 /// The system's safe-area insets around the window, in logical pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -57,9 +63,61 @@ pub struct Mobile {
     /// The soft keyboard's height from the window's bottom edge; zero while it is hidden.
     pub keyboard: Pixels,
     pub form_factor: FormFactor,
+    /// Android's system font scale (1.0 when unset or on desktop), read live from Configuration.
+    pub font_scale: f32,
+    /// Whether Android's system animator scale is 0 (reduce motion at the OS level).
+    pub system_reduce_motion: bool,
 }
 
 impl Global for Mobile {}
+
+/// Material 3 Expressive semantic haptic events forwarded to the Android host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Haptic {
+    Click,
+    ToggleOn,
+    ToggleOff,
+    SegmentTick,
+    SliderTick,
+    Confirm,
+    LongPress,
+    Reject,
+}
+
+/// Active navigation bar height on a phone: 72dp in Material 3 Expressive, 64dp otherwise.
+pub fn tab_bar_height(cx: &App) -> Pixels {
+    let material = store::ConfigModel::try_global(cx)
+        .is_some_and(|cfg| cfg.read(cx).config().ui.ui_style == config::UiStyle::Material3);
+    match material {
+        true => M3_TAB_BAR_HEIGHT,
+        false => TAB_BAR_HEIGHT,
+    }
+}
+
+/// Active top app bar height on a phone: 64dp in Material 3 Expressive, 52dp otherwise.
+pub fn header_height(cx: &App) -> Pixels {
+    let material = store::ConfigModel::try_global(cx)
+        .is_some_and(|cfg| cfg.read(cx).config().ui.ui_style == config::UiStyle::Material3);
+    match material {
+        true => M3_HEADER_HEIGHT,
+        false => HEADER_HEIGHT,
+    }
+}
+
+/// System font scale reported by Android (clamped to a safe readable range), 1.0 on desktop.
+pub fn font_scale(cx: &App) -> f32 {
+    cx.try_global::<Mobile>()
+        .map(|mobile| mobile.font_scale)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .map(|scale| scale.clamp(0.85, 1.4))
+        .unwrap_or(1.0)
+}
+
+/// Whether the Android OS itself has animations turned off (`ANIMATOR_DURATION_SCALE == 0`).
+pub fn system_reduce_motion(cx: &App) -> bool {
+    cx.try_global::<Mobile>()
+        .is_some_and(|mobile| mobile.system_reduce_motion)
+}
 
 /// Whether the touch layout applies, on a phone or a tablet: true only under the Android host.
 /// [`is_tablet`] tells the two apart where their layouts differ.
@@ -105,7 +163,7 @@ pub fn keyboard(cx: &App) -> Pixels {
 /// above the tab bar, or rises from the bottom, clears this much.
 pub fn bottom_chrome(cx: &App) -> Pixels {
     match (is_compact(cx), is_tablet(cx)) {
-        (true, false) => TAB_BAR_HEIGHT + safe_insets(cx).bottom,
+        (true, false) => tab_bar_height(cx) + safe_insets(cx).bottom,
         (true, true) => safe_insets(cx).bottom,
         (false, _) => px(0.),
     }
@@ -121,10 +179,23 @@ pub fn set_mobile(mobile: Mobile, cx: &mut App) {
     cx.set_global(mobile);
 }
 
-/// What only the host can do for the app: sending it to the background, as back does on a root screen.
+/// What only the host can do for the app: backgrounding, native haptics, and edge-to-edge bar appearance.
 #[derive(Clone)]
 pub struct Host {
     pub minimize: Rc<dyn Fn()>,
+    pub haptic: Rc<dyn Fn(Haptic)>,
+    pub system_bars: Rc<dyn Fn(bool, u32, u32)>,
+}
+
+impl Host {
+    /// A host that only knows how to minimize; haptics and bar sync are no-ops.
+    pub fn with_minimize(minimize: Rc<dyn Fn()>) -> Self {
+        Self {
+            minimize,
+            haptic: Rc::new(|_| {}),
+            system_bars: Rc::new(|_, _, _| {}),
+        }
+    }
 }
 
 impl Global for Host {}
@@ -138,6 +209,24 @@ pub fn set_host(host: Host, cx: &mut App) {
 pub fn minimize(cx: &App) {
     if let Some(host) = cx.try_global::<Host>() {
         (host.minimize)();
+    }
+}
+
+/// Trigger a Material 3 Expressive haptic pulse on Android; no-op on desktop.
+pub fn haptic(kind: Haptic, cx: &App) {
+    if let Some(host) = cx.try_global::<Host>() {
+        (host.haptic)(kind);
+    }
+}
+
+/// Sync Android edge-to-edge status and navigation bar icon contrast and scrim colors.
+pub fn sync_system_bars(dark: bool, surface: gpui_kit::Hsla, nav: gpui_kit::Hsla, cx: &App) {
+    if let Some(host) = cx.try_global::<Host>() {
+        (host.system_bars)(
+            dark,
+            crate::m3::to_argb_u32(surface),
+            crate::m3::to_argb_u32(nav),
+        );
     }
 }
 

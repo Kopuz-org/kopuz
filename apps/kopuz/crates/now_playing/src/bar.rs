@@ -22,8 +22,6 @@ use crate::{BarRows, NowPlaying};
 
 const UTILITY_GLYPH: Pixels = px(16.);
 const TRANSPORT_WIDTH: Pixels = px(640.);
-/// Material's surface-container: the text colour at 7% over the window.
-const FLOATING_TINT: f32 = 0.07;
 
 /// Below this a bar stacks: transport and seek on top, the track and its utilities under them.
 const STACK_BELOW: Pixels = px(820.);
@@ -229,10 +227,10 @@ impl NowPlaying {
             .h(height)
             .flex_shrink_0()
             .relative()
-            // A skin with rounded panes floats the bar as one more card: Material's surface container.
+            // A skin with rounded panes floats the bar as one more card: Material's real surface_container.
             .when(floating, |bar| {
                 bar.rounded(skin.pane_radius)
-                    .bg(style::white(FLOATING_TINT, cx))
+                    .bg(theme::m3(cx).surface_container)
             })
             .when(!floating, |bar| {
                 bar.border_t_1()
@@ -628,7 +626,7 @@ fn rows_extra(two: bool, seek_below: bool, scale: f32, cx: &App) -> Pixels {
 /// The bar owns its height; the shell does not have to guess it.
 pub fn bar_height(cx: &App) -> Pixels {
     if theme::mobile::is_compact(cx) {
-        return crate::phone::BAR_HEIGHT;
+        return crate::phone::compact_bar_height();
     }
     let scale = store::layout(cx).player.size.scale();
     let rows = cx.try_global::<BarRows>().copied().unwrap_or_default();

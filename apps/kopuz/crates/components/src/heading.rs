@@ -98,30 +98,53 @@ impl SectionHeading {
 impl RenderOnce for SectionHeading {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let heading = self.heading;
+        let material = crate::skin::material();
         let title = h_flex()
             .min_w_0()
             .items_center()
             .gap_2()
-            .map(|title| match heading {
-                Heading::Lead => title.text_3xl().font_weight(FontWeight::SEMIBOLD),
-                Heading::Shelf => title.text_2xl().font_weight(FontWeight::SEMIBOLD),
-                Heading::Band => title
+            .map(|title| match (heading, material) {
+                (Heading::Lead, true) => {
+                    let s = crate::m3::TypeRole::HeadlineMedium.emphasized();
+                    title.text_size(s.size).font_weight(s.weight)
+                }
+                (Heading::Shelf, true) => {
+                    let s = crate::m3::TypeRole::TitleLarge.emphasized();
+                    title.text_size(s.size).font_weight(s.weight)
+                }
+                (Heading::Band, true) => {
+                    let s = crate::m3::TypeRole::TitleMedium.emphasized();
+                    title
+                        .text_size(s.size)
+                        .font_weight(s.weight)
+                        .text_color(theme::m3(cx).on_surface)
+                }
+                (Heading::Group, true) => {
+                    let s = crate::m3::TypeRole::LabelLarge.emphasized();
+                    title
+                        .text_size(s.size)
+                        .font_weight(s.weight)
+                        .text_color(theme::m3(cx).primary)
+                }
+                (Heading::Lead, false) => title.text_3xl().font_weight(FontWeight::SEMIBOLD),
+                (Heading::Shelf, false) => title.text_2xl().font_weight(FontWeight::SEMIBOLD),
+                (Heading::Band, false) => title
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(style::white(0.8, cx)),
-                Heading::Step => title
+                (Heading::Step, _) => title
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(style::white(style::TEXT_STRONG, cx)),
-                Heading::Group => title
+                (Heading::Group, false) => title
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
                     .text_color(style::slate_400(cx)),
-                Heading::Label => title
+                (Heading::Label, _) => title
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(style::white(style::TEXT_SECONDARY, cx)),
-                Heading::Caption => title
+                (Heading::Caption, _) => title
                     .text_size(style::text_11())
                     .text_color(style::white(style::TEXT_MUTED, cx)),
             })

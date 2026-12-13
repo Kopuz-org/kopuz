@@ -179,25 +179,38 @@ impl RenderOnce for QueueRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let index = self.index;
         let active = self.active;
-        let raised = style::white(style::RAISED, cx);
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let accent = motion::accent(theme::Surface::Sheet, cx.theme().primary, window, cx);
+        let active_m3 = m3.with_accent(accent);
+        let raised = match (material, active) {
+            (true, true) => active_m3.hover(
+                active_m3.secondary_container,
+                active_m3.on_secondary_container,
+            ),
+            (true, false) => m3.on_surface.opacity(theme::STATE_HOVER),
+            (false, _) => style::white(style::RAISED, cx),
+        };
         let readable = theme::readable_on(accent, cx.theme().background);
-        let wash_target = if active {
-            accent.opacity(style::PLAYING)
-        } else {
-            cx.theme().transparent
+        let wash_target = match (material, active) {
+            (true, true) => active_m3.secondary_container,
+            (true, false) => gpui_kit::transparent_black(),
+            (false, true) => accent.opacity(style::PLAYING),
+            (false, false) => cx.theme().transparent,
         };
-        let lit_target = if active {
-            readable
-        } else if self.played {
-            style::white(style::TEXT_MUTED, cx)
-        } else {
-            cx.theme().foreground
+        let lit_target = match (material, active, self.played) {
+            (true, true, _) => active_m3.on_secondary_container,
+            (true, false, true) => m3.on_surface_variant,
+            (true, false, false) => m3.on_surface,
+            (false, true, _) => readable,
+            (false, false, true) => style::white(style::TEXT_MUTED, cx),
+            (false, false, false) => cx.theme().foreground,
         };
-        let lead_target = if active {
-            readable
-        } else {
-            style::white(style::TEXT_SECONDARY, cx)
+        let lead_target = match (material, active) {
+            (true, true) => active_m3.on_secondary_container,
+            (true, false) => m3.on_surface_variant,
+            (false, true) => readable,
+            (false, false) => style::white(style::TEXT_SECONDARY, cx),
         };
         let wash = motion::color(motion::channel(&self.uid, WASH), wash_target, window, cx);
         let lit = motion::color(motion::channel(&self.uid, TITLE), lit_target, window, cx);

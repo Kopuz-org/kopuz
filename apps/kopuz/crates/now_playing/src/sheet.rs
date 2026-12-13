@@ -260,15 +260,26 @@ impl NowPlaying {
         .on_click(|_, _, cx| set_collapsed(true, cx));
         let balance = div().size(TOGGLE).flex_shrink_0();
 
+        let material = components::skin::material();
+        let m3 = theme::m3(cx);
+        let xl = components::m3::ShapeScale::of(window).extra_large;
         v_flex()
             .flex_shrink_0()
-            .map(|panel| match (stacked, side) {
-                (true, _) => panel.w_full().h(relative(PANEL_STACKED)).border_t_1(),
-                (false, Side::Right) => panel.h_full().w(relative(PANEL)).border_l_1(),
-                (false, Side::Left) => panel.h_full().w(relative(PANEL)).border_r_1(),
+            .map(|panel| match (material, stacked, side) {
+                (true, true, _) => panel.w_full().h(relative(PANEL_STACKED)).rounded_t(xl),
+                (true, false, Side::Right) => panel.h_full().w(relative(PANEL)).rounded_l(xl),
+                (true, false, Side::Left) => panel.h_full().w(relative(PANEL)).rounded_r(xl),
+                (false, true, _) => panel.w_full().h(relative(PANEL_STACKED)).border_t_1(),
+                (false, false, Side::Right) => panel.h_full().w(relative(PANEL)).border_l_1(),
+                (false, false, Side::Left) => panel.h_full().w(relative(PANEL)).border_r_1(),
             })
-            .border_color(style::white(style::BORDER_SOFT, cx))
-            .bg(style::black(0.45, cx))
+            .when(!material, |panel| {
+                panel.border_color(style::white(style::BORDER_SOFT, cx))
+            })
+            .bg(match material {
+                true => m3.surface_container_low,
+                false => style::black(0.45, cx),
+            })
             .child(
                 h_flex()
                     .w_full()

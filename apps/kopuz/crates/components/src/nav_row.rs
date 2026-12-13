@@ -159,19 +159,28 @@ impl RenderOnce for NavListRow {
             window,
             cx,
         );
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         let wash = motion::color(
             motion::channel(&self.id, WASH),
-            match (self.active, hovered) {
-                (true, _) => style::white(style::HOVER, cx),
-                (false, true) => style::white(style::RAISED, cx),
-                (false, false) => style::white(0., cx),
+            match (material, self.active, hovered) {
+                (true, true, true) => m3.hover(m3.secondary_container, m3.on_secondary_container),
+                (true, true, false) => m3.secondary_container,
+                (true, false, true) => m3.on_surface.opacity(theme::STATE_HOVER),
+                (true, false, false) => gpui_kit::transparent_black(),
+                (false, true, _) => style::white(style::HOVER, cx),
+                (false, false, true) => style::white(style::RAISED, cx),
+                (false, false, false) => style::white(0., cx),
             },
             window,
             cx,
         );
-        let ink = match self.active || hovered {
-            true => cx.theme().foreground,
-            false => style::slate_400(cx),
+        let ink = match (material, self.active, hovered) {
+            (true, true, _) => m3.on_secondary_container,
+            (true, false, true) => m3.on_surface,
+            (true, false, false) => m3.on_surface_variant,
+            (false, true, _) | (false, false, true) => cx.theme().foreground,
+            (false, false, false) => style::slate_400(cx),
         };
         let click = self.click;
 

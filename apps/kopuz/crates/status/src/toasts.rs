@@ -75,11 +75,17 @@ impl Toasts {
             return;
         }
         self.track = Some(track.key.clone());
+        let touch = components::phone::is_touch(cx);
         let toast = Notification::new()
             .title(track.title.clone())
             .message(track.artist.clone())
             .icon(icons::icon(icons::MUSIC))
             .id::<NowPlaying>();
+        let toast = if touch {
+            toast.on_click(|_, window, cx| window.remove_notification::<NowPlaying>(cx))
+        } else {
+            toast
+        };
         match store::layout(cx).notifications.track_change {
             TrackToast::Off => {}
             TrackToast::InApp => window.push_notification(toast, cx),
@@ -104,13 +110,23 @@ impl Toasts {
         }
         let id = notice.id();
         let message = notice.message.clone();
+        let touch = components::phone::is_touch(cx);
         let toast = match notice.level {
-            // An error that fades in five seconds is one nobody read.
-            NoticeLevel::Error => Notification::error(message).autohide(false),
+            // On desktop, errors stay until dismissed; on mobile, they auto-hide and dismiss on tap.
+            NoticeLevel::Error => Notification::error(message).autohide(touch),
             NoticeLevel::Warning => Notification::warning(message),
             _ => Notification::info(message),
         };
-        let toast = toast.id1::<Toast>(ElementId::from(id.clone()));
+        let key = ElementId::from(id.clone());
+        let toast = toast.id1::<Toast>(key.clone());
+        let toast = if touch {
+            let dismiss_key = key.clone();
+            toast.on_click(move |_, window, cx| {
+                window.remove_notification1::<Toast>(dismiss_key.clone(), cx);
+            })
+        } else {
+            toast
+        };
         match notice.undo.clone() {
             Some(undo) => self.offer_undo(toast, undo, id, window, cx),
             None => window.push_notification(toast, cx),
@@ -164,8 +180,10 @@ impl Toasts {
                 ("failed", batch.failed.into()),
             ],
         );
+        let touch = components::phone::is_touch(cx);
+        let batch_key = ElementId::from(SharedString::new_static("downloads-batch"));
         let toast = Notification::info(summary)
-            .id1::<Toast>(ElementId::from(SharedString::new_static("downloads-batch")))
+            .id1::<Toast>(batch_key.clone())
             .action(|_, _, cx| {
                 components::phone::touch_height(
                     Button::new("view-downloads")
@@ -176,6 +194,13 @@ impl Toasts {
                     cx,
                 )
             });
+        let toast = if touch {
+            toast.autohide(true).on_click(move |_, window, cx| {
+                window.remove_notification1::<Toast>(batch_key.clone(), cx);
+            })
+        } else {
+            toast
+        };
         window.push_notification(toast, cx);
     }
 }

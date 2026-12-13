@@ -3,6 +3,7 @@
 mod accent;
 mod contrast;
 mod live;
+mod m3;
 pub mod mobile;
 mod palettes;
 mod system;
@@ -20,8 +21,13 @@ pub use accent::{
 };
 pub use contrast::{AA, AA_LARGE, contrast, luminance, over, readable, readable_at, readable_on};
 pub use live::{LIVE, live_colors};
+pub use m3::{
+    ANDROID_ROLE_COUNT, AndroidPalette, DISABLED_CONTAINER, DISABLED_CONTENT, M3Colors,
+    STATE_DRAGGED, STATE_FOCUS, STATE_HOVER, STATE_PRESSED, android_palette, m3,
+    set_android_palette, system_contrast, to_argb_u32,
+};
 pub use palettes::{BUILT_IN, palette};
-pub use system::{SYSTEM, palette_from_seed, system_colors};
+pub use system::{SYSTEM, palette_from_seed, system_colors, system_colors_with_contrast};
 
 /// The theme id for the default palette under a gradient cast by the playing cover.
 pub const ALBUM_ART: &str = "album-art";
@@ -287,12 +293,26 @@ pub fn apply_easing(
         grounds: grounds_of(colors),
         settled: settled.clone(),
     });
+    let m3_colors = android_palette(colors.dark, cx)
+        .filter(|android| {
+            let projected = android.to_kopuz_colors();
+            projected.bg == colors.bg && projected.accent == colors.accent
+        })
+        .unwrap_or_else(|| M3Colors::from_palette(colors));
+    cx.set_global(m3_colors);
     let mode = if colors.dark {
         ThemeMode::Dark
     } else {
         ThemeMode::Light
     };
-    let config: ThemeConfig = match serde_json::from_value(config_value(name, colors, mode)) {
+    let material = store::ConfigModel::try_global(cx)
+        .is_some_and(|cfg| cfg.read(cx).config().ui.ui_style == config::UiStyle::Material3);
+    let config: ThemeConfig = match serde_json::from_value(config_value(
+        name,
+        colors,
+        mode,
+        material.then_some(&m3_colors),
+    )) {
         Ok(config) => config,
         Err(error) => {
             tracing::error!(%error, theme = name, "could not build the theme");
@@ -308,6 +328,13 @@ pub fn apply_easing(
     }
     Theme::change(mode, window, cx);
     accent::rewear(cx);
+    let active_m3 = m3(cx);
+    mobile::sync_system_bars(
+        active_m3.dark,
+        active_m3.surface,
+        active_m3.surface_container,
+        cx,
+    );
 }
 
 /// Lay the showing colours over the theme again, which drops whatever accent was worn on top of them.
@@ -372,9 +399,19 @@ pub fn apply_config(config: &Ui, window: Option<&mut Window>, cx: &mut App) {
     apply_named("default", window, cx);
 }
 
-/// What System colors was last built from: the cover's swatches and the appearance.
+/// Inputs a System palette was derived from.
+#[derive(PartialEq)]
+struct SystemSeedKey {
+    swatches: Option<store::Swatches>,
+    dark: bool,
+    android_primary: Option<u32>,
+    contrast_pct: i32,
+    expressive: bool,
+}
+
+/// What System colors was last built from.
 #[derive(Default)]
-struct SystemSeed(Option<(Option<store::Swatches>, bool)>);
+struct SystemSeed(Option<SystemSeedKey>);
 
 impl gpui_kit::Global for SystemSeed {}
 
@@ -405,12 +442,27 @@ pub fn system_target(window: &mut Window, cx: &mut App) -> Option<Colors> {
         window.appearance(),
         gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark
     );
-    let seed = Some((swatches, dark));
+    let android_seed = android_palette(dark, cx);
+    let contrast = system_contrast(cx);
+    let expressive =
+        store::ConfigModel::global(cx).read(cx).config().ui.ui_style == config::UiStyle::Material3;
+    let seed = Some(SystemSeedKey {
+        swatches,
+        dark,
+        android_primary: android_seed.map(|p| to_argb_u32(p.primary)),
+        contrast_pct: (contrast * 100.0).round() as i32,
+        expressive,
+    });
     if cx.default_global::<SystemSeed>().0 == seed {
         return None;
     }
     cx.global_mut::<SystemSeed>().0 = seed;
-    Some(system_colors(swatches, dark))
+    if swatches.is_none()
+        && let Some(android) = android_seed
+    {
+        return Some(android.to_kopuz_colors());
+    }
+    Some(system_colors_with_contrast(swatches, dark, contrast, expressive).0)
 }
 
 /// `from` `amount` of the way to `to`, channel by channel; the appearance is `to`'s, as a flip is never eased.
@@ -471,7 +523,12 @@ fn is_dark(background: &str) -> bool {
     (0.299 * channel(0) + 0.587 * channel(2) + 0.114 * channel(4)) < 128.
 }
 
-fn config_value(name: &str, colors: &Colors, mode: ThemeMode) -> serde_json::Value {
+fn config_value(
+    name: &str,
+    colors: &Colors,
+    mode: ThemeMode,
+    m3: Option<&M3Colors>,
+) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     let mut set = |key: &str, value: &str| {
         map.insert(
@@ -479,6 +536,113 @@ fn config_value(name: &str, colors: &Colors, mode: ThemeMode) -> serde_json::Val
             serde_json::Value::String(value.to_string()),
         );
     };
+    if let Some(m3) = m3 {
+        let hex = |c: gpui_kit::Hsla| format!("#{:06x}", crate::m3::to_argb_u32(c) & 0x00ff_ffff);
+        let surface = hex(m3.surface);
+        let sc_low = hex(m3.surface_container_low);
+        let sc = hex(m3.surface_container);
+        let sc_high = hex(m3.surface_container_high);
+        let sc_high_hover = hex(m3.hover(m3.surface_container_high, m3.on_surface));
+        let sc_high_press = hex(m3.pressed(m3.surface_container_high, m3.on_surface));
+        let on_surface = hex(m3.on_surface);
+        let on_surface_variant = hex(m3.on_surface_variant);
+        let outline_variant = hex(m3.outline_variant);
+        let primary = hex(m3.primary);
+        let on_primary = hex(m3.on_primary);
+        let primary_hover = hex(m3.hover(m3.primary, m3.on_primary));
+        let primary_press = hex(m3.pressed(m3.primary, m3.on_primary));
+        let primary_container = hex(m3.primary_container);
+        let secondary_container = hex(m3.secondary_container);
+        let on_secondary_container = hex(m3.on_secondary_container);
+        let tertiary = hex(m3.tertiary);
+        let on_tertiary = hex(m3.on_tertiary);
+        let error = hex(m3.error);
+        let on_error = hex(m3.on_error);
+        let state_hover = alpha(&on_surface, crate::STATE_HOVER);
+
+        set("background", &surface);
+        set("foreground", &on_surface);
+        set("border", &outline_variant);
+        set("muted.background", &sc);
+        set("muted.foreground", &on_surface_variant);
+        set("secondary.background", &sc_high);
+        set("secondary.foreground", &on_surface);
+        set("secondary.hover.background", &sc_high_hover);
+        set("secondary.active.background", &sc_high_press);
+        set("popover.background", &sc_high);
+        set("popover.foreground", &on_surface);
+        set("accent.background", &secondary_container);
+        set("accent.foreground", &on_secondary_container);
+        set("primary.background", &primary);
+        set("primary.foreground", &on_primary);
+        set("primary.hover.background", &primary_hover);
+        set("primary.active.background", &primary_press);
+        set("ring", &primary);
+        set("link", &primary);
+        set("link.hover", &primary_hover);
+        set("link.active", &primary_press);
+        set("progress.bar.background", &primary);
+        set("slider.background", &primary);
+        set("slider.thumb.background", &primary);
+        set("switch.background", &sc_high);
+        set("switch.thumb.background", &on_primary);
+        set("selection.background", &primary_container);
+        set("danger.background", &error);
+        set("danger.foreground", &on_error);
+        set("sidebar.background", &sc_low);
+        set("sidebar.foreground", &on_surface);
+        set("sidebar.border", &outline_variant);
+        set("sidebar.accent.background", &secondary_container);
+        set("sidebar.accent.foreground", &on_secondary_container);
+        set("sidebar.primary.background", &primary);
+        set("sidebar.primary.foreground", &on_primary);
+        set("title_bar.background", &surface);
+        set("title_bar.border", &outline_variant);
+        set("status_bar.background", &sc);
+        set("status_bar.border", &outline_variant);
+        set("list.background", &surface);
+        set("list.hover.background", &state_hover);
+        set("list.active.background", &secondary_container);
+        set("list.active.border", &primary);
+        set("table.background", &surface);
+        set("table.hover.background", &state_hover);
+        set("table.active.background", &secondary_container);
+        set("input.border", &outline_variant);
+        set("tab.background", &sc);
+        set("tab.foreground", &on_surface_variant);
+        set("tab.active.background", &secondary_container);
+        set("tab.active.foreground", &on_secondary_container);
+        set("tab_bar.background", &sc_low);
+        set("scrollbar.background", &surface);
+        set("scrollbar.thumb.background", &outline_variant);
+        set("scrollbar.thumb.hover.background", &on_surface_variant);
+        set("skeleton.background", &sc_high);
+        set("drag.border", &primary);
+        set("drop_target.background", &primary_container);
+        set("caret", &primary);
+        set("overlay", &alpha(&surface, 0.));
+        set("button.background", &sc_high);
+        set("button.foreground", &on_surface);
+        set("button.hover.background", &sc_high_hover);
+        set("button.active.background", &sc_high_press);
+        set("button.primary.background", &primary);
+        set("button.primary.foreground", &on_primary);
+        set("button.primary.hover.background", &primary_hover);
+        set("button.primary.active.background", &primary_press);
+        set("button.danger.background", &error);
+        set("button.danger.foreground", &on_error);
+        set("info.background", &tertiary);
+        set("info.foreground", &on_tertiary);
+        set("success.background", &primary);
+        set("success.foreground", &on_primary);
+
+        let mut root = serde_json::Map::new();
+        root.insert("name".into(), serde_json::Value::String(name.to_string()));
+        let mode = if mode.is_dark() { "dark" } else { "light" };
+        root.insert("mode".into(), serde_json::Value::String(mode.to_string()));
+        root.insert("colors".into(), serde_json::Value::Object(map));
+        return serde_json::Value::Object(root);
+    }
     // Kopuz's surfaces are its text color at low alpha (Tailwind `bg-white/N`),
     // so the component library's own components are given the same.
     let raised = alpha(&colors.text, 0.05);

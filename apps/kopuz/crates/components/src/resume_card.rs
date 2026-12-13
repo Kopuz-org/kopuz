@@ -83,16 +83,16 @@ impl RenderOnce for ResumeCard {
             || room.below_or(threshold, window.viewport_size().width < threshold, cx);
         let (pointer_over, pointer) = motion::hovered(motion::channel(&key, HOVER), window, cx);
         let over = pointer_over || focused;
-        // The window already carries the cover's colour behind this, so the stage is glass, not a second blur.
+        let material = crate::skin::material();
+        let m3 = theme::m3(cx);
         let wash = motion::color(
             motion::channel(&key, WASH),
-            style::white(
-                match over {
-                    true => style::HOVER,
-                    false => style::RAISED,
-                },
-                cx,
-            ),
+            match (material, over) {
+                (true, true) => m3.surface_container_high,
+                (true, false) => m3.surface_container,
+                (false, true) => style::white(style::HOVER, cx),
+                (false, false) => style::white(style::RAISED, cx),
+            },
             window,
             cx,
         );
@@ -104,6 +104,7 @@ impl RenderOnce for ResumeCard {
                 title: track.title.clone().into(),
             },
         );
+        let m3_radius = crate::m3::ShapeScale::of(window).large_increased;
 
         let card = h_flex()
             .id(key.clone())
@@ -117,9 +118,13 @@ impl RenderOnce for ResumeCard {
             })
             .items_center()
             .overflow_hidden()
-            .rounded(style::radius_xl())
-            .border_1()
-            .border_color(style::white(style::BORDER_SOFT, cx))
+            .map(|card| match material {
+                true => card.rounded(m3_radius),
+                false => card
+                    .rounded(style::radius_xl())
+                    .border_1()
+                    .border_color(style::white(style::BORDER_SOFT, cx)),
+            })
             .bg(wash)
             .cursor_pointer()
             .on_hover(motion::track(pointer))

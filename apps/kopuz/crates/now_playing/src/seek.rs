@@ -101,13 +101,14 @@ impl SeekRow {
 
 impl Render for SeekRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (position_ms, total_ms, played, loading, ranges, seekable) = {
+        let (position_ms, total_ms, played, playing, loading, ranges, seekable) = {
             let player = PlayerModel::global(cx);
             let player = player.read(cx);
             (
                 player.position_ms(),
                 track_duration_ms(player),
                 played_fraction(player),
+                player.is_playing(),
                 player.is_loading(),
                 player.buffered().to_vec(),
                 player.track().is_none_or(|track| track.seekable),
@@ -126,6 +127,7 @@ impl Render for SeekRow {
             .loading(loading)
             .seekable(seekable)
             .scrubbing(self.scrubbing.is_some())
+            .playing(playing)
             .preview(true)
             .scale(scale);
 

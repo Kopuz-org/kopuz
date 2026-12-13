@@ -1,6 +1,7 @@
 mobile/android/kopuz-app/kotlin/org/rustls/platformverifier/CertificateVerifier.kt
 mobile/android/kopuz-app/kotlin/org/rustls/platformverifier/BuildConfig.kt
 mobile/android/kopuz-app/kotlin/dev/dioxus/main/MainActivity.kt
+mobile/android/kopuz-app/kotlin/moe/kopuz/kopuz/MaterialExpressive.kt
 daemon/player/android-src/java/moe/kopuz/kopuz/LoginActivity.kt
 daemon/player/android-src/java/moe/kopuz/kopuz/MediaSessionHelper.kt
 daemon/player/android-src/java/moe/kopuz/kopuz/MusicService.kt

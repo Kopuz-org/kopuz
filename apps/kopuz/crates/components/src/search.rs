@@ -18,8 +18,6 @@ type OnOpen = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The widest a trigger in the chrome grows.
 const FIELD_MAX: Pixels = px(440.);
-/// Material's surface-container-high: the text colour at 10% over the surface.
-const M3_SEARCH_FILL: f32 = 0.10;
 
 /// A text box that filters, with the search glyph and whatever narrows it before the caret.
 #[derive(IntoElement)]
@@ -141,23 +139,31 @@ impl RenderOnce for SearchTrigger {
             true => (style::TEXT_MUTED, style::BORDER),
             false => (style::TEXT_SECONDARY, style::BORDER_SOFT),
         };
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         let open = self.on_open;
         focus::tab_stop(h_flex().id(self.id), &focus)
             .relative()
             .gap_2()
             .items_center()
-            // Material's search bar: a full pill on surface-container-high, with no outline.
-            .map(|trigger| match skin::material() {
-                true => trigger.rounded_full().bg(style::white(M3_SEARCH_FILL, cx)),
+            // Material 3 Expressive search bar: full pill on surface-container-high with on-surface-variant ink.
+            .map(|trigger| match material {
+                true => trigger
+                    .rounded_full()
+                    .bg(m3.surface_container_high)
+                    .hover(move |trigger| {
+                        trigger.bg(m3.hover(m3.surface_container_high, m3.on_surface))
+                    })
+                    .text_color(m3.on_surface_variant),
                 false => trigger
                     .rounded(style::radius_lg())
                     .border_1()
                     .border_color(style::white(edge, cx))
-                    .bg(style::white(style::RAISED, cx)),
+                    .bg(style::white(style::RAISED, cx))
+                    .hover(|trigger| trigger.bg(style::white(style::HOVER, cx)))
+                    .text_color(style::white(ink, cx)),
             })
             .cursor_pointer()
-            .hover(|trigger| trigger.bg(style::white(style::HOVER, cx)))
-            .text_color(style::white(ink, cx))
             .map(|trigger| match field {
                 // Squeezed, the field gives up its label and keycap down to the glyph instead of spilling over its neighbours.
                 true => trigger
@@ -166,7 +172,7 @@ impl RenderOnce for SearchTrigger {
                     .max_w(FIELD_MAX)
                     .overflow_hidden()
                     .h(style::chrome().search_height)
-                    .px_2()
+                    .px(if material { px(14.) } else { px(8.) })
                     .text_sm(),
                 false => trigger.flex_shrink_0().h_8().px_3().text_xs(),
             })

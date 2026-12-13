@@ -4,10 +4,12 @@ use material_colors::color::Argb;
 use material_colors::dynamic_color::DynamicScheme;
 use material_colors::hct::Hct;
 use material_colors::scheme::Scheme;
-use material_colors::scheme::variant::{SchemeContent, SchemeMonochrome, SchemeTonalSpot};
+use material_colors::scheme::variant::{
+    SchemeContent, SchemeExpressive, SchemeMonochrome, SchemeTonalSpot,
+};
 use store::palette::Swatches;
 
-use crate::Colors;
+use crate::{Colors, M3Colors};
 
 /// The theme id `Ui::theme` stores for it.
 pub const SYSTEM: &str = "system";
@@ -20,37 +22,54 @@ const MIN_SEED_CHROMA: f64 = 15.0;
 
 /// The roles for a cover's swatches, or the default seed's with none.
 pub fn system_colors(swatches: Option<Swatches>, dark: bool) -> Colors {
+    system_colors_with_contrast(swatches, dark, 0.0, false).0
+}
+
+/// Material 3 Expressive dynamic scheme for cover swatches or Android wallpaper fallback.
+pub fn system_colors_with_contrast(
+    swatches: Option<Swatches>,
+    dark: bool,
+    contrast: f64,
+    expressive: bool,
+) -> (Colors, M3Colors) {
     let scheme = match swatches {
-        None => tonal_spot(DEFAULT_SEED, dark),
+        None if expressive => {
+            SchemeExpressive::new(Hct::new(DEFAULT_SEED), dark, Some(contrast)).scheme
+        }
+        None => tonal_spot(DEFAULT_SEED, dark, contrast),
         Some(swatches) => {
             let vibrant = argb(swatches.vibrant);
             let dominant = argb(swatches.dominant);
-            // Cover art is content colour: its own chroma is kept, and grey art invents no hue.
+            // Cover art keeps its chroma; expressive mode boosts tonal contrast and secondary/tertiary harmony.
             match [vibrant, dominant]
                 .into_iter()
                 .find(|color| chroma(*color) >= MIN_SEED_CHROMA)
             {
-                Some(seed) => SchemeContent::new(Hct::new(seed), dark, Some(0.0)).scheme,
-                None => SchemeMonochrome::new(Hct::new(dominant), dark, Some(0.0)).scheme,
+                Some(seed) => SchemeContent::new(Hct::new(seed), dark, Some(contrast)).scheme,
+                None => SchemeMonochrome::new(Hct::new(dominant), dark, Some(contrast)).scheme,
             }
         }
     };
-    colors(&Scheme::from(scheme), dark)
+    let resolved = Scheme::from(scheme);
+    (
+        colors(&resolved, dark),
+        M3Colors::from_scheme(&resolved, dark),
+    )
 }
 
 /// A full thirteen-token palette derived from one seed colour in dark or light mode.
 pub fn palette_from_seed(seed: gpui_kit::Hsla, dark: bool) -> Colors {
     let seed = argb(seed);
     let scheme = if chroma(seed) >= MIN_SEED_CHROMA {
-        tonal_spot(seed, dark)
+        tonal_spot(seed, dark, 0.0)
     } else {
         SchemeMonochrome::new(Hct::new(seed), dark, Some(0.0)).scheme
     };
     colors(&Scheme::from(scheme), dark)
 }
 
-fn tonal_spot(seed: Argb, dark: bool) -> DynamicScheme {
-    SchemeTonalSpot::new(Hct::new(seed), dark, Some(0.0)).scheme
+fn tonal_spot(seed: Argb, dark: bool, contrast: f64) -> DynamicScheme {
+    SchemeTonalSpot::new(Hct::new(seed), dark, Some(contrast)).scheme
 }
 
 pub(crate) fn chroma(color: Argb) -> f64 {

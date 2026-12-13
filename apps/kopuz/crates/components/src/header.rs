@@ -97,6 +97,7 @@ fn eyebrow(cx: &App) -> Option<SharedString> {
 impl RenderOnce for PageHeader {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let pages = skin::arrangement().pages;
+        let material = skin::material();
         let quiet =
             |text: SharedString| div().text_sm().text_color(style::slate_400(cx)).child(text);
         let display = self.size == TitleSize::Display;
@@ -104,23 +105,43 @@ impl RenderOnce for PageHeader {
         let heading = self.title.clone();
         // A skin with no greeting leaves the home page's actions on their own.
         let title = (!display || pages.greeting).then(|| {
+            let m3_page = crate::m3::TypeRole::HeadlineLarge.emphasized();
+            let m3_display = crate::m3::TypeRole::DisplaySmall.emphasized();
+            let m3_phone_page = crate::m3::TypeRole::HeadlineSmall.emphasized();
+            let m3_phone_display = crate::m3::TypeRole::HeadlineMedium.emphasized();
             div()
                 .id("page-title")
                 .tooltip(tip(heading))
                 .text_color(cx.theme().foreground)
                 .line_height(relative(TITLE_LEADING))
-                .map(|title| match (self.size, compact) {
-                    (TitleSize::Page, false) => title
+                .map(|title| match (self.size, compact, material) {
+                    (TitleSize::Page, false, true) => title
+                        .text_size(m3_page.size)
+                        .line_height(m3_page.line_height)
+                        .font_weight(m3_page.weight),
+                    (TitleSize::Display, false, true) => title
+                        .text_size(m3_display.size)
+                        .line_height(m3_display.line_height)
+                        .font_weight(m3_display.weight),
+                    (TitleSize::Page, true, true) => title
+                        .text_size(m3_phone_page.size)
+                        .line_height(m3_phone_page.line_height)
+                        .font_weight(m3_phone_page.weight),
+                    (TitleSize::Display, true, true) => title
+                        .text_size(m3_phone_display.size)
+                        .line_height(m3_phone_display.line_height)
+                        .font_weight(m3_phone_display.weight),
+                    (TitleSize::Page, false, false) => title
                         .text_size(pages.title)
                         .font_weight(FontWeight::SEMIBOLD),
-                    (TitleSize::Display, false) => {
+                    (TitleSize::Display, false, false) => {
                         title.text_size(rems(2.25)).font_weight(FontWeight::BLACK)
                     }
-                    (TitleSize::Page, true) => title
+                    (TitleSize::Page, true, false) => title
                         .text_size(phone::TITLE)
                         .line_height(phone::TITLE * 1.25)
                         .font_weight(FontWeight::SEMIBOLD),
-                    (TitleSize::Display, true) => title
+                    (TitleSize::Display, true, false) => title
                         .text_size(phone::DISPLAY)
                         .line_height(phone::DISPLAY * 1.25)
                         .font_weight(FontWeight::BLACK),
@@ -412,10 +433,13 @@ impl DetailHeader {
         self
     }
 
-    fn cover_element(&mut self) -> AnyElement {
-        let radius = match self.round {
-            true => self.size / 2.,
-            false => px(12.),
+    fn cover_element(&mut self, window: &Window) -> AnyElement {
+        let material = skin::material();
+        let shapes = crate::m3::ShapeScale::of(window);
+        let radius = match (self.round, material) {
+            (true, _) => self.size / 2.,
+            (false, true) => shapes.extra_large,
+            (false, false) => px(12.),
         };
         let spot = self.picture.as_ref().map(Picture::spot);
         let cover = match (
@@ -462,7 +486,7 @@ impl DetailHeader {
         })
     }
 
-    fn row(mut self, fit: Fit, cx: &App) -> AnyElement {
+    fn row(mut self, fit: Fit, window: &Window, cx: &App) -> AnyElement {
         let pages = skin::arrangement().pages;
         let below = pages.hero_actions_below || fit.narrow;
         let hero_title = match fit.cramped {
@@ -472,7 +496,7 @@ impl DetailHeader {
         if fit.cramped && self.size > CRAMPED_COVER {
             self.size = CRAMPED_COVER;
         }
-        let cover = self.cover_element();
+        let cover = self.cover_element(window);
         let facts = self.facts(false, None);
         let actions = std::mem::take(&mut self.actions);
         let actions_row = (!actions.is_empty()).then(|| {
@@ -525,22 +549,25 @@ impl DetailHeader {
     }
 
     /// A phone's portrait header: the round cover and its words, stacked like the other layouts.
-    fn portrait_phone(mut self, cx: &App) -> AnyElement {
+    fn portrait_phone(mut self, window: &Window, cx: &App) -> AnyElement {
         self.round = true;
         self.size = self.size.min(PORTRAIT);
-        self.phone(cx)
+        self.phone(window, cx)
     }
 
     /// A phone's header for the row and column layouts: the cover centred, then the words and the actions the full width under it.
-    fn phone(mut self, cx: &App) -> AnyElement {
+    fn phone(mut self, window: &Window, cx: &App) -> AnyElement {
         if phone::is_tablet(cx) {
-            return self.tablet(cx);
+            return self.tablet(window, cx);
         }
         if self.size > phone::COVER {
             self.size = phone::COVER;
         }
-        let cover = self.cover_element();
-        let facts = self.facts(true, None);
+        let material = skin::material();
+        let m3 = theme::m3(cx);
+        let cover = self.cover_element(window);
+        let facts = self.facts(true, material.then_some(m3.on_surface_variant));
+        let title_style = crate::m3::TypeRole::HeadlineMedium.emphasized();
         v_flex()
             .w_full()
             .items_center()
@@ -550,6 +577,7 @@ impl DetailHeader {
                 v_flex()
                     .w_full()
                     .min_w_0()
+                    .when(material, |col| col.items_center().text_center())
                     .gap_2()
                     .children(self.eyebrow)
                     .child(
@@ -558,9 +586,18 @@ impl DetailHeader {
                             .tooltip(tip(self.title.clone()))
                             .w_full()
                             .line_clamp(3)
-                            .text_size(phone::TITLE)
-                            .line_height(phone::TITLE * 1.25)
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .map(|title| match material {
+                                true => title
+                                    .text_center()
+                                    .text_size(title_style.size)
+                                    .line_height(title_style.line_height)
+                                    .font_weight(title_style.weight)
+                                    .text_color(m3.on_surface),
+                                false => title
+                                    .text_size(phone::TITLE)
+                                    .line_height(phone::TITLE * 1.25)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            })
                             .child(self.title),
                     )
                     .children(facts)
@@ -572,6 +609,7 @@ impl DetailHeader {
                         .w_full()
                         .gap_3()
                         .items_center()
+                        .when(material, |row| row.justify_center())
                         .flex_wrap()
                         .children(self.actions),
                 )
@@ -581,11 +619,11 @@ impl DetailHeader {
 
     /// A tablet's header: the cover at the left, its words and actions beside it, sitting on the
     /// cover's bottom edge.
-    fn tablet(mut self, cx: &App) -> AnyElement {
+    fn tablet(mut self, window: &Window, cx: &App) -> AnyElement {
         if self.size > TABLET_COVER {
             self.size = TABLET_COVER;
         }
-        let cover = self.cover_element();
+        let cover = self.cover_element(window);
         let facts = self.facts(true, None);
         h_flex()
             .w_full()
@@ -625,8 +663,8 @@ impl DetailHeader {
             .into_any_element()
     }
 
-    fn column(mut self, cx: &App) -> AnyElement {
-        let cover = self.cover_element();
+    fn column(mut self, window: &Window, cx: &App) -> AnyElement {
+        let cover = self.cover_element(window);
         let facts = self.facts(true, None);
         v_flex()
             .w(COLUMN)
@@ -792,10 +830,12 @@ impl RenderOnce for DetailHeader {
         };
         let column = self.layout == HeaderLayout::Column && !phone::is_compact(cx);
         let body = match self.layout {
-            HeaderLayout::Row | HeaderLayout::Column if phone::is_compact(cx) => self.phone(cx),
-            HeaderLayout::Portrait if phone::is_compact(cx) => self.portrait_phone(cx),
-            HeaderLayout::Row => self.row(fit, cx),
-            HeaderLayout::Column => self.column(cx),
+            HeaderLayout::Row | HeaderLayout::Column if phone::is_compact(cx) => {
+                self.phone(window, cx)
+            }
+            HeaderLayout::Portrait if phone::is_compact(cx) => self.portrait_phone(window, cx),
+            HeaderLayout::Row => self.row(fit, window, cx),
+            HeaderLayout::Column => self.column(window, cx),
             HeaderLayout::Banner => self.banner(cx),
             HeaderLayout::Portrait => self.portrait(fit, cx),
         };

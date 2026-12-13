@@ -276,7 +276,13 @@ impl TopBar {
             let status = SourcesModel::global(cx).read(cx).active_status();
             div()
                 .flex_shrink_0()
-                .when(!collapsed, |slot| slot.w(SWITCHER_IN_BAR))
+                .when(!collapsed, |slot| {
+                    if skin::material() {
+                        slot.max_w(SWITCHER_IN_BAR)
+                    } else {
+                        slot.w(SWITCHER_IN_BAR)
+                    }
+                })
                 .child(
                     SourceSwitcher::new(sources, status)
                         .bare(true)
@@ -311,9 +317,8 @@ impl TopBar {
                     .flex_shrink_0()
             }))
             .child(
-                chrome_button("controls-sidebar", icons::PANEL_LEFT, cx)
+                chrome_toggle("controls-sidebar", icons::PANEL_LEFT, rail_shown, cx)
                     .tooltip(t("toggle_sidebar"))
-                    .when(rail_shown, |button| button.selected(true))
                     .on_click(|_, _, cx| {
                         LayoutModel::edit(cx, |layout| {
                             layout.nav.rail_hidden = !layout.nav.rail_hidden
@@ -348,12 +353,11 @@ impl TopBar {
             .child(settings)
             .child(
                 // Lit for any open panel, so a press then closes whichever is open, and says so.
-                chrome_button("controls-side-panel", icons::PANEL_RIGHT, cx)
+                chrome_toggle("controls-side-panel", icons::PANEL_RIGHT, side, cx)
                     .tooltip(match side {
                         true => t("hide_side_panel"),
                         false => t("up_next"),
                     })
-                    .when(side, |button| button.selected(true))
                     .on_click(move |_, _, cx| {
                         store::Chrome::global(cx).update(cx, |chrome, cx| match side {
                             true => chrome.set_panel(None, cx),
@@ -361,6 +365,8 @@ impl TopBar {
                         })
                     }),
             );
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         h_flex()
             .w_full()
             .h(style::chrome().bar_height)
@@ -368,9 +374,13 @@ impl TopBar {
             .items_center()
             .gap_2()
             .px_2()
-            .bg(style::black(SCRIM, cx))
-            .border_b_1()
-            .border_color(style::white(style::BORDER_SOFT, cx))
+            .map(|bar| match material {
+                true => bar.bg(m3.surface),
+                false => bar
+                    .bg(style::black(SCRIM, cx))
+                    .border_b_1()
+                    .border_color(style::white(style::BORDER_SOFT, cx)),
+            })
             .child(start)
             .child(
                 div()
@@ -562,15 +572,21 @@ impl Render for TopBar {
         let traffic_lights = frame::traffic_lights(window, cx);
         let rtl = i18n::is_rtl();
 
+        let material = skin::material();
+        let m3 = theme::m3(cx);
         match self.position() {
             NavPosition::Top => h_flex()
                 .w_full()
                 .h(style::chrome().bar_height)
                 .flex_shrink_0()
                 .items_center()
-                .bg(style::black(SCRIM, cx))
-                .border_b_1()
-                .border_color(style::white(style::BORDER_SOFT, cx))
+                .map(|bar| match material {
+                    true => bar.bg(m3.surface),
+                    false => bar
+                        .bg(style::black(SCRIM, cx))
+                        .border_b_1()
+                        .border_color(style::white(style::BORDER_SOFT, cx)),
+                })
                 // The window buttons stay at the left whichever way the bar reads.
                 .when_some(traffic_lights, |bar, inset| {
                     bar.child(
@@ -626,12 +642,16 @@ impl Render for TopBar {
                 .flex_shrink_0()
                 .gap_2()
                 .p_2()
-                .bg(style::black(SCRIM, cx))
-                .map(|rail| match rtl {
-                    true => rail.border_l_1(),
-                    false => rail.border_r_1(),
+                .map(|rail| match material {
+                    true => rail.bg(m3.surface),
+                    false => rail
+                        .bg(style::black(SCRIM, cx))
+                        .map(|rail| match rtl {
+                            true => rail.border_l_1(),
+                            false => rail.border_r_1(),
+                        })
+                        .border_color(style::white(style::BORDER_SOFT, cx)),
                 })
-                .border_color(style::white(style::BORDER_SOFT, cx))
                 .when(
                     traffic_lights.is_some() && !self.controls_on_top(),
                     |rail| {
@@ -869,12 +889,46 @@ fn sidebar_entry(route: &Route, lit: Option<&'static str>, artists_remote: bool)
 
 /// The bar's own icon buttons: no fill of their own, a wash under the pointer.
 fn chrome_button(id: &'static str, glyph: &'static str, cx: &App) -> Button {
+    chrome_toggle(id, glyph, false, cx)
+}
+
+/// A toggleable chrome icon button; in Material 3 Expressive, selected morphs to a tonal rounded square.
+fn chrome_toggle(id: &'static str, glyph: &'static str, active: bool, cx: &App) -> Button {
+    let size = style::chrome().button;
+    if skin::material() {
+        let m3 = theme::m3(cx);
+        let base = Button::new(id)
+            .tab_index(0)
+            .with_size(CHROME_GLYPH * (4. / 3.))
+            .size(size)
+            .icon(icons::icon(glyph));
+        return if active {
+            style::dress(
+                base,
+                m3.secondary_container,
+                m3.hover(m3.secondary_container, m3.on_secondary_container),
+                m3.on_secondary_container,
+                gpui_kit::transparent_black(),
+                cx,
+            )
+            .rounded(size * 0.30)
+        } else {
+            base.custom(style::button(
+                gpui_kit::transparent_black(),
+                m3.on_surface.opacity(theme::STATE_HOVER),
+                m3.on_surface_variant,
+                cx,
+            ))
+            .rounded(size / 2.)
+        };
+    }
     Button::new(id)
         .tab_index(0)
         .custom(style::quiet_button(style::slate_400(cx), cx))
         .with_size(CHROME_GLYPH * (4. / 3.))
-        .size(style::chrome().button)
-        .rounded(style::icon_corner(style::chrome().button))
+        .size(size)
+        .rounded(style::icon_corner(size))
+        .when(active, |button| button.selected(true))
         .icon(icons::icon(glyph))
 }
 

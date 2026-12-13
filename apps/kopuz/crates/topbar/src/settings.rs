@@ -18,14 +18,17 @@ pub fn register(cx: &mut App) {
         |window, cx| cx.new(|cx| Navigation::new(window, cx)).into(),
         cx,
     );
-    settings_interface::register(
-        "sidebar",
-        "interface_sidebar",
-        1,
-        None,
-        |window, cx| cx.new(|cx| Sidebar::new(window, cx)).into(),
-        cx,
-    );
+    // Android uses the mobile bottom navigation bar / rail, not the desktop customizable sidebar.
+    if !cfg!(target_os = "android") {
+        settings_interface::register(
+            "sidebar",
+            "interface_sidebar",
+            1,
+            None,
+            |window, cx| cx.new(|cx| Sidebar::new(window, cx)).into(),
+            cx,
+        );
+    }
 }
 
 struct Navigation;
@@ -109,13 +112,15 @@ impl Render for Navigation {
         let nav = &store::layout(cx).nav;
         let position = nav.position;
         let start = nav.start.clone();
+        let mobile = cfg!(target_os = "android") || components::phone::is_compact(cx);
         v_flex()
             .w_full()
             .child(
                 section(t("interface_nav"))
-                    // A skin that sections the navigation keeps it down the side, so the choice would do nothing.
+                    // A skin that sections the navigation keeps it down the side, and mobile has a fixed bar.
                     .children(
-                        (components::skin::arrangement().nav == components::skin::Nav::Strip)
+                        (!mobile
+                            && components::skin::arrangement().nav == components::skin::Nav::Strip)
                             .then(|| {
                                 SettingRow::new(t("interface_nav_position"))
                                     .description(t("interface_nav_position_description"))
@@ -137,7 +142,7 @@ impl Render for Navigation {
                             .flatten(),
                     )
                     .children(
-                        (components::skin::nav_position(position) == NavPosition::Left)
+                        (!mobile && components::skin::nav_position(position) == NavPosition::Left)
                             .then(|| {
                                 toggle_row(
                                     "interface-nav-controls-up-top",

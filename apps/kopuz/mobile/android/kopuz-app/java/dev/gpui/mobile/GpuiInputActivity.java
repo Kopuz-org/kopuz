@@ -9,6 +9,7 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -26,6 +27,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import moe.kopuz.kopuz.MaterialExpressive;
 import moe.kopuz.kopuz.MediaReceiver;
 import moe.kopuz.kopuz.MediaSessionHelper;
 import android.window.OnBackInvokedDispatcher;
@@ -115,6 +117,7 @@ public class GpuiInputActivity extends NativeActivity {
         }
         super.onCreate(state);
         current = this;
+        MaterialExpressive.applyEdgeToEdge(this);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         followKeyboard();
@@ -126,9 +129,15 @@ public class GpuiInputActivity extends NativeActivity {
         if (!requestNotificationPermission()) requestMediaPermission();
     }
 
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        MaterialExpressive.onConfigurationChanged(this);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        MaterialExpressive.onResume(this);
         askPendingBatteryExemption();
     }
 
@@ -423,6 +432,7 @@ public class GpuiInputActivity extends NativeActivity {
     private void followKeyboard() {
         View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            MaterialExpressive.onInsetsChanged();
             int bottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
             boolean shown = insets.isVisible(WindowInsets.Type.ime());
             float dp = shown ? bottom / getResources().getDisplayMetrics().density : 0f;

@@ -232,6 +232,7 @@ impl Settings {
             self.searching = false;
             components::settings::set_query("", cx);
         }
+        self.scroll.set_offset(point(px(0.), px(0.)));
         self.select(category, cx);
         store::Navigator::global(cx).update(cx, |nav, cx| {
             nav.replace(
@@ -297,6 +298,8 @@ impl Settings {
             .flex_none()
             .child(self.fan(Along::Row, Bar::Rule, iconic, cx))
             .when(!iconic, |strip| strip.child(natural.probe()));
+        let material = components::skin::material();
+        let m3 = ::theme::m3(cx);
         h_flex()
             .id("settings-fan-scroll")
             .relative()
@@ -322,15 +325,72 @@ impl Settings {
                 }
             })
             .border_b_1()
-            .border_color(style::white(FAN_BORDER, cx))
-            .bg(components::settings::panel_background(FAN_BG, cx))
+            .border_color(match material {
+                true => m3.outline_variant,
+                false => style::white(FAN_BORDER, cx),
+            })
+            .bg(match material {
+                true => m3.surface_container_low,
+                false => components::settings::panel_background(FAN_BG, cx),
+            })
             .child(strip)
             .child(room.probe())
     }
 
-    /// A phone's fan: the categories in even rows, each its glyph over its label.
+    /// A phone's fan: horizontal scrollable M3E pill chips in Material 3, or an even grid otherwise.
     fn phone_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.category;
+        let material = components::skin::material();
+        let m3 = ::theme::m3(cx);
+        if material {
+            return h_flex()
+                .id("settings-m3-phone-rail")
+                .w_full()
+                .flex_none()
+                .gap_2()
+                .overflow_x_scroll()
+                .track_scroll(&self.fan_scroll)
+                .restrict_scroll_to_axis()
+                .children(Category::ALL.iter().copied().map(|category| {
+                    let active = category == current;
+                    let (bg, fg) = if active {
+                        (m3.secondary_container, m3.on_secondary_container)
+                    } else {
+                        (m3.surface_container_high, m3.on_surface_variant)
+                    };
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "settings-fan-{}",
+                            category.slug()
+                        )))
+                        .flex_shrink_0()
+                        .h(px(44.))
+                        .px_4()
+                        .gap_2()
+                        .items_center()
+                        .justify_center()
+                        .map(|chip| match active {
+                            true => chip.rounded_full(),
+                            false => chip.rounded(px(12.)),
+                        })
+                        .bg(bg)
+                        .text_color(fg)
+                        .text_sm()
+                        .font_weight(if active {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .cursor_pointer()
+                        .child(icons::icon(category.icon()).size(px(16.)).text_color(fg))
+                        .child(category.label())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            ::theme::mobile::haptic(::theme::mobile::Haptic::SegmentTick, cx);
+                            this.choose(category, window, cx);
+                        }))
+                }))
+                .into_any_element();
+        }
         let columns = match components::phone::is_tablet(cx) {
             true => TABLET_COLUMNS,
             false => PHONE_COLUMNS,
@@ -341,7 +401,7 @@ impl Settings {
             .mb_4()
             .grid()
             .grid_cols(columns)
-            .gap_1()
+            .gap(px(4.))
             .children(Category::ALL.iter().copied().map(|category| {
                 let active = category == current;
                 v_flex()
@@ -383,6 +443,7 @@ impl Settings {
                         cx.listener(move |this, _, window, cx| this.choose(category, window, cx)),
                     )
             }))
+            .into_any_element()
     }
 
     /// The CD branch: the fan held beside the panel from the top; the disc is rotated clip-paths GPUI cannot draw.
@@ -456,10 +517,13 @@ impl Render for Settings {
         let loaded = config.read(cx).is_loaded();
         let locks = config.read(cx).locks().to_vec();
         let compact = ::theme::mobile::is_compact(cx);
-        let room = components::measure::width("settings-page-width", window, cx);
+        let room =
+            (!compact).then(|| components::measure::width("settings-page-width", window, cx));
         let disc = loaded
             && !compact
-            && !room.below_or(DISC_MIN, window.viewport_size().width < px(1000.), cx)
+            && !room.as_ref().is_some_and(|room| {
+                room.below_or(DISC_MIN, window.viewport_size().width < px(1000.), cx)
+            })
             && {
                 let ui = &config.read(cx).config().ui;
                 ui.settings_layout == SettingsLayout::Cd && ui.ui_style != UiStyle::Material3
@@ -476,6 +540,56 @@ impl Render for Settings {
             });
         }
         let typed = SharedString::from(self.search.read(cx).value().to_string());
+        // On phone, pin the header + horizontal category strip above the vertical scroller so the
+        // horizontal chip strip never fights vertical touch scrolling inside the same scroll view.
+        if compact {
+            let material = components::skin::material();
+            let m3 = ::theme::m3(cx);
+            let content = v_flex()
+                .id("settings-panel")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(v_flex().w_full().px_4().pt_3().pb_4().map(|page| {
+                    if !loaded {
+                        return page.child(self.unavailable(cx));
+                    }
+                    page.child(self.search_box())
+                        .when(!locks.is_empty(), |page| {
+                            page.child(self.managed_notice(&locks))
+                        })
+                        .when(empty, |page| {
+                            page.child(EmptyState::new(t_with(
+                                "no_results_found",
+                                &[("query", typed.to_string().into())],
+                            )))
+                        })
+                        .child(self.panel())
+                }));
+            return v_flex()
+                .relative()
+                .size_full()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .flex_none()
+                        .px_4()
+                        .pt_3()
+                        .pb_2()
+                        .gap_2()
+                        .when(material, |bar| {
+                            bar.bg(m3.surface)
+                                .border_b_1()
+                                .border_color(m3.outline_variant.opacity(0.4))
+                        })
+                        .child(PageHeader::new(t("settings")))
+                        .when(loaded, |bar| bar.child(self.phone_rail(cx))),
+                )
+                .child(content)
+                .into_any_element();
+        }
         // The scroller sits at the root, or beside the disc: a nested `flex_1 min_h_0` child of a column measured no height here.
         let page = v_flex()
             .id("settings-panel")
@@ -488,7 +602,6 @@ impl Render for Settings {
                     .mx_auto()
                     .px_6()
                     .py_8()
-                    .when(compact, |column| column.px_4().py_4())
                     .child(PageHeader::new(t("settings")))
                     .map(|page| {
                         if !loaded {
@@ -499,7 +612,6 @@ impl Render for Settings {
                                 page.child(self.managed_notice(&locks))
                             })
                             .children(rail)
-                            .when(compact, |page| page.child(self.phone_rail(cx)))
                             .when(empty, |page| {
                                 page.child(EmptyState::new(t_with(
                                     "no_results_found",
@@ -532,7 +644,7 @@ impl Render for Settings {
             .relative()
             .size_full()
             .child(body)
-            .child(room.probe())
+            .children(room.map(|room| room.probe()))
             .into_any_element()
     }
 }

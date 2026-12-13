@@ -50,30 +50,57 @@ pub fn bar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
 }
 
 /// Overlays a vertical scrollbar shifted by `right` (negative values place it into a parent's right padding gutter).
+///
+/// Suppressed on touch screens: `gpui-base`'s scrollbar handles right-edge taps and drags by
+/// jumping the scroll offset straight to that track position, which makes right-thumb phone
+/// scrolling skip abruptly.
 pub fn bar_with_right<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static>(
     id: impl Into<ElementId>,
     handle: &H,
     right: Pixels,
 ) -> AnyElement {
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left_0()
-        .right(right)
-        .child(
-            gpui_kit::component::scroll::Scrollbar::vertical(handle)
-                .id(id)
-                .mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
-                .viewport_from_layout()
-                .styles(|styles| {
-                    styles
-                        .track(|style| style.bg(gpui_kit::transparent_black()))
-                        .track_hover(|style| style.bg(gpui_kit::transparent_black()))
-                        .track_active(|style| style.bg(gpui_kit::transparent_black()))
-                }),
-        )
-        .into_any_element()
+    TouchGatedBar {
+        id: id.into(),
+        handle: handle.clone(),
+        right,
+    }
+    .into_any_element()
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct TouchGatedBar<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static> {
+    id: ElementId,
+    handle: H,
+    right: Pixels,
+}
+
+impl<H: gpui_kit::component::scroll::ScrollbarHandle + Clone + 'static> gpui_kit::RenderOnce
+    for TouchGatedBar<H>
+{
+    fn render(self, _: &mut Window, cx: &mut App) -> impl gpui_kit::IntoElement {
+        if theme::mobile::is_touch(cx) {
+            return div().into_any_element();
+        }
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right(self.right)
+            .child(
+                gpui_kit::component::scroll::Scrollbar::vertical(&self.handle)
+                    .id(self.id)
+                    .mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
+                    .viewport_from_layout()
+                    .styles(|styles| {
+                        styles
+                            .track(|style| style.bg(gpui_kit::transparent_black()))
+                            .track_hover(|style| style.bg(gpui_kit::transparent_black()))
+                            .track_active(|style| style.bg(gpui_kit::transparent_black()))
+                    }),
+            )
+            .into_any_element()
+    }
 }
 
 /// Wraps a full-size scrollable view in a `relative()` frame with a vertical scrollbar overlay.

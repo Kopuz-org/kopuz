@@ -18,14 +18,17 @@ use store::layout::{
 
 /// Contribute both sections; call once at startup, after `settings_interface::init`.
 pub fn register(cx: &mut App) {
-    settings_interface::register(
-        "player",
-        "interface_player",
-        20,
-        Some(Group::Player),
-        |window, cx| cx.new(|cx| PlayerSettings::new(window, cx)).into(),
-        cx,
-    );
+    // Desktop player bar toggles, mini player window, and tray lyrics do not apply on Android.
+    if !cfg!(target_os = "android") {
+        settings_interface::register(
+            "player",
+            "interface_player",
+            20,
+            Some(Group::Player),
+            |window, cx| cx.new(|cx| PlayerSettings::new(window, cx)).into(),
+            cx,
+        );
+    }
     settings_interface::register(
         "sheet",
         "interface_sheet",
@@ -226,6 +229,7 @@ fn stored_tab(tab: SheetTab) -> SheetTab {
 impl Render for SheetSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sheet = store::layout(cx).sheet.clone();
+        let compact = components::phone::is_compact(cx);
         v_flex()
             .w_full()
             .child(
@@ -247,38 +251,48 @@ impl Render for SheetSettings {
                             .shown(cx),
                     )
                     .children(
-                        SettingRow::new(t("interface_sheet_side"))
-                            .description(t("interface_sheet_side_description"))
-                            .control(choice(
-                                "sheet-side",
-                                &sheet.side,
-                                vec![
-                                    (Side::Right, t("interface_sheet_side_right")),
-                                    (Side::Left, t("interface_sheet_side_left")),
-                                ],
-                                |value, cx| {
-                                    LayoutModel::edit(cx, |layout| layout.sheet.side = value)
-                                },
-                            ))
-                            .shown(cx),
+                        (!compact)
+                            .then(|| {
+                                SettingRow::new(t("interface_sheet_side"))
+                                    .description(t("interface_sheet_side_description"))
+                                    .control(choice(
+                                        "sheet-side",
+                                        &sheet.side,
+                                        vec![
+                                            (Side::Right, t("interface_sheet_side_right")),
+                                            (Side::Left, t("interface_sheet_side_left")),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.sheet.side = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx)
+                            })
+                            .flatten(),
                     )
                     .children(
-                        SettingRow::new(t("interface_queue_side"))
-                            .description(t("interface_queue_side_description"))
-                            .control(choice(
-                                "queue-side",
-                                &store::layout(cx).interface.queue_side,
-                                vec![
-                                    (Side::Left, t("interface_sheet_side_left")),
-                                    (Side::Right, t("interface_sheet_side_right")),
-                                ],
-                                |value, cx| {
-                                    LayoutModel::edit(cx, |layout| {
-                                        layout.interface.queue_side = value
-                                    })
-                                },
-                            ))
-                            .shown(cx),
+                        (!compact)
+                            .then(|| {
+                                SettingRow::new(t("interface_queue_side"))
+                                    .description(t("interface_queue_side_description"))
+                                    .control(choice(
+                                        "queue-side",
+                                        &store::layout(cx).interface.queue_side,
+                                        vec![
+                                            (Side::Left, t("interface_sheet_side_left")),
+                                            (Side::Right, t("interface_sheet_side_right")),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.interface.queue_side = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx)
+                            })
+                            .flatten(),
                     )
                     .children(
                         SettingRow::new(t("interface_queue_style"))
@@ -324,26 +338,32 @@ impl Render for SheetSettings {
                             .shown(cx),
                     )
                     .children(
-                        SettingRow::new(t("interface_player_cover"))
-                            .description(t("interface_sheet_cover_description"))
-                            .control(choice(
-                                "sheet-cover",
-                                &sheet.cover,
-                                vec![
-                                    (HeroSize::Auto, t("replay_gain_mode_auto")),
-                                    (HeroSize::Small, t("interface_player_cover_small")),
-                                    (HeroSize::Medium, t("interface_player_cover_medium")),
-                                    (HeroSize::Large, t("interface_player_cover_large")),
-                                    (
-                                        HeroSize::ExtraLarge,
-                                        t("interface_player_cover_extra_large"),
-                                    ),
-                                ],
-                                |value, cx| {
-                                    LayoutModel::edit(cx, |layout| layout.sheet.cover = value)
-                                },
-                            ))
-                            .shown(cx),
+                        (!compact)
+                            .then(|| {
+                                SettingRow::new(t("interface_player_cover"))
+                                    .description(t("interface_sheet_cover_description"))
+                                    .control(choice(
+                                        "sheet-cover",
+                                        &sheet.cover,
+                                        vec![
+                                            (HeroSize::Auto, t("replay_gain_mode_auto")),
+                                            (HeroSize::Small, t("interface_player_cover_small")),
+                                            (HeroSize::Medium, t("interface_player_cover_medium")),
+                                            (HeroSize::Large, t("interface_player_cover_large")),
+                                            (
+                                                HeroSize::ExtraLarge,
+                                                t("interface_player_cover_extra_large"),
+                                            ),
+                                        ],
+                                        |value, cx| {
+                                            LayoutModel::edit(cx, |layout| {
+                                                layout.sheet.cover = value
+                                            })
+                                        },
+                                    ))
+                                    .shown(cx)
+                            })
+                            .flatten(),
                     ),
             )
             .into_any_element()

@@ -33,10 +33,15 @@ impl DismissButton {
 }
 
 impl RenderOnce for DismissButton {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let touch = crate::phone::is_touch(cx);
         IconButton::new(self.id, icons::CLOSE)
-            .size(px(24.))
-            .glyph(px(14.))
+            .size(if touch {
+                crate::phone::TOUCH_TARGET
+            } else {
+                px(24.)
+            })
+            .glyph(if touch { px(18.) } else { px(14.) })
             .tone(IconTone::Quiet)
             .tooltip(t("close"))
             .stop_propagation(true)

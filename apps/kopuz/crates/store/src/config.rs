@@ -40,6 +40,10 @@ impl ConfigModel {
         crate::handle(cx)
     }
 
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        crate::try_handle(cx)
+    }
+
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let connection = Link::connection(cx);
         let subscription = cx.subscribe(&connection, |this, _, event: &ApiEvent, cx| match event {

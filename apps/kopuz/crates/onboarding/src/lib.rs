@@ -224,9 +224,13 @@ impl FirstRun {
             cx.notify();
             return;
         }
-        let Some(to) = self.step.back(self.added.is_some()) else {
-            return;
+        let mut to = match self.step.back(self.added.is_some()) {
+            Some(to) => to,
+            None => return,
         };
+        if to == Step::Privacy && !self.has_privacy_choices(cx) {
+            to = Step::Integrations;
+        }
         if self.step.undoes_source() {
             self.undo(window, cx);
         }
@@ -652,7 +656,14 @@ impl Render for FirstRun {
             Step::Integrations => frame.next(
                 t("continue"),
                 false,
-                cx.listener(|this: &mut Self, _, _, cx| this.go(Step::Privacy, cx)),
+                cx.listener(|this: &mut Self, _, _, cx| {
+                    let next = if this.has_privacy_choices(cx) {
+                        Step::Privacy
+                    } else {
+                        Step::Ready
+                    };
+                    this.go(next, cx);
+                }),
             ),
             Step::Privacy => frame.next(
                 t("continue"),

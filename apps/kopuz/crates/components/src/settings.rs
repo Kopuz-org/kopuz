@@ -17,6 +17,7 @@ use store::{Layout, LayoutModel, SettingsFilter};
 
 use crate::format::t;
 use crate::icon_button::{IconButton, IconTone};
+use crate::m3::{ShapeScale, SpringToken, TypeRole};
 use crate::thin_slider::{self, KeyStep};
 use crate::{ThinSlider, focus, icons, measure, motion, phone, skin, style};
 
@@ -153,7 +154,7 @@ impl<T: Clone + PartialEq + 'static> Lockable for Choice<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> RenderOnce for Choice<T> {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = self
             .options
             .iter()
@@ -161,25 +162,40 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for Choice<T> {
             .map(|(_, label)| label.clone())
             .unwrap_or_else(|| t("choose"));
         let compact = phone::is_compact(cx);
-        let trigger = Button::new(self.id)
-            .outline()
-            .justify_between()
-            .accessibility_label(label.clone())
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .map(|value| match compact {
-                        true => value.text_size(phone::BODY),
-                        false => value.text_sm(),
-                    })
-                    .child(label),
+        let material = skin::material();
+        let m3 = theme::m3(cx);
+        let medium = ShapeScale::of(window).medium;
+        let trigger = Button::new(self.id);
+        let trigger = if material {
+            style::dress(
+                trigger,
+                m3.surface_container_high,
+                m3.hover(m3.surface_container_high, m3.on_surface),
+                m3.on_surface,
+                gpui_kit::transparent_black(),
+                cx,
             )
-            .map(|trigger| match (self.fill, compact) {
-                (true, false) => trigger.flex_1(),
-                (false, false) => trigger.w(select_width()),
-                (_, true) => trigger.w_full().min_h(phone::TOUCH_TARGET),
-            });
+            .rounded(medium)
+        } else {
+            trigger.outline()
+        }
+        .justify_between()
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .map(|value| match compact {
+                    true => value.text_size(phone::BODY),
+                    false => value.text_sm(),
+                })
+                .child(label),
+        )
+        .map(|trigger| match (self.fill, compact) {
+            (true, false) => trigger.flex_1(),
+            (false, false) => trigger.w(select_width()),
+            (_, true) => trigger.w_full().min_h(phone::TOUCH_TARGET),
+        });
         // A disabled trigger still opens its dropdown, so a locked one gets none.
         if self.locked {
             return trigger.disabled(true).into_any_element();
@@ -499,6 +515,7 @@ pub fn section(title: impl Into<SharedString>) -> Section {
         title: title.into(),
         rows: Vec::new(),
         opaque: false,
+        collapsed: false,
     }
 }
 
@@ -507,12 +524,19 @@ pub struct Section {
     title: SharedString,
     rows: Vec<AnyElement>,
     opaque: bool,
+    collapsed: bool,
 }
 
 impl Section {
     /// Its contents are cards, not searchable rows, so the filter can only go by this title.
     pub fn opaque(mut self) -> Self {
         self.opaque = true;
+        self
+    }
+
+    /// Start folded until the user taps its header (a filter match still opens it).
+    pub fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
         self
     }
 }
@@ -538,10 +562,87 @@ impl RenderOnce for Section {
             }
         }
         let searching = query(cx).is_some();
-        let open = window.use_keyed_state(scoped("section-open", &self.title), cx, |_, _| true);
+        let initial_open = !self.collapsed;
+        let open =
+            window.use_keyed_state(scoped("section-open", &self.title), cx, |_, _| initial_open);
         // A filtered pass must not leave a match hidden inside a section that was collapsed earlier.
         let expanded = searching || *open.read(cx);
         let last = self.rows.len().saturating_sub(1);
+        if skin::material() {
+            let m3 = theme::m3(cx);
+            let shapes = ShapeScale::of(window);
+            let outer = shapes.large_increased;
+            let inner = shapes.extra_small;
+            let header_type = TypeRole::LabelLarge.emphasized();
+            return v_flex()
+                .w_full()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .id(scoped("section-frame", &self.title))
+                        .w_full()
+                        .aria_expanded(expanded)
+                        .child(focus::quiet(
+                            Button::new(scoped("section", &self.title))
+                                .custom(style::bare_button(m3.primary, cx))
+                                .w_full()
+                                .h_auto()
+                                .px_4()
+                                .py_2()
+                                .justify_between()
+                                .accessibility_label(self.title.clone())
+                                .on_click(move |_, _, cx| {
+                                    open.update(cx, |held, cx| {
+                                        *held = !*held;
+                                        cx.notify();
+                                    });
+                                })
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .gap_3()
+                                        .justify_between()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .text_size(header_type.size)
+                                                .font_weight(header_type.weight)
+                                                .text_color(m3.primary)
+                                                .child(self.title.clone()),
+                                        )
+                                        .child(
+                                            icons::icon(if expanded {
+                                                icons::CHEVRON_UP
+                                            } else {
+                                                icons::CHEVRON_DOWN
+                                            })
+                                            .size(px(14.))
+                                            .text_color(m3.on_surface_variant),
+                                        ),
+                                ),
+                            cx,
+                        )),
+                )
+                .when(expanded, |card| {
+                    let count = self.rows.len();
+                    card.child(v_flex().w_full().gap(px(2.)).children(
+                        self.rows.into_iter().enumerate().map(|(index, row)| {
+                            let first = index == 0;
+                            let last_item = index + 1 == count;
+                            let top_r = if first { outer } else { inner };
+                            let bot_r = if last_item { outer } else { inner };
+                            div()
+                                .w_full()
+                                .overflow_hidden()
+                                .rounded_t(top_r)
+                                .rounded_b(bot_r)
+                                .bg(m3.surface_container)
+                                .child(row)
+                        }),
+                    ))
+                })
+                .into_any_element();
+        }
         let (over, hovered) = motion::hovered(scoped("section-hover", &self.title), window, cx);
         let header_target = if over {
             style::white(HEADER_HOVER, cx)
@@ -770,26 +871,42 @@ fn state_id(
 impl RenderOnce for SettingRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let compact = phone::is_compact(cx);
+        let touch = phone::is_touch(cx);
         let id = state_id(self.key.as_ref(), self.config.as_ref(), &self.title);
-        let (over, hovered) = motion::hovered(scoped("row-hover", &id), window, cx);
         let marked = highlighted(cx).is_some_and(|held| held == self.title);
-        let lift = if over { style::RAISED } else { 0. };
-        let resting = match marked {
-            true => style::accent(MARKED, cx),
-            false => style::white(lift, cx),
+        let (hovered, surface, held) = if touch {
+            let resting = match marked {
+                true => style::accent(MARKED, cx),
+                false => gpui_kit::transparent_black(),
+            };
+            let opacity = if self.locked { LOCKED_OPACITY } else { 1. };
+            (None, resting, opacity)
+        } else {
+            let (over, hovered) = motion::hovered(scoped("row-hover", &id), window, cx);
+            let lift = if over { style::RAISED } else { 0. };
+            let resting = match marked {
+                true => style::accent(MARKED, cx),
+                false => style::white(lift, cx),
+            };
+            let surface = motion::color(scoped("row-bg", &id), resting, window, cx);
+            let held = motion::amount(
+                scoped("row-lock", &id),
+                if self.locked { LOCKED_OPACITY } else { 1. },
+                motion::FAST,
+                window,
+                cx,
+            );
+            (Some(hovered), surface, held)
         };
-        let surface = motion::color(scoped("row-bg", &id), resting, window, cx);
-        let held = motion::amount(
-            scoped("row-lock", &id),
-            if self.locked { LOCKED_OPACITY } else { 1. },
-            motion::FAST,
-            window,
-            cx,
-        );
         let threshold = style::to_px(rems(40.), window);
-        let narrow = measure::width(scoped("row-measure", &id), window, cx);
+        let narrow = (!self.stacked && !compact)
+            .then(|| measure::width(scoped("row-measure", &id), window, cx));
         let unmeasured = window.viewport_size().width < threshold;
-        let stack = self.stacked || compact || narrow.below_or(threshold, unmeasured, cx);
+        let stack = self.stacked
+            || compact
+            || narrow
+                .as_ref()
+                .is_some_and(|narrow| narrow.below_or(threshold, unmeasured, cx));
         let cause = self.locked.then(|| {
             self.lock_cause
                 .clone()
@@ -865,7 +982,7 @@ impl RenderOnce for SettingRow {
                     false => row.px_5().py_4(),
                 })
                 .bg(surface)
-                .on_hover(motion::track(hovered))
+                .when_some(hovered, |row, hovered| row.on_hover(motion::track(hovered)))
                 .child(
                     h_flex()
                         .mb_3()
@@ -876,7 +993,7 @@ impl RenderOnce for SettingRow {
                         .children(tick),
                 )
                 .children(control)
-                .child(narrow.probe())
+                .children(narrow.map(|narrow| narrow.probe()))
                 .into_any_element();
         }
         let control = self.control.map(|control| {
@@ -903,10 +1020,10 @@ impl RenderOnce for SettingRow {
             .justify_between()
             .items_center()
             .bg(surface)
-            .on_hover(motion::track(hovered))
+            .when_some(hovered, |row, hovered| row.on_hover(motion::track(hovered)))
             .child(label.flex_1().min_w(rems(12.)))
             .children(control)
-            .child(narrow.probe())
+            .children(narrow.map(|narrow| narrow.probe()))
             .into_any_element()
     }
 }
@@ -922,6 +1039,19 @@ pub(crate) fn lock_note(cause: SharedString, cx: &App) -> impl IntoElement + use
 
 /// What a toggle answers with; the click and the arrow keys share one handler, so it is counted, not moved.
 type Answer = Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+
+/// Blend two colors linearly in sRGB space for single-spring Material 3 transitions.
+fn lerp_rgba(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let a = from.to_rgb();
+    let b = to.to_rgb();
+    gpui_kit::Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+    .into()
+}
 
 /// Where the thumb rests: the leading edge when off, the trailing edge when on.
 fn thumb_left(on: bool) -> f32 {
@@ -995,43 +1125,125 @@ impl Lockable for Toggle {
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let compact = phone::is_compact(cx);
+        let touch = phone::is_touch(cx);
+        let material = skin::material();
         let (enabled, disabled) = (self.enabled, self.disabled);
-        let left = motion::length(
-            scoped("toggle-thumb", &self.id),
-            px(thumb_left(enabled)),
-            motion::FAST,
-            window,
-            cx,
-        );
-        let (over, hovered) = motion::hovered(scoped("toggle-hover", &self.id), window, cx);
-        let rest = match (enabled, over && !disabled) {
-            (true, _) => cx.theme().primary,
-            (false, true) => style::white(style::HOVER, cx),
-            (false, false) => cx.theme().switch,
+        let (over, hovered) = if touch {
+            (false, None)
+        } else {
+            let (over, hovered) = motion::hovered(scoped("toggle-hover", &self.id), window, cx);
+            (over, Some(hovered))
         };
-        let fill = motion::color(scoped("toggle-track", &self.id), rest, window, cx);
         let handle = focus::handle(format!("toggle-focus:{}", self.id), window, cx);
         let ringed = focus::visible(handle.is_focused(window), cx) && !disabled;
-        // The thumb sits in the padding box, so the 1px border is taken back on both axes.
-        let thumb = div()
-            .absolute()
-            .top(px((TRACK.1 - THUMB) / 2. - 1.))
-            .left(left - px(1.))
-            .size(px(THUMB))
-            .rounded_full()
-            .bg(cx.theme().switch_thumb)
-            .shadow_xs();
-        let track = div()
-            .relative()
-            .flex_none()
-            .w(px(TRACK.0))
-            .h(px(TRACK.1))
-            .rounded_full()
-            .border_1()
-            .border_color(style::white(style::BORDER_SOFT, cx))
-            .bg(fill)
-            .child(thumb)
-            .when(ringed, |track| track.child(focus::ring(rems(0.75), cx)));
+
+        let track = if material {
+            // Material 3 Expressive switch: 52x32dp on touch (48x28dp desktop), driven by a single
+            // scalar spring so every toggle costs 1 entity instead of 15 during scrolling.
+            let m3 = theme::m3(cx);
+            let (track_w, track_h, off_thumb, on_thumb) = match compact {
+                true => (52.0f32, 32.0f32, 16.0f32, 24.0f32),
+                false => (48.0f32, 28.0f32, 14.0f32, 22.0f32),
+            };
+            let t = motion::spring_f32(
+                scoped("m3-toggle-t", &self.id),
+                if enabled { 1.0 } else { 0.0 },
+                SpringToken::FastSpatial,
+                window,
+                cx,
+            );
+            let k = t.clamp(0.0, 1.0);
+            let thumb_size = px((off_thumb + (on_thumb - off_thumb) * t).clamp(8.0, track_h));
+            let off_x = track_h * 0.5;
+            let on_x = track_w - (track_h - on_thumb) * 0.5 - on_thumb * 0.5;
+            let center_x = px(off_x + (on_x - off_x) * t);
+            let off_track = if over && !disabled {
+                m3.hover(m3.surface_container_highest, m3.on_surface)
+            } else {
+                m3.surface_container_highest
+            };
+            let on_track = if over && !disabled {
+                m3.hover(m3.primary, m3.on_primary)
+            } else {
+                m3.primary
+            };
+            let off_thumb_c = if over && !disabled {
+                m3.on_surface_variant
+            } else {
+                m3.outline
+            };
+            let fill = lerp_rgba(off_track, on_track, k);
+            let thumb_color = lerp_rgba(off_thumb_c, m3.on_primary, k);
+            let border_color = lerp_rgba(m3.outline, m3.primary, k);
+            let check_opacity = k;
+            // Inside the 2px border box: offset by 2px so `center_x` aligns with the track's outer geometry.
+            let border_w = px(2.);
+            let thumb_left = center_x - thumb_size / 2. - border_w;
+            let thumb_top = (px(track_h) - thumb_size) / 2. - border_w;
+            let thumb = div()
+                .absolute()
+                .top(thumb_top)
+                .left(thumb_left)
+                .size(thumb_size)
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(thumb_color)
+                .when(check_opacity > 0.05, |thumb| {
+                    thumb.child(
+                        icons::icon(icons::CHECK)
+                            .size(px(if compact { 14. } else { 12. }))
+                            .text_color(m3.primary.opacity(check_opacity)),
+                    )
+                });
+            div()
+                .relative()
+                .flex_none()
+                .w(px(track_w))
+                .h(px(track_h))
+                .rounded_full()
+                .border_2()
+                .border_color(border_color)
+                .bg(fill)
+                .when(disabled, |track| track.opacity(theme::DISABLED_CONTENT))
+                .child(thumb)
+                .when(ringed, |track| track.child(focus::ring(rems(1.), cx)))
+        } else {
+            let left = motion::length(
+                scoped("toggle-thumb", &self.id),
+                px(thumb_left(enabled)),
+                motion::FAST,
+                window,
+                cx,
+            );
+            let rest = match (enabled, over && !disabled) {
+                (true, _) => cx.theme().primary,
+                (false, true) => style::white(style::HOVER, cx),
+                (false, false) => cx.theme().switch,
+            };
+            let fill = motion::color(scoped("toggle-track", &self.id), rest, window, cx);
+            // The thumb sits in the padding box, so the 1px border is taken back on both axes.
+            let thumb = div()
+                .absolute()
+                .top(px((TRACK.1 - THUMB) / 2. - 1.))
+                .left(left - px(1.))
+                .size(px(THUMB))
+                .rounded_full()
+                .bg(cx.theme().switch_thumb)
+                .shadow_xs();
+            div()
+                .relative()
+                .flex_none()
+                .w(px(TRACK.0))
+                .h(px(TRACK.1))
+                .rounded_full()
+                .border_1()
+                .border_color(style::white(style::BORDER_SOFT, cx))
+                .bg(fill)
+                .child(thumb)
+                .when(ringed, |track| track.child(focus::ring(rems(0.75), cx)))
+        };
         h_flex()
             .id(SharedString::from(format!("{}-switch", self.id)))
             .flex_none()
@@ -1055,9 +1267,22 @@ impl RenderOnce for Toggle {
                     .track_focus(&handle)
                     .tab_index(0)
                     .cursor_pointer()
-                    .on_hover(motion::track(hovered))
+                    .when_some(hovered, |switch, hovered| {
+                        switch.on_hover(motion::track(hovered))
+                    })
                     .when_some(click, |switch, answer| {
-                        switch.on_click(move |_, window, cx| answer(&!enabled, window, cx))
+                        switch.on_click(move |_, window, cx| {
+                            let next = !enabled;
+                            theme::mobile::haptic(
+                                if next {
+                                    theme::mobile::Haptic::ToggleOn
+                                } else {
+                                    theme::mobile::Haptic::ToggleOff
+                                },
+                                cx,
+                            );
+                            answer(&next, window, cx);
+                        })
                     })
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         let key = event.keystroke.key.as_str();

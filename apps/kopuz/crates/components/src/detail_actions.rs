@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use api::PlaylistCapability;
 use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    Styled as _, Window, px,
+    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use store::{Navigator, Offline, PlayerModel, Route, SourcesModel};
 
@@ -44,22 +45,39 @@ struct Metrics {
 
 impl Look {
     fn metrics(self) -> Metrics {
+        let material = crate::skin::material();
         match self {
             Look::Hero => Metrics {
                 play: px(56.),
                 round: px(56.),
                 small: px(48.),
-                round_tone: IconTone::Quiet,
-                small_tone: IconTone::Outline,
+                round_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Quiet
+                },
+                small_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Outline
+                },
                 ring: None,
             },
             Look::Catalog => Metrics {
                 play: px(64.),
                 round: px(44.),
                 small: px(44.),
-                round_tone: IconTone::Quiet,
-                small_tone: IconTone::Quiet,
-                ring: Some(CATALOG_RING),
+                round_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Quiet
+                },
+                small_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Quiet
+                },
+                ring: if material { None } else { Some(CATALOG_RING) },
             },
             Look::Banner => Metrics {
                 play: px(48.),
@@ -73,8 +91,16 @@ impl Look {
                 play: px(40.),
                 round: px(40.),
                 small: px(40.),
-                round_tone: IconTone::Quiet,
-                small_tone: IconTone::Outline,
+                round_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Quiet
+                },
+                small_tone: if material {
+                    IconTone::Soft
+                } else {
+                    IconTone::Outline
+                },
                 ring: None,
             },
         }
@@ -264,13 +290,191 @@ impl RenderOnce for DetailActions {
                     .tone(metrics.small_tone),
             )
         };
+        let compact = phone::is_compact(cx);
+        let material = crate::skin::material();
+        // Material 3 Expressive phone detail pages: prominent split Play + Shuffle full-pill buttons above tonal secondary icons.
+        if compact && material && self.look != Look::Compact {
+            let m3 = theme::m3(cx);
+            let mut primary_pills: Vec<AnyElement> = Vec::new();
+            let mut secondary_icons: Vec<AnyElement> = Vec::new();
+            for item in self.items {
+                match item {
+                    Item::Play(play) => {
+                        let playable = matches!(play, Play::Custom(_)) || !keys.is_empty();
+                        let keys = keys.clone();
+                        let pill = gpui_kit::component::h_flex()
+                            .id(SharedString::from(format!("{id}-play-pill")))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(52.))
+                            .px_5()
+                            .gap_2()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(m3.primary)
+                            .text_color(m3.on_primary)
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .when(!playable, |btn| btn.opacity(theme::DISABLED_CONTENT))
+                            .when(playable, |btn| {
+                                btn.cursor_pointer()
+                                    .active(move |btn| {
+                                        btn.bg(m3.pressed(m3.primary, m3.on_primary))
+                                    })
+                                    .on_click(move |event, window, cx| {
+                                        theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                                        match &play {
+                                            Play::Custom(play) => play(event, window, cx),
+                                            Play::Keys(play) => play(&keys, cx),
+                                        }
+                                    })
+                            })
+                            .child(
+                                icons::icon(icons::PLAY)
+                                    .size(px(18.))
+                                    .text_color(m3.on_primary),
+                            )
+                            .child(t("play"));
+                        primary_pills.push(pill.into_any_element());
+                    }
+                    Item::Shuffle(mode) => {
+                        let keys = keys.clone();
+                        let (lit, disabled) = match &mode {
+                            Shuffle::Toggle(_) => (shuffled, false),
+                            Shuffle::Play(_) => (false, keys.is_empty()),
+                            Shuffle::With(_) => (false, false),
+                        };
+                        let (bg, fg) = if lit {
+                            (m3.tertiary_container, m3.on_tertiary_container)
+                        } else {
+                            (m3.secondary_container, m3.on_secondary_container)
+                        };
+                        let pill = gpui_kit::component::h_flex()
+                            .id(SharedString::from(format!("{id}-shuffle-pill")))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(52.))
+                            .px_5()
+                            .gap_2()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(bg)
+                            .text_color(fg)
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .when(disabled, |btn| btn.opacity(theme::DISABLED_CONTENT))
+                            .when(!disabled, |btn| {
+                                btn.cursor_pointer()
+                                    .active(move |btn| btn.bg(m3.pressed(bg, fg)))
+                                    .on_click(move |event, window, cx| {
+                                        theme::mobile::haptic(theme::mobile::Haptic::Click, cx);
+                                        match &mode {
+                                            Shuffle::Toggle(set) => set(!shuffled, cx),
+                                            Shuffle::Play(play) => play(&keys, cx),
+                                            Shuffle::With(shuffle) => shuffle(event, window, cx),
+                                        }
+                                    })
+                            })
+                            .child(icons::icon(icons::SHUFFLE).size(px(18.)).text_color(fg))
+                            .child(t("shuffle"));
+                        primary_pills.push(pill.into_any_element());
+                    }
+                    Item::Radio(kind, start) => {
+                        let supported = match kind {
+                            RadioKind::Playlist => capabilities.playlist_radio,
+                            RadioKind::Album => capabilities.album_radio,
+                            RadioKind::Artist => capabilities.artist_radio,
+                        };
+                        if supported {
+                            secondary_icons.push(
+                                IconButton::new(format!("{id}-radio"), icons::RADIO)
+                                    .size(phone::TOUCH_TARGET)
+                                    .tone(IconTone::Soft)
+                                    .tooltip(t("start_radio"))
+                                    .on_click(move |event, window, cx| start(event, window, cx))
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    Item::Download(on_toggle) if capabilities.downloads => {
+                        let toggle = DownloadToggle::new(format!("{id}-download"), keys.clone())
+                            .diameter(phone::TOUCH_TARGET)
+                            .tone(IconTone::Soft)
+                            .on_toggle(move |keys, offline, cx| on_toggle(keys, offline, cx));
+                        secondary_icons.push(
+                            match self.offline {
+                                Some(offline) => toggle.offline(offline),
+                                None => toggle,
+                            }
+                            .into_any_element(),
+                        );
+                    }
+                    Item::Download(_) => {}
+                    Item::Delete(delete) if capabilities.playlists != PlaylistCapability::None => {
+                        secondary_icons.push(
+                            small("delete", icons::TRASH)
+                                .tooltip(t("delete_playlist"))
+                                .on_click(move |event, window, cx| delete(event, window, cx))
+                                .into_any_element(),
+                        );
+                    }
+                    Item::Delete(_) => {}
+                    Item::Share(share) => {
+                        secondary_icons.push(
+                            small("share", icons::SHARE)
+                                .tooltip(t("share"))
+                                .on_click(move |event, window, cx| share(event, window, cx))
+                                .into_any_element(),
+                        );
+                    }
+                    Item::Artist(Some(key)) => {
+                        secondary_icons.push(
+                            small("artist", icons::MIC)
+                                .tooltip(t("go_to_artist"))
+                                .on_click(move |_, _, cx| {
+                                    Navigator::navigate(Route::Artist(key.clone()), cx)
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                    Item::Artist(None) => {}
+                    Item::Extra(element) => secondary_icons.push(element),
+                }
+            }
+            return gpui_kit::component::v_flex()
+                .w_full()
+                .gap_3()
+                .when(!primary_pills.is_empty(), |col| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .gap_3()
+                            .items_center()
+                            .children(primary_pills),
+                    )
+                })
+                .when(!secondary_icons.is_empty(), |col| {
+                    col.child(
+                        h_flex()
+                            .w_full()
+                            .gap_3()
+                            .items_center()
+                            .justify_center()
+                            .flex_wrap()
+                            .children(secondary_icons),
+                    )
+                })
+                .into_any_element();
+        }
         let mut elements: Vec<AnyElement> = Vec::with_capacity(self.items.len());
         for item in self.items {
             let element = match item {
                 Item::Play(play) => {
                     let playable = matches!(play, Play::Custom(_)) || !keys.is_empty();
                     let keys = keys.clone();
-                    IconButton::new(format!("{id}-play"), icons::PLAY)
+                    let button = IconButton::new(format!("{id}-play"), icons::PLAY)
                         .size(metrics.play)
                         .tone(IconTone::Accent)
                         .tooltip(t("play"))
@@ -278,8 +482,17 @@ impl RenderOnce for DetailActions {
                         .on_click(move |event, window, cx| match &play {
                             Play::Custom(play) => play(event, window, cx),
                             Play::Keys(play) => play(&keys, cx),
-                        })
-                        .into_any_element()
+                        });
+                    if crate::skin::material() {
+                        button
+                            .shape(Some(crate::skin::PlayShape {
+                                width: 1.0,
+                                corner: 0.30,
+                            }))
+                            .into_any_element()
+                    } else {
+                        button.into_any_element()
+                    }
                 }
                 Item::Shuffle(mode) => {
                     let button = IconButton::new(format!("{id}-shuffle"), icons::SHUFFLE)
@@ -289,6 +502,7 @@ impl RenderOnce for DetailActions {
                     ring(match mode {
                         Shuffle::Toggle(set) => button
                             .lit(shuffled)
+                            .toggled(shuffled)
                             .tooltip(match shuffled {
                                 true => t("shuffle_on"),
                                 false => t("shuffle_off"),
@@ -371,6 +585,10 @@ impl RenderOnce for DetailActions {
         } else {
             row.flex_shrink_0()
         };
-        row.items_center().flex_wrap().gap(gap).children(elements)
+        row.items_center()
+            .flex_wrap()
+            .gap(gap)
+            .children(elements)
+            .into_any_element()
     }
 }

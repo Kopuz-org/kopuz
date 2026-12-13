@@ -10,6 +10,7 @@ use gpui_kit::{
     RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use crate::m3::{ShapeScale, SpringToken};
 use crate::settings::Lockable;
 use crate::{focus, icons, motion, phone, skin, style};
 
@@ -17,6 +18,8 @@ const ROOT: u64 = 0;
 const HOVER: u64 = 1;
 const WASH: u64 = 2;
 const INK: u64 = 3;
+const RADIUS_L: u64 = 4;
+const RADIUS_R: u64 = 5;
 
 /// `text-white/40`: an unpicked segment at rest.
 const IDLE: f32 = 0.40;
@@ -26,12 +29,10 @@ const HOT: f32 = 0.80;
 /// `opacity-50` on a locked strip.
 const LOCKED: f32 = 0.5;
 
-/// Material's segmented button: 40dp, full shape, outlined.
+/// Material 3 Expressive connected button group height (40dp small, 48dp touch).
 const M3_HEIGHT: Pixels = px(40.);
-/// Material's outline: the text colour at 45% over the surface.
-const M3_OUTLINE: f32 = 0.45;
-/// Material's secondary container, as the accent's tonal wash.
-const M3_CONTAINER: f32 = 0.24;
+/// Material 3 Expressive gap between connected group buttons.
+const M3_GROUP_GAP: Pixels = px(2.);
 
 /// One choice: a glyph, a label, or both; a glyph alone should carry a tooltip.
 pub struct Segment {
@@ -163,24 +164,38 @@ impl Segmented {
             Some(surface) => motion::accent(surface, cx.theme().primary, window, cx),
             None => cx.theme().primary,
         };
+        let m3 = theme::m3(cx);
+        let m3_active_fill = match self.surface {
+            Some(_) => m3.with_accent(accent).secondary_container,
+            None => m3.secondary_container,
+        };
+        let m3_active_ink = match self.surface {
+            Some(_) => m3.with_accent(accent).on_secondary_container,
+            None => m3.on_secondary_container,
+        };
         let wash = motion::color(
             motion::channel(&key, WASH),
             match (material, active, lit) {
-                // Material's picked segment is the secondary container.
-                (true, true, _) => accent.opacity(M3_CONTAINER),
-                (_, true, _) => style::white(style::HOVER, cx),
-                (_, false, true) => style::white(style::RAISED, cx),
-                (_, false, false) => style::white(0., cx),
+                (true, true, true) => m3.hover(m3_active_fill, m3_active_ink),
+                (true, true, false) => m3_active_fill,
+                (true, false, true) => m3.hover(m3.surface_container_high, m3.on_surface),
+                (true, false, false) => m3.surface_container_high,
+                (false, true, _) => style::white(style::HOVER, cx),
+                (false, false, true) => style::white(style::RAISED, cx),
+                (false, false, false) => style::white(0., cx),
             },
             window,
             cx,
         );
         let ink = motion::color(
             motion::channel(&key, INK),
-            match (active, lit) {
-                (true, _) => cx.theme().foreground,
-                (false, true) => style::white(HOT, cx),
-                (false, false) => style::white(IDLE, cx),
+            match (material, active, lit) {
+                (true, true, _) => m3_active_ink,
+                (true, false, true) => m3.on_surface,
+                (true, false, false) => m3.on_surface_variant,
+                (false, true, _) => cx.theme().foreground,
+                (false, false, true) => style::white(HOT, cx),
+                (false, false, false) => style::white(IDLE, cx),
             },
             window,
             cx,
@@ -199,6 +214,39 @@ impl Segmented {
         let glyph_only = segment.label.is_none();
         let locked = self.locked;
         let click = self.select.clone().filter(|_| !locked);
+        // M3 Expressive connected button group: outer ends full pill, inner corners 8dp, selected morphs to full pill.
+        let inner_corner = ShapeScale::of(window).small;
+        let full_corner = height / 2.;
+        let (left_r, right_r) = if material {
+            let target_l = if first || active {
+                full_corner
+            } else {
+                inner_corner
+            };
+            let target_r = if last || active {
+                full_corner
+            } else {
+                inner_corner
+            };
+            (
+                motion::spring_px(
+                    motion::channel(&key, RADIUS_L),
+                    target_l,
+                    SpringToken::FastSpatial,
+                    window,
+                    cx,
+                ),
+                motion::spring_px(
+                    motion::channel(&key, RADIUS_R),
+                    target_r,
+                    SpringToken::FastSpatial,
+                    window,
+                    cx,
+                ),
+            )
+        } else {
+            (px(0.), px(0.))
+        };
         let frame = match locked {
             true => div().id(motion::channel(&key, ROOT)),
             false => focus::tab_stop(div().id(motion::channel(&key, ROOT)), &focus),
@@ -216,33 +264,31 @@ impl Segmented {
             .h(height)
             .map(|frame| match glyph_only {
                 true => frame.w(height),
-                false => frame.px_3(),
+                false => frame.px_4(),
             })
             .map(|frame| match material {
-                // The outline is the container's; a segment rounds only the ends it owns.
-                true => frame
-                    .when(first, |frame| frame.rounded_l(M3_HEIGHT / 2.))
-                    .when(last, |frame| frame.rounded_r(M3_HEIGHT / 2.))
-                    .when(!first, |frame| {
-                        frame
-                            .border_l_1()
-                            .border_color(style::white(M3_OUTLINE, cx))
-                    })
-                    .text_sm(),
+                true => frame.rounded_l(left_r).rounded_r(right_r).text_sm(),
                 false if self.pill => frame.rounded(cx.theme().radius_full()).text_xs(),
                 false => frame.rounded(style::thumb_radius()).text_xs(),
             })
             .when(compact, |frame| frame.text_size(phone::BODY))
             .bg(wash)
             .text_color(ink)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(if material && active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
             .when(!locked, |frame| frame.cursor_pointer())
             .on_hover(motion::track(pointer))
             .when_some(segment.tooltip, |frame, tip| {
                 frame.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .when_some(click, |frame, select| {
-                frame.on_click(move |_, window, cx| select(&index, window, cx))
+                frame.on_click(move |_, window, cx| {
+                    theme::mobile::haptic(theme::mobile::Haptic::SegmentTick, cx);
+                    select(&index, window, cx);
+                })
             })
             .when(checked, |frame| {
                 frame.child(icons::icon(icons::CHECK).size(px(14.)).flex_shrink_0())
@@ -301,10 +347,8 @@ impl RenderOnce for Segmented {
                 .flex_none()
                 .when(self.fill, |track| track.w_full())
                 .items_center()
+                .gap(M3_GROUP_GAP)
                 .h(height)
-                .rounded(height / 2.)
-                .border_1()
-                .border_color(style::white(M3_OUTLINE, cx))
                 .when(self.locked, |track| track.opacity(LOCKED))
                 .children(children)
                 .into_any_element();

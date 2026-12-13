@@ -81,8 +81,8 @@ pub mod transport;
 pub mod volume_control;
 
 pub use primitives::{
-    Axis, Roving, Step, backdrop, duration, focus, format, hover, icons, marker, measure, motion,
-    scroll, skin, style, t, t_with, text, total_duration,
+    Axis, Roving, Step, backdrop, duration, focus, format, hover, icons, m3, marker, measure,
+    motion, scroll, skin, style, t, t_with, text, total_duration,
 };
 
 pub use album_collection::AlbumCollection;

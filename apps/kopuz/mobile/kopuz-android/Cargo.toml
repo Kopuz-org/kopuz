@@ -30,6 +30,9 @@ log = "0.4.33"
 # "log": with no tracing subscriber installed, the app's tracing events become
 # log records, which android_logger sends to logcat.
 tracing = { version = "0.1", features = ["log"] }
+# `gpui-kit-assets` uses `rust-embed`, which reads from the build host's filesystem in debug builds
+# unless `debug-embed` is enabled; the host path does not exist on an Android device.
+rust-embed = { version = "8", features = ["debug-embed"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }

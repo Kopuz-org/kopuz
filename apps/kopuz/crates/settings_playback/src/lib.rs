@@ -520,54 +520,59 @@ impl PlaybackSettings {
                     )
                     .shown(cx),
             )
-            .children(
-                SettingRow::new(t("output_device"))
-                    .bind("output_device", cx)
-                    .description(match devices_failed {
-                        true => t("settings_read_failed"),
-                        false => t("output_device_description"),
-                    })
-                    .setting(
-                        Choice::new("output_device", output_device, devices).on_change(
-                            ConfigModel::writer(|device| {
-                                SettingsEdit::Playback(PlaybackEdit::OutputDevice(device))
-                            }),
-                        ),
+            .when(!cfg!(target_os = "android"), |section| {
+                section
+                    .children(
+                        SettingRow::new(t("output_device"))
+                            .bind("output_device", cx)
+                            .description(match devices_failed {
+                                true => t("settings_read_failed"),
+                                false => t("output_device_description"),
+                            })
+                            .setting(
+                                Choice::new("output_device", output_device, devices).on_change(
+                                    ConfigModel::writer(|device| {
+                                        SettingsEdit::Playback(PlaybackEdit::OutputDevice(device))
+                                    }),
+                                ),
+                            )
+                            .shown(cx),
                     )
-                    .shown(cx),
-            )
-            .when(offers_exclusive, |section| {
-                section.children(
-                    toggle_row(
-                        "exclusive_output",
-                        t("exclusive_output"),
-                        exclusive,
-                        ConfigModel::writer(|on| {
-                            SettingsEdit::Playback(PlaybackEdit::ExclusiveOutput(on))
-                        }),
-                    )
-                    .bind("exclusive_output", cx)
-                    .description(t("exclusive_output_description"))
-                    .shown(cx),
-                )
-            })
-            .children(
-                SettingRow::new(t("sample_rate_mode"))
-                    .bind("sample_rate_mode", cx)
-                    .description(t("sample_rate_mode_description"))
-                    .setting(
-                        Choice::listed(
-                            "sample_rate_mode",
-                            sample_rate,
-                            SampleRateMode::ALL.iter().copied(),
-                            sample_rate_label,
+                    .when(offers_exclusive, |section| {
+                        section.children(
+                            toggle_row(
+                                "exclusive_output",
+                                t("exclusive_output"),
+                                exclusive,
+                                ConfigModel::writer(|on| {
+                                    SettingsEdit::Playback(PlaybackEdit::ExclusiveOutput(on))
+                                }),
+                            )
+                            .bind("exclusive_output", cx)
+                            .description(t("exclusive_output_description"))
+                            .shown(cx),
                         )
-                        .on_change(ConfigModel::writer(|mode| {
-                            SettingsEdit::Playback(PlaybackEdit::SampleRateMode(mode))
-                        })),
+                    })
+                    .children(
+                        SettingRow::new(t("sample_rate_mode"))
+                            .bind("sample_rate_mode", cx)
+                            .description(t("sample_rate_mode_description"))
+                            .setting(
+                                Choice::listed(
+                                    "sample_rate_mode",
+                                    sample_rate,
+                                    SampleRateMode::ALL.iter().copied(),
+                                    sample_rate_label,
+                                )
+                                .on_change(ConfigModel::writer(
+                                    |mode| {
+                                        SettingsEdit::Playback(PlaybackEdit::SampleRateMode(mode))
+                                    },
+                                )),
+                            )
+                            .shown(cx),
                     )
-                    .shown(cx),
-            )
+            })
             .children(self.replay_gain(gain, cx))
             .children(
                 SettingRow::new(t("equalizer"))
@@ -691,7 +696,8 @@ fn preview_due(cx: &mut App) -> bool {
 impl PlaybackSettings {
     /// Which rail entry is showing; `None` stacks every section.
     pub fn show(&mut self, section: Option<SharedString>, cx: &mut Context<Self>) {
-        if section.as_deref().is_none_or(|shown| shown == "player") {
+        if !cfg!(target_os = "android") && section.as_deref().is_none_or(|shown| shown == "player")
+        {
             // Devices come and go with cables, so the list is read again each time the panel opens.
             self.output_devices
                 .update(cx, |query, cx| query.refresh(cx));

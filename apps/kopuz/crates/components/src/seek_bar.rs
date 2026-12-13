@@ -103,6 +103,7 @@ pub struct SeekBar {
     loading: bool,
     seekable: bool,
     scrubbing: bool,
+    playing: bool,
     preview: bool,
     scale: f32,
 }
@@ -118,6 +119,7 @@ impl SeekBar {
             loading: false,
             seekable: true,
             scrubbing: false,
+            playing: false,
             preview: false,
             scale: 1.,
         }
@@ -154,6 +156,12 @@ impl SeekBar {
     /// The pointer is holding the bar, which keeps the knob out.
     pub fn scrubbing(mut self, scrubbing: bool) -> Self {
         self.scrubbing = scrubbing;
+        self
+    }
+
+    /// Audio is actively playing, driving the Material 3 Expressive wavy seek line.
+    pub fn playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
         self
     }
 
@@ -228,6 +236,7 @@ impl RenderOnce for SeekBar {
                         _ => 0.05,
                     })
                     .knob(held && live)
+                    .wavy(self.playing && live)
                     .disabled(!live)
                     .buffered(bars)
                     .scanning(scanning),
@@ -244,6 +253,12 @@ impl RenderOnce for SeekBar {
 }
 
 fn preview_label(at: SharedString, x: Pixels, scale: f32, cx: &App) -> impl IntoElement {
+    let material = crate::skin::material();
+    let m3 = theme::m3(cx);
+    let (bg, ink) = match material {
+        true => (m3.inverse_surface, m3.inverse_on_surface),
+        false => (cx.theme().popover, cx.theme().popover_foreground),
+    };
     div()
         .absolute()
         .bottom(PREVIEW_LIFT * scale)
@@ -253,11 +268,14 @@ fn preview_label(at: SharedString, x: Pixels, scale: f32, cx: &App) -> impl Into
         .text_center()
         .text_size(style::text_11() * scale)
         .font_features(tabular())
-        .px_1()
+        .px_1p5()
         .py_0p5()
-        .rounded(style::radius(cx))
-        .bg(cx.theme().popover)
-        .text_color(cx.theme().popover_foreground)
+        .map(|pill| match material {
+            true => pill.rounded_full(),
+            false => pill.rounded(style::radius(cx)),
+        })
+        .bg(bg)
+        .text_color(ink)
         .shadow_md()
         .child(at)
 }

@@ -3,11 +3,13 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::animation::Lerp;
-use gpui_kit::base::motion::{Easing, Transition, transition};
+use gpui_kit::base::motion::{Easing, Transition, spring, transition};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, Hsla, IntoElement, Pixels, Rgba,
     Styled, Window, pulsating_between,
 };
+
+use crate::m3::SpringToken;
 
 /// Tailwind's bare `transition-*`, which is what most Kopuz hovers carry.
 pub const FAST: Duration = Duration::from_millis(150);
@@ -18,7 +20,63 @@ pub const SLOW: Duration = Duration::from_millis(300);
 
 /// How long a tween may take once the motion preference has had its say; `None` means snap.
 pub fn span(duration: Duration, cx: &App) -> Option<Duration> {
-    scaled(duration, false, store::layout(cx).motion.scale())
+    scaled(
+        duration,
+        theme::mobile::system_reduce_motion(cx),
+        store::layout(cx).motion.scale(),
+    )
+}
+
+/// Animate a `Pixels` value with a Material 3 Expressive spring physics token.
+pub fn spring_px(
+    id: impl Into<ElementId>,
+    target: Pixels,
+    token: SpringToken,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let scale = store::layout(cx).motion.scale();
+    if cx.reduce_motion() || theme::mobile::system_reduce_motion(cx) || scale <= 0.0 {
+        return target;
+    }
+    spring(id.into(), target, token.spring(scale, 0.5), window, cx)
+}
+
+/// Animate a bare `f32` (ratio, progress, opacity) with a Material 3 Expressive spring physics token.
+pub fn spring_f32(
+    id: impl Into<ElementId>,
+    target: f32,
+    token: SpringToken,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let scale = store::layout(cx).motion.scale();
+    if cx.reduce_motion() || theme::mobile::system_reduce_motion(cx) || scale <= 0.0 {
+        return target;
+    }
+    spring(id.into(), target, token.spring(scale, 0.01), window, cx)
+}
+
+/// Animate an `Hsla` channel-by-channel in RGB using a critically damped M3E effects spring (no overshoot).
+pub fn spring_color(
+    id: impl Into<ElementId>,
+    target: Hsla,
+    token: SpringToken,
+    window: &mut Window,
+    cx: &mut App,
+) -> Hsla {
+    let scale = store::layout(cx).motion.scale();
+    if cx.reduce_motion() || theme::mobile::system_reduce_motion(cx) || scale <= 0.0 {
+        return target;
+    }
+    let id = id.into();
+    let policy = token.spring(scale, 0.002);
+    let rgba = Rgba::from(target);
+    let r = spring((id.clone(), "r"), rgba.r, policy, window, cx).clamp(0.0, 1.0);
+    let g = spring((id.clone(), "g"), rgba.g, policy, window, cx).clamp(0.0, 1.0);
+    let b = spring((id.clone(), "b"), rgba.b, policy, window, cx).clamp(0.0, 1.0);
+    let a = spring((id, "a"), rgba.a, policy, window, cx).clamp(0.0, 1.0);
+    Rgba { r, g, b, a }.into()
 }
 
 /// A colour on its way to `target`: `transition-colors` for one property.
@@ -185,7 +243,7 @@ pub const GLYPH: Duration = Duration::from_millis(100);
 pub fn live(duration: Duration, cx: &App) -> Option<Duration> {
     scaled(
         duration,
-        cx.reduce_motion(),
+        cx.reduce_motion() || theme::mobile::system_reduce_motion(cx),
         store::layout(cx).motion.scale(),
     )
 }

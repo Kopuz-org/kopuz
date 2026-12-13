@@ -30,6 +30,8 @@ pub fn watch(cx: &mut App) {
         .detach();
     // `Root::render` pushes the theme's font size into the window every frame, so this is the lever.
     cx.observe_global::<Theme>(resolve).detach();
+    cx.observe_global::<components::phone::Mobile>(resolve)
+        .detach();
 }
 
 pub(super) fn resolve(cx: &mut App) {
@@ -88,10 +90,15 @@ fn skin(cx: &mut App) {
         cx.refresh_windows();
     }
     let metrics = components::skin::metrics();
+    let scale = store::layout(cx)
+        .interface
+        .scale
+        .clamp(*SCALE_RANGE.start(), *SCALE_RANGE.end())
+        * components::phone::font_scale(cx);
     // The kit rounds buttons, fields and the switch by `radius` and dialogs by `radius_lg`.
     let (radius, radius_lg) = match components::skin::material() {
-        // Half a 40px button is a full pill; dialogs take Material's extra-large 28.
-        true => (px(20.), px(28.)),
+        // Half a 40dp button is a full pill; dialogs take Material 3 Expressive's extra-large 28dp.
+        true => (px(20. * scale), px(28. * scale)),
         false => (metrics.thumb_radius, metrics.cover_radius),
     };
     let theme = Theme::global(cx);
@@ -113,7 +120,8 @@ fn apply(cx: &mut App) {
     let scale = layout
         .interface
         .scale
-        .clamp(*SCALE_RANGE.start(), *SCALE_RANGE.end());
+        .clamp(*SCALE_RANGE.start(), *SCALE_RANGE.end())
+        * components::phone::font_scale(cx);
     let font = layout.interface.font.clone();
     let Some(applied) = cx.try_global::<Applied>() else {
         return;
@@ -144,11 +152,21 @@ fn apply(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Material 3 Expressive preferred typefaces, checked in order against what the OS provides.
+const M3_FONTS: &[&str] = &["Google Sans Flex", "Google Sans", "Roboto Flex", "Roboto"];
+
 /// The skin's face, where the system has it; a missing one would draw in GPUI's fallback rather than the theme's.
 fn skin_font(cx: &App) -> Option<SharedString> {
     let wanted = components::skin::font()?;
-    cx.text_system()
-        .all_font_names()
+    let installed = cx.text_system().all_font_names();
+    if components::skin::material() {
+        return M3_FONTS
+            .iter()
+            .copied()
+            .find(|candidate| installed.iter().any(|name| name == candidate))
+            .map(SharedString::new_static);
+    }
+    installed
         .iter()
         .any(|name| name == wanted)
         .then(|| SharedString::new_static(wanted))

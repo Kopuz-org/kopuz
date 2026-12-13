@@ -307,7 +307,10 @@ fn register(cx: &mut App) {
         cx,
     );
     topbar::register_settings(cx);
+    // Desktop side panel and keyboard command palette do not exist on Android.
+    #[cfg(not(target_os = "android"))]
     playlists_panel::register_settings(cx);
+    #[cfg(not(target_os = "android"))]
     palette::register_settings(cx);
     now_playing::register_settings(cx);
     // The mini player is a second window, and Android has only the one.

@@ -17,7 +17,9 @@ use gpui_kit::{
 
 use crate::{icons, style};
 
-pub use theme::mobile::{TOUCH_TARGET, is_compact, is_tablet, is_touch, is_wide};
+pub use theme::mobile::{
+    Mobile, TOUCH_TARGET, font_scale, is_compact, is_tablet, is_touch, is_wide,
+};
 
 /// A page's title on a phone, where the desktop's `text-3xl` would take a third of the width.
 pub const TITLE: Pixels = px(22.);
