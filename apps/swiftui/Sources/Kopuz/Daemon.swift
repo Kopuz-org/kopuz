@@ -69,9 +69,7 @@ final class Daemon {
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
     /// Seconds of the song per second of playback.
     private(set) var speed: Double = 1
-    @ObservationIgnored lazy var sleepTimer = SleepTimer { [weak self] in
-        self?.send { try await $0.pause(.init()) }
-    }
+    private(set) var sleepTimer = SleepTimer(.init())
     private(set) var stoppingJobs: Set<String> = []
     var runningJobs: [Kopuz_V1_JobProgress] { jobs.values.sorted { $0.id < $1.id } }
     var duration: TimeInterval {
@@ -277,7 +275,7 @@ final class Daemon {
         if anchor != self.anchor { self.anchor = anchor }
         let track = state.hasFading ? state.fading.row : (state.hasRow ? state.row : nil)
         if track != self.track { self.track = track }
-        sleepTimer.update(track: track?.key)
+        sleepTimer = SleepTimer(state)
         var loading = false
         if case .loading = state.intent.kind { loading = true }
         let playing = loading || state.phase == .playing
@@ -457,6 +455,17 @@ final class Daemon {
     func setVersion(_ version: Kopuz_V1_TrackVersion) {
         guard capabilities.musicVideos, track?.counterpart.version == version else { return }
         send { try await $0.setVersion(.with { $0.version = version }) }
+    }
+
+    func setSleepTimer(_ choice: SleepAfter?) {
+        let request = Kopuz_V1_SetSleepTimer.with { timer in
+            switch choice {
+            case .minutes(let minutes): timer.afterMs = UInt64(minutes) * 60_000
+            case .endOfTrack: timer.endOfTrack = .init()
+            case nil: break
+            }
+        }
+        send { try await $0.setSleepTimer(request) }
     }
 
     func setSpeed(_ speed: Double) {
