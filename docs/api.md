@@ -272,9 +272,8 @@ built its own URL could only ever fetch local files.
 
 ## External playback
 
-Some services do not hand out decodable audio. Spotify plays itself, either
-in a browser tab running its Web Playback SDK or on a Connect device the
-account already owns, and the daemon drives both.
+The daemon controls Spotify Soloist through its local WebSocket, uses the
+browser player as a fallback, or controls a selected Spotify Connect device.
 
 To a client it looks like ordinary playback. `PlayerState.external` names
 the integration and the device when one owns playback; the transport
@@ -320,9 +319,9 @@ print("toggled at rev", stub.Toggle(pb.ToggleRequest()).rev)
   run by the daemon, so they need a machine it can open a browser on. Ask
   `CanOpenBrowser` first: a sandboxed daemon says no. Local files,
   Jellyfin, Subsonic/Navidrome and Nextcloud need nothing but the daemon.
-- Spotify audio comes out of a browser with Widevine, spawned by the
-  daemon, so a headless box with no browser cannot play it -- though it can
-  still drive a Connect device that can.
+- For Spotify playback on the daemon host, set up [Spotify Soloist](../README.md#spotify-setup).
+  A paired headless host can play without a browser.
+
 ## Settings
 
 `Config` mirrors the app's settings struct field for field. It is a real

@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use api::schema::{FieldKind, FieldSpec, FieldValue, Problem};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled, Subscription, Window, div,
@@ -371,13 +372,34 @@ impl SchemaForm {
             return self.choice_row(spec, options, &value, locked, cause, cx);
         }
         let control = self.control(spec, &value, locked, cx);
+        let mut help = spec.help.as_ref().map(text);
+        let link = help
+            .as_ref()
+            .and_then(|value| value.rsplit_once(' '))
+            .and_then(|(description, url)| {
+                matches!(
+                    url,
+                    "https://developer.spotify.com/dashboard"
+                        | "https://developer.spotify.com/dashboard/soloist"
+                )
+                .then(|| (SharedString::from(description.to_owned()), url.to_owned()))
+            })
+            .map(|(description, url)| {
+                help = Some(description);
+                Button::new(SharedString::from(format!("help-{}", spec.key)))
+                    .ghost()
+                    .small()
+                    .label(url.trim_start_matches("https://").to_owned())
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            });
         FieldFrame::new(spec.key.clone(), text(&spec.label))
-            .help(spec.help.as_ref().map(text))
+            .help(help)
             .locked(locked)
             .lock_cause(cause)
             .note(control.is_none())
             .problem(self.problem_for(&spec.key))
             .children(control)
+            .children(link)
             .into_any_element()
     }
 

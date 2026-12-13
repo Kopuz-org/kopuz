@@ -145,6 +145,10 @@ impl Notices {
                 message,
             } = event
             {
+                if code == "spotify_pairing_done" {
+                    this.retract("spotify_pairing", cx);
+                    return;
+                }
                 let text = message.clone().unwrap_or_else(|| match i18n::t(code) {
                     // A code this build has no sentence for reads as a generic failure, not a raw key.
                     said if said == *code => i18n::t_with(
@@ -153,7 +157,11 @@ impl Notices {
                     ),
                     said => said,
                 });
-                this.say(Notice::new(*level, text), cx);
+                let mut notice = Notice::new(*level, text);
+                if code == "spotify_pairing" {
+                    notice = notice.kind("spotify_pairing");
+                }
+                this.say(notice, cx);
             }
         });
         Self {

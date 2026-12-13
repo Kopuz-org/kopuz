@@ -1,0 +1,587 @@
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use reader::Track;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio::process::{Child, Command};
+use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+
+const ADDRESS: &str = "127.0.0.1:9090";
+const SETUP: &str = "Could not start Soloist. Check your Soloist API key or choose browser playback in Spotify settings.";
+const PAIR: &str = "Soloist is not paired. Open Spotify and select Kopuz in the device picker.";
+const CLOSED: &str = "Lost the connection to Spotify Soloist. Try playing again.";
+
+type Socket = WebSocketStream<TcpStream>;
+
+#[derive(Clone)]
+pub struct Soloist {
+    commands: mpsc::Sender<Value>,
+}
+
+pub struct Updates {
+    socket: Socket,
+    commands: mpsc::Receiver<Value>,
+    playback: Option<Playback>,
+    pub paired: bool,
+}
+
+#[derive(Default)]
+struct Playback {
+    requested: Option<(String, Instant)>,
+    current: Option<Track>,
+    end: Option<Instant>,
+}
+
+pub struct Update {
+    pub track: Track,
+    pub position_ms: u64,
+    pub playing: bool,
+    pub completed: bool,
+}
+
+#[derive(Default)]
+pub struct Launcher {
+    child: Option<([u8; 32], Child)>,
+}
+
+fn profile(source: &str) -> std::path::PathBuf {
+    db::config_dir()
+        .join("soloist")
+        .join(hex::encode(Sha256::digest(source.as_bytes())))
+}
+
+pub async fn delete_profile(source: &str) -> std::io::Result<()> {
+    match tokio::fs::remove_dir_all(profile(source)).await {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+impl Launcher {
+    pub async fn connect(
+        &mut self,
+        source: &str,
+        key: Option<String>,
+    ) -> Result<Option<(Soloist, Updates)>, &'static str> {
+        if cfg!(target_os = "android") {
+            return Err("Select a Spotify Connect device for playback on Android.");
+        }
+        let key = key.or_else(|| std::env::var("SOLOIST_API_KEY").ok());
+        timeout(Duration::from_secs(75), self.open(source, key.as_deref()))
+            .await
+            .map_err(|_| SETUP)?
+    }
+
+    async fn open(
+        &mut self,
+        source: &str,
+        key: Option<&str>,
+    ) -> Result<Option<(Soloist, Updates)>, &'static str> {
+        let Some(key) = key.map(str::trim).filter(|s| !s.is_empty()) else {
+            self.child = None;
+            return match TcpStream::connect(ADDRESS).await {
+                Ok(stream) => handshake(stream).await.map(Some),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => Ok(None),
+                Err(_) => Err(SETUP),
+            };
+        };
+        let id = Sha256::digest(source.as_bytes());
+        let data = profile(source);
+        let identity: [u8; 32] = Sha256::new()
+            .chain_update(id)
+            .chain_update(key)
+            .finalize()
+            .into();
+        if let Some((running, child)) = &mut self.child
+            && (*running != identity || child.try_wait().map_err(|_| SETUP)?.is_some())
+        {
+            let _ = child.kill().await;
+            self.child = None;
+        }
+        if self.child.is_none() {
+            tokio::fs::create_dir_all(&data).await.map_err(|_| SETUP)?;
+            let executable = super::install::executable().await?;
+            let mut setup = Command::new(&executable)
+                .args(["setup-api-key", "--data-dir"])
+                .arg(&data)
+                .env_remove("SOLOIST_API_KEY")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|_| SETUP)?;
+            let mut input = setup.stdin.take().ok_or(SETUP)?;
+            input.write_all(key.as_bytes()).await.map_err(|_| SETUP)?;
+            input.write_all(b"\n").await.map_err(|_| SETUP)?;
+            drop(input);
+            if !setup.wait().await.map_err(|_| SETUP)?.success() {
+                return Err(
+                    "Soloist did not accept your API key. Check the key and update Soloist if needed.",
+                );
+            }
+            let child = Command::new(executable)
+                .args([
+                    "--device-name",
+                    "Kopuz",
+                    "--cache-size",
+                    "512",
+                    "--ws",
+                    "127.0.0.1:0",
+                    "--data-dir",
+                ])
+                .arg(&data)
+                .env_remove("SOLOIST_API_KEY")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|_| SETUP)?;
+            self.child = Some((identity, child));
+        }
+        let (_, child) = self.child.as_mut().ok_or(SETUP)?;
+        let started = Instant::now();
+        loop {
+            if started.elapsed() > Duration::from_secs(10) {
+                return Err(SETUP);
+            }
+            if let Some(status) = child.try_wait().map_err(|_| SETUP)? {
+                return Err(if status.code() == Some(10) {
+                    "Spotify Soloist expired. Install the latest version."
+                } else {
+                    "Spotify Soloist could not start. Check your Soloist API key and installation."
+                });
+            }
+            if let Ok(port) = tokio::fs::read_to_string(data.join("ws.port")).await
+                && let Ok(port) = port.trim().parse::<u16>()
+                && let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await
+            {
+                return handshake(stream).await.map(Some);
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+async fn handshake(stream: TcpStream) -> Result<(Soloist, Updates), &'static str> {
+    let address = stream.peer_addr().map_err(|_| SETUP)?;
+    let (mut socket, _) = tokio_tungstenite::client_async(format!("ws://{address}/"), stream)
+        .await
+        .map_err(|_| SETUP)?;
+    let hello = receive(socket.next().await)?.ok_or(SETUP)?;
+    if hello["type"] != "auth_state" {
+        return Err(SETUP);
+    }
+    let paired = hello["logged_in"].as_bool().ok_or(SETUP)?;
+    let (tx, commands) = mpsc::channel(32);
+    Ok((
+        Soloist { commands: tx },
+        Updates {
+            socket,
+            commands,
+            playback: None,
+            paired,
+        },
+    ))
+}
+
+fn receive(
+    frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+) -> Result<Option<Value>, &'static str> {
+    match frame {
+        Some(Ok(Message::Text(text))) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|_| "Invalid response from Spotify Soloist."),
+        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => Err(CLOSED),
+        _ => Ok(None),
+    }
+}
+
+impl Soloist {
+    async fn send(&self, command: Value) -> Result<(), &'static str> {
+        self.commands.send(command).await.map_err(|_| CLOSED)
+    }
+
+    pub async fn play(&self, uri: &str) -> Result<(), &'static str> {
+        self.send(json!({"command":"play","uri":uri})).await
+    }
+
+    pub async fn activate(&self) -> Result<(), &'static str> {
+        self.send(json!({"command":"activate"})).await
+    }
+
+    pub async fn resume(&self) -> Result<(), &'static str> {
+        self.send(json!({"command":"play"})).await
+    }
+
+    pub async fn pause(&self) -> Result<(), &'static str> {
+        self.send(json!({"command":"pause"})).await
+    }
+
+    pub async fn seek(&self, ms: u64) -> Result<(), &'static str> {
+        self.send(json!({"command":"seek","position_ms":ms})).await
+    }
+
+    pub async fn set_volume(&self, volume: f32) -> Result<(), &'static str> {
+        let percent = (volume.clamp(0., 1.) * 100.).round() as u8;
+        self.send(json!({"command":"set_volume","volume":percent}))
+            .await
+    }
+}
+
+impl Updates {
+    async fn send(&mut self, mut command: Value) -> Result<(), &'static str> {
+        command["type"] = json!("command");
+        timeout(
+            Duration::from_secs(5),
+            self.socket.send(Message::text(command.to_string())),
+        )
+        .await
+        .map_err(|_| CLOSED)?
+        .map_err(|_| CLOSED)
+    }
+
+    pub async fn wait_for_pairing(&mut self) -> Result<bool, &'static str> {
+        let deadline = sleep(Duration::from_secs(180));
+        tokio::pin!(deadline);
+        let mut pending = None;
+        let mut volume = None;
+        while !self.paired {
+            tokio::select! {
+                biased;
+                _ = &mut deadline => return Err(PAIR),
+                command = self.commands.recv() => {
+                    let Some(command) = command else { return Ok(false); };
+                    match command["command"].as_str() {
+                        Some("set_volume") => volume = Some(command),
+                        Some("play" | "activate") => pending = Some(command),
+                        Some("pause") => pending = None,
+                        _ => {}
+                    }
+                }
+                frame = self.socket.next() => {
+                    if let Some(event) = receive(frame)? {
+                        match event["type"].as_str() {
+                            Some("auth_state") if event["logged_in"] == true => self.paired = true,
+                            Some("error") => return Err(PAIR),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(command) = volume {
+            self.send(command).await?;
+        }
+        if let Some(command) = pending {
+            self.dispatch(command).await?;
+        }
+        Ok(true)
+    }
+
+    async fn dispatch(&mut self, command: Value) -> Result<(), &'static str> {
+        if let Some(uri) = command["uri"].as_str() {
+            self.playback = Some(Playback {
+                requested: Some((uri.to_string(), Instant::now())),
+                ..Default::default()
+            });
+        } else if command["command"] == "activate" || command["command"] == "play" {
+            self.playback.get_or_insert_default();
+        }
+        self.send(command).await
+    }
+
+    pub async fn next(&mut self) -> Result<Option<Update>, &'static str> {
+        loop {
+            tokio::select! {
+                command = self.commands.recv() => {
+                    let Some(command) = command else { return Ok(None) };
+                    self.dispatch(command).await?;
+                }
+                frame = self.socket.next() => {
+                    let Some(event) = receive(frame)? else { continue };
+                    match event["type"].as_str() {
+                        Some("auth_state") if event["logged_in"] == false => return Err(PAIR),
+                        Some("error") => return Err("Spotify Soloist rejected the playback command. Check your Spotify Connect session."),
+                        Some("playback_changed" | "track_changed" | "position_sync" | "device_changed") => {
+                            self.send(json!({"command":"get_state"})).await?;
+                        }
+                        Some("playback_state") => {
+                            if let Some(update) = self.playback.as_mut().and_then(|playback| playback.snapshot(&event)) {
+                                if update.completed {
+                                    self.playback = None;
+                                }
+                                if update.completed && event["status"] == "playing" {
+                                    self.send(json!({"command":"pause"})).await?;
+                                }
+                                return Ok(Some(update));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Playback {
+    fn snapshot(&mut self, event: &Value) -> Option<Update> {
+        let item = &event["item"];
+        let uri = item["uri"].as_str().unwrap_or_default();
+        if let Some((expected, start)) = &self.requested {
+            if expected != uri && start.elapsed() < Duration::from_secs(5) {
+                return None;
+            }
+            self.requested = None;
+        }
+        let status = event["status"].as_str()?;
+        let active = event["is_active"] != false;
+        let playing = active && status == "playing";
+        let pos = &event["position"];
+        let mut position_ms = pos["position_ms"].as_u64().unwrap_or_default();
+        if playing && let Some(timestamp) = pos["timestamp_ms"].as_u64() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis() as u64;
+            position_ms = position_ms.saturating_add(now.saturating_sub(timestamp));
+        }
+        let id = uri.strip_prefix("spotify:track:");
+        let changed = self
+            .current
+            .as_ref()
+            .is_some_and(|t| Some(t.id.key().as_ref()) != id);
+        let near_end = self
+            .end
+            .is_some_and(|end| end <= Instant::now() + Duration::from_millis(700));
+        let duration = item["decorations"]["playback"]["duration_ms"]
+            .as_u64()
+            .unwrap_or_default();
+        let at_boundary = position_ms == 0 || (duration > 0 && position_ms >= duration);
+        if near_end
+            && (status == "idle" || (active && (changed || (status == "paused" && at_boundary))))
+        {
+            self.end = None;
+            let track = self.current.take()?;
+            return Some(Update {
+                position_ms: track.duration.saturating_mul(1000),
+                track,
+                playing: false,
+                completed: true,
+            });
+        }
+        let track = if status == "idle" || !active {
+            self.current.clone()?
+        } else {
+            parse_item(item, id?)?
+        };
+        self.end = if playing && duration > 0 {
+            Instant::now().checked_add(Duration::from_millis(duration.saturating_sub(position_ms)))
+        } else {
+            None
+        };
+        self.current = Some(track.clone());
+        Some(Update {
+            track,
+            position_ms,
+            playing,
+            completed: false,
+        })
+    }
+}
+
+fn parse_item(item: &Value, id: &str) -> Option<Track> {
+    let d = &item["decorations"];
+    let album = &d["parent"]["entity"];
+    let artists: Vec<_> = d["creators"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|artist| {
+            json!({
+                "name": artist["decorations"]["identity"]["name"],
+                "id": artist["uri"].as_str().and_then(|uri| uri.strip_prefix("spotify:artist:"))
+            })
+        })
+        .collect();
+    super::api::parse_track(&json!({
+        "id":id, "name":d["identity"]["name"], "artists":artists,
+        "duration_ms":d["playback"]["duration_ms"],
+        "album":{"name":album["decorations"]["identity"]["name"],
+            "id":album["uri"].as_str().and_then(|uri| uri.strip_prefix("spotify:album:")),
+            "images":d["visual_identity"]["cover"]}
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    fn state(id: &str, status: &str, ms: u64) -> Value {
+        json!({
+            "type":"playback_state", "status":status, "is_active":true,
+            "item":{"uri":format!("spotify:track:{id}"), "decorations":{
+                "identity":{"name":"Song"},
+                "playback":{"duration_ms":10000},
+                "creators":[{"uri":"spotify:artist:a","decorations":{"identity":{"name":"Artist"}}}],
+                "parent":{"entity":{"uri":"spotify:album:b","decorations":{"identity":{"name":"Album"}}}},
+                "visual_identity":{"cover":[{"url":"https://i.scdn.co/image/cover"}]}
+            }},
+            "position":{"position_ms":ms}
+        })
+    }
+
+    #[test]
+    fn ignores_stale_tracks_and_advances_only_at_the_end() {
+        let mut playback = Playback {
+            requested: Some(("spotify:track:new".into(), Instant::now())),
+            ..Default::default()
+        };
+        assert!(playback.snapshot(&state("old", "playing", 9999)).is_none());
+        let current = playback.snapshot(&state("new", "playing", 2000)).unwrap();
+        assert!(current.playing);
+        assert_eq!(current.track.id.key(), "new");
+        assert_eq!(current.track.artist, "Artist");
+        assert_eq!(current.track.album, "Album");
+        assert_eq!(
+            current.track.cover.as_deref(),
+            Some("https://i.scdn.co/image/cover")
+        );
+        assert!(
+            !playback
+                .snapshot(&state("new", "paused", 2000))
+                .unwrap()
+                .completed
+        );
+        playback.snapshot(&state("new", "playing", 9999)).unwrap();
+        let idle = json!({"type":"playback_state","status":"idle","is_active":false});
+        let done = playback.snapshot(&idle).unwrap();
+        assert!(done.completed);
+        assert_eq!(done.track.id.key(), "new");
+        assert!(playback.snapshot(&idle).is_none());
+    }
+
+    async fn peer(logged_in: bool) -> (Socket, Result<(Soloist, Updates), &'static str>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        tokio::join!(
+            async {
+                let mut ws = tokio_tungstenite::accept_async(server).await.unwrap();
+                ws.send(Message::text(
+                    json!({"type":"auth_state","logged_in":logged_in}).to_string(),
+                ))
+                .await
+                .unwrap();
+                ws
+            },
+            handshake(stream)
+        )
+    }
+
+    #[tokio::test]
+    async fn pairing_plays_only_the_latest_request_after_login() {
+        let (mut ws, connection) = peer(false).await;
+        let (local, mut updates) = connection.unwrap();
+        assert!(!updates.paired);
+        local.play("spotify:track:old").await.unwrap();
+        local.set_volume(0.4).await.unwrap();
+        local.play("spotify:track:new").await.unwrap();
+        let task = tokio::spawn(async move { updates.wait_for_pairing().await });
+        assert!(timeout(Duration::from_millis(50), ws.next()).await.is_err());
+        ws.send(Message::text(
+            json!({"type":"auth_state","logged_in":true}).to_string(),
+        ))
+        .await
+        .unwrap();
+        assert!(
+            timeout(Duration::from_secs(2), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap()
+        );
+        assert_eq!(receive(ws.next().await).unwrap().unwrap()["volume"], 40);
+        assert_eq!(
+            receive(ws.next().await).unwrap().unwrap()["uri"],
+            "spotify:track:new"
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_the_session_cancels_pending_playback() {
+        let (_ws, connection) = peer(false).await;
+        let (local, mut updates) = connection.unwrap();
+        local.play("spotify:track:old").await.unwrap();
+        drop(local);
+        assert!(!updates.wait_for_pairing().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn loopback_transport_and_queue_handoff() {
+        timeout(Duration::from_secs(5), async {
+            let (mut ws, connection) = peer(true).await;
+            let (local, mut updates) = connection.unwrap();
+            let task = tokio::spawn(async move {
+                let first = updates.next().await.unwrap().unwrap();
+                assert_eq!(first.track.id.key(), "wanted");
+                assert_eq!(first.position_ms, 9900);
+                let done = updates.next().await.unwrap().unwrap();
+                assert!(done.completed);
+                assert_eq!(done.track.id.key(), "wanted");
+                assert_eq!(updates.next().await.err(), Some(CLOSED));
+            });
+            ws.send(Message::text(state("old", "playing", 10).to_string()))
+                .await
+                .unwrap();
+            local.play("spotify:track:wanted").await.unwrap();
+            local.pause().await.unwrap();
+            local.resume().await.unwrap();
+            local.seek(9900).await.unwrap();
+            local.set_volume(0.42).await.unwrap();
+            ws.send(Message::text(json!({"type":"position_sync"}).to_string()))
+                .await
+                .unwrap();
+            let mut commands = Vec::new();
+            for _ in 0..6 {
+                let command = receive(ws.next().await).unwrap().unwrap();
+                assert_eq!(command["type"], "command");
+                if command["command"] != "get_state" {
+                    commands.push(command);
+                }
+            }
+            assert_eq!(commands.len(), 5);
+            assert_eq!(commands[0]["uri"], "spotify:track:wanted");
+            assert_eq!(commands[1]["command"], "pause");
+            assert_eq!(commands[2]["command"], "play");
+            assert!(commands[2].get("uri").is_none());
+            assert_eq!(commands[3]["position_ms"], 9900);
+            assert_eq!(commands[4]["volume"], 42);
+            for event in [
+                state("wanted", "playing", 9900),
+                state("autoplay", "playing", 0),
+            ] {
+                ws.send(Message::text(event.to_string())).await.unwrap();
+            }
+            assert_eq!(
+                receive(ws.next().await).unwrap().unwrap()["command"],
+                "pause"
+            );
+            ws.close(None).await.unwrap();
+            task.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}
