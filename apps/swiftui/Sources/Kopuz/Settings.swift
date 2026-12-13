@@ -98,7 +98,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $tab) {
             Group {
-                Tab(fluent("general"), systemImage: "gearshape", value: "general") { GeneralSettings() }
+                Tab(fluent("general"), systemImage: "gear", value: "general") { GeneralSettings() }
                 Tab(fluent("appearance"), systemImage: "paintpalette", value: "appearance") { AppearanceSettings() }
                 Tab(fluent("playback_extras"), systemImage: "play.circle", value: "playback") { PlaybackSettings() }
             }
