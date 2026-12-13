@@ -14,13 +14,27 @@ on:
       - scripts/release-version.sh
       - .github/workflows/android.yml
       - .github/workflows/release.yml
+  push:
+    branches: [master]
+    paths:
+      - apps/android/**
+      - apps/common/i18n/**
+      - apps/kopuz/crates/theme/src/palettes.rs
+      - daemon/**
+      - shared/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - scripts/release-version.sh
+      - .github/workflows/android.yml
+      - .github/workflows/release.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   apk:
@@ -70,3 +84,8 @@ jobs:
             apk+=-unsigned
           fi
           unzip -Z1 "$apk.apk" | grep -Fx 'lib/arm64-v8a/libkopuz_compose.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kopuz-android-${{ matrix.flavor }}-arm64-v8a
+          path: apps/android/app/build/outputs/apk/${{ matrix.flavor }}/release/*.apk
+          if-no-files-found: error
