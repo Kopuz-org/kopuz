@@ -431,7 +431,9 @@ fn queue(
     }
 }
 
-const APP_ID: &str = "moe.kopuz.kopuz";
+// Its own id beside the GPUI app's moe.kopuz.kopuz, so both can be installed: the desktop file,
+// the Wayland app id and the owner of its portal shortcuts.
+const APP_ID: &str = "moe.kopuz.kopuz.qt";
 
 fn reloaded(thread: &CxxQtThread<qobject::Hyprland>) {
     let overlay = OVERLAY.lock().ok().and_then(|overlay| overlay.clone());

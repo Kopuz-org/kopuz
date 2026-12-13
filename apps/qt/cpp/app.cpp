@@ -10,7 +10,7 @@ extern "C" int kopuz_exec(const char *url)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Kopuz"));
     QApplication::setOrganizationName(QStringLiteral("Kopuz"));
-    QApplication::setDesktopFileName(QStringLiteral("moe.kopuz.kopuz"));
+    QApplication::setDesktopFileName(QStringLiteral("moe.kopuz.kopuz.qt"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Kopuz/assets/logo.png")));
     QQmlApplicationEngine engine;
     engine.load(QUrl(QString::fromUtf8(url)));
