@@ -37,6 +37,8 @@ struct CutPicker: View {
 /// The player owns sound and transport. AVFoundation only displays the matching picture.
 struct MusicVideo: View {
     let key: String
+    let bounds: CGSize
+    @State private var pictureSize = CGSize(width: 16, height: 9)
     private var daemon: Daemon { .shared }
     @State private var player = AVQueuePlayer()
     @State private var layer = AVPlayerLayer()
@@ -44,9 +46,13 @@ struct MusicVideo: View {
     @State private var failure: String?
     @State private var retry = 0
 
+    static func fittedSize(_ picture: CGSize, in bounds: CGSize) -> CGSize {
+        AVMakeRect(aspectRatio: picture, insideRect: CGRect(origin: .zero, size: bounds)).size
+    }
+
     var body: some View {
+        let size = Self.fittedSize(pictureSize, in: bounds)
         ZStack {
-            Color.black
             if let failure {
                 VStack {
                     Text(failure).multilineTextAlignment(.center)
@@ -61,6 +67,7 @@ struct MusicVideo: View {
                 }
             }
         }
+        .frame(width: size.width, height: size.height)
         .clipShape(.rect(cornerRadius: 12))
         .task(id: retry) { await follow() }
     }
@@ -76,7 +83,13 @@ struct MusicVideo: View {
         do {
             try await session.prepare()
             while !Task.isCancelled {
-                if waitingForPicture && layer.isReadyForDisplay { waitingForPicture = false }
+                if waitingForPicture && layer.isReadyForDisplay {
+                    let size = layer.videoRect.size
+                    if size.width > 0, size.height > 0 {
+                        pictureSize = size
+                        waitingForPicture = false
+                    }
+                }
                 let playing = daemon.playing && !daemon.loading && Shell.shared.onScreen
                 let latency = Double(daemon.state.outputLatencyMs) / 1000
                 try await session.follow(position: max(0, daemon.position() - latency),
