@@ -70,21 +70,33 @@ impl VideoService {
         let item_id = track.id.key().into_owned();
         let length = request.length.unwrap_or(MAX_CHUNK).clamp(1, MAX_CHUNK);
         tracing::debug!(start = request.start, length, "video range");
-        let stream = self.stream(&item_id, false).await?;
+        let stream = self.stream(&item_id).await?;
         match self.fetch(&stream, request.start, length).await {
             Err(failure) if failure.stale() => {
-                let stream = self.stream(&item_id, true).await?;
-                self.fetch(&stream, request.start, length)
-                    .await
-                    .map_err(Failure::into_api)
+                self.discard(&item_id, &stream);
+                let stream = self.stream(&item_id).await?;
+                let result = self.fetch(&stream, request.start, length).await;
+                if result.as_ref().is_err_and(Failure::stale) {
+                    self.discard(&item_id, &stream);
+                }
+                result.map_err(Failure::into_api)
             }
             other => other.map_err(Failure::into_api),
         }
     }
 
-    async fn stream(&self, item_id: &str, refresh: bool) -> Result<VideoStream, ApiError> {
-        if !refresh
-            && let Ok(streams) = self.streams.lock()
+    fn discard(&self, item_id: &str, rejected: &VideoStream) {
+        if let Ok(mut streams) = self.streams.lock()
+            && streams
+                .get(item_id)
+                .is_some_and(|(s, _)| s.url == rejected.url)
+        {
+            streams.remove(item_id);
+        }
+    }
+
+    async fn stream(&self, item_id: &str) -> Result<VideoStream, ApiError> {
+        if let Ok(streams) = self.streams.lock()
             && let Some((stream, at)) = streams.get(item_id)
             && at.elapsed() < STREAM_TTL
         {
