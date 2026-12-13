@@ -127,6 +127,22 @@ Item {
 
         Item { Layout.fillWidth: true }
 
+        // Three buttons on each side keep the search field centered.
+        IconButton {
+            icon: "lyrics"
+            toggle: true
+            checked: Nav.pane === "lyrics"
+            disabled: !Store.track
+            tip: qsTr("Show Lyrics")
+            onClicked: Nav.togglePane("lyrics")
+        }
+        IconButton {
+            icon: "queue"
+            toggle: true
+            checked: Nav.pane === "queue"
+            tip: qsTr("Show Queue")
+            onClicked: Nav.togglePane("queue")
+        }
         IconButton {
             id: bell
             icon: "notifications"
@@ -143,8 +159,6 @@ Item {
                 color: Theme.error
             }
         }
-
-        Item { Layout.preferredWidth: 84 }
     }
 
     Connections {
