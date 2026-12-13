@@ -840,6 +840,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "form_urlencoded"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+dependencies = [
+ "percent-encoding",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1249,6 +1258,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "idna"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de"
+dependencies = [
+ "idna_adapter",
+ "smallvec",
+ "utf8_iter",
+]
+
+[[package]]
+name = "idna_adapter"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1429,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-api"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1440,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-client"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1459,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-config"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "directories",
  "garde",
@@ -1469,20 +1499,22 @@ dependencies = [
  "toml",
  "toml_edit 0.20.7",
  "tracing",
+ "url",
  "uuid",
 ]
 
 [[package]]
 name = "kopuz-i18n"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "fluent-bundle",
+ "kopuz-utils",
  "unic-langid",
 ]
 
 [[package]]
 name = "kopuz-proto"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "directories",
  "futures-util",
@@ -1532,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "kopuz-utils"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64",
  "color-thief",
@@ -3139,6 +3171,18 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "url"
+version = "2.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+dependencies = [
+ "form_urlencoded",
+ "idna",
+ "percent-encoding",
+ "serde",
+]
 
 [[package]]
 name = "utf16_iter"

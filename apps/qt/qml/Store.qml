@@ -9,6 +9,7 @@ Item {
     readonly property bool connected: Daemon.connected
     property var track: null
     property bool playing: false
+    property bool external: false
     property real volume: 1
     property bool muted: false
     property bool shuffle: false
@@ -154,6 +155,8 @@ Item {
         anchorMs = anchor.ms || 0
         anchorAt = anchor.atMs || 0
         anchorPlaying = !!anchor.playing
+        if ((state.external !== undefined) !== external)
+            external = state.external !== undefined
         const row = state.row || null
         if (JSON.stringify(row) !== JSON.stringify(track))
             track = row
@@ -177,6 +180,10 @@ Item {
         if ((queue.rev || 0) !== queueRevision)
             queueRevision = queue.rev || 0
         speed = state.speed > 0 ? state.speed : 1
+        const sleep = state.sleep || {}
+        sleepEndOfTrack = !!sleep.endOfTrack
+        sleepAt = sleep.deadline ? sleep.deadline.atMs - clockOffset : 0
+        sleepMinutes = sleep.deadline ? sleep.deadline.durationMs / 60000 : 0
         latencyMs = state.outputLatencyMs || 0
     }
 
@@ -390,30 +397,15 @@ Item {
     property int sleepMinutes: 0
     property bool sleepEndOfTrack: false
     readonly property bool sleepArmed: sleepAt > 0 || sleepEndOfTrack
-    property string sleepTrackKey: ""
 
     function setSleep(minutes) {
-        sleepEndOfTrack = minutes < 0
-        sleepMinutes = Math.max(0, minutes)
-        sleepAt = minutes > 0 ? Date.now() + minutes * 60000 : 0
-        sleepTrackKey = track ? track.key : ""
-        if (minutes > 0)
-            raise(qsTr("Pausing in %1 min").arg(minutes))
-        else if (minutes < 0)
-            raise(qsTr("Pausing after this song"))
-    }
-
-    function sleepNow() {
-        setSleep(0)
-        if (playing)
-            Api.call("Pause", {})
-    }
-
-    Timer {
-        interval: 1000
-        repeat: true
-        running: store.sleepAt > 0
-        onTriggered: if (Date.now() >= store.sleepAt) store.sleepNow()
+        const request = minutes < 0 ? { endOfTrack: {} } : minutes > 0 ? { afterMs: minutes * 60000 } : {}
+        Api.call("SetSleepTimer", request, () => {
+            if (minutes > 0)
+                raise(qsTr("Pausing in %1 min").arg(minutes))
+            else if (minutes < 0)
+                raise(qsTr("Pausing after this song"))
+        })
     }
 
     property var pins: []
@@ -596,10 +588,5 @@ Item {
             if (keys.length > 0)
                 play({ mixRadio: { keys: keys } }, 0)
         })
-    }
-
-    onTrackChanged: {
-        if (sleepEndOfTrack && (!track || track.key !== sleepTrackKey))
-            sleepNow()
     }
 }
