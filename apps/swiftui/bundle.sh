@@ -21,6 +21,8 @@ for size in 16 32 128 256 512; do
   done
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Kopuz.icns"
+# The stable release DMG carries a different frontend.
+touch "$app/Contents/Resources/disable-self-update"
 cp -R ../common/i18n/locales "$app/Contents/Resources/locales"
 if [[ -n "${KOPUZD:-}" ]]; then
   cp "$KOPUZD" "$app/Contents/MacOS/kopuzd"
@@ -73,9 +75,42 @@ if [[ -n "$version" ]]; then
   plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 fi
+sign=(codesign --force --sign "${KOPUZ_SIGN_IDENTITY:--}")
+if [[ -n "${KOPUZ_SIGN_IDENTITY:-}" && "$KOPUZ_SIGN_IDENTITY" != "-" ]]; then
+  sign+=(--options runtime --timestamp)
+elif [[ -n "${KOPUZ_NOTARY_PROFILE:-}" ]]; then
+  echo "Notarization requires a Developer ID signing identity" >&2
+  exit 1
+fi
+
+# SwiftPM finds back-deployment libraries in Xcode. Users may have only macOS.
+binary="$app/Contents/MacOS/Kopuz"
+frameworks="$app/Contents/Frameworks"
+xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$binary" --destination "$frameworks"
+if [[ -d "$frameworks" ]]; then
+  for library in "$frameworks"/*.dylib; do
+    [[ -f "$library" ]] || continue
+    "${sign[@]}" "$library"
+  done
+  paths=(-add_rpath @executable_path/../Frameworks)
+  while IFS= read -r path; do
+    paths+=(-delete_rpath "$path")
+  done < <(otool -l "$binary" | awk '/cmd LC_RPATH/{getline; getline; sub(/^ +path /, ""); sub(/ \(offset .*/, ""); if (/\.xctoolchain\//) print}')
+  codesign --remove-signature "$binary"
+  xcrun install_name_tool "${paths[@]}" "$binary"
+fi
+
 if [[ -n "${KOPUZD:-}" ]]; then
   helper="$(../../scripts/macos-daemon-helper.sh "$app" kopuzd)"
-  codesign --force --sign - "$helper" >/dev/null
+  "${sign[@]}" "$helper" >/dev/null
 fi
-codesign --force --sign - "$app" >/dev/null
+"${sign[@]}" "$app" >/dev/null
+codesign --verify --deep --strict "$app"
+if [[ -n "${KOPUZ_NOTARY_PROFILE:-}" ]]; then
+  archive="build/Kopuz-notarization.zip"
+  ditto -c -k --keepParent "$app" "$archive"
+  xcrun notarytool submit "$archive" --keychain-profile "$KOPUZ_NOTARY_PROFILE" --wait
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+fi
 echo "$app"

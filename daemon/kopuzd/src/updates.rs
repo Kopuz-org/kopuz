@@ -463,6 +463,13 @@ fn detect_platform_install(_exe: &Path) -> Option<InstallKind> {
 #[cfg(target_os = "macos")]
 fn detect_platform_install(exe: &Path) -> Option<InstallKind> {
     let bundle = mac_bundle_of(exe)?;
+    // The published DMG would replace a preview frontend with the stable app.
+    if bundle
+        .join("Contents/Resources/disable-self-update")
+        .exists()
+    {
+        return None;
+    }
     dir_is_writable(bundle.parent()?).then_some(InstallKind::MacApp { bundle })
 }
 
@@ -934,6 +941,19 @@ mod tests {
         assert_eq!(classify(lookalike, false), None);
         assert_eq!(classify(portable, false), None);
         assert_eq!(classify(user, false), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_preview_does_not_install_the_stable_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Kopuz.app");
+        let exe = bundle.join("Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd");
+        let resources = bundle.join("Contents/Resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        assert!(detect_platform_install(&exe).is_some());
+        std::fs::write(resources.join("disable-self-update"), []).unwrap();
+        assert!(detect_platform_install(&exe).is_none());
     }
 
     #[test]
