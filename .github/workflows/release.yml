@@ -852,6 +852,7 @@ jobs:
           suffix=""
           [[ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]] || suffix="-debug"
           mkdir -p target/android
+          cp apps/kopuz/mobile/build/android-version.txt target/android/
           cp apps/kopuz/mobile/build/kopuz-gpui-app.apk \
             "target/android/kopuz-${VERSION}-arm64-v8a${suffix}.apk"
 
@@ -877,6 +878,7 @@ jobs:
           path: |
             target/android/*.apk
             target/android/*.apk.sha256
+            target/android/android-version.txt
           if-no-files-found: error
 
   source:
@@ -1014,6 +1016,7 @@ jobs:
             dist/*.msi.sha256
             dist/*.apk
             dist/*.apk.sha256
+            dist/android-version.txt
             dist/*-src.tar.gz
             dist/*-src.tar.gz.sha256
 

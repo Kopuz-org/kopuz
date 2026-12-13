@@ -449,10 +449,13 @@ impl Render for Plugins {
         let (installed, available): (Vec<_>, Vec<_>) =
             catalog.plugins.iter().partition(|plugin| on_disk(plugin));
 
+        let bundled_only = option_env!("KOPUZ_FDROID") == Some("1");
         let mut card = ui::card(cx)
             .relative()
             .child(room.probe())
-            .child(ui::hint(t("plugins_description"), cx));
+            .when(!bundled_only, |card| {
+                card.child(ui::hint(t("plugins_description"), cx))
+            });
         if let Some(reason) = self.failed.clone().filter(|_| self.catalog.is_none()) {
             let retry = cx.listener(|this, _, _, cx| this.refetch(cx));
             return ui::section(t("marketplace"))
@@ -475,6 +478,12 @@ impl Render for Plugins {
         card = card.child(SectionHeading::new(t("plugins_installed")).heading(Heading::Group));
         for plugin in &installed {
             card = card.child(self.row(plugin, cx));
+        }
+        if bundled_only {
+            return ui::section(t("marketplace"))
+                .opaque()
+                .child(switcher)
+                .child(card);
         }
         card = card.child(SectionHeading::new(t("plugins_marketplace")).heading(Heading::Group));
         card = match unreachable {

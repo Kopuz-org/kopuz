@@ -115,6 +115,12 @@ impl PluginService {
     }
 
     async fn index(&self, refresh: bool) -> Result<Arc<Index>, String> {
+        if option_env!("KOPUZ_FDROID") == Some("1") {
+            return Ok(Arc::new(Index {
+                schema: market::INDEX_SCHEMA,
+                plugins: Vec::new(),
+            }));
+        }
         let mut cached = self.index.lock().await;
         if !refresh
             && let Some((fetched, index)) = cached.as_ref()
@@ -567,6 +573,19 @@ fn differs(plugin: &plugin_host::Plugin, listing: &Listing) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn fdroid_skips_the_marketplace_for_browsing_and_installs() {
+        let service = PluginService::new("invalid://marketplace".into());
+        for refresh in [false, true] {
+            let result = service.index(refresh).await;
+            if option_env!("KOPUZ_FDROID") == Some("1") {
+                assert!(result.unwrap().plugins.is_empty());
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 
     #[test]
     fn the_wire_names_the_grants_as_the_registry_records_them() {
