@@ -7,7 +7,7 @@ use config::{
     SettingsEdit, UiEdit,
 };
 use hub_proto::v1::sync_service_client::SyncServiceClient;
-use hub_proto::v1::{GetSnapshotRequest, PutSnapshotRequest};
+use hub_proto::v1::{GetSnapshotRequest, PutSnapshotRequest, SnapshotResponse};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
@@ -154,6 +154,51 @@ pub(crate) struct ProfileSync {
     previous: Mutex<Option<Baseline>>,
 }
 
+async fn fetch_snapshot(hub: &HubService) -> Result<SnapshotResponse, ApiError> {
+    hub.authed_channel_rpc(|channel, token| async move {
+        let req = authed_request(GetSnapshotRequest { kind: KIND.into() }, &token)?;
+        SyncServiceClient::new(channel)
+            .get_snapshot(req)
+            .await
+            .map(|r| r.into_inner())
+    })
+    .await
+}
+
+fn open_profile(
+    key: &[u8; 32],
+    aad: &[u8],
+    ciphertext: &[u8],
+    nonce: &[u8],
+) -> Result<Profile, ApiError> {
+    let bytes = crypto::decrypt_bytes(key, aad, ciphertext, nonce).map_err(|_| {
+        ApiError::new(api::ErrorCode::Conflict, "This device cannot unlock the synced profile. Import the recovery code from a device that syncs successfully.")
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|error| ApiError::invalid_input(format!("decoding hub profile: {error}")))
+}
+
+pub(super) async fn verify_replacement(
+    hub: &HubService,
+    user: &str,
+    candidate: &[u8; 32],
+) -> Result<(), ApiError> {
+    let snapshot = fetch_snapshot(hub).await?;
+    if !snapshot.found {
+        return Err(ApiError::invalid_input(
+            "No synced profile is available to verify the replacement key.",
+        ));
+    }
+    let key = crypto::derive_domain_key(candidate, KIND);
+    open_profile(
+        &key,
+        format!("{KIND}:{user}").as_bytes(),
+        &snapshot.ciphertext,
+        &snapshot.nonce,
+    )?;
+    Ok(())
+}
+
 impl ProfileSync {
     pub(crate) fn new(
         prefs: Arc<PrefsService>,
@@ -242,15 +287,7 @@ impl ProfileSync {
         let (user, key) = hub.e2ee_key(KIND)?;
         let (device_id, _, _, _) = hub.ensure_device_identity().await?;
         let aad = format!("{KIND}:{user}");
-        let snapshot = hub
-            .authed_channel_rpc(|channel, token| async move {
-                let req = authed_request(GetSnapshotRequest { kind: KIND.into() }, &token)?;
-                SyncServiceClient::new(channel)
-                    .get_snapshot(req)
-                    .await
-                    .map(|r| r.into_inner())
-            })
-            .await?;
+        let snapshot = fetch_snapshot(hub).await?;
         if !hub.is_sync_enabled() || hub.current_user_id().as_ref() != Some(&user) {
             return Ok(());
         }
@@ -258,17 +295,16 @@ impl ProfileSync {
         let mut local = self.capture(hub).await?;
         let nonce = snapshot.nonce;
         if snapshot.found {
-            if last.is_some_and(|b| b.nonce == nonce && b.local == local) {
-                return Ok(());
-            }
             let meta = snapshot
                 .meta
                 .ok_or_else(|| ApiError::invalid_input("missing profile metadata"))?;
             if meta.kind != KIND || meta.key_version != 1 {
                 return Err(ApiError::unsupported("unrecognized Kopuz profile version"));
             }
-            let remote: Profile =
-                crypto::decrypt_json(&key, aad.as_bytes(), &snapshot.ciphertext, &nonce)?;
+            let remote: Profile = open_profile(&key, aad.as_bytes(), &snapshot.ciphertext, &nonce)?;
+            if last.is_some_and(|b| b.nonce == nonce && b.local == local) {
+                return Ok(());
+            }
             if last.is_none_or(|b| b.nonce != nonce) && meta.device_id != device_id {
                 self.restore(hub, &remote).await?;
                 local = self.capture(hub).await?;

@@ -199,6 +199,17 @@ impl HubService {
         let user_id = self.current_user_id().ok_or_else(|| {
             ApiError::new(ErrorCode::SourceAuthExpired, "not signed in to Kopuzer hub")
         })?;
+        if self.account_key().is_some_and(|old| old != *key)
+            && config::is_public_hub(&self.hub_url().await)
+        {
+            profile::verify_replacement(self, &user_id, key).await?;
+            if self.current_user_id().as_ref() != Some(&user_id) {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "Account changed during key import",
+                ));
+            }
+        }
         let encoded = URL_SAFE_NO_PAD.encode(key);
         self.credentials
             .update(|creds| {

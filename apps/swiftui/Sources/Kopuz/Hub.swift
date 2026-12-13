@@ -323,6 +323,9 @@ private struct SignedInSections: View {
                 }
                 HStack {
                     Spacer()
+                    if Preferences.shared.config.usesPublicHub {
+                        Button("Import…") { importing = true }
+                    }
                     Button("Copy Recovery Code") {
                         Task {
                             guard let answer = await daemon.perform({ try await $0.exportHubAccountKey(.init()) }) else { return }
@@ -374,10 +377,12 @@ private struct SignedInSections: View {
                 }
             }
         }
-        .sheet(isPresented: $importing) {
+        .sheet(isPresented: $importing, onDismiss: { code = "" }) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Import Account Key").font(.headline)
-                Text("Paste the recovery code from a device that already has the key.")
+                Text(key?.present == true
+                     ? "Save your current recovery code first. Import the code from a device that syncs successfully to replace this device’s key."
+                     : "Paste the recovery code from a device that already has the key.")
                     .foregroundStyle(.secondary)
                 SecureField("Recovery code", text: $code)
                     .textFieldStyle(.roundedBorder)
@@ -391,6 +396,9 @@ private struct SignedInSections: View {
                             if let answer = await daemon.perform({ try await $0.importHubAccountKey(.with { $0.recoveryCode = code }) }) {
                                 key = answer
                                 importing = false
+                                if sync?.enabled == true {
+                                    sync = await daemon.perform { try await $0.hubSyncNow(.init()) }
+                                }
                             }
                         }
                     }
