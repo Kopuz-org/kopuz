@@ -92,10 +92,15 @@ fn with_class<T>(
     let mut env = vm
         .attach_current_thread_permanently()
         .map_err(|error| format!("attach: {error}"))?;
-    let result = call(&mut env, class.as_obj().into());
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_clear();
-        return Err("BotguardWebView threw".into());
-    }
-    result
+    // A permanently attached thread never returns to Java, so its local references (the
+    // interpreter script, every token) would pile up without a frame popped per call.
+    env.with_local_frame(8, |env| {
+        let result = call(env, class.as_obj().into());
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return Ok::<_, jni::errors::Error>(Err("BotguardWebView threw".into()));
+        }
+        Ok(result)
+    })
+    .map_err(|error| format!("local frame: {error}"))?
 }

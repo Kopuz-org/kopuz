@@ -76,6 +76,10 @@ fn run(host: Box<dyn BotguardHost>, mut rx: mpsc::UnboundedReceiver<MintRequest>
     // The host's eval blocks, which is fine: this runtime serves nothing else.
     runtime.block_on(async move {
         while let Some(request) = rx.recv().await {
+            // Its caller timed out while an earlier request held the page; spare the browser.
+            if request.reply.is_closed() {
+                continue;
+            }
             let result = minter.mint(&request.video_id, request.fresh).await;
             if result.is_err() {
                 minter.refresh_at = None;
@@ -174,6 +178,9 @@ async fn fetch_interpreter(http: &reqwest::Client, url: &str) -> Result<String, 
         url.to_string()
     };
     let parsed = reqwest::Url::parse(&url).map_err(|error| format!("interpreter url: {error}"))?;
+    if parsed.scheme() != "https" {
+        return Err(format!("interpreter over {}, not https", parsed.scheme()));
+    }
     let domain = parsed.domain().unwrap_or_default();
     let domain = domain.strip_prefix("www.").unwrap_or(domain);
     if !matches!(domain, "google.com" | "youtube.com") {
@@ -339,6 +346,15 @@ mod tests {
         assert!(validate("Mn-_AA==").is_ok());
         assert!(validate("").is_err());
         assert!(validate("not base64!").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_interpreter_comes_only_from_google_over_https() {
+        let http = utils::http::builder().build().expect("client");
+        let plain = fetch_interpreter(&http, "http://www.google.com/js/th/x.js").await;
+        assert!(plain.is_err_and(|error| error.contains("not https")));
+        let elsewhere = fetch_interpreter(&http, "//example.com/x.js").await;
+        assert!(elsewhere.is_err_and(|error| error.contains("unexpected domain")));
     }
 
     #[test]

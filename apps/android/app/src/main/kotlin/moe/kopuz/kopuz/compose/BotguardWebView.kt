@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -48,7 +49,15 @@ object BotguardWebView {
         val script = "(async () => { $body })().then(" +
             "v => $BRIDGE.done($id, String(v)), " +
             "e => $BRIDGE.fail($id, String((e && e.stack) || e)))"
-        main.post { evaluate(script) }
+        main.post {
+            try {
+                evaluate(script)
+            } catch (error: Throwable) {
+                // No WebView, or one mid-update: fail this call rather than the main thread.
+                Log.w(TAG, "BotGuard WebView unavailable", error)
+                answer.completeExceptionally(error)
+            }
+        }
         return try {
             "+" + answer.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
         } catch (error: Exception) {
@@ -61,12 +70,15 @@ object BotguardWebView {
     /** Throws the page away; the next [run] loads a fresh one. */
     @JvmStatic
     fun reset() {
-        main.post {
-            view?.destroy()
-            view = null
-            loaded = false
-            queued.clear()
-        }
+        main.post { discard() }
+    }
+
+    // Main thread only.
+    private fun discard() {
+        view?.destroy()
+        view = null
+        loaded = false
+        queued.clear()
     }
 
     private fun evaluate(script: String) {
@@ -85,6 +97,20 @@ object BotguardWebView {
                 if (page !== view || loaded) return
                 loaded = true
                 while (queued.isNotEmpty()) page.evaluateJavascript(queued.removeFirst(), null)
+            }
+
+            // The default ends the whole process, daemon and playback with it, when Android reclaims the renderer.
+            override fun onRenderProcessGone(page: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.w(TAG, "BotGuard renderer gone; crashed: ${detail.didCrash()}")
+                if (page === view) {
+                    view = null
+                    loaded = false
+                    queued.clear()
+                    val gone = IllegalStateException("the BotGuard renderer went away")
+                    pending.values.forEach { it.completeExceptionally(gone) }
+                }
+                page.destroy()
+                return true
             }
         }
         view = created
@@ -109,5 +135,6 @@ object BotguardWebView {
     private const val ORIGIN = "https://www.youtube.com/"
     private const val PAGE = "<!DOCTYPE html><html lang=\"en\"><head><title></title></head><body></body></html>"
     private const val TAG = "kopuz-botguard"
-    private const val TIMEOUT_SECONDS = 60L
+    // Under the core's 20 s wait for a token, so a wedged page is given up before the caller gives up on it.
+    private const val TIMEOUT_SECONDS = 15L
 }
