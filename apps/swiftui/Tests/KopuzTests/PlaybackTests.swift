@@ -245,3 +245,10 @@ import Testing
     #expect(LyricsPane.transitionDuration(for: 1, in: lines) == 0)
     #expect(LyricsPane.transitionDuration(for: 3, in: lines) == 0.35)
 }
+
+@Test @MainActor func videoFrameFitsWideAndPortraitPictures() {
+    let bounds = CGSize(width: 480, height: 480)
+    #expect(MusicVideo.fittedSize(CGSize(width: 1920, height: 1080), in: bounds) == CGSize(width: 480, height: 270))
+    #expect(MusicVideo.fittedSize(CGSize(width: 1080, height: 1920), in: bounds) == CGSize(width: 270, height: 480))
+    #expect(MusicVideo.fittedSize(bounds, in: bounds) == bounds)
+}

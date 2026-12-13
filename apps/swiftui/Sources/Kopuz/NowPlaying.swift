@@ -129,9 +129,8 @@ private struct PlayerColumn: View {
         VStack(spacing: 0) {
             ZStack {
                 if daemon.capabilities.musicVideos, let track, track.cut == .video {
-                    MusicVideo(key: track.key)
+                    MusicVideo(key: track.key, bounds: CGSize(width: width, height: cover))
                         .id(track.key)
-                        .frame(width: width, height: cover)
                 } else {
                     Artwork(ref: artwork, hq: true)
                         .cover(cover, radius: min(max(cover * 0.025, 10), 16))
