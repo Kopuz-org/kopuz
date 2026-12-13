@@ -49,6 +49,10 @@ impl MediaSource for OfflineServerSource {
             explicit_flags: false,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: LibraryActions::NONE,
         }
     }
@@ -111,6 +115,7 @@ mod tests {
             khz: 0,
             bitrate: 0,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,

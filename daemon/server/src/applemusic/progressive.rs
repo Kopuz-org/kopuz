@@ -110,11 +110,7 @@ impl State {
         self.indexed_at = self.downloaded;
 
         let restore = std::mem::take(&mut self.enca_positions);
-        for &pos in &restore {
-            if pos + 8 <= self.buf.len() {
-                self.buf[pos + 4..pos + 8].copy_from_slice(b"enca");
-            }
-        }
+        cenc::relabel(&mut self.buf, &restore, b"enca");
         let indexed = cenc::index_fmp4(&self.buf[..self.downloaded]);
         self.enca_positions = restore;
 
@@ -131,11 +127,7 @@ impl State {
         }
 
         if !self.enca_positions.is_empty() {
-            for &pos in &self.enca_positions {
-                if pos + 8 <= self.buf.len() {
-                    self.buf[pos + 4..pos + 8].copy_from_slice(b"mp4a");
-                }
-            }
+            cenc::relabel(&mut self.buf, &self.enca_positions, b"mp4a");
             self.patched = true;
         }
     }
@@ -365,7 +357,8 @@ impl ProgressiveTrack {
         &self,
         index: usize,
     ) -> Result<Option<(cenc::EncryptedSample, Vec<u8>)>, String> {
-        let deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut deadline = Instant::now() + WAIT_TIMEOUT;
+        let mut seen = 0;
         loop {
             {
                 let mut s = self
@@ -384,6 +377,10 @@ impl ProgressiveTrack {
                 }
                 if s.complete {
                     return Ok(None);
+                }
+                if s.downloaded != seen {
+                    seen = s.downloaded;
+                    deadline = Instant::now() + WAIT_TIMEOUT;
                 }
             }
             if Instant::now() >= deadline {
@@ -870,7 +867,7 @@ mod tests {
     /// Turn a cached track back into something that indexes like the ciphertext it
     /// came from.
     ///
-    /// `patch_init` rewrites the audio sample entry's 4-byte type from `enca` to
+    /// [`cenc::relabel`] rewrites the audio sample entry's 4-byte type from `enca` to
     /// `mp4a` and nothing else, so putting it back restores the `sinf`/`tenc` boxes
     /// the fragment walk looks for. The sample *data* stays cleartext, which
     /// indexing doesn't care about — it reads offsets, sizes and IVs.
@@ -894,7 +891,7 @@ mod tests {
     /// Feeds a real fMP4 through the sink in chunks — the only way to exercise the
     /// incremental re-walk against genuine box structure without a live download.
     ///
-    /// This is the test that caught `patch_init` eating the `enca` box the walk
+    /// This is the test that caught the relabel eating the `enca` box the walk
     /// needs: the first re-index lands before the first fragment is complete, so it
     /// finds the init segment and no samples, and relabelling there froze the index
     /// for the rest of the track.

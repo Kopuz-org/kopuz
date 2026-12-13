@@ -9,8 +9,10 @@ priority: optional
 maintainer: temidaradev <temidaradev@proton.me>
 description: A modern, lightweight music player, with the kopuzd daemon it runs on.
 vendor: Kopuz
-homepage: https://github.com/Kopuz-org/kopuz
+homepage: https://kopuz.moe
 license: EUPL-1.2
+provides:
+  - kopuzd
 
 contents:
   - src: target/release/kopuz
@@ -29,8 +31,8 @@ contents:
     dst: /usr/share/applications/moe.kopuz.kopuz.desktop
   - src: data/moe.kopuz.kopuz.metainfo.xml
     dst: /usr/share/metainfo/moe.kopuz.kopuz.metainfo.xml
-  - src: apps/legacy/kopuz/assets/logo.png
-    dst: /usr/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.png
+  - src: apps/kopuz/assets/logo.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg
   - src: packaging/systemd/kopuzd.service
     dst: /usr/lib/systemd/user/kopuzd.service
   - src: LICENSE

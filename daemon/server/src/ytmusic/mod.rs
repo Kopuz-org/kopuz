@@ -367,9 +367,7 @@ impl YouTubeMusicClient {
                 return Ok(());
             };
             let resp: Value = innertube::browse("VLLM", cookies).await?;
-            if !has_playlist_shelf(&resp) {
-                return Err("Sign-in prompt returned — cookies expired".to_string());
-            }
+            liked_music_answered(&resp)?;
             // YT's continuation pagination commonly repeats one or more tracks at page
             // boundaries; dedup against a video-id set across the entire stream so the
             // callback always sees unique tracks.
@@ -423,9 +421,7 @@ impl YouTubeMusicClient {
             match continuation {
                 None => {
                     let resp: Value = innertube::browse("VLLM", cookies).await?;
-                    if !has_playlist_shelf(&resp) {
-                        return Err("Sign-in prompt returned — cookies expired".to_string());
-                    }
+                    liked_music_answered(&resp)?;
                     Ok(search::walk_playlist_shelf(&resp))
                 }
                 Some(token) => {
@@ -461,15 +457,6 @@ impl YouTubeMusicClient {
         .await
     }
 
-    // Public surfaces work anonymously. `cookies.as_deref().unwrap_or("")`
-    // hands an empty header to the parser, which the lower-level
-    // discover/mix `post` and innertube::browse interpret as unauthenticated.
-
-    #[cfg(test)]
-    pub(crate) async fn acting_as(&self) -> Option<String> {
-        innertube::as_account(self.page_id.clone(), async { innertube::page_id() }).await
-    }
-
     /// Whether this client has cookies — i.e. the user is signed in rather than
     /// browsing YT anonymously.
     pub fn is_authenticated(&self) -> bool {
@@ -477,20 +464,25 @@ impl YouTubeMusicClient {
     }
 
     pub async fn fetch_track(&self, video_id: &str) -> Result<Option<Track>, String> {
-        mix::watch_track(video_id, self.cookies.as_deref()).await
+        self.account(async { mix::watch_track(video_id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn account_avatar(&self) -> Result<Option<String>, String> {
         let Some(cookies) = self.cookies.as_deref() else {
             return Ok(None);
         };
-        let menu = innertube::post(
-            clients::WEB_REMIX,
-            "account/account_menu",
-            serde_json::json!({}),
-            Some(cookies),
-        )
-        .await?;
+        let menu = self
+            .account(async {
+                innertube::post(
+                    clients::WEB_REMIX,
+                    "account/account_menu",
+                    serde_json::json!({}),
+                    Some(cookies),
+                )
+                .await
+            })
+            .await?;
         Ok(account_photo(&menu))
     }
 
@@ -551,15 +543,18 @@ impl YouTubeMusicClient {
 
     /// The library tabs and history come back without shelves when signed out.
     pub async fn browse_page(&self, id: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_page(id, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_page(id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn browse_continuation(&self, token: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_continuation(token, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_continuation(token, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn related(&self, video_id: &str) -> Result<discover::BrowsePage, String> {
-        browse::fetch_related(video_id, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_related(video_id, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn search_page(
@@ -567,14 +562,16 @@ impl YouTubeMusicClient {
         query: &str,
         filter: Option<&'static browse::search::Filter>,
     ) -> Result<browse::search::SearchPage, String> {
-        browse::fetch_search(query, filter, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_search(query, filter, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn search_suggestions(
         &self,
         query: &str,
     ) -> Result<Vec<browse::search::Suggestion>, String> {
-        browse::fetch_suggestions(query, self.cookies.as_deref()).await
+        self.account(async { browse::fetch_suggestions(query, self.cookies.as_deref()).await })
+            .await
     }
 
     pub async fn fetch_album_tracks(&self, browse_id: &str) -> Result<Vec<Track>, String> {
@@ -669,6 +666,14 @@ fn session_in(json: &Value) -> SessionCheck {
     }
 }
 
+fn liked_music_answered(json: &Value) -> Result<(), String> {
+    match session_in(json) {
+        SessionCheck::Valid => Ok(()),
+        SessionCheck::SignedOut => Err(innertube::SIGNED_OUT.to_string()),
+        SessionCheck::Unknown(error) => Err(error),
+    }
+}
+
 fn has_playlist_shelf(json: &Value) -> bool {
     json.pointer("/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents")
         .or_else(|| {
@@ -677,11 +682,10 @@ fn has_playlist_shelf(json: &Value) -> bool {
             )
         })
         .and_then(|v| v.as_array())
-        .map(|arr| {
+        .is_some_and(|arr| {
             arr.iter()
                 .any(|shelf| shelf.get("musicPlaylistShelfRenderer").is_some())
         })
-        .unwrap_or(false)
 }
 
 impl Default for YouTubeMusicClient {
@@ -801,6 +805,20 @@ mod session_tests {
     fn a_sign_in_prompt_is_a_signed_out_session() {
         let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"messageRenderer": {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}}]}}}}]}}});
         assert_eq!(session_in(&page), SessionCheck::SignedOut);
+    }
+
+    #[test]
+    fn liked_music_behind_a_sign_in_prompt_is_a_signed_out_answer() {
+        let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"messageRenderer": {"button": {"buttonRenderer": {"navigationEndpoint": {"signInEndpoint": {}}}}}}]}}}}]}}});
+        assert_eq!(
+            liked_music_answered(&page).unwrap_err(),
+            innertube::SIGNED_OUT
+        );
+        let neither = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": []}}});
+        assert_ne!(
+            liked_music_answered(&neither).unwrap_err(),
+            innertube::SIGNED_OUT
+        );
     }
 
     /// The answer YouTube gives a stale client, or gives anyone during an

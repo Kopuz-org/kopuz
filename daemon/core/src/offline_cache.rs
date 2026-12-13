@@ -10,10 +10,13 @@ use api::ApiError;
 use server::playback_ref::ResolvedStreamRef;
 use server::stream::stream_buffer::{Captured, CompleteSink};
 use sha2::{Digest, Sha256};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 /// How long a prefetch may take before it is given up.
 const PREFETCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// How many stored songs a slow listener of `landed` may miss before it is told it lagged.
+const LANDED_BACKLOG: usize = 8;
 
 /// Where the cache keeps its songs: the data dir's `offline-cache`, or `offline-cache-debug` in a debug build, as the database splits.
 pub fn default_dir() -> PathBuf {
@@ -119,6 +122,8 @@ struct Inner {
     /// Held across a row write and the map update that follows it.
     writer: tokio::sync::Mutex<()>,
     changed: Arc<Notify>,
+    /// The item id of each song as it is stored.
+    landed: broadcast::Sender<String>,
 }
 
 impl Default for Inner {
@@ -135,6 +140,7 @@ impl Default for Inner {
             fetcher: Arc::new(StreamFetch),
             writer: tokio::sync::Mutex::default(),
             changed: Arc::default(),
+            landed: broadcast::channel(LANDED_BACKLOG).0,
         }
     }
 }
@@ -165,13 +171,6 @@ impl Drop for Filling {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn unix_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or_default()
 }
 
 fn file_name(item_id: &str, extension: &str) -> String {
@@ -261,6 +260,11 @@ impl OfflineCache {
         self.inner.changed.clone()
     }
 
+    /// Told the item id of every song once it is stored, for whoever waits for one.
+    pub fn landed(&self) -> broadcast::Receiver<String> {
+        self.inner.landed.subscribe()
+    }
+
     /// Follow the settings: turning the cache off only stops it adding songs, and a lower cap evicts at once.
     pub fn set_limits(&self, settings: &config::Settings) {
         let next = Limits::of(settings);
@@ -316,7 +320,7 @@ impl OfflineCache {
 
     /// A cached song is playing, which keeps it from eviction longest.
     pub fn played(&self, item_id: &str) {
-        self.played_at(item_id, unix_now());
+        self.played_at(item_id, utils::unix_now());
     }
 
     fn played_at(&self, item_id: &str, at: i64) {
@@ -375,7 +379,7 @@ impl OfflineCache {
         source_id: &str,
         captured: Captured,
     ) -> Result<(), ApiError> {
-        self.store_at(item_id, source_id, captured, unix_now())
+        self.store_at(item_id, source_id, captured, utils::unix_now())
             .await
     }
 
@@ -433,6 +437,7 @@ impl OfflineCache {
         );
         self.evict().await;
         self.inner.changed.notify_one();
+        let _ = self.inner.landed.send(item_id.to_string());
         Ok(())
     }
 
@@ -640,7 +645,7 @@ fn sweep_strays(dir: &Path, entries: &HashMap<String, CachedCopy>) {
 }
 
 /// The real fetch: the same stream a play would open, downloaded whole.
-struct StreamFetch;
+pub(crate) struct StreamFetch;
 
 #[async_trait::async_trait]
 impl Fetch for StreamFetch {

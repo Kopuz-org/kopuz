@@ -70,19 +70,88 @@ async fn next_state(
     }
 }
 
+fn jellyfin_client(sources: &server::sources::Sources) -> Option<server::jellyfin::JellyfinClient> {
+    let server = sources.server.as_ref()?;
+    if server.service != config::MusicService::Jellyfin {
+        return None;
+    }
+    let token = server.access_token.as_deref().filter(|t| !t.is_empty())?;
+    Some(server::jellyfin::JellyfinClient::new(
+        &server.url,
+        Some(token),
+        &sources.device_id,
+        server.user_id.as_deref(),
+    ))
+}
+
+async fn jellyfin_playback_report(
+    session: &SessionHandle,
+    state: &PlayerState,
+    item_id: String,
+    position_ms: u64,
+    is_paused: bool,
+) -> server::jellyfin::PlaybackStateReport {
+    let mirror = session.queue_mirror().await;
+    let total = mirror.tracks.len();
+    let mut now_playing_queue = Vec::new();
+    let mut playlist_item_id = None;
+    if total > 0 {
+        // Send up to 50 Jellyfin queue entries centered around the active
+        // track so Jellyfin Web enables Next/Previous and shows the queue.
+        let pos = mirror.position.min(total - 1);
+        let start = pos.saturating_sub(10);
+        let end = (start + 50).min(total);
+        for idx in start..end {
+            let track = &mirror.tracks[idx];
+            if let reader::TrackId::Server {
+                service: config::MusicService::Jellyfin,
+                item_id: ref id,
+            } = track.id
+            {
+                let entry_id = format!("playlistItem{idx}");
+                if idx == pos {
+                    playlist_item_id = Some(entry_id.clone());
+                }
+                now_playing_queue.push(server::jellyfin::QueueItemPayload {
+                    id: id.clone(),
+                    playlist_item_id: entry_id,
+                });
+            }
+        }
+    }
+    let repeat_mode = match state.queue.loop_mode {
+        api::LoopMode::Queue => "RepeatAll",
+        api::LoopMode::Track => "RepeatOne",
+        api::LoopMode::None => "RepeatNone",
+    };
+    server::jellyfin::PlaybackStateReport {
+        item_id,
+        position_ticks: position_ms.saturating_mul(10_000),
+        is_paused,
+        volume_level: Some((state.volume.clamp(0.0, 1.0) * 100.0).round() as u32),
+        is_muted: Some(state.muted),
+        repeat_mode: Some(repeat_mode),
+        playlist_item_id,
+        now_playing_queue,
+    }
+}
+
 /// Jellyfin session reporting: keepalive while a Jellyfin track is loaded,
 /// start/stop on track change, progress every 5 s and on play/pause flips.
-/// Deviation from the pump, per the resource budget: the 30 s keepalive only
-/// runs while a Jellyfin session exists instead of forever.
+/// Builds the Jellyfin client from `sources` on demand so switching to
+/// Jellyfin after startup reports playback (and queue state for remote
+/// controls) without restarting the daemon, and stays quiet while playback is
+/// delegated to another remote device.
 pub fn spawn_jellyfin_reporter(
     session: &SessionHandle,
-    source: server::source::ActiveSource,
+    _db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
+    let session = session.clone();
     let offline = session.offline().clone();
     tokio::spawn(async move {
-        let mut last_id: Option<String> = None;
+        let mut last: Option<(String, Arc<server::jellyfin::JellyfinClient>)> = None;
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut was_playing = false;
         let mut ticks_until_keepalive = 0u32;
@@ -104,7 +173,7 @@ pub fn spawn_jellyfin_reporter(
                     let Some(state) = state else { break };
                     let Some(state) = state else { continue };
                     let received = Instant::now();
-                    let current_id = jellyfin_configured
+                    let current_id = (jellyfin_configured && state.external.is_none())
                         .then(|| {
                             state
                                 .track
@@ -116,58 +185,78 @@ pub fn spawn_jellyfin_reporter(
                     let playing = state.phase == Phase::Playing;
                     let position_ms = interpolated_ms(&state, received);
 
-                    if current_id != last_id {
-                        if let Some(old) = last_id.take() {
-                            let source = source.clone();
+                    if current_id.as_deref() != last.as_ref().map(|(id, _)| id.as_str()) {
+                        if let Some((old, old_client)) = last.take() {
                             let ticks = last_state
                                 .as_ref()
                                 .map(|(state, received)| interpolated_ms(state, *received))
                                 .unwrap_or_default()
                                 * 10_000;
                             tokio::spawn(async move {
-                                let _ = source.report_playback_stopped(&old, ticks).await;
+                                let _ = old_client.report_playback_stopped(&old, ticks).await;
                             });
                         }
-                        if let Some(new) = current_id.clone() {
-                            let source = source.clone();
-                            tokio::spawn(async move {
-                                let _ = source.report_playback_start(&new).await;
-                            });
+                        if let Some(new) = current_id {
+                            let client = jellyfin_client(&sources.borrow()).map(Arc::new);
+                            if let Some(client) = client {
+                                let start_client = client.clone();
+                                let payload = jellyfin_playback_report(
+                                    &session,
+                                    &state,
+                                    new.clone(),
+                                    position_ms,
+                                    !playing,
+                                )
+                                .await;
+                                tokio::spawn(async move {
+                                    let _ = start_client.report_playback_start_full(&payload).await;
+                                });
+                                last = Some((new, client));
+                            }
                         }
-                        last_id = current_id.clone();
                         ticks_until_keepalive = 0;
                     } else if playing != was_playing
-                        && let Some(id) = current_id.clone()
+                        && let Some((id, client)) = last.as_ref()
                     {
-                        let source = source.clone();
-                        let ticks = position_ms * 10_000;
+                        let client = client.clone();
+                        let payload = jellyfin_playback_report(
+                            &session,
+                            &state,
+                            id.clone(),
+                            position_ms,
+                            !playing,
+                        )
+                        .await;
                         tokio::spawn(async move {
-                            let _ = source
-                                .report_playback_progress(&id, ticks, !playing)
-                                .await;
+                            let _ = client.report_playback_progress_full(&payload).await;
                         });
                     }
                     was_playing = playing;
                     last_state = Some((state, received));
                 }
-                _ = report.tick(), if jellyfin_configured && last_id.is_some() => {
-                    let Some(id) = last_id.clone() else { continue };
-                    let position_ms = last_state
-                        .as_ref()
-                        .map(|(state, received)| interpolated_ms(state, *received))
-                        .unwrap_or_default();
+                _ = report.tick(), if jellyfin_configured && last.is_some() => {
+                    let Some((id, client)) = last.clone() else { continue };
+                    let (state_snap, position_ms) = match last_state.as_ref() {
+                        Some((state, received)) => (state.as_ref().clone(), interpolated_ms(state, *received)),
+                        None => (session.state(), 0),
+                    };
                     let paused = !was_playing;
-                    let progress_source = source.clone();
+                    let progress_client = client.clone();
+                    let payload = jellyfin_playback_report(
+                        &session,
+                        &state_snap,
+                        id,
+                        position_ms,
+                        paused,
+                    )
+                    .await;
                     tokio::spawn(async move {
-                        let _ = progress_source
-                            .report_playback_progress(&id, position_ms * 10_000, paused)
-                            .await;
+                        let _ = progress_client.report_playback_progress_full(&payload).await;
                     });
                     if ticks_until_keepalive == 0 {
                         ticks_until_keepalive = JELLYFIN_KEEPALIVE_TICKS;
-                        let source = source.clone();
                         tokio::spawn(async move {
-                            let _ = source.keepalive().await;
+                            let _ = client.ping().await;
                         });
                     }
                     ticks_until_keepalive -= 1;
@@ -297,6 +386,8 @@ struct DiscordState {
     listen_shown: bool,
     db: db::Db,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
+    /// Fetches a server track's cover (signed, within the source's hosts) for upload.
+    artwork: Arc<crate::ArtworkService>,
 }
 
 type Listen = (config::MusicService, Vec<String>);
@@ -317,6 +408,42 @@ impl DiscordState {
     fn wants_listen(&self, options: PresenceOptions) -> bool {
         options.listen_button && self.listen.is_some()
     }
+}
+
+/// A Subsonic track's own `getCoverArt` image, fetched with the server's
+/// credentials and put on a public host, since Discord cannot reach a private
+/// server and must not see a signed URL.
+async fn uploaded_server_cover(
+    artwork: &crate::ArtworkService,
+    sources: &server::sources::Sources,
+    track: &reader::Track,
+) -> Option<String> {
+    let cover = reader::CoverRef::for_track(track);
+    if !needs_server_fetch(&cover) {
+        return None;
+    }
+    let server = sources.server.as_ref();
+    let cover_key = format!(
+        "{}|{cover:?}",
+        server.map_or("", |server| server.url.as_str())
+    );
+    match artwork.fetch_cover(server, cover, false).await {
+        Ok(payload) => {
+            discord_presence::cover_upload::uploaded_cover_url_for_bytes(&cover_key, payload.bytes)
+                .await
+        }
+        Err(error) => {
+            tracing::debug!(%error, "server cover unavailable for Discord");
+            None
+        }
+    }
+}
+
+/// Only a Subsonic cover needs fetching with the server's credentials; a public
+/// URL (Spotify, SoundCloud...) is left to the MusicBrainz/iTunes path. The ref
+/// carries ids, never a signed URL, so it is safe to use as a cache key.
+fn needs_server_fetch(cover: &reader::CoverRef) -> bool {
+    matches!(cover, reader::CoverRef::SubsonicItem { .. })
 }
 
 /// The song `key` and what plays after it, when the active source's keys mean the same song on another install.
@@ -359,6 +486,7 @@ pub fn spawn_discord_presence(
     mut config: watch::Receiver<config::Settings>,
     sources: watch::Receiver<Arc<server::sources::Sources>>,
     mut paused: watch::Receiver<bool>,
+    artwork: Arc<crate::ArtworkService>,
 ) -> tokio::task::JoinHandle<()> {
     let mut events = session.subscribe();
     let session = session.clone();
@@ -385,6 +513,7 @@ pub fn spawn_discord_presence(
             listen_shown: false,
             db,
             sources: sources.clone(),
+            artwork,
         };
         let mut last_state: Option<(Box<PlayerState>, Instant)> = None;
         let mut keepalive = tokio::time::interval(Duration::from_secs(DISCORD_TICK_SECS));
@@ -480,7 +609,11 @@ fn hold_connection(slot: &mut Option<Arc<discord_presence::Presence>>, enabled: 
                 true
             }
             Err(error) => {
-                tracing::info!(%error, "discord presence unavailable");
+                if cfg!(target_os = "android") {
+                    tracing::debug!(%error, "discord presence unavailable");
+                } else {
+                    tracing::info!(%error, "discord presence unavailable");
+                }
                 false
             }
         },
@@ -576,7 +709,11 @@ fn project(
     let title = track.map(|t| t.title.clone()).unwrap_or_default();
     let artist = track.map(|t| t.artist.clone()).unwrap_or_default();
     let album = track.map(|t| t.album.clone()).unwrap_or_default();
-    let song_key = format!("{title}|{artist}|{album}");
+    // The source and the track's own key too, so a same-named song from another server, or a
+    // source switch mid-lookup, looks its cover up again.
+    let source_key = discord.sources.borrow().active.as_str().to_string();
+    let track_key = track.map_or("", |t| t.key.as_str());
+    let song_key = format!("{source_key}|{track_key}|{title}|{artist}|{album}");
     if song_key != discord.cover_song_key {
         discord.cancel_cover_lookup();
         discord.cover_song_key = song_key.clone();
@@ -620,6 +757,7 @@ fn project(
             let key = track.map(|t| t.key.clone()).unwrap_or_default();
             let upload_cover = options.upload_cover;
             let (db, sources) = (discord.db.clone(), discord.sources.borrow().clone());
+            let artwork = discord.artwork.clone();
             discord.cover_task = Some(tokio::spawn(async move {
                 let mirror = session.queue_mirror().await;
                 let listen = listen_queue(db, &sources, &mirror, &key);
@@ -639,7 +777,9 @@ fn project(
                     Some(url) => Some(url),
                     None if session.offline().offline_mode() => None,
                     None => {
-                        let mbid = track.and_then(|track| track.musicbrainz_release_id);
+                        let mbid = track
+                            .as_ref()
+                            .and_then(|track| track.musicbrainz_release_id.clone());
                         let found = discord_presence::cover_art::resolve_cover_art_url_cached(
                             mbid.as_deref(),
                             &artist_c,
@@ -651,6 +791,12 @@ fn project(
                             (None, Some(path)) if upload_cover => {
                                 discord_presence::cover_upload::uploaded_cover_url(&path).await
                             }
+                            (None, None) if upload_cover => match track.as_ref() {
+                                Some(track) => {
+                                    uploaded_server_cover(&artwork, &sources, track).await
+                                }
+                                None => None,
+                            },
                             (None, _) => None,
                         }
                     }
@@ -849,6 +995,7 @@ fn all(config: &config::Settings, credentials: &Credentials, paused: bool) -> Ve
     }
     published.push(listenbrainz(credentials));
     published.push(librefm(credentials));
+    published.extend(crate::plugin_integrations::infos(credentials));
     published
 }
 
@@ -974,6 +1121,7 @@ pub struct IntegrationService {
     config: Arc<crate::config_service::ConfigService>,
     credentials: CredentialStore,
     presence_pause: PresencePause,
+    plugins: Arc<crate::plugin_integrations::PluginIntegrations>,
 }
 
 impl IntegrationService {
@@ -983,10 +1131,33 @@ impl IntegrationService {
         presence_pause: PresencePause,
     ) -> Arc<Self> {
         Arc::new(Self {
+            plugins: crate::plugin_integrations::PluginIntegrations::new(credentials.clone()),
             config,
             credentials,
             presence_pause,
         })
+    }
+
+    /// The integration plugins turned on.
+    pub fn plugins(&self) -> &Arc<crate::plugin_integrations::PluginIntegrations> {
+        &self.plugins
+    }
+
+    /// What each running integration plugin with a panel shows now.
+    pub async fn panels(&self) -> Vec<api::IntegrationPanel> {
+        self.plugins.all_controls().await
+    }
+
+    /// A panel control of an integration plugin was changed.
+    pub async fn act(
+        &self,
+        id: &str,
+        section: &str,
+        control: &str,
+        value: f32,
+        text: &str,
+    ) -> Result<(), ApiError> {
+        self.plugins.act(id, section, control, value, text).await
     }
 
     pub async fn list(&self) -> Vec<IntegrationInfo> {
@@ -1013,6 +1184,9 @@ impl IntegrationService {
         id: &str,
         values: Vec<FieldValue>,
     ) -> Result<IntegrationInfo, ApiError> {
+        if id.starts_with(crate::plugin_integrations::ID_PREFIX) {
+            return self.plugins.set(id, &values).await;
+        }
         let info = self.info(id).await?;
         self.config
             .ensure_unlocked(&write_keys(&info, &values))
@@ -1045,6 +1219,9 @@ impl IntegrationService {
     }
 
     pub async fn clear(&self, id: &str) -> Result<(), ApiError> {
+        if id.starts_with(crate::plugin_integrations::ID_PREFIX) {
+            return self.plugins.clear(id).await;
+        }
         self.info(id).await?;
         if id == DISCORD {
             self.config.ensure_unlocked(&PRESENCE_KEYS[..1]).await?;
@@ -1228,6 +1405,23 @@ async fn web_sign_in(_api_key: &str, _api_secret: &str) -> Result<String, ApiErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_subsonic_covers_are_fetched_for_discord() {
+        use reader::CoverRef;
+        assert!(needs_server_fetch(&CoverRef::SubsonicItem {
+            item_id: "al-1".into()
+        }));
+        assert!(!needs_server_fetch(&CoverRef::JellyfinItem {
+            item_id: "abc".into(),
+            tag: None
+        }));
+        assert!(!needs_server_fetch(&CoverRef::EmbeddedUrl(
+            "https://i.scdn.co/image/abc".into()
+        )));
+        assert!(!needs_server_fetch(&CoverRef::Local("/music/a.jpg".into())));
+        assert!(!needs_server_fetch(&CoverRef::None));
+    }
 
     fn youtube(token: &str, anonymous: bool) -> server::sources::Sources {
         let mut sources = server::sources::Sources {

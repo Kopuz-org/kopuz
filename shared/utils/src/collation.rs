@@ -52,8 +52,9 @@ fn system_locale() -> Option<String> {
     )
 }
 
+/// The Windows user locale, as a BCP 47 name such as `de-DE`.
 #[cfg(windows)]
-fn system_locale() -> Option<String> {
+pub fn system_locale() -> Option<String> {
     let mut name = [0u16; 85];
     // SAFETY: the buffer is LOCALE_NAME_MAX_LENGTH wide and the call writes at most that many units.
     let written = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut name) };

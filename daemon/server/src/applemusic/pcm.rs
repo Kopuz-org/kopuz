@@ -9,6 +9,7 @@
 //! Platform-neutral on purpose. The codec sits behind [`AacDecoder`] and the
 //! download behind [`SampleSource`], so everything here runs in desktop tests.
 
+use std::collections::VecDeque;
 use std::io::{Error as IoError, ErrorKind, Read, Result as IoResult, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -33,6 +34,11 @@ const PREBUFFER: Duration = Duration::from_millis(750);
 /// About 45 seconds of 44.1 kHz stereo: decoding is many times faster than real
 /// time, so this only spares the battery when a track is skipped.
 const LOOKAHEAD_BYTES: u64 = 8 * 1024 * 1024;
+
+/// How much already-read PCM stays in memory behind the playhead so short
+/// backward seeks are instant without retaining an entire long track.
+/// About 95 seconds of 44.1 kHz stereo.
+const HISTORY_BYTES: u64 = 16 * 1024 * 1024;
 
 const PROGRESS_STEP: u64 = 256 * 1024;
 
@@ -72,6 +78,10 @@ pub trait AacDecoder: Send {
     /// End the stream and collect what is still inside the codec.
     fn finish(&mut self) -> Result<Vec<u8>, String>;
 
+    /// Reset the codec so decoding can restart from an earlier sample after a
+    /// backward seek past the retained PCM window.
+    fn flush(&mut self) -> Result<(), String>;
+
     /// The PCM layout, once the codec has reported it.
     fn format(&self) -> Option<PcmFormat>;
 }
@@ -90,7 +100,13 @@ impl SampleSource for ProgressiveTrack {
 
 #[derive(Default)]
 struct Decoded {
-    pcm: Vec<u8>,
+    /// Retained PCM bytes covering `[base .. base + pcm.len()]` in the WAV data chunk.
+    pcm: VecDeque<u8>,
+    base: u64,
+    /// Furthest PCM byte offset decoded so far, used for monotonic progress.
+    high_water: u64,
+    /// Pending backward seek target (`< base`) for the worker to re-decode from.
+    seek_to: Option<u64>,
     format: Option<PcmFormat>,
     /// Length of the WAV, header included, fixed once the format is known.
     total: Option<u64>,
@@ -112,6 +128,29 @@ impl Shared {
         self.decoded
             .lock()
             .map_err(|_| IoError::other("PCM state poisoned"))
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        self.changed.notify_all();
+    }
+}
+
+/// Cancels the decode worker if `PcmTrack::start` fails before handing ownership
+/// to `PcmTrack`.
+struct StartupGuard(Option<Arc<Shared>>);
+
+impl StartupGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StartupGuard {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0.take() {
+            shared.cancel();
+        }
     }
 }
 
@@ -139,6 +178,28 @@ impl PcmTrack {
         S: SampleSource + 'static,
         D: AacDecoder + 'static,
     {
+        Self::start_with_history(
+            source,
+            decoder,
+            input_rate,
+            duration,
+            progress,
+            HISTORY_BYTES,
+        )
+    }
+
+    fn start_with_history<S, D>(
+        source: S,
+        decoder: D,
+        input_rate: u32,
+        duration: Duration,
+        progress: Option<BufferProgressCallback>,
+        history_bytes: u64,
+    ) -> Result<Self, String>
+    where
+        S: SampleSource + 'static,
+        D: AacDecoder + 'static,
+    {
         let shared = Arc::new(Shared {
             decoded: Mutex::new(Decoded::default()),
             changed: Condvar::new(),
@@ -149,8 +210,19 @@ impl PcmTrack {
         let worker = shared.clone();
         std::thread::Builder::new()
             .name("am-pcm-decode".into())
-            .spawn(move || decode_all(source, decoder, input_rate, duration, &worker, progress))
+            .spawn(move || {
+                decode_all(
+                    source,
+                    decoder,
+                    input_rate,
+                    duration,
+                    history_bytes,
+                    &worker,
+                    progress,
+                )
+            })
             .map_err(|e| format!("spawn the decode thread: {e}"))?;
+        let mut guard = StartupGuard(Some(shared.clone()));
 
         let started = Instant::now();
         let deadline = started + WAIT_TIMEOUT;
@@ -160,8 +232,10 @@ impl PcmTrack {
             .map_err(|_| "PCM state poisoned".to_string())?;
         let (format, total) = loop {
             if let (Some(format), Some(total)) = (decoded.format, decoded.total) {
-                let have = decoded.pcm.len() as u64;
-                if have >= format.bytes_for(PREBUFFER) || (decoded.done && have > 0) {
+                let have = decoded.base + decoded.pcm.len() as u64;
+                if have >= format.bytes_for(PREBUFFER)
+                    || (decoded.done && decoded.error.is_none() && have > 0)
+                {
                     break (format, total);
                 }
             }
@@ -183,6 +257,9 @@ impl PcmTrack {
         };
         drop(decoded);
 
+        let header = wav_header(format, total - HEADER_LEN)?;
+        guard.disarm();
+
         tracing::info!(
             rate = format.sample_rate,
             channels = format.channels,
@@ -192,7 +269,7 @@ impl PcmTrack {
 
         Ok(Self {
             shared,
-            header: wav_header(format, total - HEADER_LEN),
+            header,
             total,
             pos: 0,
         })
@@ -205,109 +282,275 @@ impl PcmTrack {
 
 impl Drop for PcmTrack {
     fn drop(&mut self) {
-        self.shared.cancelled.store(true, Ordering::Relaxed);
-        self.shared.changed.notify_all();
+        self.shared.cancel();
     }
 }
 
-/// Run the whole track through `decoder`, appending PCM as it comes out.
+/// Run the whole track through `decoder`, appending PCM into a bounded sliding
+/// window and restarting from ciphertext if the reader seeks behind it.
 fn decode_all<S: SampleSource, D: AacDecoder>(
     source: S,
     mut decoder: D,
     input_rate: u32,
     duration: Duration,
+    history_bytes: u64,
     shared: &Shared,
     progress: Option<BufferProgressCallback>,
 ) {
     let mut reported = 0u64;
-    let mut append = |pcm: Vec<u8>, format: Option<PcmFormat>| {
-        let Ok(mut d) = shared.decoded.lock() else {
-            return;
-        };
-        if d.format.is_none()
-            && let Some(format) = format
-        {
-            d.format = Some(format);
-            d.total = Some(HEADER_LEN + format.bytes_for(duration));
-        }
-        d.pcm.extend_from_slice(&pcm);
-        let end = HEADER_LEN + d.pcm.len() as u64;
-        if let (Some(p), Some(total)) = (&progress, d.total)
-            && end >= reported + PROGRESS_STEP
-        {
-            p(reported, end.min(total), Some(total));
-            reported = end;
-        }
-        drop(d);
-        shared.changed.notify_all();
-    };
-
     let mut index = 0usize;
-    let outcome = loop {
-        if shared.cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        while HEADER_LEN + decoded_len(shared)
-            > shared.read_pos.load(Ordering::Relaxed) + LOOKAHEAD_BYTES
-        {
+    let mut discard = 0u64;
+    let mut emitted_samples = 0u64;
+    let mut emitted_bytes = 0u64;
+
+    loop {
+        let mut append = |pcm: Vec<u8>, format: Option<PcmFormat>| -> Result<(), String> {
+            let mut d = shared
+                .decoded
+                .lock()
+                .map_err(|_| "PCM state poisoned".to_string())?;
+            if d.format.is_none()
+                && let Some(format) = format
+            {
+                let data_len = format.bytes_for(duration);
+                validate_wav_data_len(data_len)?;
+                d.format = Some(format);
+                d.total = Some(HEADER_LEN + data_len);
+            }
+            let slice = if discard > 0 {
+                let skip = (pcm.len() as u64).min(discard) as usize;
+                discard -= skip as u64;
+                &pcm[skip..]
+            } else {
+                &pcm[..]
+            };
+            d.pcm.extend(slice);
+            let end_offset = d.base + d.pcm.len() as u64;
+            if end_offset > d.high_water {
+                d.high_water = end_offset;
+            }
+            evict_history(&mut d, shared, history_bytes);
+            if let (Some(p), Some(total)) = (&progress, d.total) {
+                let end = (HEADER_LEN + d.high_water).min(total);
+                if end >= reported + PROGRESS_STEP {
+                    p(reported, end, Some(total));
+                    reported = end;
+                }
+            }
+            drop(d);
+            shared.changed.notify_all();
+            Ok(())
+        };
+
+        let mut seek_requested = None;
+        let outcome = loop {
             if shared.cancelled.load(Ordering::Relaxed) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-
-        match source.sample(index) {
-            Ok(Some((sample, data))) => {
-                let pts_us =
-                    index as u64 * AAC_FRAME_SAMPLES * 1_000_000 / u64::from(input_rate.max(1));
-                match decoder.decode(&sample, &data, pts_us) {
-                    Ok(pcm) => append(pcm, decoder.format()),
-                    Err(e) => break Err(e),
+            // Wait if we are far enough ahead of the reader, waking immediately
+            // on cancellation, reader progress, or a backward seek request.
+            {
+                let Ok(mut d) = shared.decoded.lock() else {
+                    return;
+                };
+                loop {
+                    if shared.cancelled.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(target) = d.seek_to.take() {
+                        seek_requested = Some(target);
+                        break;
+                    }
+                    evict_history(&mut d, shared, history_bytes);
+                    let decoded_end = HEADER_LEN + d.base + d.pcm.len() as u64;
+                    let limit = shared.read_pos.load(Ordering::Relaxed) + LOOKAHEAD_BYTES;
+                    if decoded_end <= limit {
+                        break;
+                    }
+                    let Ok((guard, _)) = shared.changed.wait_timeout(d, Duration::from_millis(100))
+                    else {
+                        return;
+                    };
+                    d = guard;
                 }
             }
-            Ok(None) => match decoder.finish() {
-                Ok(pcm) => {
-                    append(pcm, decoder.format());
-                    break Ok(());
-                }
-                Err(e) => break Err(e),
-            },
-            Err(e) => break Err(e),
-        }
-        index += 1;
-    };
+            if seek_requested.is_some() {
+                break Ok(());
+            }
 
-    if let Ok(mut d) = shared.decoded.lock() {
-        d.done = true;
+            match source.sample(index) {
+                Ok(Some((sample, data))) => {
+                    let pts_us =
+                        index as u64 * AAC_FRAME_SAMPLES * 1_000_000 / u64::from(input_rate.max(1));
+                    match decoder.decode(&sample, &data, pts_us) {
+                        Ok(pcm) => {
+                            if !pcm.is_empty() {
+                                emitted_samples += 1;
+                                emitted_bytes += pcm.len() as u64;
+                            }
+                            if let Err(e) = append(pcm, decoder.format()) {
+                                break Err(e);
+                            }
+                        }
+                        Err(e) => break Err(e),
+                    }
+                }
+                Ok(None) => match decoder.finish() {
+                    Ok(pcm) => {
+                        if let Err(e) = append(pcm, decoder.format()) {
+                            break Err(e);
+                        }
+                        break Ok(());
+                    }
+                    Err(e) => break Err(e),
+                },
+                Err(e) => break Err(e),
+            }
+            index += 1;
+        };
+
+        if let Some(target) = seek_requested {
+            if let Err(e) = restart_at(
+                &mut decoder,
+                shared,
+                target,
+                emitted_samples,
+                emitted_bytes,
+                &mut index,
+                &mut discard,
+            ) {
+                fail_decoded(shared, e);
+                return;
+            }
+            continue;
+        }
+
         match outcome {
             Ok(()) => {
-                tracing::info!("am.pcm: decoded {index} samples, {} bytes", d.pcm.len());
+                let Ok(mut d) = shared.decoded.lock() else {
+                    return;
+                };
+                d.done = true;
+                tracing::info!("am.pcm: decoded {index} samples, {} bytes", d.high_water);
                 if let (Some(p), Some(total)) = (&progress, d.total)
                     && reported < total
                 {
                     p(reported, total, Some(total));
+                    reported = total;
+                }
+                shared.changed.notify_all();
+
+                // If the whole track still fits in memory, no backward seek can
+                // ever miss the buffer and the worker can exit now.
+                if d.base == 0 {
+                    return;
+                }
+                // Otherwise wait cheaply for either drop or a backward seek
+                // behind `d.base`.
+                loop {
+                    if shared.cancelled.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if let Some(target) = d.seek_to.take() {
+                        drop(d);
+                        if let Err(e) = restart_at(
+                            &mut decoder,
+                            shared,
+                            target,
+                            emitted_samples,
+                            emitted_bytes,
+                            &mut index,
+                            &mut discard,
+                        ) {
+                            fail_decoded(shared, e);
+                            return;
+                        }
+                        break;
+                    }
+                    let Ok(guard) = shared.changed.wait(d) else {
+                        return;
+                    };
+                    d = guard;
                 }
             }
             Err(e) => {
-                tracing::warn!("am.pcm: decoding stopped: {e}");
-                d.error = Some(e);
+                fail_decoded(shared, e);
+                return;
             }
         }
+    }
+}
+
+fn evict_history(d: &mut Decoded, shared: &Shared, history_bytes: u64) {
+    if d.seek_to.is_some() {
+        return;
+    }
+    let read_offset = shared
+        .read_pos
+        .load(Ordering::Relaxed)
+        .saturating_sub(HEADER_LEN);
+    let keep_from = read_offset.saturating_sub(history_bytes);
+    if keep_from > d.base {
+        let drop_n = (keep_from - d.base).min(d.pcm.len() as u64) as usize;
+        d.pcm.drain(..drop_n);
+        d.base += drop_n as u64;
+    }
+}
+
+fn restart_at<D: AacDecoder>(
+    decoder: &mut D,
+    shared: &Shared,
+    target: u64,
+    emitted_samples: u64,
+    emitted_bytes: u64,
+    index: &mut usize,
+    discard: &mut u64,
+) -> Result<(), String> {
+    decoder.flush()?;
+    let mut d = shared
+        .decoded
+        .lock()
+        .map_err(|_| "PCM state poisoned".to_string())?;
+    let bytes_per_sample = if emitted_samples > 0 && emitted_bytes >= emitted_samples {
+        emitted_bytes / emitted_samples
+    } else if let Some(format) = d.format {
+        AAC_FRAME_SAMPLES * format.frame_bytes()
+    } else {
+        1
+    }
+    .max(1);
+
+    let target_sample = (target / bytes_per_sample) as usize;
+    let preroll = target_sample.min(1);
+    *index = target_sample - preroll;
+    *discard = target.saturating_sub(*index as u64 * bytes_per_sample);
+
+    d.pcm.clear();
+    d.base = target;
+    d.done = false;
+    shared.changed.notify_all();
+    Ok(())
+}
+
+fn fail_decoded(shared: &Shared, error: String) {
+    if let Ok(mut d) = shared.decoded.lock() {
+        d.done = true;
+        tracing::warn!("am.pcm: decoding stopped: {error}");
+        d.error = Some(error);
     }
     shared.changed.notify_all();
 }
 
-fn decoded_len(shared: &Shared) -> u64 {
-    shared
-        .decoded
-        .lock()
-        .map(|d| d.pcm.len() as u64)
-        .unwrap_or(0)
+fn validate_wav_data_len(data_len: u64) -> Result<u32, String> {
+    u32::try_from(data_len)
+        .ok()
+        .filter(|&n| n.checked_add(36).is_some())
+        .ok_or_else(|| format!("track PCM ({data_len} bytes) exceeds WAV's 4 GiB RIFF limit"))
 }
 
 /// A canonical 44-byte header for 16-bit PCM.
-fn wav_header(format: PcmFormat, data_len: u64) -> [u8; HEADER_LEN as usize] {
-    let data_len = u32::try_from(data_len).unwrap_or(u32::MAX - 36);
+fn wav_header(format: PcmFormat, data_len: u64) -> Result<[u8; HEADER_LEN as usize], String> {
+    let data_len = validate_wav_data_len(data_len)?;
     let block_align = format.channels * BYTES_PER_SAMPLE;
     let byte_rate = format.sample_rate * u32::from(block_align);
 
@@ -325,7 +568,22 @@ fn wav_header(format: PcmFormat, data_len: u64) -> [u8; HEADER_LEN as usize] {
     h[34..36].copy_from_slice(&(BYTES_PER_SAMPLE * 8).to_le_bytes());
     h[36..40].copy_from_slice(b"data");
     h[40..44].copy_from_slice(&data_len.to_le_bytes());
-    h
+    Ok(h)
+}
+
+fn copy_from_deque(deque: &VecDeque<u8>, start: usize, out: &mut [u8]) {
+    let (a, b) = deque.as_slices();
+    if start < a.len() {
+        let first = (a.len() - start).min(out.len());
+        out[..first].copy_from_slice(&a[start..start + first]);
+        if first < out.len() {
+            let rest = out.len() - first;
+            out[first..].copy_from_slice(&b[..rest]);
+        }
+    } else {
+        let b_start = start - a.len();
+        out.copy_from_slice(&b[b_start..b_start + out.len()]);
+    }
 }
 
 impl Read for PcmTrack {
@@ -344,18 +602,29 @@ impl Read for PcmTrack {
         }
 
         self.shared.read_pos.store(self.pos, Ordering::Relaxed);
-        let offset = (self.pos - HEADER_LEN) as usize;
+        let offset = self.pos - HEADER_LEN;
         let deadline = Instant::now() + WAIT_TIMEOUT;
         let mut decoded = self.shared.lock()?;
         loop {
-            if decoded.pcm.len() > offset {
-                break;
-            }
-            if let Some(e) = &decoded.error {
-                return Err(IoError::other(e.clone()));
-            }
-            if decoded.done {
-                break;
+            if offset < decoded.base {
+                if let Some(e) = &decoded.error {
+                    return Err(IoError::other(e.clone()));
+                }
+                if decoded.seek_to != Some(offset) {
+                    decoded.seek_to = Some(offset);
+                    self.shared.changed.notify_all();
+                }
+            } else {
+                let end = decoded.base + decoded.pcm.len() as u64;
+                if end > offset {
+                    break;
+                }
+                if let Some(e) = &decoded.error {
+                    return Err(IoError::other(e.clone()));
+                }
+                if decoded.done {
+                    break;
+                }
             }
             let now = Instant::now();
             if now >= deadline {
@@ -372,9 +641,12 @@ impl Read for PcmTrack {
                 .0;
         }
 
-        let n = if decoded.pcm.len() > offset {
-            let n = want.min(decoded.pcm.len() - offset);
-            out[..n].copy_from_slice(&decoded.pcm[offset..offset + n]);
+        let end = decoded.base + decoded.pcm.len() as u64;
+        let n = if offset >= decoded.base && end > offset {
+            let rel = (offset - decoded.base) as usize;
+            let avail = (end - offset) as usize;
+            let n = want.min(avail);
+            copy_from_deque(&decoded.pcm, rel, &mut out[..n]);
             n
         } else {
             out[..want].fill(0);
@@ -382,6 +654,8 @@ impl Read for PcmTrack {
         };
         drop(decoded);
         self.pos += n as u64;
+        self.shared.read_pos.store(self.pos, Ordering::Relaxed);
+        self.shared.changed.notify_all();
         Ok(n)
     }
 }
@@ -402,6 +676,7 @@ impl Seek for PcmTrack {
         }
         self.pos = (target as u64).min(self.total);
         self.shared.read_pos.store(self.pos, Ordering::Relaxed);
+        self.shared.changed.notify_all();
         Ok(self.pos)
     }
 }
@@ -452,6 +727,11 @@ mod tests {
 
         fn finish(&mut self) -> Result<Vec<u8>, String> {
             Ok(self.held.take().map(|b| vec![b; 1000]).unwrap_or_default())
+        }
+
+        fn flush(&mut self) -> Result<(), String> {
+            self.held = None;
+            Ok(())
         }
 
         fn format(&self) -> Option<PcmFormat> {
@@ -570,5 +850,51 @@ mod tests {
             None,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_short_prebuffer_that_errors_fails_to_start() {
+        // Sample 0 is held, sample 1 emits 1000 bytes (< 1500-byte prebuffer),
+        // and sample 2 fails before reaching prebuffer.
+        let decoder = Echo {
+            fail_at: Some(2),
+            ..Echo::default()
+        };
+        let result = PcmTrack::start(Samples(4), decoder, 1000, Duration::from_secs(2), None);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn riff_header_rejects_unrepresentable_lengths() {
+        assert!(wav_header(FORMAT, u64::from(u32::MAX) - 36).is_ok());
+        assert!(wav_header(FORMAT, u64::from(u32::MAX) - 35).is_err());
+        assert!(wav_header(FORMAT, u64::from(u32::MAX) + 100).is_err());
+    }
+
+    #[test]
+    fn backward_seek_past_evicted_history_redecodes_from_ciphertext() {
+        // Retain only 1000 bytes behind the playhead; reading to the end evicts
+        // early samples, and seeking back to byte 500 must re-decode cleanly.
+        let mut track = PcmTrack::start_with_history(
+            Samples(6),
+            Echo::default(),
+            1000,
+            Duration::from_secs(3),
+            None,
+            1000,
+        )
+        .expect("start");
+        let full = read_all(&mut track);
+        assert_eq!(full.len(), HEADER_LEN as usize + 6000);
+
+        track
+            .seek(SeekFrom::Start(HEADER_LEN + 500))
+            .expect("seek back");
+        let mut buf = [0u8; 1000];
+        track
+            .read_exact(&mut buf)
+            .expect("read after backward seek");
+        assert!(buf[..500].iter().all(|&b| b == 0));
+        assert!(buf[500..].iter().all(|&b| b == 1));
     }
 }

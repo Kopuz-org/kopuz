@@ -1,6 +1,6 @@
 //! "Listen on Kopuz" links; Discord buttons take only https, so the website hands the fragment to `kopuz://j/`.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use api::{
     ApiError, ApiEvent, Intent, Phase, PlayerCommand, PlayerState, QueueContext, QueueMode,
@@ -31,7 +31,7 @@ impl At {
     /// Playing `elapsed_secs` into the song as of now, or paused there.
     pub fn now(elapsed_secs: u64, playing: bool) -> Self {
         match playing {
-            true => Self::Since(unix_now().saturating_sub(elapsed_secs)),
+            true => Self::Since((utils::unix_now() as u64).saturating_sub(elapsed_secs)),
             false => Self::Paused(elapsed_secs),
         }
     }
@@ -121,13 +121,6 @@ fn is_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
-
-pub fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_secs())
-        .unwrap_or(0)
 }
 
 /// Why a link did not play, as the notice key that says so.
@@ -220,7 +213,7 @@ pub(crate) async fn play(
         })
         .await
         .map_err(|error| Refusal::new("listen_link_failed", error))?;
-    if link.at.position_ms(unix_now()) > 0 {
+    if link.at.position_ms(utils::unix_now() as u64) > 0 {
         catch_up(session, &mut events, &first, link.at).await;
     }
     Ok(())
@@ -254,7 +247,7 @@ async fn catch_up(
         tracing::debug!("the shared song never started; it plays from the top");
         return;
     }
-    let position_ms = at.position_ms(unix_now());
+    let position_ms = at.position_ms(utils::unix_now() as u64);
     if let Err(error) = session
         .player_command(PlayerCommand::Seek { position_ms })
         .await

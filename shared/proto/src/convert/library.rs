@@ -307,12 +307,22 @@ pub fn lyrics_from_proto(value: &Lyrics) -> api::LyricsView {
 pub fn stats_to_proto(value: &api::StatsView) -> Stats {
     Stats {
         listen_counts: value.listen_counts.clone().into_iter().collect(),
+        ratings: value
+            .ratings
+            .iter()
+            .map(|(key, stars)| (key.clone(), u32::from(*stars)))
+            .collect(),
     }
 }
 
 pub fn stats_from_proto(value: &Stats) -> api::StatsView {
     api::StatsView {
         listen_counts: value.listen_counts.clone().into_iter().collect(),
+        ratings: value
+            .ratings
+            .iter()
+            .map(|(key, stars)| (key.clone(), u8::try_from(*stars).unwrap_or(u8::MAX)))
+            .collect(),
     }
 }
 
@@ -413,7 +423,7 @@ pub fn album_info_from_proto(value: &AlbumInfo) -> api::AlbumInfo {
         title: value.title.clone(),
         artist: value.artist.clone(),
         genre: value.genre.clone(),
-        year: value.year as u16,
+        year: year_from_proto(value.year),
         artist_key: value.artist_key.clone(),
         artwork: value.artwork.as_ref().and_then(artwork_ref_from_proto),
     }
@@ -450,6 +460,38 @@ pub fn artist_info_from_proto(value: &ArtistInfo) -> api::ArtistInfo {
         track_count: value.track_count,
         album_count: value.album_count,
         artwork: value.artwork.as_ref().and_then(artwork_ref_from_proto),
+    }
+}
+
+pub fn artist_about_to_proto(value: &api::ArtistInfoView) -> ArtistAbout {
+    ArtistAbout {
+        biography: value.biography.clone(),
+        image: value.image.as_ref().map(artwork_ref_to_proto),
+        similar: value
+            .similar
+            .iter()
+            .map(|artist| SimilarArtist {
+                name: artist.name.clone(),
+                key: artist.key.clone(),
+            })
+            .collect(),
+        link: value.link.clone(),
+    }
+}
+
+pub fn artist_about_from_proto(value: &ArtistAbout) -> api::ArtistInfoView {
+    api::ArtistInfoView {
+        biography: value.biography.clone(),
+        image: value.image.as_ref().and_then(artwork_ref_from_proto),
+        similar: value
+            .similar
+            .iter()
+            .map(|artist| api::SimilarArtist {
+                name: artist.name.clone(),
+                key: artist.key.clone(),
+            })
+            .collect(),
+        link: value.link.clone(),
     }
 }
 
@@ -563,9 +605,59 @@ pub fn artist_detail_from_proto(value: &ArtistDetail) -> Option<api::ArtistDetai
     })
 }
 
+pub fn letter_index_to_proto(value: &[api::LetterOffset]) -> LetterIndex {
+    LetterIndex {
+        letters: value
+            .iter()
+            .map(|entry| LetterOffset {
+                letter: entry.letter.to_string(),
+                offset: entry.offset,
+            })
+            .collect(),
+    }
+}
+
+pub fn letter_index_from_proto(value: &LetterIndex) -> Vec<api::LetterOffset> {
+    value
+        .letters
+        .iter()
+        .filter_map(|entry| {
+            Some(api::LetterOffset {
+                letter: entry.letter.chars().next()?,
+                offset: entry.offset,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_letter_index_round_trips_and_skips_empty_letters() {
+        let index = vec![
+            api::LetterOffset {
+                letter: '#',
+                offset: 0,
+            },
+            api::LetterOffset {
+                letter: 'B',
+                offset: 41,
+            },
+        ];
+        assert_eq!(
+            letter_index_from_proto(&letter_index_to_proto(&index)),
+            index
+        );
+        let blank = LetterIndex {
+            letters: vec![LetterOffset {
+                letter: String::new(),
+                offset: 3,
+            }],
+        };
+        assert!(letter_index_from_proto(&blank).is_empty());
+    }
 
     #[test]
     fn a_search_and_its_suggestions_round_trip() {
@@ -674,6 +766,40 @@ mod tests {
     }
 
     #[test]
+    fn artist_info_round_trips() {
+        let info = api::ArtistInfoView {
+            biography: Some("Plays jazz.".into()),
+            image: Some(api::ArtworkRef::new(
+                api::ArtworkTarget::Catalog("artist-info:ar-1".into()),
+                7,
+            )),
+            similar: vec![
+                api::SimilarArtist {
+                    name: "Boris".into(),
+                    key: Some("ar-2".into()),
+                },
+                api::SimilarArtist {
+                    name: "Nobody".into(),
+                    key: None,
+                },
+            ],
+            link: Some("https://www.last.fm/music/Ada".into()),
+        };
+        assert_eq!(info, artist_about_from_proto(&artist_about_to_proto(&info)));
+        let bare = api::ArtistInfoView::default();
+        assert_eq!(bare, artist_about_from_proto(&artist_about_to_proto(&bare)));
+    }
+
+    #[test]
+    fn stats_carry_play_counts_and_star_ratings() {
+        let stats = api::StatsView {
+            listen_counts: [("local:a".to_string(), 7)].into(),
+            ratings: [("a".to_string(), 5), ("b".to_string(), 1)].into(),
+        };
+        assert_eq!(stats, stats_from_proto(&stats_to_proto(&stats)));
+    }
+
+    #[test]
     fn a_counterpart_of_no_version_is_dropped() {
         let mut wire = track_info_to_proto(&api::TrackInfo::default());
         wire.counterpart = Some(TrackCounterpart {
@@ -700,7 +826,7 @@ mod tests {
 
         let detail = api::ArtistDetail {
             info: api::ArtistInfo {
-                key: key.clone(),
+                key,
                 name: "Ada".into(),
                 track_count: 2,
                 album_count: 1,

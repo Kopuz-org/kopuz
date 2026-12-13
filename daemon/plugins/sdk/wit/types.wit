@@ -1,0 +1,216 @@
+interface types {
+    variant source-error {
+        /// The host falls back to its own behavior where it has one.
+        unsupported(string),
+        connectivity,
+        auth,
+        invalid-input(string),
+        backend(string),
+    }
+
+    enum auth-outcome {
+        valid,
+        expired,
+        unreachable,
+    }
+
+    record connection {
+        /// Which of the manifest's services the session is for.
+        service: string,
+        url: string,
+        token: string,
+        user-id: string,
+        device-id: string,
+        account: option<string>,
+        folders: list<string>,
+    }
+
+    record auth-session {
+        access-token: string,
+        user-id: string,
+    }
+
+    record artist-credit {
+        name: string,
+        id: option<string>,
+    }
+
+    record replay-gain {
+        track-gain-db: option<f32>,
+        track-peak: option<f32>,
+        album-gain-db: option<f32>,
+        album-peak: option<f32>,
+    }
+
+    record track {
+        item-id: string,
+        /// In the host's stored form; see the SDK's `cover` helpers.
+        cover: option<string>,
+        album-id: string,
+        title: string,
+        artist: string,
+        album: string,
+        duration-secs: u64,
+        sample-rate: u32,
+        bitrate-kbps: u32,
+        track-number: option<u32>,
+        disc-number: option<u32>,
+        musicbrainz-release-id: option<string>,
+        musicbrainz-recording-id: option<string>,
+        musicbrainz-track-id: option<string>,
+        playlist-item-id: option<string>,
+        artists: list<string>,
+        credits: list<artist-credit>,
+        replay-gain: replay-gain,
+        explicit: bool,
+        /// The account's plays on the server, which already include kopuz's own scrobbles.
+        play-count: option<u32>,
+        /// Unix seconds of the account's last play on the server.
+        last-played: option<s64>,
+        /// The account's 1 to 5 stars; none when unrated.
+        rating: option<u8>,
+    }
+
+    record album {
+        id: string,
+        title: string,
+        artist: string,
+        genre: string,
+        year: u16,
+        cover: option<string>,
+        artist-id: option<string>,
+    }
+
+    record artist-listing {
+        credit: artist-credit,
+        photo: option<string>,
+    }
+
+    record library-snapshot {
+        albums: list<album>,
+        tracks: list<track>,
+        artists: list<artist-listing>,
+    }
+
+    record search-results {
+        tracks: list<track>,
+        albums: list<album>,
+    }
+
+    record playlist-meta {
+        id: string,
+        name: string,
+        image-tag: option<string>,
+    }
+
+    record playlist-entry {
+        key: string,
+        playlist-item-id: option<string>,
+    }
+
+    record track-page {
+        tracks: list<track>,
+        next: option<string>,
+        /// What a radio or mix page was chosen by; none for any other page.
+        basis: option<mix-basis>,
+    }
+
+    /// How a radio or mix found its songs.
+    enum mix-basis {
+        /// Analysis of the audio itself, such as AudioMuse-AI's.
+        sonic,
+        /// Tags, listening data or a metadata service, such as Last.fm.
+        metadata,
+    }
+
+    /// What a mix starts from; each ref is an item id of that kind.
+    enum mix-seed {
+        album,
+        artist,
+        tracks,
+    }
+
+    record artist-info {
+        biography: option<string>,
+        /// In the host's stored cover form.
+        image: option<string>,
+        similar: list<artist-credit>,
+        /// A page about the artist elsewhere, such as Last.fm.
+        link: option<string>,
+    }
+
+    record radio-station {
+        id: string,
+        name: string,
+        stream-url: string,
+        homepage: option<string>,
+    }
+
+    record remote-play-queue {
+        tracks: list<track>,
+        current-id: option<string>,
+        position-ms: u64,
+        changed-by: option<string>,
+    }
+
+    enum stream-quality {
+        low,
+        normal,
+        high,
+    }
+
+    record stream-info {
+        url: string,
+        /// An HLS playlist of fMP4 AAC segments rather than a file.
+        hls: bool,
+        user-agent: option<string>,
+        duration-secs: option<u64>,
+        bitrate: option<u32>,
+        content-length: option<u64>,
+        loudness-db: option<f32>,
+    }
+
+    record storage-quota {
+        used-bytes: u64,
+        quota-bytes: u64,
+        remaining-bytes: u64,
+    }
+
+    /// An album on the source that an upload can join.
+    record upload-album {
+        id: string,
+        title: string,
+        artist: option<string>,
+    }
+
+    record upload-targets {
+        albums: list<upload-album>,
+        /// Whether `upload-album` is supported.
+        new-albums: bool,
+    }
+
+    record upload-file {
+        filename: string,
+        content: list<u8>,
+    }
+
+    enum check-step {
+        reach,
+        session,
+        signed-in-playback,
+        anonymous-playback,
+        playback-token,
+    }
+
+    enum check-outcome {
+        passed,
+        failed,
+        skipped,
+    }
+
+    record check {
+        step: check-step,
+        outcome: check-outcome,
+        detail: string,
+    }
+}

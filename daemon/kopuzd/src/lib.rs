@@ -100,18 +100,6 @@ pub async fn configured_listen(core: &Core) -> Option<std::net::SocketAddr> {
     address
 }
 
-/// Bind `address`, then hand back the future that serves the core over TCP on it until the server stops.
-pub async fn listen_tcp(
-    core: &Core,
-    address: std::net::SocketAddr,
-) -> std::io::Result<impl std::future::Future<Output = std::io::Result<()>> + use<>> {
-    let listener = bind_tcp(address).await?;
-    Ok(serve_tcp(
-        listener,
-        state(core, None, &service::Clients::default()),
-    ))
-}
-
 async fn bind_tcp(address: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(bound = %listener.local_addr()?, "kopuzd listening on tcp");
@@ -148,6 +136,7 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
     let mut playing = playing_now().await;
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
     let mut idle_since: Option<Instant> = None;
+    let mut alone_since: Option<Instant> = None;
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -158,13 +147,28 @@ async fn apps_gone(exit_with_app: bool, core: &Core, clients: &service::Clients)
                     return std::future::pending().await;
                 }
             },
-            _ = tick.tick() => match clients.count() == 0 && !playing {
+            _ = tick.tick() => {
+                match clients.count() == 0 && playing {
+                    true if alone_since.get_or_insert_with(Instant::now).elapsed()
+                        >= APP_GONE_AFTER =>
+                    {
+                        tracing::info!("every app is gone with music still playing; pausing it");
+                        if let Err(error) = core.api.player_command(api::PlayerCommand::Pause).await {
+                            tracing::warn!(%error, "could not pause the orphaned playback");
+                        }
+                        alone_since = None;
+                    }
+                    true => {}
+                    false => alone_since = None,
+                }
+                match clients.count() == 0 && !playing {
                 true if idle_since.get_or_insert_with(Instant::now).elapsed() >= APP_GONE_AFTER => {
                     return;
                 }
                 true => {}
                 false => idle_since = None,
-            },
+                }
+            }
         }
     }
 }
@@ -290,6 +294,42 @@ fn log_dir() -> Option<PathBuf> {
     )
 }
 
+/// A click on Now Playing opens the helper app kopuzd runs as, so it opens the
+/// app around it; a quit takes the same way out as SIGTERM.
+#[cfg(target_os = "macos")]
+fn helper_app_event(event: player::systemint::HelperAppEvent) {
+    use player::systemint::HelperAppEvent;
+    match event {
+        HelperAppEvent::Open => {
+            // Opening the bundle kopuzd itself runs from would deliver this event
+            // again, without end. Canonical, so a path that reaches the helper
+            // through `..` still resolves to the app around it.
+            let Some(app) = std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .ok()
+                .and_then(|exe| {
+                    let app = updates::mac_bundle_of(&exe)?;
+                    (!exe.starts_with(app.join("Contents/MacOS"))).then_some(app)
+                })
+            else {
+                return;
+            };
+            std::thread::spawn(move || {
+                if let Err(error) = std::process::Command::new("/usr/bin/open")
+                    .arg(&app)
+                    .status()
+                {
+                    tracing::warn!(%error, app = %app.display(), "could not open the app");
+                }
+            });
+        }
+        // SAFETY: raise only signals this process; run() handles SIGTERM.
+        HelperAppEvent::Quit => unsafe {
+            libc::raise(libc::SIGTERM);
+        },
+    }
+}
+
 /// Build a runtime and run the daemon to completion.
 ///
 /// macOS Now Playing and the media-key command center need the process main
@@ -308,18 +348,26 @@ pub fn block_on_run(args: ServeArgs) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         player::systemint::init();
+        player::systemint::register_helper_app(helper_app_event);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<Result<(), String>>(1);
         std::thread::spawn(move || {
-            let code = match runtime.block_on(run(args)) {
-                Ok(()) => 0,
-                Err(error) => {
-                    tracing::error!(%error, "kopuzd exited with an error");
-                    1
-                }
-            };
-            std::process::exit(code);
+            let result = runtime.block_on(run(args)).map_err(|e| e.to_string());
+            runtime.shutdown_background();
+            let _ = done_tx.send(result);
         });
-        player::systemint::park_main_loop();
-        Ok(())
+        let mut outcome = Ok(());
+        player::systemint::park_main_loop_until(|| match done_rx.try_recv() {
+            Ok(result) => {
+                outcome = result;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                outcome = Err("the daemon thread stopped without finishing".to_string());
+                true
+            }
+        });
+        outcome.map_err(Into::into)
     }
 
     #[cfg(not(target_os = "macos"))]

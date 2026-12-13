@@ -7,7 +7,7 @@
 //! configure them, and calls the mutating methods to change what is
 //! configured. No credential ever appears here; the daemon holds them.
 
-use crate::schema::{FieldSpec, FieldValue, Icon, Problem, Text};
+use crate::schema::{ChoiceOption, FieldSpec, FieldValue, Icon, Problem, Text};
 
 /// How much of a playlist a source lets a client change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -50,6 +50,8 @@ pub struct PageEntry {
     pub id: String,
     pub label: Text,
     pub icon: Icon,
+    /// Discover's landing previews this page as a row.
+    pub landing: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -107,6 +109,17 @@ pub struct SourceCapabilities {
     pub watch_history: bool,
     /// Every play of its tracks goes through kopuz, so kopuz's play counts are its whole listening history.
     pub complete_play_history: bool,
+    /// The account can rate tracks and albums.
+    pub ratings: bool,
+    pub artist_info: bool,
+    /// It lists internet radio stations.
+    pub radio_stations: bool,
+    /// It finds songs leading from one track to another.
+    pub sonic_path: bool,
+    pub album_radio: bool,
+    pub artist_radio: bool,
+    /// A mix of several tracks.
+    pub mix_radio: bool,
     pub playlists: PlaylistCapability,
     pub artists: ArtistPresentation,
     pub albums: AlbumPresentation,
@@ -140,6 +153,8 @@ pub struct ServiceInfo {
     /// A colour to tint its rows with.
     pub accent: String,
     pub experimental: bool,
+    /// Tagged as sponsored where sources are picked.
+    pub sponsored: bool,
     pub fields: Vec<FieldSpec>,
 }
 
@@ -266,7 +281,7 @@ pub enum ServerProbe {
 
 /// Write-only: a secret a client obtained out of band. No response ever
 /// contains these values.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CredentialProvision {
     pub server_id: String,
     pub secret: String,
@@ -274,12 +289,33 @@ pub struct CredentialProvision {
     pub browser: Option<String>,
 }
 
+impl std::fmt::Debug for CredentialProvision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CredentialProvision")
+            .field("server_id", &self.server_id)
+            .field("secret", &"<redacted>")
+            .field("user_id", &self.user_id)
+            .field("browser", &self.browser)
+            .finish()
+    }
+}
+
 /// Write-only username/password sign-in, for servers that take one.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SourceLoginRequest {
     pub server_id: String,
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for SourceLoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SourceLoginRequest")
+            .field("server_id", &self.server_id)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -334,6 +370,58 @@ pub struct IntegrationInfo {
     pub fields: Vec<FieldSpec>,
 }
 
+/// What a running integration plugin shows right now: its sections of live
+/// controls. The plugin chooses the words, so they are not translated.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IntegrationPanel {
+    pub id: String,
+    pub name: Text,
+    pub sections: Vec<PanelSection>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PanelSection {
+    /// Stable within the integration, such as a device's id; empty for the
+    /// integration's own section.
+    pub key: String,
+    pub title: String,
+    pub controls: Vec<PanelControl>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PanelControl {
+    /// Stable within its section; acting names it.
+    pub key: String,
+    pub label: String,
+    pub kind: PanelControlKind,
+    /// A meter's level from 0 to 1, a toggle's 0 or 1, a slider's position.
+    pub value: f32,
+    /// A status line's words, or a choice's selected option.
+    pub text: String,
+    /// Also offered from the player, not only in settings.
+    pub quick: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum PanelControlKind {
+    /// A line of text.
+    #[default]
+    Status,
+    /// A level from 0 to 1, redrawn as it changes.
+    Meter,
+    /// Pressing it acts with value 0.
+    Button,
+    Toggle,
+    Slider {
+        min: f32,
+        max: f32,
+        step: f32,
+    },
+    Choice {
+        options: Vec<ChoiceOption>,
+    },
+}
+
 /// One step of a connection test, in the order it ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionCheck {
@@ -379,6 +467,39 @@ pub struct StorageQuota {
 
 pub struct TrackUpload {
     pub source_id: String,
+    pub filename: String,
+    pub content: Vec<u8>,
+    /// The id of an [`UploadAlbum`] to file the track into. `None` leaves
+    /// the album to what the file's own tags say.
+    pub album: Option<String>,
+}
+
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// Where an upload to a source can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadTargets {
+    pub albums: Vec<UploadAlbum>,
+    /// Whether the source takes an [`AlbumUpload`].
+    pub new_albums: bool,
+}
+
+/// Several files sent together as one new album. Their sizes add up to no
+/// more than [`MAX_MUSIC_UPLOAD_BYTES`].
+pub struct AlbumUpload {
+    pub source_id: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub files: Vec<UploadFile>,
+}
+
+pub struct UploadFile {
     pub filename: String,
     pub content: Vec<u8>,
 }

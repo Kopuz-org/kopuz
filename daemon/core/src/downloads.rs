@@ -179,9 +179,16 @@ impl DownloadsService {
                 ..Default::default()
             };
         }
+        let clear_batch = || {
+            if let Ok(mut batch) = self.batch.lock() {
+                batch.active = None;
+                batch.queued.clear();
+            }
+        };
         let mut failed: Vec<String> = Vec::new();
         for (index, key) in keys.iter().enumerate() {
             if ctx.cancelled() {
+                clear_batch();
                 return Ok(());
             }
             ctx.progress(
@@ -196,6 +203,7 @@ impl DownloadsService {
             }
             if let Err(error) = self.download_one(ctx, &source, &sources.active, key).await {
                 if ctx.cancelled() {
+                    clear_batch();
                     return Ok(());
                 }
                 tracing::warn!(%error, %key, "download failed");
@@ -205,10 +213,7 @@ impl DownloadsService {
                 }
             }
         }
-        if let Ok(mut batch) = self.batch.lock() {
-            batch.active = None;
-            batch.queued.clear();
-        }
+        clear_batch();
         ctx.progress("done", Some(total), Some(total), None);
         if failed.is_empty() {
             Ok(())

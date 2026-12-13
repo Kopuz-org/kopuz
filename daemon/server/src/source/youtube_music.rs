@@ -130,6 +130,10 @@ impl MediaSource for YtSource {
             explicit_flags: true,
             watch_history: self.client.is_authenticated(),
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: if self.client.is_authenticated() {
                 LibraryActions::ALL
             } else {
@@ -219,7 +223,7 @@ impl MediaSource for YtSource {
     }
 
     async fn accounts(&self) -> Result<Vec<SourceAccount>, SourceError> {
-        let listed = self.client.accounts().await?;
+        let listed = self.client.accounts().await.map_err(session_error)?;
         let chosen = self.account.as_deref();
         Ok(listed
             .into_iter()
@@ -341,37 +345,43 @@ impl MediaSource for YtSource {
     }
 
     fn catalog_pages(&self) -> Vec<CatalogPageEntry> {
-        let page = |id: &str, label, icon| CatalogPageEntry {
+        let page = |id: &str, label, icon, landing: bool| CatalogPageEntry {
             id: id.to_string(),
             label,
             icon,
+            landing,
         };
         let mut pages = vec![
-            page(discover::HOME, "home", "fa-solid fa-house"),
+            page(discover::HOME, "home", "fa-solid fa-house", false),
             page(
                 browse::EXPLORE,
                 "catalog_page_explore",
                 "fa-solid fa-compass",
+                false,
             ),
             page(
                 browse::NEW_RELEASES,
                 "new_releases",
                 "fa-solid fa-compact-disc",
+                true,
             ),
             page(
                 browse::CHARTS,
                 "catalog_page_charts",
                 "fa-solid fa-chart-simple",
+                true,
             ),
             page(
                 browse::MOODS,
                 "catalog_page_moods",
                 "fa-solid fa-masks-theater",
+                true,
             ),
             page(
                 browse::PODCASTS,
                 "catalog_page_podcasts",
                 "fa-solid fa-podcast",
+                false,
             ),
         ];
         if self.client.is_authenticated() {
@@ -380,36 +390,43 @@ impl MediaSource for YtSource {
                     browse::LIBRARY_SONGS,
                     "catalog_page_library_songs",
                     "fa-solid fa-music",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ALBUMS,
                     "catalog_page_library_albums",
                     "fa-solid fa-record-vinyl",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ARTISTS,
                     "catalog_page_library_artists",
                     "fa-solid fa-microphone",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_SUBSCRIPTIONS,
                     "catalog_page_subscriptions",
                     "fa-solid fa-user-check",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_PODCASTS,
                     "catalog_page_library_podcasts",
                     "fa-solid fa-podcast",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_UPLOADS,
                     "catalog_page_uploads",
                     "fa-solid fa-upload",
+                    false,
                 ),
                 page(
                     browse::HISTORY,
                     "catalog_page_history",
                     "fa-solid fa-clock-rotate-left",
+                    false,
                 ),
             ]);
         }
@@ -811,7 +828,8 @@ impl MediaSource for YtSource {
             .stream_liked_songs(|page| {
                 ids.extend(page.into_iter().map(|t| t.id.key().into_owned()));
             })
-            .await?;
+            .await
+            .map_err(session_error)?;
         Ok(ids)
     }
 
@@ -828,7 +846,8 @@ impl MediaSource for YtSource {
         let mut out: Vec<PlaylistMeta> = self
             .client
             .list_playlists()
-            .await?
+            .await
+            .map_err(session_error)?
             .into_iter()
             .map(|s| PlaylistMeta {
                 id: s.id,
@@ -863,7 +882,6 @@ impl MediaSource for YtSource {
         if playlist_id == LIKED_MUSIC_ID {
             return self.liked_music_entries().await;
         }
-        // The YT client already returns typed tracks.
         Ok(self.client.get_playlist_entries(playlist_id).await?)
     }
 
@@ -897,7 +915,11 @@ impl MediaSource for YtSource {
         &self,
         cursor: Option<String>,
     ) -> Result<FavoritesPage, SourceError> {
-        let (tracks, next) = self.client.liked_songs_page(cursor.as_deref()).await?;
+        let (tracks, next) = self
+            .client
+            .liked_songs_page(cursor.as_deref())
+            .await
+            .map_err(session_error)?;
         Ok(FavoritesPage { tracks, next })
     }
 }
@@ -942,6 +964,7 @@ fn radio_page(page: crate::ytmusic::mix::MixPage) -> RadioPage {
     RadioPage {
         tracks: page.tracks,
         more,
+        basis: None,
     }
 }
 

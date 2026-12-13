@@ -1,4 +1,4 @@
-use crate::manifest::{ManifestError, StationManifest};
+use crate::manifest::{ManifestError, SOURCE_STATION_PREFIX, StationManifest};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,9 @@ pub enum IndexError {
     EmptyDescription,
     #[error("Registry must contain at least one station")]
     NoStations,
-    #[error("Station ID must contain only alphanumeric characters, underscores, and dashes: {0}")]
+    #[error(
+        "Station ID must contain only alphanumeric characters, underscores, and dashes, and not start with \"server-\": {0}"
+    )]
     InvalidStationId(String),
     #[error("Manifest URL cannot be empty for station: {0}")]
     InvalidManifestUrl(String),
@@ -50,6 +52,7 @@ impl RegistryIndex {
         }
         for station in &self.stations {
             if station.id.trim().is_empty()
+                || station.id.starts_with(SOURCE_STATION_PREFIX)
                 || !station
                     .id
                     .chars()
@@ -89,21 +92,16 @@ async fn fetch_content(
 ) -> Result<(String, String), RegistryError> {
     let is_http = |s: &str| s.starts_with("http://") || s.starts_with("https://");
 
-    if is_http(url_or_path) || base_url_or_dir.is_some_and(is_http) {
-        {
-            let url = if is_http(url_or_path) {
-                url_or_path.to_string()
-            } else {
-                let base = base_url_or_dir
-                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
-                    .ok_or_else(|| {
-                        RegistryError::InvalidUrl(
-                            "Relative manifest URL requires an HTTP(S) base URL".to_string(),
-                        )
-                    })?;
-                format!("{}/{}", base, url_or_path.trim_start_matches("./"))
-            };
+    let http_url = if is_http(url_or_path) {
+        Some(url_or_path.to_string())
+    } else {
+        base_url_or_dir
+            .filter(|s| is_http(s))
+            .map(|base| format!("{}/{}", base, url_or_path.trim_start_matches("./")))
+    };
 
+    if let Some(url) = http_url {
+        {
             let client = utils::http::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -113,6 +111,8 @@ async fn fetch_content(
                 .get(&url)
                 .send()
                 .await
+                .map_err(|e| RegistryError::Network(e.to_string()))?
+                .error_for_status()
                 .map_err(|e| RegistryError::Network(e.to_string()))?
                 .text()
                 .await
@@ -197,6 +197,7 @@ impl StationRegistry {
                                 tracing::warn!("{}", msg);
                                 station_errors.push(msg);
                             } else {
+                                self.runtime_ids.remove(&manifest.id);
                                 self.stations.insert(manifest.id.clone(), manifest);
                             }
                         }
@@ -239,11 +240,10 @@ impl StationRegistry {
         self.stations.insert(manifest.id.clone(), manifest);
     }
 
-    /// Demote a pinned station back to a runtime insert; stays playable.
-    pub fn unpin_station(&mut self, id: &str) {
-        if self.stations.contains_key(id) {
-            self.runtime_ids.insert(id.to_string());
-        }
+    /// Forget a station, wherever it came from.
+    pub fn remove(&mut self, id: &str) {
+        self.runtime_ids.remove(id);
+        self.stations.remove(id);
     }
 
     /// True when the station shows in the curated (Selected) list.
@@ -253,17 +253,6 @@ impl StationRegistry {
 
     pub fn all_stations(&self) -> Vec<&StationManifest> {
         let mut vec: Vec<_> = self.stations.values().collect();
-        vec.sort_by(|a, b| a.name.cmp(&b.name));
-        vec
-    }
-
-    /// Stations from imported JSON registries, without runtime inserts.
-    pub fn registry_stations(&self) -> Vec<&StationManifest> {
-        let mut vec: Vec<_> = self
-            .stations
-            .values()
-            .filter(|m| !self.runtime_ids.contains(&m.id))
-            .collect();
         vec.sort_by(|a, b| a.name.cmp(&b.name));
         vec
     }
@@ -339,18 +328,11 @@ mod tests {
 
         assert!(registry.get("browser-uuid").is_some());
         assert_eq!(registry.all_stations().len(), 1);
-        assert!(registry.registry_stations().is_empty());
         assert!(!registry.is_registry_station("browser-uuid"));
 
         let manifest = registry.get("browser-uuid").unwrap().clone();
         registry.pin_manifest(manifest);
         assert!(registry.is_registry_station("browser-uuid"));
-        assert_eq!(registry.registry_stations().len(), 1);
-
-        registry.unpin_station("browser-uuid");
-        assert!(!registry.is_registry_station("browser-uuid"));
-        assert!(registry.registry_stations().is_empty());
-        assert!(registry.get("browser-uuid").is_some());
     }
 
     #[test]
@@ -391,5 +373,31 @@ mod tests {
             index.validate(),
             Err(IndexError::InvalidStationId(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_registry_cannot_claim_a_source_station_id() {
+        let dir = tempdir().unwrap();
+        let index_path = dir.path().join("index.json");
+        let index_json = r#"{
+            "registry_name": "Test Registry",
+            "description": "Test",
+            "stations": [{ "id": "server-r-1", "manifest_url": "./s.json" }]
+        }"#;
+        let manifest_json = r#"{
+            "schema_version": "1.0",
+            "id": "server-r-1",
+            "name": "Test Station",
+            "description": "Test",
+            "streams": [{ "id": "main", "name": "Main", "url": "https://example.com/s" }]
+        }"#;
+        fs::write(&index_path, index_json).unwrap();
+        fs::write(dir.path().join("s.json"), manifest_json).unwrap();
+
+        let mut registry = StationRegistry::new();
+        let result = registry.import_registry(index_path.to_str().unwrap()).await;
+
+        assert!(result.is_err());
+        assert!(registry.get("server-r-1").is_none());
     }
 }

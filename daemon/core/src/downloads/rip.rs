@@ -150,11 +150,14 @@ async fn rip_track(
         return Ok(());
     }
     // Reopening validates the disc-specific key before every track, including after a swap.
-    let stream = source
-        .open_stream(&key, None)
+    // A disc has one format; the quality is not read.
+    let opened = source
+        .open_stream(&key, config::StreamQuality::default(), None)
         .await
-        .map_err(io_error)?
-        .ok_or_else(|| ApiError::unsupported("native audio extraction"))?;
+        .map_err(io_error)?;
+    let server::source::Opened::Native(stream) = opened else {
+        return Err(ApiError::unsupported("native audio extraction"));
+    };
     let expected = stream
         .byte_len()
         .ok_or_else(|| ApiError::invalid_input("CD track length is unknown"))?;

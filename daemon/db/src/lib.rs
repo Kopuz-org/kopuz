@@ -84,7 +84,7 @@ pub enum TrackSort {
     Album,
     /// Most-recently-added first (insertion order).
     DateAdded,
-    /// Most-played first (`listen_counts` join), ties by title.
+    /// Most-played first (`play_counts` join), ties by title.
     PlayCount,
     /// Disc → track → title: the order an album plays in.
     TrackNumber,
@@ -171,8 +171,7 @@ pub struct ArtistQuery {
     pub sort: Vec<config::SortCriterion<config::ArtistSortField>>,
 }
 
-/// Errors surfaced by the storage layer. String-wrapped so the type is identical
-/// on native and wasm (sqlx isn't compiled for wasm).
+/// Errors surfaced by the storage layer.
 #[derive(Debug, Clone)]
 pub enum DbError {
     Backend(String),
@@ -223,6 +222,12 @@ pub struct ArtistRow {
     pub albums: u32,
 }
 
+/// The most one plugin-stored value may hold.
+pub const MAX_PLUGIN_VALUE_BYTES: usize = 64 * 1024;
+
+/// The most one plugin's store may hold, keys and values.
+pub const MAX_PLUGIN_STORE_BYTES: usize = 16 * 1024 * 1024;
+
 /// One track kept from its own stream for offline listening; a download is an `offline_tracks` row instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedTrackRow {
@@ -239,6 +244,37 @@ pub struct CachedTrackRow {
     pub last_played_at: i64,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListeningRows {
+    pub plays: u32,
+    pub seconds: u64,
+    pub tracks: Vec<TrackPlays>,
+    pub artists: Vec<NamePlays>,
+    pub albums: Vec<NamePlays>,
+    pub days: Vec<DayPlays>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackPlays {
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub plays: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamePlays {
+    pub name: String,
+    pub detail: String,
+    pub plays: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DayPlays {
+    pub day: i64,
+    pub plays: u32,
+}
+
 /// One track's play count, and when it was last played.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayRecord {
@@ -246,6 +282,35 @@ pub struct PlayRecord {
     pub count: u64,
     /// Unix seconds; `None` for a play counted before times were kept that had already left the recent history, so long ago.
     pub last_played_at: Option<i64>,
+}
+
+/// One pending E2EE sync operation queued locally before pushing to Kopuzer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubOutboxOp {
+    pub client_seq: u64,
+    pub hlc_ms: i64,
+    pub namespace: String,
+    pub payload_json: String,
+}
+
+/// Sync cursor persisted per `(user_id, hub_url)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HubSyncCursor {
+    pub last_server_seq: u64,
+    pub next_client_seq: u64,
+    pub last_synced_at: i64,
+}
+
+/// What a source's server reports for one track and the signed-in account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerTrackStats {
+    pub track_key: String,
+    /// The server's plays, kopuz's own scrobbles included.
+    pub play_count: Option<u32>,
+    /// Unix seconds.
+    pub last_played_at: Option<i64>,
+    /// 1 to 5 stars.
+    pub rating: Option<u8>,
 }
 
 /// Per-artist images: `(overrides, photos)`. `overrides` are user-set custom
@@ -329,6 +394,17 @@ pub trait ReadStore: Send + Sync {
     /// This source's recently-played track keys, newest first (capped).
     async fn recently_played(&self, source: &Source, limit: u32) -> Result<Vec<String>, DbError>;
 
+    async fn listening(
+        &self,
+        source: &Source,
+        since: Option<i64>,
+    ) -> Result<ListeningRows, DbError>;
+
+    async fn artist_keys_by_name(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, String>, DbError>;
+
     /// One representative (first-inserted) track per artist, artist A→Z — for
     /// artist tiles that need a cover without pulling the whole source.
     async fn artist_sample_tracks(
@@ -363,6 +439,9 @@ pub trait ReadStore: Send + Sync {
         query: &ArtistQuery,
         page: Page,
     ) -> Result<Listing<ArtistRow>, DbError>;
+
+    /// Every name `query` selects, in its order, for the jump rail's letter offsets.
+    async fn artist_sort_names(&self, query: &ArtistQuery) -> Result<Vec<String>, DbError>;
 
     /// What each artist renders without a photo: its first covered album, else its first credited track's cover.
     async fn artist_fallback_covers(
@@ -399,6 +478,9 @@ pub trait ReadStore: Send + Sync {
         query: &AlbumQuery,
         page: Page,
     ) -> Result<Listing<reader::Album>, DbError>;
+
+    /// Every title `query` selects, in its order, for the jump rail's letter offsets.
+    async fn album_sort_titles(&self, query: &AlbumQuery) -> Result<Vec<String>, DbError>;
 
     /// At most `limit` albums for a source, most recently added first, on the
     /// same order as [`TrackSort::DateAdded`]. It is its own query because
@@ -451,14 +533,6 @@ pub trait ReadStore: Send + Sync {
     /// Whether Discord presence stays up while playback is paused; `None` until it was toggled.
     async fn discord_presence_paused(&self) -> Result<Option<bool>, DbError>;
 
-    /// Store one server's credentials on their own, whether or not it is active.
-    async fn set_server_credentials(
-        &self,
-        id: &str,
-        access_token: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<(), DbError>;
-
     /// What the lyrics cache holds for `cache_key`.
     async fn cached_lyrics(&self, cache_key: &str) -> Result<Option<CachedLyrics>, DbError>;
 
@@ -493,6 +567,12 @@ pub trait ReadStore: Send + Sync {
     /// Every played track of `source`, most played first.
     async fn play_history(&self, source: &Source) -> Result<Vec<PlayRecord>, DbError>;
 
+    /// `source`'s rated tracks: track key to 1-5 stars.
+    async fn server_ratings(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, u8>, DbError>;
+
     /// `server_id`'s favorite refs with the Unix second each was liked.
     async fn favorites_liked_at(&self, server_id: &str) -> Result<Vec<(String, i64)>, DbError>;
 
@@ -513,7 +593,7 @@ pub trait ReadStore: Send + Sync {
 }
 
 /// The persistence API: every mutation plus admin/dev ops, layered on top of the
-/// read-only [`ReadStore`]. One impl per target (sqlx native / in-mem stub).
+/// read-only [`ReadStore`].
 #[async_trait::async_trait]
 pub trait Storage: ReadStore {
     /// Create the app_state row if nothing has yet, so an install whose settings were saved never reads as unconfigured.
@@ -545,10 +625,18 @@ pub trait Storage: ReadStore {
 
     async fn set_discord_presence_paused(&self, paused: bool) -> Result<(), DbError>;
 
+    /// Store one server's credentials on their own, whether or not it is active.
+    async fn set_server_credentials(
+        &self,
+        id: &str,
+        access_token: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<(), DbError>;
+
     /// One-shot import of the legacy `*.json` store at `config_dir` into the DB,
     /// then rename each imported file to `*.json.bak` and drop a sentinel. No-op
     /// if the DB already holds data or the sentinel exists. Idempotent; safe to
-    /// call on every launch. (Native only; the wasm stub no-ops.)
+    /// call on every launch.
     async fn import_legacy_json(
         &self,
         config_dir: &std::path::Path,
@@ -562,12 +650,11 @@ pub trait Storage: ReadStore {
     /// Delete tracks by key for a source. Returns rows removed.
     async fn delete_tracks(&self, source: &Source, keys: &[String]) -> Result<u64, DbError>;
 
-    /// Delete an album AND its tracks (matches the legacy `Library::remove_album`).
+    /// Delete an album and its tracks.
     async fn delete_album(&self, source: &Source, album_id: &str) -> Result<(), DbError>;
 
     /// After a full sync: drop this source's tracks/albums that were NOT in the
-    /// sync (`keep_*` = the synced identities). The sync-side replacement for
-    /// the old clear-and-repopulate.
+    /// sync (`keep_*` = the synced identities).
     async fn prune_source(
         &self,
         source: &Source,
@@ -705,6 +792,39 @@ pub trait Storage: ReadStore {
     /// Increment one track's play count in its source partition.
     async fn bump_listen_count(&self, source: &Source, track_key: &str) -> Result<(), DbError>;
 
+    /// kopuz's own plays per track key, before any server count is merged in.
+    async fn local_play_counts(
+        &self,
+        source: &Source,
+    ) -> Result<std::collections::HashMap<String, i64>, DbError>;
+
+    /// Replace everything `source`'s server reported, as a sync does. `fetched_at` is when
+    /// the report was read, in unix seconds; a rating set since stays. `local_plays` is
+    /// [`Self::local_play_counts`] as of that read: the report holds plays up to it, so
+    /// only plays after it add to the server's count.
+    async fn replace_server_track_stats(
+        &self,
+        source: &Source,
+        stats: &[ServerTrackStats],
+        fetched_at: i64,
+        local_plays: &std::collections::HashMap<String, i64>,
+    ) -> Result<(), DbError>;
+
+    /// One track's stars, `None` to clear, after the server took them.
+    async fn set_server_rating(
+        &self,
+        source: &Source,
+        track_key: &str,
+        rating: Option<u8>,
+    ) -> Result<(), DbError>;
+    /// Blend remote play counts and timestamps into local listening history
+    /// without losing local plays or duplicating events on re-sync.
+    async fn merge_remote_play_history(
+        &self,
+        source: &Source,
+        records: &[PlayRecord],
+    ) -> Result<usize, DbError>;
+
     /// Record a play for this source's recently-played history (caps + trims).
     async fn push_recent(&self, source: &Source, track_key: &str) -> Result<(), DbError>;
 
@@ -719,6 +839,71 @@ pub trait Storage: ReadStore {
 
     /// Forget these cached copies; their files are the caller's.
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError>;
+
+    /// What `plugin_id` kept under `key`; reading it counts as a use.
+    async fn plugin_store_get(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, DbError>;
+
+    /// Keep `value` for `plugin_id`, refused past [`MAX_PLUGIN_VALUE_BYTES`], and drop its
+    /// least recently used entries past [`MAX_PLUGIN_STORE_BYTES`].
+    async fn plugin_store_put(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value: &[u8],
+    ) -> Result<(), DbError>;
+
+    async fn plugin_store_remove(&self, plugin_id: &str, key: &str) -> Result<(), DbError>;
+
+    /// Drop `plugin_id`'s least recently used entries until `keep` are left.
+    async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError>;
+
+    async fn hub_sync_cursor(&self, user_id: &str, hub_url: &str)
+    -> Result<HubSyncCursor, DbError>;
+
+    async fn hub_sync_advance_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        last_server_seq: u64,
+        last_synced_at: i64,
+    ) -> Result<(), DbError>;
+
+    async fn hub_sync_enqueue_op(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payload_json: &str,
+        created_at: i64,
+    ) -> Result<u64, DbError>;
+
+    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<HubOutboxOp>, DbError>;
+
+    async fn hub_sync_pending_count(&self) -> Result<u64, DbError>;
+
+    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError>;
+
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError>;
+
+    async fn hub_sync_try_apply_lww(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+        tombstone: bool,
+    ) -> Result<bool, DbError>;
 
     /// Replace `source`'s stored queue, rows and all.
     async fn save_queue(&self, source: &Source, snap: &QueueSnapshot) -> Result<(), DbError>;
@@ -934,12 +1119,6 @@ pub fn default_db_path() -> std::path::PathBuf {
         "kopuz.db"
     };
     config_dir().join(name)
-}
-
-/// The RELEASE database path (`kopuz.db`), independent of build profile — the
-/// debug panel's "load release DB" source.
-pub fn release_db_path() -> std::path::PathBuf {
-    config_dir().join("kopuz.db")
 }
 
 /// `<config_dir>` for kopuz (matches the legacy JSON store location).

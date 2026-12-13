@@ -13,6 +13,7 @@
   "cover_art_darkening": 45,
   "cover_fetch_strategy": "MusicBrainzOnly",
   "crossfade_seconds": 4,
+  "smart_crossfade": true,
   "custom_background_path": "/home/me/Pictures/wall.png",
   "custom_font_path": "",
   "custom_themes": {
@@ -35,7 +36,6 @@
   "discord_presence_listen_button": true,
   "discord_presence_source": true,
   "discord_presence_upload_cover": false,
-  "enable_musixmatch_lyrics": false,
   "equalizer": {
     "bands": [
       -6.0,
@@ -55,6 +55,10 @@
   },
   "exclusive_output": false,
   "fullscreen_use_player_bar": false,
+  "hub_remote_control_enabled": true,
+  "hub_public_remote_control_enabled": false,
+  "hub_sync_enabled": true,
+  "hub_url": "https://public-sync.kopuz.moe",
   "language": "tr",
   "listen_address": "",
   "live_theme_path": "",
@@ -108,6 +112,7 @@
     "prevent_clipping": true
   },
   "romanize_lyrics": false,
+  "prefer_word_synced_lyrics": false,
   "sample_rate_mode": "System",
   "settings_layout": "Cd",
   "show_row_images": true,

@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
 # Usage: release-version.sh, from the repo root in a release job. Checks the pushed tag against the workspace version
 # and writes what the job builds to $GITHUB_OUTPUT.
-#
-#   v<ver>                     the release
-#   v<ver>-beta.N, v<ver>-rc.N a pre-release of it: both apps, stable flavour, published as a GitHub pre-release
-#   v<ver>-nightly.YYYYMMDD[.N] Kopuz Nightly, the GPUI app alone under its own name
-#
-# Cargo.toml keeps the version being worked towards, so a beta or nightly carries its tag's version in this build
-# only; nothing is committed. Shared by the bash, macOS and Windows (Git Bash) jobs, so only portable sed, and no
-# CR from a Windows jq.
 set -euo pipefail
 
 : "${GITHUB_OUTPUT:=/dev/stdout}"
 
 base="$(
   cargo metadata --no-deps --format-version 1 |
-    jq -r '.packages[] | select(.name == "kopuz-legacy") | .version' | tr -d '\r'
+    jq -r '.packages[] | select(.name == "kopuz-kopuzd") | .version' | tr -d '\r'
 )"
 base_re="${base//./\\.}"
 
@@ -43,13 +35,15 @@ if [[ "$channel" != release ]]; then
   cargo update -w
   stamped="$(
     cargo metadata --no-deps --format-version 1 |
-      jq -r '.packages[] | select(.name == "kopuz-legacy") | .version' | tr -d '\r'
+      jq -r '.packages[] | select(.name == "kopuz-kopuzd") | .version' | tr -d '\r'
   )"
   if [[ "$stamped" != "$version" ]]; then
-    echo "::error::Stamping ${version} into Cargo.toml left kopuz-legacy at ${stamped}"
+    echo "::error::Stamping ${version} into Cargo.toml left kopuz-kopuzd at ${stamped}"
     exit 1
   fi
 fi
+
+bash scripts/pin-frontend.sh apps/kopuz "$version"
 
 nightly=false
 prerelease=false

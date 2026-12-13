@@ -219,8 +219,9 @@ pub async fn saved_tracks_page(
     )
     .await?;
 
-    let tracks: Vec<Track> = body["items"]
-        .as_array()
+    let items = body["items"].as_array();
+    let raw_count = items.map_or(0, Vec::len);
+    let tracks: Vec<Track> = items
         .map(|items| {
             items
                 .iter()
@@ -228,7 +229,7 @@ pub async fn saved_tracks_page(
                 .collect()
         })
         .unwrap_or_default();
-    let next = next_offset(&body, offset, tracks.len());
+    let next = next_offset(&body, offset, raw_count);
     Ok((tracks, next))
 }
 
@@ -775,6 +776,7 @@ pub fn parse_track(item: &Value) -> Option<Track> {
         khz: 0,
         bitrate: 0,
         bit_depth: 0,
+        bpm: None,
         track_number: item["track_number"].as_u64().map(|n| n as u32),
         disc_number: item["disc_number"].as_u64().map(|n| n as u32),
         musicbrainz_release_id: None,

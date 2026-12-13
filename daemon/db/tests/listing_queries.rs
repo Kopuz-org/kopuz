@@ -21,6 +21,7 @@ fn track(key: &str, title: &str, artist: &str, album_id: &str) -> Track {
         khz: 44,
         bitrate: 320,
         bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -333,6 +334,47 @@ async fn albums_sort_each_field_in_both_directions() {
     assert_eq!(
         titles(&database, &ordered(AlbumSortField::RecentlyAdded, false)).await,
         ["Alpha", "Delta", "Epsilon", "100% Pure", "beta"]
+    );
+}
+
+#[tokio::test]
+async fn albums_sort_by_their_latest_play_here_or_on_the_server() {
+    let (database, _dir, source) = library().await;
+    // Delta was played here; Alpha's newest play was on the server, later.
+    database
+        .bump_listen_count(&source, "/d1.flac")
+        .await
+        .unwrap();
+    let later = i64::from(u32::MAX);
+    let stat = |key: &str, last_played_at| db::ServerTrackStats {
+        track_key: key.into(),
+        play_count: Some(1),
+        last_played_at: Some(last_played_at),
+        rating: None,
+    };
+    database
+        .replace_server_track_stats(
+            &source,
+            &[stat("/a2.flac", later), stat("/b1.flac", 10)],
+            i64::MAX,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    let ordered = |descending| AlbumQuery {
+        sort: sorted(AlbumSortField::LastPlayed, descending),
+        ..albums(&source)
+    };
+
+    assert_eq!(
+        titles(&database, &ordered(true)).await,
+        ["Alpha", "Delta", "beta", "100% Pure", "Epsilon"],
+        "never-played albums last, in the default order"
+    );
+    assert_eq!(
+        titles(&database, &ordered(false)).await,
+        ["beta", "Delta", "Alpha", "100% Pure", "Epsilon"],
+        "never-played albums last in either direction"
     );
 }
 
@@ -789,5 +831,27 @@ async fn the_cache_index_lists_least_recently_played_first_and_forgets_on_reques
     assert!(
         database.offline_tracks().await.unwrap().is_empty(),
         "the cache is not the downloads"
+    );
+}
+
+#[tokio::test]
+async fn sort_titles_follow_the_page_order_under_a_filter_and_a_descending_sort() {
+    let (database, _dir, source) = library().await;
+    let query = AlbumQuery {
+        year_from: Some(1990),
+        sort: sorted(AlbumSortField::Title, true),
+        ..albums(&source)
+    };
+    let letters = database.album_sort_titles(&query).await.unwrap();
+    assert_eq!(letters, ["Delta", "beta", "Alpha", "100% Pure"]);
+    assert_eq!(letters, titles(&database, &query).await);
+
+    let by_name = ArtistQuery {
+        sort: vec![crit(ArtistSortField::Name, true)],
+        ..artists(&source)
+    };
+    assert_eq!(
+        database.artist_sort_names(&by_name).await.unwrap(),
+        ["Cyd", "Boris", "Ada"]
     );
 }

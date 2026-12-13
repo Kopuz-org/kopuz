@@ -32,6 +32,7 @@ fn track(path: &str, artist: &str, credits: Vec<ArtistCredit>) -> Track {
         khz: 44100,
         bitrate: 900,
         bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,

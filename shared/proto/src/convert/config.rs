@@ -231,22 +231,6 @@ pub fn track_sort_field_from_proto(value: i32) -> config::TrackSortField {
     }
 }
 
-pub fn source_ref_to_proto(value: &config::Source) -> SourceRef {
-    let kind = match value {
-        config::Source::LocalLibrary(id) => source_ref::Kind::Folders(id.clone()),
-        config::Source::Server(id) => source_ref::Kind::Server(id.clone()),
-    };
-    SourceRef { kind: Some(kind) }
-}
-
-pub fn source_ref_from_proto(value: Option<&SourceRef>) -> config::Source {
-    match value.and_then(|value| value.kind.as_ref()) {
-        Some(source_ref::Kind::Folders(id)) => config::Source::LocalLibrary(id.clone()),
-        Some(source_ref::Kind::Server(id)) => config::Source::Server(id.clone()),
-        None => config::Source::default(),
-    }
-}
-
 pub fn saved_folder_source_to_proto(value: &config::SavedLocalSource) -> SavedFolderSource {
     SavedFolderSource {
         id: value.id.clone(),
@@ -402,6 +386,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         integrations,
         downloads,
         spotify,
+        hub,
         system,
     } = value;
     Config {
@@ -451,6 +436,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         autoplay_radio: playback.autoplay_radio,
         skip_explicit: playback.skip_explicit,
         pause_watch_history: playback.pause_watch_history,
+        smart_crossfade: Some(playback.smart_crossfade),
         player_bar_position: player_bar_position_to_proto(ui.player_bar_position) as i32,
         ui_style: ui_style_to_proto(ui.ui_style) as i32,
         settings_layout: settings_layout_to_proto(ui.settings_layout) as i32,
@@ -462,8 +448,8 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
             .map(registry_entry_to_proto)
             .collect(),
         prefer_local_lyrics: lyrics.prefer_local_lyrics,
-        enable_musixmatch_lyrics: lyrics.enable_musixmatch_lyrics,
         romanize_lyrics: lyrics.romanize_lyrics,
+        prefer_word_synced_lyrics: lyrics.prefer_word_synced_lyrics,
         lyrics_offset_ms: lyrics.lyrics_offset_ms,
         lyrics_offset_auto: lyrics.lyrics_offset_auto,
         lyrics_depth_blur: lyrics.lyrics_depth_blur,
@@ -479,6 +465,10 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         spotify_prefer_active_device: spotify.spotify_prefer_active_device,
         downloader_output_dir: downloads.downloader_output_dir.clone(),
         downloader_options: Some(downloader_options_to_proto(&downloads.downloader_options)),
+        hub_url: Some(hub.hub_url.clone()),
+        hub_sync_enabled: Some(hub.hub_sync_enabled),
+        hub_remote_control_enabled: Some(hub.hub_remote_control_enabled),
+        hub_public_remote_control_enabled: Some(hub.hub_public_remote_control_enabled),
     }
 }
 
@@ -499,6 +489,7 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
             autoplay_radio: value.autoplay_radio,
             skip_explicit: value.skip_explicit,
             pause_watch_history: value.pause_watch_history,
+            smart_crossfade: value.smart_crossfade.unwrap_or(true),
         },
         ui: config::Ui {
             theme: value.theme.clone(),
@@ -527,8 +518,8 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
         },
         lyrics: config::Lyrics {
             prefer_local_lyrics: value.prefer_local_lyrics,
-            enable_musixmatch_lyrics: value.enable_musixmatch_lyrics,
             romanize_lyrics: value.romanize_lyrics,
+            prefer_word_synced_lyrics: value.prefer_word_synced_lyrics,
             lyrics_offset_ms: value.lyrics_offset_ms,
             lyrics_offset_auto: value.lyrics_offset_auto,
             lyrics_depth_blur: value.lyrics_depth_blur,
@@ -570,6 +561,17 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
         spotify: config::Spotify {
             spotify_browser: value.spotify_browser.clone(),
             spotify_prefer_active_device: value.spotify_prefer_active_device,
+        },
+        hub: config::Hub {
+            hub_url: value
+                .hub_url
+                .clone()
+                .unwrap_or_else(|| config::DEFAULT_HUB_URL.to_string()),
+            hub_sync_enabled: value.hub_sync_enabled.unwrap_or(true),
+            hub_remote_control_enabled: value.hub_remote_control_enabled.unwrap_or(true),
+            hub_public_remote_control_enabled: value
+                .hub_public_remote_control_enabled
+                .unwrap_or(false),
         },
         system: config::System {
             tracing_enabled: value.tracing_enabled,
@@ -620,6 +622,18 @@ mod tests {
         }
         assert_eq!(ui_style_from_proto(1), config::UiStyle::Normal);
         assert_eq!(ui_style_from_proto(2), config::UiStyle::Vaxry);
+    }
+
+    #[test]
+    fn hosted_remote_control_is_opt_in_even_with_an_older_peer() {
+        let mut settings = config_from_proto(&Config::default());
+        assert!(!settings.hub.remote_control_enabled());
+        settings.hub.hub_public_remote_control_enabled = true;
+        settings.hub.hub_remote_control_enabled = false;
+        let bytes = config_to_proto(&settings).encode_to_vec();
+        let restored = config_from_proto(&Config::decode(bytes.as_slice()).unwrap());
+        assert!(restored.hub.remote_control_enabled());
+        assert!(!restored.hub.hub_remote_control_enabled);
     }
 
     #[test]

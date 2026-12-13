@@ -1,5 +1,9 @@
 use std::io::{Read, Seek};
 use std::path::Path;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::RegisterableAudioDecoder;
+use symphonia::core::errors::Result as DecodeResult;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSource;
 
@@ -36,6 +40,28 @@ impl MediaSource for ReadSeekSource {
 
     fn byte_len(&self) -> Option<u64> {
         self.len
+    }
+}
+
+/// Which decoder [`audio_decoder`] made: libopus leaves an OpusHead's output gain to its caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DecoderKind {
+    Symphonia,
+    Libopus,
+}
+
+/// A decoder for `params`: symphonia's own, else libopus for Opus.
+pub fn audio_decoder(
+    params: &AudioCodecParameters,
+    options: &AudioDecoderOptions,
+) -> DecodeResult<(Box<dyn AudioDecoder>, DecoderKind)> {
+    match symphonia::default::get_codecs().make_audio_decoder(params, options) {
+        Ok(decoder) => Ok((decoder, DecoderKind::Symphonia)),
+        Err(_) if params.codec == CODEC_ID_OPUS => {
+            symphonia_adapter_libopus::OpusDecoder::try_registry_new(params, options)
+                .map(|decoder| (decoder, DecoderKind::Libopus))
+        }
+        Err(error) => Err(error),
     }
 }
 

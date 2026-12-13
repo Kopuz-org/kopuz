@@ -48,6 +48,26 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.1" date="2026-12-13">
+      <description>
+        <p>Kopuz 1.2.1 adds support for Bandcamp purchases through Subsonic. YouTube Music keeps playing when a session refreshes, and Android lowers the volume for notifications. Switching from a paused track no longer plays a snippet of the previous song. Only the playlist that started playback shows the speaker icon.</p>
+      </description>
+    </release>
+    <release version="1.2.0" date="2026-12-06">
+      <description>
+        <p>Kopuz 1.2 lets integration plugins sign in through your browser, and fixes a wide range of bugs. Playlists that hold a song twice now play the right track, YouTube Music playlists load past their first page, and Kopuzer hub sync no longer drops changes made while it runs. Lyrics, volume and scrolling in onboarding behave again, Jellyfin keeps its connection quiet, and loading many remote covers at once no longer runs out of sockets.</p>
+      </description>
+    </release>
+    <release version="1.1.1" date="2026-12-04">
+      <description>
+        <p>Kopuz 1.1.1 fixes bugs reported after 1.1. YouTube Music no longer stops playing when its session goes stale, and signing in to a Kopuzer hub over https works again. Replacing the queue by accident can now be undone, and Subsonic songs get their cover on Discord when cover uploads are on.</p>
+      </description>
+    </release>
+    <release version="1.1.0" date="2026-12-01">
+      <description>
+        <p>Kopuz 1.1 adds Kopuzer, an optional hub that links your devices: control playback on one device from another, sync your library with end-to-end encryption, and listen together in Jam rooms. Crossfade gets smarter with sample-accurate album, artist and queue mixes. Jellyfin and OpenSubsonic gain Instant Mix, discover, transcoding, remote control and shared listening history, and integration plugins can now control playback, provide lyrics and add panels to the app.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-11-20">
       <description>
         <p>Kopuz 1.0.1 fixes bugs reported after 1.0. The command palette works with the arrow keys again, scrolling no longer leaks between rows and pages, and the mini player can be reopened after closing it. It also shows audio quality in the player bar and Now Playing.</p>

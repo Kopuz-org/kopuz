@@ -6,6 +6,7 @@ use std::path::Path;
 use config::{Browser, MusicServer, MusicService, SavedServer, Settings, Source};
 use sqlx::SqlitePool;
 
+use super::server_stats::PLAY_COUNTS;
 use crate::DbError;
 
 /// How many recent entries to keep per source.
@@ -54,13 +55,14 @@ pub async fn play_history(
     pool: &SqlitePool,
     source: &Source,
 ) -> Result<Vec<crate::PlayRecord>, DbError> {
-    let rows: Vec<(String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT track_key, count, last_played_at FROM listen_counts \
+    let sql = format!(
+        "SELECT track_key, count, last_played_at FROM {PLAY_COUNTS} \
           WHERE source = ?1 AND count > 0 ORDER BY count DESC, track_key",
-    )
-    .bind(source.as_str())
-    .fetch_all(pool)
-    .await?;
+    );
+    let rows: Vec<(String, i64, Option<i64>)> = sqlx::query_as(&sql)
+        .bind(source.as_str())
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|(track_key, count, last_played_at)| crate::PlayRecord {
@@ -73,21 +75,21 @@ pub async fn play_history(
 
 /// Every play count, under the uid keys every reader of the map looks them up by.
 pub async fn listen_counts(pool: &SqlitePool) -> Result<HashMap<String, u64>, DbError> {
-    let counts = sqlx::query!(
+    let sql = format!(
         "SELECT lc.source, lc.track_key, lc.count, s.service \
-           FROM listen_counts lc LEFT JOIN servers s ON s.id = lc.source"
-    )
-    .fetch_all(pool)
-    .await?;
+           FROM {PLAY_COUNTS} lc LEFT JOIN servers s ON s.id = lc.source"
+    );
+    let counts: Vec<(String, String, i64, Option<String>)> =
+        sqlx::query_as(&sql).fetch_all(pool).await?;
     Ok(counts
         .into_iter()
-        .map(|r| {
-            let uid = match r.service {
-                Some(service) => format!("{}:{}", service.to_lowercase(), r.track_key),
-                None => r.track_key,
+        .map(|(source, track_key, count, service)| {
+            let uid = match service {
+                Some(service) => format!("{}:{}", service.to_lowercase(), track_key),
+                None => track_key,
             };
-            let key = Source::from_column(&r.source).listen_count_key(&uid);
-            (key, r.count.max(0) as u64)
+            let key = Source::from_column(&source).listen_count_key(&uid);
+            (key, count.max(0) as u64)
         })
         .collect())
 }
@@ -372,7 +374,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
         &server.name,
         &server.url,
         service_str(server.service),
-        now_secs(),
+        utils::unix_now(),
     )
     .await?;
     let browser = server.yt_browser.map(browser_str);
@@ -390,7 +392,7 @@ pub async fn save_server(pool: &SqlitePool, server: &SavedServer) -> Result<(), 
 }
 
 pub async fn save_active_server(pool: &SqlitePool, server: &MusicServer) -> Result<(), DbError> {
-    let now = now_secs();
+    let now = utils::unix_now();
     let id = server
         .id
         .clone()
@@ -682,7 +684,178 @@ pub async fn bump_listen_count(
     .bind(track_key)
     .execute(pool)
     .await?;
+    sqlx::query(
+        "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, unixepoch())",
+    )
+    .bind(source.as_str())
+    .bind(track_key)
+    .execute(pool)
+    .await?;
     Ok(())
+}
+
+/// Blend remote play counts and timestamps into `listen_counts` and `listen_events`.
+/// Counts take `MAX(local, remote)` so local listens are never lost, and only the
+/// missing event delta (`remote - existing`) is inserted so repeated syncs stay idempotent.
+pub async fn merge_remote_play_history(
+    pool: &SqlitePool,
+    source: &Source,
+    records: &[crate::PlayRecord],
+) -> Result<usize, DbError> {
+    let mut tx = super::begin_immediate(pool).await?;
+    let mut merged = 0usize;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+
+    for record in records {
+        if record.track_key.trim().is_empty() || record.count == 0 {
+            continue;
+        }
+        let remote_count = i64::try_from(record.count).unwrap_or(i64::MAX);
+        let played_at = record.last_played_at.unwrap_or(now);
+
+        let before: Option<(i64, Option<i64>)> = sqlx::query_as(
+            "SELECT count, last_played_at FROM listen_counts WHERE source = ?1 AND track_key = ?2",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO listen_counts (source, track_key, count, last_played_at) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(source, track_key) DO UPDATE SET \
+                 count = MAX(listen_counts.count, excluded.count), \
+                 last_played_at = CASE \
+                     WHEN excluded.last_played_at IS NULL THEN listen_counts.last_played_at \
+                     WHEN listen_counts.last_played_at IS NULL THEN excluded.last_played_at \
+                     ELSE MAX(listen_counts.last_played_at, excluded.last_played_at) \
+                 END",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .bind(remote_count)
+        .bind(record.last_played_at)
+        .execute(&mut *tx)
+        .await?;
+
+        let existing_events: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM listen_events WHERE source = ?1 AND track_key = ?2",
+        )
+        .bind(source.as_str())
+        .bind(&record.track_key)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let missing = remote_count.saturating_sub(existing_events);
+        for _ in 0..missing {
+            sqlx::query(
+                "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, ?3)",
+            )
+            .bind(source.as_str())
+            .bind(&record.track_key)
+            .bind(played_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let count_changed = before.is_none_or(|(old, _)| remote_count > old);
+        let ts_changed = match (before.and_then(|(_, ts)| ts), record.last_played_at) {
+            (None, Some(_)) => true,
+            (Some(old), Some(new)) => new > old,
+            _ => false,
+        };
+        if count_changed || ts_changed || missing > 0 {
+            merged += 1;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(merged)
+}
+
+pub async fn listening(
+    pool: &SqlitePool,
+    source: &Source,
+    since: Option<i64>,
+) -> Result<crate::ListeningRows, DbError> {
+    const FROM: &str = "FROM listen_events e          LEFT JOIN tracks t ON t.source = e.source AND t.track_key = e.track_key          WHERE e.source = ?1 AND e.played_at >= ?2";
+    let since = since.unwrap_or(0);
+    let (plays, seconds): (i64, i64) = sqlx::query_as(&format!(
+        "SELECT COUNT(*), COALESCE(SUM(t.duration), 0) {FROM}"
+    ))
+    .bind(source.as_str())
+    .bind(since)
+    .fetch_one(pool)
+    .await?;
+    let tracks: Vec<(String, Option<String>, Option<String>, i64)> = sqlx::query_as(&format!(
+        "SELECT e.track_key, MAX(t.title), MAX(t.artist), COUNT(*) AS plays {FROM}          GROUP BY e.track_key ORDER BY plays DESC LIMIT 25"
+    ))
+    .bind(source.as_str())
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let artists: Vec<(String, i64)> = sqlx::query_as(&format!(
+        "SELECT t.artist, COUNT(*) AS plays {FROM} AND t.artist != ''          GROUP BY t.artist ORDER BY plays DESC LIMIT 15"
+    ))
+    .bind(source.as_str())
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let albums: Vec<(String, String, i64)> = sqlx::query_as(&format!(
+        "SELECT t.album, MAX(t.artist), COUNT(*) AS plays {FROM} AND t.album != ''          GROUP BY t.album ORDER BY plays DESC LIMIT 15"
+    ))
+    .bind(source.as_str())
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let days: Vec<(i64, i64)> = sqlx::query_as(&format!(
+        "SELECT e.played_at / 86400 AS day, COUNT(*) {FROM} GROUP BY day ORDER BY day"
+    ))
+    .bind(source.as_str())
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+    let count = |n: i64| u32::try_from(n).unwrap_or(u32::MAX);
+    Ok(crate::ListeningRows {
+        plays: count(plays),
+        seconds: u64::try_from(seconds).unwrap_or(0),
+        tracks: tracks
+            .into_iter()
+            .map(|(key, title, artist, plays)| crate::TrackPlays {
+                key,
+                title: title.unwrap_or_default(),
+                artist: artist.unwrap_or_default(),
+                plays: count(plays),
+            })
+            .collect(),
+        artists: artists
+            .into_iter()
+            .map(|(name, plays)| crate::NamePlays {
+                name,
+                detail: String::new(),
+                plays: count(plays),
+            })
+            .collect(),
+        albums: albums
+            .into_iter()
+            .map(|(name, detail, plays)| crate::NamePlays {
+                name,
+                detail,
+                plays: count(plays),
+            })
+            .collect(),
+        days: days
+            .into_iter()
+            .map(|(day, plays)| crate::DayPlays {
+                day,
+                plays: count(plays),
+            })
+            .collect(),
+    })
 }
 
 /// One source's recently-played track keys, newest first.
@@ -708,7 +881,7 @@ pub async fn recently_played(
 /// handful of statements — no whole-blob rewrite.
 pub async fn push_recent(pool: &SqlitePool, source: &Source, key: &str) -> Result<(), DbError> {
     let src = source.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
 
     sqlx::query(
         "INSERT INTO recently_played (source, track_key, played_at) \
@@ -777,13 +950,6 @@ fn browser_str(b: Browser) -> String {
     b.id().to_string()
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Store one server's credentials without touching the rest of its row.
 pub async fn set_server_credentials(
     pool: &SqlitePool,
@@ -792,18 +958,19 @@ pub async fn set_server_credentials(
     user_id: Option<&str>,
 ) -> Result<(), DbError> {
     let mut conn = pool.acquire().await?;
-    write_server_credentials(&mut conn, id, access_token, user_id, now_secs()).await
+    write_server_credentials(&mut conn, id, access_token, user_id, utils::unix_now()).await
 }
 
 /// Removable media are session-only; recover their cached rows after a crash too.
 pub(super) async fn purge_removable(pool: &SqlitePool) -> Result<(), DbError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     let sources = sqlx::query_scalar::<_, String>(
         "SELECT source FROM tracks WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM albums WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM queue_state WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM recently_played WHERE source GLOB 'removable:*' \
          UNION SELECT source FROM listen_counts WHERE source GLOB 'removable:*' \
+         UNION SELECT source FROM listen_events WHERE source GLOB 'removable:*' \
          UNION SELECT server_id FROM favorites WHERE server_id GLOB 'removable:*'",
     )
     .fetch_all(&mut *tx)
@@ -828,6 +995,8 @@ pub(super) async fn purge_source(
         "DELETE FROM favorites WHERE server_id = ?1",
         "DELETE FROM recently_played WHERE source = ?1",
         "DELETE FROM listen_counts WHERE source = ?1",
+        "DELETE FROM listen_events WHERE source = ?1",
+        "DELETE FROM server_track_stats WHERE source = ?1",
         "DELETE FROM kv WHERE kind = ?1",
         "DELETE FROM artist_images WHERE source = ?1",
         "DELETE FROM queue_tracks WHERE source = ?1",
@@ -974,5 +1143,60 @@ mod tests {
             .await
             .expect("count");
         assert_eq!(count, 8);
+    }
+
+    #[tokio::test]
+    async fn merging_remote_play_history_blends_counts_and_is_idempotent() {
+        let (_dir, pool) = file_pool().await;
+        let source = Source::Server("jf-1".into());
+
+        // One local play before the remote sync arrives.
+        bump_listen_count(&pool, &source, "t-1")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+        bump_listen_count(&pool, &source, "t-2")
+            .await
+            .expect("bump");
+
+        let records = vec![
+            crate::PlayRecord {
+                track_key: "t-1".into(),
+                count: 4,
+                last_played_at: Some(1_700_000_000),
+            },
+            crate::PlayRecord {
+                track_key: "t-2".into(),
+                count: 2,
+                last_played_at: Some(1_700_000_100),
+            },
+        ];
+
+        let changed = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("merge");
+        assert_eq!(changed, 1);
+
+        // Re-running with the same server snapshot changes nothing.
+        let again = merge_remote_play_history(&pool, &source, &records)
+            .await
+            .expect("re-merge");
+        assert_eq!(again, 0);
+
+        let history = play_history(&pool, &source).await.expect("history");
+        let by_key: HashMap<_, _> = history
+            .into_iter()
+            .map(|r| (r.track_key, r.count))
+            .collect();
+        assert_eq!(by_key.get("t-1"), Some(&4));
+        assert_eq!(by_key.get("t-2"), Some(&3));
+
+        let rows = listening(&pool, &source, None).await.expect("listening");
+        assert_eq!(rows.plays, 7);
     }
 }

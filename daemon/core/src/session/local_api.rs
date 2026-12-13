@@ -1,5 +1,7 @@
 //! `LocalApi`: the in-process implementation of [`api::KopuzApi`].
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::jobs::Trigger;
 
@@ -21,10 +23,16 @@ pub struct LocalApi {
     pub(super) mutations: Option<Arc<crate::mutations::MutationService>>,
     pub(super) sources: Option<Arc<crate::sources::SourceService>>,
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
+    pub(super) hub: Option<Arc<crate::hub::HubService>>,
+    pub(super) hub_remote: Option<Arc<crate::hub::remote::HubRemoteSink>>,
+    pub(super) hub_jam: Option<Arc<crate::hub::jam::HubJamService>>,
+    pub(super) hub_sync: Option<Arc<crate::hub::sync::HubSyncService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
-    pub(super) spotify: Option<Arc<crate::spotify::SpotifySink>>,
+    pub(super) external_controllers:
+        HashMap<&'static str, Arc<dyn crate::external::ExternalDeviceController>>,
     pub(super) video: Option<Arc<crate::video::VideoService>>,
     pub(super) plugins: Arc<crate::plugins::PluginService>,
+    pub(super) themes: Arc<crate::themes::ThemeService>,
 }
 
 impl LocalApi {
@@ -72,10 +80,15 @@ impl LocalApi {
             mutations: None,
             sources: None,
             integrations: None,
+            hub: None,
+            hub_remote: None,
+            hub_jam: None,
+            hub_sync: None,
             downloader: None,
-            spotify: None,
+            external_controllers: HashMap::new(),
             video: None,
             plugins: Arc::new(crate::plugins::PluginService::default()),
+            themes: Arc::new(crate::themes::ThemeService::default()),
         }
     }
 
@@ -97,6 +110,17 @@ impl LocalApi {
     pub fn with_prefs(mut self, prefs: Arc<crate::prefs::PrefsService>) -> Self {
         self.prefs = Some(prefs);
         self
+    }
+
+    pub fn with_hub(mut self, hub: Arc<crate::hub::HubService>) -> Self {
+        self.hub = Some(hub);
+        self
+    }
+
+    fn hub(&self) -> Result<&crate::hub::HubService, ApiError> {
+        self.hub
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without a hub service"))
     }
 
     fn prefs(&self) -> Result<&crate::prefs::PrefsService, ApiError> {
@@ -243,35 +267,67 @@ impl LocalApi {
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a downloader"))
     }
 
-    pub fn with_spotify(mut self, spotify: Arc<crate::spotify::SpotifySink>) -> Self {
-        self.spotify = Some(spotify);
+    pub fn with_hub_remote(mut self, remote: Arc<crate::hub::remote::HubRemoteSink>) -> Self {
+        self.hub_remote = Some(remote);
         self
     }
 
-    /// The sink that plays for a source. Only Spotify plays itself today, so a
-    /// source that is not one is a client asking for something that is not
-    /// there -- which its capabilities already said.
+    pub fn with_hub_jam(mut self, jam: Arc<crate::hub::jam::HubJamService>) -> Self {
+        self.hub_jam = Some(jam);
+        self
+    }
+
+    fn hub_jam(&self) -> Result<&crate::hub::jam::HubJamService, ApiError> {
+        self.hub_jam
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without Kopuzer Jam"))
+    }
+
+    pub fn with_hub_sync(mut self, sync: Arc<crate::hub::sync::HubSyncService>) -> Self {
+        self.hub_sync = Some(sync);
+        self
+    }
+
+    fn hub_sync(&self) -> Result<&crate::hub::sync::HubSyncService, ApiError> {
+        self.hub_sync
+            .as_deref()
+            .ok_or_else(|| ApiError::unsupported("this daemon runs without Kopuzer sync"))
+    }
+
+    pub fn with_external_controller(
+        mut self,
+        service: config::MusicService,
+        controller: Arc<dyn crate::external::ExternalDeviceController>,
+    ) -> Self {
+        self.external_controllers.insert(service.id(), controller);
+        self
+    }
+
+    pub fn with_spotify(self, spotify: Arc<crate::spotify::SpotifySink>) -> Self {
+        self.with_external_controller(config::MusicService::Spotify, spotify)
+    }
+
+    /// The external device controller for `source_id` (Spotify Connect,
+    /// Jellyfin Sessions, or Subsonic Jukebox).
     async fn external_sink(
         &self,
         source_id: &str,
-    ) -> Result<&Arc<crate::spotify::SpotifySink>, ApiError> {
+    ) -> Result<&Arc<dyn crate::external::ExternalDeviceController>, ApiError> {
         let sources = self
             .sources
             .as_ref()
             .ok_or_else(|| ApiError::unsupported("this daemon runs without sources"))?;
-        if !sources
-            .source_info(source_id)
-            .await?
-            .capabilities
-            .external_devices
-        {
+        let info = sources.source_info(source_id).await?;
+        if !info.capabilities.external_devices {
             return Err(ApiError::unsupported(
                 "this source plays no devices of its own",
             ));
         }
-        self.spotify
-            .as_ref()
-            .ok_or_else(|| ApiError::unsupported("this daemon runs without Spotify playback"))
+        self.external_controllers
+            .get(info.service.id.as_str())
+            .ok_or_else(|| {
+                ApiError::unsupported("this daemon runs without remote playback for this source")
+            })
     }
 }
 
@@ -296,6 +352,52 @@ impl api::PlaylistApi for LocalApi {
         let (name, m3u, base_dir) = (&name, &m3u, base_dir.as_deref());
         self.recovering(|| async move { self.playlists()?.import(name, m3u, base_dir).await })
             .await
+    }
+
+    async fn import_external_playlist(
+        &self,
+        source: api::ExternalPlaylist,
+    ) -> Result<api::PlaylistImport, ApiError> {
+        use futures_util::StreamExt as _;
+        let list = crate::playlist_import::read(source).await?;
+        let library = self.library()?;
+        let found: Vec<(crate::playlist_import::Song, Option<String>)> =
+            futures_util::stream::iter(list.songs)
+                .map(|song| async move {
+                    let query = format!("{} {}", song.artist, song.title);
+                    let key = match library.search(&query).await {
+                        Ok(results) => crate::playlist_import::pick(&results.tracks, &song),
+                        Err(error) => {
+                            tracing::debug!(%error, "no search answer for an imported song");
+                            None
+                        }
+                    };
+                    (song, key)
+                })
+                .buffered(4)
+                .collect()
+                .await;
+        let missing: Vec<String> = found
+            .iter()
+            .filter(|(_, key)| key.is_none())
+            .map(|(song, _)| format!("{} - {}", song.artist, song.title))
+            .collect();
+        let keys: Vec<String> = found.into_iter().filter_map(|(_, key)| key).collect();
+        if keys.is_empty() {
+            return Err(ApiError::not_found(
+                "none of the playlist's songs could be found",
+            ));
+        }
+        let matched = u32::try_from(keys.len()).unwrap_or(u32::MAX);
+        let (name, keys) = (&list.name, &keys);
+        let id = self
+            .recovering(|| async move { self.playlists()?.create(name, keys).await })
+            .await?;
+        Ok(api::PlaylistImport {
+            id,
+            matched,
+            missing,
+        })
     }
 
     async fn rename_playlist(&self, id: String, name: String) -> Result<(), ApiError> {
@@ -393,7 +495,7 @@ impl api::PlayerApi for LocalApi {
     async fn queue_snapshot(&self) -> Result<api::QueueSnapshot, ApiError> {
         let mirror = self.session.queue_mirror().await;
         Ok(api::QueueSnapshot {
-            rev: self.session.state().queue.rev,
+            rev: mirror.rev,
             items: mirror
                 .tracks
                 .iter()
@@ -424,7 +526,41 @@ impl api::PlayerApi for LocalApi {
         &self,
         source_id: String,
     ) -> Result<Vec<api::ExternalDevice>, ApiError> {
-        self.external_sink(&source_id).await?.devices().await
+        use crate::external::ExternalDeviceController as _;
+
+        let mut devices = Vec::new();
+        let source_result = match self.external_sink(&source_id).await {
+            Ok(sink) => match sink.devices().await {
+                Ok(found) => {
+                    devices.extend(found);
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+
+        let hub_available = self
+            .hub_remote
+            .as_ref()
+            .is_some_and(|remote| remote.is_available());
+        if hub_available && let Some(hub_remote) = &self.hub_remote {
+            match hub_remote.devices().await {
+                Ok(found) => {
+                    devices.extend(found);
+                    return Ok(devices);
+                }
+                Err(error) => {
+                    if source_result.is_ok() {
+                        tracing::debug!(%error, "could not list Kopuzer hub online devices");
+                        return Ok(devices);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+
+        source_result.map(|()| devices)
     }
 
     async fn select_external_device(
@@ -432,10 +568,55 @@ impl api::PlayerApi for LocalApi {
         source_id: String,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
-        self.external_sink(&source_id)
-            .await?
-            .select_device(device_id)
-            .await
+        use crate::external::ExternalDeviceController as _;
+
+        match device_id {
+            None => {
+                let mut handled = false;
+                if let Some(hub_remote) = &self.hub_remote
+                    && hub_remote.is_selected()
+                {
+                    hub_remote.select_device(None).await?;
+                    handled = true;
+                }
+                match self.external_sink(&source_id).await {
+                    Ok(sink) => {
+                        sink.select_device(None).await?;
+                        Ok(())
+                    }
+                    Err(_) if handled => Ok(()),
+                    Err(error) => {
+                        if let Some(hub_remote) = &self.hub_remote
+                            && hub_remote.is_available()
+                        {
+                            hub_remote.select_device(None).await
+                        } else {
+                            Err(error)
+                        }
+                    }
+                }
+            }
+            Some(id) if id.starts_with(crate::hub::remote::HUB_DEVICE_PREFIX) => {
+                let hub_remote = self.hub_remote.as_ref().ok_or_else(|| {
+                    ApiError::unsupported("this daemon runs without Kopuzer hub remote control")
+                })?;
+                if let Ok(sink) = self.external_sink(&source_id).await {
+                    let _ = sink.select_device(None).await;
+                }
+                hub_remote.select_device(Some(id)).await
+            }
+            Some(id) => {
+                if let Some(hub_remote) = &self.hub_remote
+                    && hub_remote.is_selected()
+                {
+                    let _ = hub_remote.select_device(None).await;
+                }
+                self.external_sink(&source_id)
+                    .await?
+                    .select_device(Some(id))
+                    .await
+            }
+        }
     }
 
     async fn output_devices(&self) -> Result<Vec<api::OutputDevice>, ApiError> {
@@ -464,6 +645,9 @@ impl api::PlayerApi for LocalApi {
 
     async fn open_listen_link(&self, link: String) -> Result<(), ApiError> {
         self.acted();
+        if let Some(code) = crate::hub::jam::parse_jam_link(&link) {
+            return self.hub_jam()?.join(code).await.map(|_| ());
+        }
         let played =
             crate::listen_link::play(&link, self.sources()?, self.catalog()?, &self.session).await;
         let (level, code) = match &played {
@@ -524,6 +708,20 @@ impl api::LibraryApi for LocalApi {
     ) -> Result<api::ArtistPage, ApiError> {
         self.acted();
         self.library()?.artists(query, page).await
+    }
+
+    async fn album_letters(
+        &self,
+        query: api::AlbumQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        self.library()?.album_letters(query).await
+    }
+
+    async fn artist_letters(
+        &self,
+        query: api::ArtistQuery,
+    ) -> Result<Vec<api::LetterOffset>, ApiError> {
+        self.library()?.artist_letters(query).await
     }
 
     async fn catalog(&self, continuation: Option<String>) -> Result<api::CatalogPage, ApiError> {
@@ -621,6 +819,12 @@ impl api::LibraryApi for LocalApi {
         self.library()?.artist(&artist).await
     }
 
+    async fn artist_info(&self, artist: String) -> Result<Option<api::ArtistInfoView>, ApiError> {
+        let artist = &artist;
+        self.recovering(|| async move { self.catalog()?.artist_info(artist).await })
+            .await
+    }
+
     async fn artist_sample_tracks(&self, page: Page) -> Result<api::TrackPage, ApiError> {
         self.library()?.artist_sample_tracks(page).await
     }
@@ -656,6 +860,13 @@ impl api::LibraryApi for LocalApi {
         self.catalog()?.search_suggestions(&query).await
     }
 
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<api::SponsorSegment>, ApiError> {
+        let Some(url) = self.library()?.track_web_url(&key).await? else {
+            return Ok(Vec::new());
+        };
+        crate::sponsorblock::lookup(&url).await
+    }
+
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError> {
         self.library()?.track_web_url(&key).await
     }
@@ -676,6 +887,12 @@ impl api::LibraryApi for LocalApi {
     async fn set_favorite(&self, key: String, favorite: bool) -> Result<(), ApiError> {
         let key = &key;
         self.recovering(|| async move { self.favorites_service()?.set(key, favorite).await })
+            .await
+    }
+
+    async fn set_star_rating(&self, key: String, stars: u8) -> Result<(), ApiError> {
+        let key = &key;
+        self.recovering(|| async move { self.library()?.set_star_rating(key, stars).await })
             .await
     }
 
@@ -718,9 +935,25 @@ impl api::LibraryApi for LocalApi {
 
     async fn lyrics(&self, key: String) -> Result<api::LyricsView, ApiError> {
         match &self.library {
-            Some(library) => library.lyrics(&key).await,
+            Some(library) => {
+                let plugins = self
+                    .integrations()
+                    .ok()
+                    .map(|integrations| integrations.plugins());
+                library
+                    .lyrics(&key, plugins.map(|plugins| &**plugins))
+                    .await
+            }
             None => Err(ApiError::unsupported("no library service")),
         }
+    }
+
+    async fn similar_artists(&self, name: String) -> Result<Vec<api::SimilarArtist>, ApiError> {
+        self.library()?.similar_artists(&name).await
+    }
+
+    async fn listening_stats(&self, days: Option<u32>) -> Result<api::ListeningStats, ApiError> {
+        self.library()?.listening_stats(days).await
     }
 
     async fn stats(&self) -> Result<api::StatsView, ApiError> {
@@ -813,7 +1046,18 @@ impl api::ConfigApi for LocalApi {
 #[async_trait::async_trait]
 impl api::PrefsApi for LocalApi {
     async fn frontend_prefs(&self, frontend: String) -> Result<Vec<api::FrontendPref>, ApiError> {
-        self.prefs()?.get(&frontend).await
+        let prefs = self.prefs()?.get(&frontend).await?;
+        if frontend == crate::hub::profile::FRONTEND
+            && let (Some(sync), Some(sources), Some(store)) =
+                (&self.hub_sync, &self.sources, &self.prefs)
+        {
+            sync.attach_profile(crate::hub::profile::ProfileSync::new(
+                store.clone(),
+                sources.clone(),
+                self.plugins.clone(),
+            ));
+        }
+        Ok(prefs)
     }
 
     async fn set_frontend_prefs(
@@ -843,8 +1087,55 @@ impl api::PluginApi for LocalApi {
 
     async fn uninstall_plugin(&self, id: String) -> Result<(), ApiError> {
         self.plugins.uninstall(&id).await?;
+        if let Ok(integrations) = self.integrations() {
+            integrations.plugins().forget(&id).await?;
+        }
         self.plugins_changed().await;
         Ok(())
+    }
+
+    async fn plugin_actions(&self) -> Result<Vec<api::PluginAction>, ApiError> {
+        Ok(self.integrations()?.plugins().actions())
+    }
+
+    async fn run_plugin_action(
+        &self,
+        plugin: String,
+        id: String,
+        target: api::ActionTarget,
+        input: Option<String>,
+    ) -> Result<Option<String>, ApiError> {
+        self.integrations()?
+            .plugins()
+            .run_action(&plugin, &id, target, input)
+            .await
+    }
+
+    async fn plugin_panels(&self) -> Result<Vec<api::PluginPanel>, ApiError> {
+        Ok(self.integrations()?.plugins().panels())
+    }
+
+    async fn render_plugin_panel(
+        &self,
+        plugin: String,
+        id: String,
+        target: api::PanelTarget,
+    ) -> Result<Vec<api::PanelBlock>, ApiError> {
+        self.integrations()?
+            .plugins()
+            .render_panel(&plugin, &id, target)
+            .await
+    }
+
+    async fn community_themes(&self) -> Result<api::ThemeCatalog, ApiError> {
+        Ok(self.themes.catalog().await)
+    }
+
+    async fn submit_community_theme(
+        &self,
+        submission: api::ThemeSubmission,
+    ) -> Result<api::CommunityTheme, ApiError> {
+        self.themes.submit(submission).await
     }
 }
 
@@ -854,6 +1145,10 @@ impl LocalApi {
     async fn plugins_changed(&self) {
         if let Some(sources) = &self.sources {
             sources.plugins_changed().await;
+        }
+        // An integration whose plugin went closes now, and a new build takes over a running one.
+        if let Ok(integrations) = self.integrations() {
+            integrations.plugins().running();
         }
         self.session.invalidate(api::Table::Servers);
         self.session.invalidate(api::Table::Plugins);
@@ -1050,6 +1345,14 @@ impl api::SourceApi for LocalApi {
         self.sources()?.upload_track(upload).await
     }
 
+    async fn upload_album(&self, upload: api::AlbumUpload) -> Result<(), ApiError> {
+        self.sources()?.upload_album(upload).await
+    }
+
+    async fn upload_targets(&self, id: String) -> Result<api::UploadTargets, ApiError> {
+        self.sources()?.upload_targets(&id).await
+    }
+
     async fn sources(&self) -> Result<Vec<api::SourceInfo>, ApiError> {
         self.sources()?.sources().await
     }
@@ -1150,7 +1453,11 @@ impl api::SourceApi for LocalApi {
     }
 
     async fn accounts(&self, id: String) -> Result<Vec<api::SourceAccount>, ApiError> {
-        self.sources()?.accounts(&id).await
+        let sources = self.sources()?;
+        let id = id.as_str();
+        sources
+            .recovering_for(id, || async move { sources.accounts(id).await })
+            .await
     }
 
     async fn switch_account(
@@ -1185,11 +1492,39 @@ impl api::SourceApi for LocalApi {
         id: String,
         values: Vec<api::FieldValue>,
     ) -> Result<api::IntegrationInfo, ApiError> {
-        self.integrations()?.set_settings(&id, values).await
+        let plugin = id.starts_with(crate::plugin_integrations::ID_PREFIX);
+        let info = self.integrations()?.set_settings(&id, values).await?;
+        // Turning an integration plugin on or off adds or takes away its actions.
+        if plugin {
+            self.session.invalidate(api::Table::Plugins);
+        }
+        Ok(info)
     }
 
     async fn clear_integration(&self, id: String) -> Result<(), ApiError> {
-        self.integrations()?.clear(&id).await
+        let plugin = id.starts_with(crate::plugin_integrations::ID_PREFIX);
+        self.integrations()?.clear(&id).await?;
+        if plugin {
+            self.session.invalidate(api::Table::Plugins);
+        }
+        Ok(())
+    }
+
+    async fn integration_panels(&self) -> Result<Vec<api::IntegrationPanel>, ApiError> {
+        Ok(self.integrations()?.panels().await)
+    }
+
+    async fn act_on_integration(
+        &self,
+        id: String,
+        section: String,
+        control: String,
+        value: f32,
+        text: String,
+    ) -> Result<(), ApiError> {
+        self.integrations()?
+            .act(&id, &section, &control, value, &text)
+            .await
     }
 
     async fn authenticate_integration(&self, id: String) -> Result<api::IntegrationInfo, ApiError> {
@@ -1208,6 +1543,179 @@ impl api::SourceApi for LocalApi {
         self.integrations()?
             .connect_from_browser(&id, &profile)
             .await
+    }
+}
+
+#[async_trait::async_trait]
+impl api::HubApi for LocalApi {
+    async fn hub_status(&self) -> Result<api::HubStatus, ApiError> {
+        self.hub()?.status().await
+    }
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.register(email, password, display_name).await
+    }
+
+    async fn hub_login(
+        &self,
+        email: String,
+        password: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.login(email, password).await
+    }
+
+    async fn hub_oauth_login(
+        &self,
+        provider: api::HubOauthProvider,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.oauth_login(provider).await
+    }
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: api::HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<api::HubOauthStart, ApiError> {
+        self.hub()?
+            .begin_oauth(provider, redirect_uri, code_challenge)
+            .await
+    }
+
+    async fn hub_complete_oauth(
+        &self,
+        request: api::HubOauthCompleteRequest,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?.complete_oauth(request).await
+    }
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        self.hub()?.begin_passkey_registration(passkey_name).await
+    }
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<api::HubPasskeyInfo, ApiError> {
+        self.hub()?
+            .finish_passkey_registration(challenge_id, passkey_name, credential_json)
+            .await
+    }
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<api::HubPasskeyChallenge, ApiError> {
+        self.hub()?.begin_passkey_login(email).await
+    }
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<api::HubAuthResult, ApiError> {
+        self.hub()?
+            .finish_passkey_login(challenge_id, credential_json)
+            .await
+    }
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<api::HubPasskeyInfo>, ApiError> {
+        self.hub()?.list_passkeys().await
+    }
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError> {
+        self.hub()?.delete_passkey(passkey_id).await
+    }
+
+    async fn hub_logout(&self) -> Result<(), ApiError> {
+        self.hub()?.logout().await
+    }
+
+    async fn hub_list_devices(&self) -> Result<Vec<api::HubDeviceInfo>, ApiError> {
+        self.hub()?.list_devices().await
+    }
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError> {
+        self.hub()?.revoke_device(device_id).await
+    }
+
+    async fn jam_status(&self) -> Result<api::JamStatus, ApiError> {
+        Ok(self.hub_jam()?.status())
+    }
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: api::JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<api::JamRoomState, ApiError> {
+        self.hub_jam()?
+            .create(name, policy, seed_current_queue)
+            .await
+    }
+
+    async fn jam_join(&self, invite_code: String) -> Result<api::JamRoomState, ApiError> {
+        self.hub_jam()?.join(invite_code).await
+    }
+
+    async fn jam_leave(&self) -> Result<(), ApiError> {
+        self.hub_jam()?.leave().await
+    }
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError> {
+        self.hub_jam()?
+            .set_playback(current_index, playing, position_ms)
+            .await
+    }
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError> {
+        self.hub_jam()?.enqueue(track_keys, play_next).await
+    }
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError> {
+        self.hub_jam()?.remove_track(entry_id).await
+    }
+
+    async fn hub_sync_status(&self) -> Result<api::HubSyncStatus, ApiError> {
+        self.hub_sync()?.status().await
+    }
+
+    async fn hub_sync_now(&self) -> Result<api::HubSyncStatus, ApiError> {
+        self.hub_sync()?.sync_now().await
+    }
+
+    async fn hub_account_key_status(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.account_key_status().await
+    }
+
+    async fn hub_create_account_key(&self) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.create_account_key().await
+    }
+
+    async fn hub_import_account_key(
+        &self,
+        code: String,
+    ) -> Result<api::HubAccountKeyStatus, ApiError> {
+        self.hub()?.import_account_key(code).await
+    }
+
+    async fn hub_export_account_key(&self) -> Result<String, ApiError> {
+        self.hub()?.export_account_key().await
     }
 }
 

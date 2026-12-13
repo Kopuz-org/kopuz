@@ -93,6 +93,7 @@ pub fn table_to_proto(value: api::Table) -> Table {
         api::Table::Stations => Table::Stations,
         api::Table::Artists => Table::Artists,
         api::Table::Plugins => Table::Plugins,
+        api::Table::Hub => Table::Hub,
         api::Table::Unknown => Table::Unspecified,
     }
 }
@@ -109,6 +110,7 @@ pub fn table_from_proto(value: i32) -> api::Table {
         Table::Stations => api::Table::Stations,
         Table::Artists => api::Table::Artists,
         Table::Plugins => api::Table::Plugins,
+        Table::Hub => api::Table::Hub,
         Table::Unspecified => api::Table::Unknown,
     }
 }
@@ -243,6 +245,7 @@ pub fn album_order_field_to_proto(value: ::config::AlbumSortField) -> AlbumOrder
         ::config::AlbumSortField::Genre => AlbumOrderField::Genre,
         ::config::AlbumSortField::RecentlyAdded => AlbumOrderField::RecentlyAdded,
         ::config::AlbumSortField::TrackCount => AlbumOrderField::TrackCount,
+        ::config::AlbumSortField::LastPlayed => AlbumOrderField::LastPlayed,
     }
 }
 
@@ -254,6 +257,7 @@ pub fn album_order_field_from_proto(value: i32) -> ::config::AlbumSortField {
         AlbumOrderField::Genre => ::config::AlbumSortField::Genre,
         AlbumOrderField::RecentlyAdded => ::config::AlbumSortField::RecentlyAdded,
         AlbumOrderField::TrackCount => ::config::AlbumSortField::TrackCount,
+        AlbumOrderField::LastPlayed => ::config::AlbumSortField::LastPlayed,
         AlbumOrderField::Title | AlbumOrderField::Unspecified => ::config::AlbumSortField::Title,
     }
 }
@@ -363,6 +367,7 @@ mod tests {
             ::config::AlbumSortField::Genre,
             ::config::AlbumSortField::RecentlyAdded,
             ::config::AlbumSortField::TrackCount,
+            ::config::AlbumSortField::LastPlayed,
         ] {
             assert_eq!(
                 field,
@@ -402,6 +407,7 @@ mod tests {
             api::Table::Stations,
             api::Table::Artists,
             api::Table::Plugins,
+            api::Table::Hub,
             api::Table::Unknown,
         ] {
             assert_eq!(table, table_from_proto(table_to_proto(table) as i32));

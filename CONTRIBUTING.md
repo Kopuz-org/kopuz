@@ -22,8 +22,8 @@
 
 <!--toc:end-->
 
-Kopuz is a Rust and Dioxus music player with desktop, packaging, and media
-backend code living in one workspace. Contributions are welcome when they are
+Kopuz is a Rust music player. This repository holds the daemon, the media
+backends, shared crates, packaging, GPUI desktop app and Compose Android app. Contributions are welcome when they are
 small enough to review, tested against the path they touch, and honest about the
 platforms they were checked on.
 
@@ -67,14 +67,14 @@ If you use direnv:
 $ direnv allow
 ```
 
-For non-Nix systems, follow the dependency list in `README.md`. You will need a
-Rust toolchain matching `rust-toolchain.toml`, Dioxus CLI 0.7.x, Node/npm for
-Tailwind generation, and the platform libraries used by the desktop shell.
+For non-Nix systems, follow the dependency list on the
+[Building from Source](https://github.com/Kopuz-org/kopuz/wiki/Building-from-Source)
+wiki page. You will need a
+Rust toolchain matching `rust-toolchain.toml` and the platform libraries used by the desktop shell.
 
 ## Common Commands
 
 ```bash
-npm install
 just serve
 just build
 cargo test --workspace
@@ -83,8 +83,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 nix build .#checks.x86_64-linux.default
 ```
 
-Use `just serve` for normal desktop development; it regenerates Tailwind CSS and
-runs Dioxus. Use `just build` when checking release packaging paths. If your
+Use `just serve` to run the desktop app with a debug daemon and `just build` for a release build. If your
 change touches translations, run:
 
 ```bash
@@ -115,14 +114,12 @@ Kopuz uses Rust 2024 and workspace lints from `Cargo.toml`.
 
 - Prefer the existing crate boundaries under `shared/`, `daemon/` and `apps/`
   over new shared layers.
-- Keep UI code in the Dioxus style already used by `apps/legacy/components`,
-  `apps/legacy/pages`, and `apps/legacy/kopuz`.
+- Keep UI code in the style each app already uses:
+  GPUI in `apps/kopuz` and Compose in `apps/android`.
 - Keep media-source behavior behind the existing source/provider abstractions
   instead of hardcoding one service into unrelated UI.
 - Use `tracing` for diagnostics. Workspace Clippy denies `println!` and
   `eprintln!` outside explicit exceptions.
-- Avoid holding Dioxus signal borrows across `.await`; `.clippy.toml` treats
-  those types as invalid across await points.
 - Prefer real error handling over `unwrap()` and `expect()` outside tests.
 - Keep generated assets such as Tailwind output in sync when your change depends
   on them.

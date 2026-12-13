@@ -24,6 +24,7 @@ pub struct PlaylistService {
     db: db::Db,
     session: SessionHandle,
     favorites: std::sync::OnceLock<Arc<crate::FavoritesService>>,
+    recovery: crate::sources::SessionRepair,
 }
 
 fn db_error(error: db::DbError) -> ApiError {
@@ -36,7 +37,12 @@ impl PlaylistService {
             db,
             session,
             favorites: std::sync::OnceLock::new(),
+            recovery: crate::sources::SessionRepair::new(),
         })
+    }
+
+    pub fn attach_sources(&self, sources: &Arc<crate::SourceService>) {
+        let _ = self.recovery.set(Arc::downgrade(sources));
     }
 
     /// Late-bound like the artwork service's siblings; without it a sync skips the favorites pull.
@@ -214,7 +220,18 @@ impl PlaylistService {
     }
 
     pub async fn rename(&self, id: &str, name: &str) -> Result<(), ApiError> {
-        self.active_source()
+        let source = self.active_source();
+        if source.capabilities().library_actions.playlist_details {
+            let details = server::source::PlaylistDetails {
+                name: Some(name.to_string()),
+                ..Default::default()
+            };
+            source
+                .edit_playlist(id, &details)
+                .await
+                .map_err(source_error)?;
+        }
+        source
             .upsert_playlist_meta(id, name, None, None)
             .await
             .map_err(source_error)?;
@@ -222,8 +239,7 @@ impl PlaylistService {
         Ok(())
     }
 
-    /// A name alone is a local rename. A description or privacy goes to the
-    /// source first, name and all.
+    /// Push edited details to the remote when supported, then mirror any rename locally.
     pub async fn edit(&self, id: &str, edit: PlaylistEdit) -> Result<(), ApiError> {
         use server::ytmusic::discover::Privacy;
         if edit.description.is_some() || edit.privacy.is_some() {
@@ -244,6 +260,14 @@ impl PlaylistService {
                 .edit_playlist(id, &details)
                 .await
                 .map_err(source_error)?;
+            if let Some(name) = edit.name {
+                source
+                    .upsert_playlist_meta(id, &name, None, None)
+                    .await
+                    .map_err(source_error)?;
+            }
+            self.session.invalidate(Table::Playlists);
+            return Ok(());
         }
         match edit.name {
             Some(name) => self.rename(id, &name).await,
@@ -449,10 +473,17 @@ impl PlaylistService {
     ) -> Result<api::JobRef, ApiError> {
         let service = self.clone();
         runner.start_as(api::JobKind::PlaylistSync, trigger, move |ctx| async move {
-            let source = service.active_source();
-            let source_id = source.source().clone();
-            let result = service.sync(&ctx, &source).await;
-            if result.is_ok() && !ctx.cancelled() {
+            let mut synced = None;
+            let result = crate::sources::recovering_through(&service.recovery, || {
+                let source = service.active_source();
+                synced = Some(source.source().clone());
+                let (service, ctx) = (&service, &ctx);
+                async move { service.sync(ctx, &source).await }
+            })
+            .await;
+            if let (Ok(()), Some(source_id)) = (&result, synced)
+                && !ctx.cancelled()
+            {
                 crate::auto_sync::mark_synced(&service.db, api::JobKind::PlaylistSync, &source_id)
                     .await;
             }

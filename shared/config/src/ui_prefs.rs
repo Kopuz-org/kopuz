@@ -142,12 +142,14 @@ impl UiPrefs {
         normalize_sections(&mut self.catalog_home_sections, false);
 
         let all_keys = default_sidebar_order();
+        let mut seen = std::collections::HashSet::with_capacity(all_keys.len());
+        self.sidebar_order
+            .retain(|k| all_keys.contains(k) && seen.insert(k.clone()));
         for key in &all_keys {
-            if !self.sidebar_order.iter().any(|k| k == key) {
-                self.sidebar_order.push(key.to_string());
+            if seen.insert(key.clone()) {
+                self.sidebar_order.push(key.clone());
             }
         }
-        self.sidebar_order.retain(|k| all_keys.contains(k));
     }
 }
 

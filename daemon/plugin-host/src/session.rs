@@ -22,6 +22,10 @@ const MAX_RUNNING: usize = 8;
 static RUNNING: Semaphore = Semaphore::const_new(MAX_RUNNING);
 
 const MAX_BIT_DEPTHS: usize = 1_000_000;
+const MAX_BPMS: usize = 1_000_000;
+
+/// CDN URLs are signed per resolve, so old entries are never asked for again.
+const MAX_DECRYPTIONS: usize = 256;
 
 /// Requests time out on their own; this stops a plugin that never returns.
 /// A first sync of a large library is one call.
@@ -41,6 +45,10 @@ pub struct Session {
     slots: Semaphore,
     /// Every bit depth a call reported, kept for whichever later read converts its track.
     bit_depths: std::sync::Mutex<HashMap<String, u8>>,
+    /// Every tempo a call reported, kept like `bit_depths`.
+    bpms: std::sync::Mutex<HashMap<String, f32>>,
+    /// How to decrypt the streams a call resolved, by URL, until each is opened.
+    decryptions: std::sync::Mutex<HashMap<String, crate::Decryption>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -60,6 +68,8 @@ impl Session {
             idle: Mutex::new(Vec::new()),
             slots: Semaphore::new(MAX_INSTANCES),
             bit_depths: std::sync::Mutex::default(),
+            bpms: std::sync::Mutex::default(),
+            decryptions: std::sync::Mutex::default(),
         }
     }
 
@@ -73,7 +83,48 @@ impl Session {
             .unwrap_or(0)
     }
 
+    /// The tempo the plugin reported for `item_id`, if any.
+    pub fn bpm(&self, item_id: &str) -> Option<f32> {
+        self.bpms
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(item_id)
+            .copied()
+    }
+
+    /// How to decrypt the stream at `url`, if the plugin said it is encrypted.
+    /// Kept for further reads of the same URL.
+    pub fn decryption(&self, url: &str) -> Option<crate::Decryption> {
+        self.decryptions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(url)
+            .copied()
+    }
+
     fn keep_details(&self, live: &mut Live) {
+        let decryptions = std::mem::take(&mut live.instance.store.data_mut().decryptions);
+        if !decryptions.is_empty() {
+            let mut kept = self
+                .decryptions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if kept.len() >= MAX_DECRYPTIONS {
+                kept.clear();
+            }
+            kept.extend(decryptions);
+        }
+        let bpms = std::mem::take(&mut live.instance.store.data_mut().bpms);
+        if !bpms.is_empty() {
+            let mut kept = self
+                .bpms
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if kept.len() >= MAX_BPMS {
+                kept.clear();
+            }
+            kept.extend(bpms);
+        }
         let reported = std::mem::take(&mut live.instance.store.data_mut().bit_depths);
         if reported.is_empty() {
             return;
@@ -260,17 +311,41 @@ calls! {
     fn fetch_favorites_page => call_fetch_favorites_page(cursor: Option<&str> => cursor) -> Fallible<wit::TrackPage>;
     fn push_favorite => call_push_favorite(item_id: &str => item_id, on: bool => on) -> Fallible<()>;
 
+    fn set_rating => call_set_rating(item_id: &str => item_id, stars: u8 => stars) -> Fallible<()>;
+
     fn resolve_stream => call_resolve_stream(
         item_id: &str => item_id,
         quality: wit::StreamQuality => quality
     ) -> Fallible<wit::StreamInfo>;
     fn download_track => call_download_track(item_id: &str => item_id) -> Fallible<Vec<u8>>;
-    fn upload_track => call_upload_track(filename: &str => filename, content: &[u8] => content) -> Fallible<()>;
+    fn upload_track => call_upload_track(
+        filename: &str => filename,
+        content: &[u8] => content,
+        album: Option<&str> => album
+    ) -> Fallible<()>;
+    fn upload_album => call_upload_album(
+        title: &str => title,
+        artist: Option<&str> => artist,
+        files: &[wit::UploadFile] => files
+    ) -> Fallible<()>;
+    fn upload_targets => call_upload_targets() -> Fallible<wit::UploadTargets>;
     fn storage_quota => call_storage_quota() -> Fallible<wit::StorageQuota>;
 
     fn start_radio => call_start_radio(seed_ref: &str => seed_ref) -> Fallible<wit::TrackPage>;
     fn start_playlist_radio => call_start_playlist_radio(playlist_ref: &str => playlist_ref) -> Fallible<wit::TrackPage>;
     fn more_radio => call_more_radio(cursor: &str => cursor) -> Fallible<wit::TrackPage>;
+    fn start_mix => call_start_mix(
+        seed: wit::MixSeed => seed,
+        refs: &[String] => refs
+    ) -> Fallible<wit::TrackPage>;
+    fn sonic_path => call_sonic_path(
+        from_id: &str => from_id,
+        to_id: &str => to_id,
+        count: u32 => count
+    ) -> Fallible<wit::TrackPage>;
+
+    fn fetch_artist_info => call_fetch_artist_info(artist_id: &str => artist_id) -> Fallible<Option<wit::ArtistInfo>>;
+    fn fetch_radio_stations => call_fetch_radio_stations() -> Fallible<Vec<wit::RadioStation>>;
 
     fn save_play_queue => call_save_play_queue(
         item_ids: &[String] => item_ids,

@@ -1,0 +1,1 @@
+Fixed YouTube Music session recovery, playlist playback indicators and a brief sound from the previous track when switching songs while paused. Added support for Bandcamp libraries through Subsonic.

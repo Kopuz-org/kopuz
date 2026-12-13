@@ -167,6 +167,12 @@ loading_lyrics = mi kama jo e sitelen...
 lyrics_not_found = sitelen li lon ala
 instrumental_break = kalama musi taso
 no_previous_songs = kalama pini li lon ala
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count = kalama musi { $count }
 playlist_folder_count = kulupu kalama { $count }
 playlists_synced_count = kulupu kalama { $count } li sama
@@ -182,6 +188,7 @@ playlist_name_input = nimi pi kulupu kalama
 browser_sign_in_needs_host = sina wile kama lon kepeken ilo lukin la ilo lawa li wile. o kepeken e toki lawa anpa, o open sin e kopuz.
 browser_playback_needs_host = kalama musi li kama lon ilo lukin pi ilo lawa. ilo Flatpak ni li ken ala tawa ona. o kepeken e toki lawa anpa, o open sin e kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = pana
 saved_servers = pana pi awen sona
@@ -218,6 +225,7 @@ artist_not_found = Artist not found
 artist_load_failed = Couldn't load this artist: { $error }
 playlist_not_found = kulupu kalama li lon ala
 no_playlists_found = kulupu kalama li lon ala
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = kulupu kalama li lon ala. o pali!
 add_music_to_get_started = wile open la o pana e kalama
 
@@ -227,6 +235,8 @@ time = tenpo
 genre = kule
 plays = mute kute
 track_count = kalama musi { $count }
+album_count = kulupu pi kalama sama { $count }
+artist_count = jan pali { $count }
 songs = kalama musi
 min = min
 
@@ -263,6 +273,7 @@ no_songs_here = kalama li lon ala ni
 syncing_with_server = mi toki tawa pana...
 yt_syncing_progress = mi pana e kalama musi { $count }
 yt_synced_total = kalama musi pona { $count } li lon
+refreshing_everything = Reading everything again
 refresh = sin
 most_played_tracks = kalama pi kute mute sina
 no_more_songs = kalama poka li pini
@@ -271,6 +282,7 @@ folder_playlists = kulupu kalama pi poki mute
 folder_playlist = poki
 featured_album = lipu kalama suli
 minimize = suli lili
+restore_window = Restore window
 maximize = suli mute
 close = pini
 mini_player = ilo lili
@@ -428,7 +440,12 @@ music = kalama musi
 made_for_you = pali tawa sina
 recently_added = kalama sin pi tenpo poka
 customize_home = o ante e tomo
+customize_sidebar = o ante e poki nasin…
+artist_about = sona
+interface_sidebar = poki nasin
 done_editing = pini
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = o ante ala
 hide_section = len
 show_section = lukin
@@ -455,11 +472,12 @@ player_bar_position = ma pi ilo kalama
 position_bottom = anpa
 position_top = sewi
 
+metadata_read_failed = Could not load track metadata
 metadata = ijo nanpa
 auto_fetch_covers = o kama e sitelen kulupu pi kalama sama
 prefer_local_lyrics = o wile e nimi kalama lon ilo (.lrc / lon insa, ala lon linja)
-enable_musixmatch_lyrics = o kepeken Musixmatch tan nimi kalama ante
 romanize_lyrics = Romanize lyrics
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = lukin ike pi linja nimi kalama tan weka
 lyrics_depth_blur_strength = wawa pi lukin ike nimi
 lyrics_offset = tenpo ante pi nimi kalama
@@ -518,6 +536,7 @@ radio_registries_empty = lipu ijo ala li lon
 offline_downloads = ijo tawa ilo
 download_quality = pona pi ijo tawa ilo
 saving = awen...
+discover_more_failed = Couldn't load more results
 discover_more_loading = mi alasa e ijo sin…
 discover_failed = pakala — mi ken ala alasa: { $error }
 discover_show_all = lukin e ale
@@ -580,6 +599,11 @@ disc_heading = sike kalama nanpa { $number }
 duration = tenpo
 sample_rate = nanpa pi kipisi kalama
 bitrate = nanpa pi suli kalama
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
 bit_depth = Bit depth
 musicbrainz_release = kulupu MusicBrainz
 musicbrainz_recording = kalama MusicBrainz
@@ -604,6 +628,7 @@ sort_field_genre = kule
 sort_field_album = kulupu pi kalama sama
 sort_field_duration = tenpo
 sort_field_date_added = tenpo kama
+sort_field_last_played = kute lon tenpo pini
 sort_field_name = nimi
 sort_field_tracks = kalama musi
 sort_field_albums = kulupu pi kalama sama
@@ -678,6 +703,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -697,7 +723,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = o tawa monsi
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -711,12 +736,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] Editing { $count } track
        *[other] Editing { $count } tracks
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -734,17 +762,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
 romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = kama pona pi ante kalama
+smart_crossfade_description = o kalama e kalama musi pi kulupu wan lon ante ala. o open e ante lon pini musi.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -829,9 +860,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = nasin kalama ante
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -860,6 +893,9 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
@@ -919,6 +955,12 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = nanpa pona
+rate_stars =
+    { $count ->
+       *[other] o pana e mun { $count }
+    }
+clear_rating = o weka e nanpa pona
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -938,6 +980,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -980,6 +1023,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = The background service is older than this app. Update it or restart it.
@@ -988,7 +1032,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = ilo
 settings_group_playback = kute
 settings_group_services = ilo ante
 settings_group_theme = kule
@@ -1008,6 +1051,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1089,7 +1145,7 @@ service_summary_folders = Music files on this computer or a mounted drive
 service_summary_jellyfin = Music from your own Jellyfin server
 service_summary_subsonic = Navidrome, Airsonic or a Subsonic server of your own
 service_summary_custom = Any other server with a Subsonic-compatible API, at the address you enter
-service_summary_ytmusic = YouTube Music's catalog, plus your library and likes when you sign in
+service_summary_ytmusic = YouTube Music with a free or Premium account, or continue without signing in
 service_summary_soundcloud = Tracks, playlists and likes from your SoundCloud account
 service_summary_applemusic = Apple Music's catalog and your library; playback needs a subscription
 service_summary_spotify = Your Spotify library, played through Spotify in a browser; needs Premium
@@ -1102,6 +1158,7 @@ onboarding_privacy_title = Privacy
 onboarding_privacy_discord = Discord presence shows the song you're playing on your Discord profile.
 onboarding_privacy_updates = Update checks ask GitHub for the newest Kopuz release when the app starts.
 onboarding_privacy_watch_history = YouTube watch history adds the songs you play here to your YouTube history, which shapes its recommendations.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary =
     { $tracks ->
         [one] { $tracks } track
@@ -1175,6 +1232,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1190,8 +1255,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1201,12 +1266,345 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = "{ $title }" li kalama lon poka
-swiped_add_to_queue = "{ $title }" li tawa nasin kalama
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
 output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
 output_device_system_default = System default
 exclusive_output = Exclusive mode
 exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = o awen lon poka
+unpin_from_sidebar = o awen ala lon poka
+pinned = ijo awen
+pinned_playlist = kulupu kalama
+pinned_folder = poki
+interface_lyrics_size = suli pi nimi kalama
+interface_lyrics_size_description = nimi kalama li suli seme lon ilo kalama.
+sleep_timer_off = ala
+sleep_timer_minutes = tenpo lili { $count }
+sleep_timer_end_of_track = pini kalama
+sleep_timer_left = tenpo lili { $minutes } la ona li pini
+export_m3u = o pana tawa lipu M3U
+playlist_exported = kalama { $count } li lon lipu.
+interface_notifications_track = kalama ni
+interface_notifications_track_description = kalama sin li open la o toki e nimi ona.
+interface_notifications_track_in_app = lon ilo
+interface_notifications_track_desktop = toki lon sitelen supa
+player_on_other_display = ilo kalama lon sitelen ante
+import_playlist_link = o kama jo e linja pi kulupu kalama Spotify
+listening_day = tenpo suno wan
+listening_week = tenpo suno 7
+listening_month = tenpo suno 30
+listening_year = tenpo sike
+listening_all_time = tenpo ale
+listening_minutes = { $count } min
+listening_hours = tenpo suli { $hours }
+listening_top_artists = jan kalama pi kute mute
+listening_top_albums = kulupu kalama pi kute mute
+interface_panel_show_pins = o lukin e ijo awen
+interface_panel_show_playlists = o lukin e kulupu kalama
+interface_panel_playlist_covers = o lukin e sitelen pi kulupu kalama
+interface_panel_no_pins = ijo awen li lon ala. o luka sinpin e kulupu kalama anu jan kalama, o pana e ona tawa poka.
+interface_nav_controls_up_top = ilo lawa li lon sewi
+interface_nav_controls_up_top_description = o pana e ilo tawa monsi, tawa sinpin, alasa en ilo sona lon linja lili sewi.
+toggle_sidebar = o lukin ala lukin e poka
+listening_nothing_yet = tenpo ni la kalama ala li kama. mi nanpa e kute tan nanpa ni.
+duplicate = o sama
+export = o pana
+import = o kama jo
+theme_exported = kule li lon lipu.
+theme_copy_of = { $name } sin
+theme_import_failed = mi ken ala lukin e kule: { $error }
+interface_player_tray_lyrics = nimi kalama lon poki lili
+interface_player_tray_lyrics_description = o pana e nimi kalama ni lon sitelen lili. ona li wile e sitelen lili.
+interface_page_width = suli pi lipu
+interface_page_width_description = lipu li ken suli seme lon lupa suli.
+interface_page_width_standard = sama
+interface_page_width_wide = suli
+interface_page_width_full = suli ale
+similar_artists = jan kalama sama
+interface_similar_artists = jan kalama sama lon lipu jan
+interface_similar_artists_description = o toki tawa MusicBrainz en ListenBrainz. nimi jan li tawa ona.
+interface_panel_side = poka
+interface_panel_side_description = kulupu kalama li lon poka seme.
+interface_queue_side = poka pi linja kalama
+interface_queue_side_description = linja kalama en nimi li open lon poka seme.
+artist_info_link = sona mute pi jan pali ni
+radio_from_server = tan pana sina
+radio_metadata_basis = ilo AudioMuse li sona ala e kalama ni. ni la ilo kalama ni li kepeken nimi lili en ilo Last.fm.
+mix_from_queue = kalama kulupu tan nasin kalama
+sonic_path_start = o open e nasin kalama sama tan ni
+sonic_path_end = nasin kalama sama tawa ni
+sonic_path_marked = nasin kalama sama li open tan ni. kalama ante la, o open e "nasin kalama sama tawa ni".
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_public_title = Central Kopuz server
+hub_public_description = Sign in with email and password to sync favorites, play counts and app settings across your devices. Remote control is optional. The central server does not support Jam, music uploads or file sharing. Do not use it to share copyrighted material.
+hub_public_key_missing = Create an encryption key on your first device. On your other devices, enter its recovery code to restore sources, themes, layout and Marketplace plugins. Sign in to music services separately.
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# kulupu kalama & poka
+tracks_removed_from_playlist =
+    { $count ->
+        [one] kalama { $count } li weka tan kulupu kalama.
+       *[other] kalama { $count } li weka tan kulupu kalama.
+    }
+playlist_track_move_up = o tawa sewi e kalama lon kulupu kalama
+playlist_track_move_down = o tawa anpa e kalama lon kulupu kalama
+panel_move_up = o tawa sewi lon poka
+panel_move_down = o tawa anpa lon poka
+panel_reset_order = o tawa lon nasin open e poka
+panel_order_reset = poka li tawa lon nasin open
+switch_to_source = o tawa { $source }
+delete_from_disk = o weka tan ilo
+remove_from_library = o weka tan tomo kalama
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” li weka tan ilo. ni li ken ala tawa sin.
+       *[other] kalama { $count } li weka tan ilo. ni li ken ala tawa sin.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” li weka tan tomo kalama sina.
+       *[other] kalama { $count } li weka tan tomo kalama sina.
+    }
+album_delete_disk_body = “{ $name }” en kalama lon ona li weka tan ilo. ni li ken ala tawa sin.
+album_delete_cache_body = “{ $name }” li weka tan poki awen.
+playlist_delete_local_body = “{ $name }” li weka. kalama ona li awen lon tomo kalama sina.
+folder_delete_body = poki “{ $name }” li weka. kulupu kalama lon ona li awen.
+shortcuts_reassign = o kepeken ni lon ni ante
+
+# ilo ale
+unmute = o open e kalama
+step_down = o lili
+step_up = o suli
+seek_position = nasin tenpo kalama
+form_discard_title = o weka e ante ijo ni?
+form_discard_body = ante sina li awen ala li weka.
+color_invalid = o pana e kule tawa #rrggbb.
+remove_cover_body = sitelen lon tenpo ni li weka.
+radio_live = lon tenpo ni
+radio_connecting = li kama…
+radio_no_streams = ilo kalama ni li jo ala e kalama
+radio_pin = o pana tawa ijo awen
+radio_unpin = o weka tan ijo awen
+radio_more_streams = o lukin e kalama ale ({ $count })
+radio_fewer_streams = o lukin e kalama lili
+column_move_left = o tawa { $column } tawa nasin wan
+column_move_right = o tawa { $column } tawa nasin tu
+
+# lipu: open, tomo kalama, kulupu kalama, radio
+reset_home_confirm = o tawa ijo lipu open ale lon nasin open, o lukin e ijo weka?
+hero_shorter = o lili e kulupu kalama suli
+hero_taller = o suli e kulupu kalama suli
+for_you_failed = mi ken ala lukin e kulupu kalama sina.
+source_signed_out_discover = o open lon { $source } tawa o lukin e Discover.
+server_playlist_detail = kulupu kalama lon ilo musi · { $detail }
+cd_rip_hide = o weka lukin
+cd_rip_runs_on = ilo ni li kama kalama lon monsi.
+no_artists_found = jan kalama ala li lon tomo kalama sina tenpo ni
+playlist_tracks_unavailable = kalama ni li lon tomo kalama sina ala tenpo ni
+playlist_tracks_unavailable_detail = ona li lon tenpo tomo kalama li sama.
+playlist_folder_empty = poki ni li jo ala e ijo.
+playlist_folder_empty_detail = o tawa kulupu kalama tan lipu ona tawa ni.
+radio_no_stations = ilo kalama li jo ala tenpo ni
+radio_showing_top = sewi { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] ilo kalama awen { $count } li lukin ala tan alasa sina.
+       *[other] ilo kalama awen { $count } li lukin ala tan alasa sina.
+    }
+
+# lipu: ilo, kama jo, nimi kalama, sona
+settings_locked_count =
+    { $count ->
+        [one] ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+       *[other] ilo { $count } li lon poka ante, ni la o ken ala ante e ona lon ni.
+    }
+theme_delete_body = “{ $name }” li weka mute.
+theme_delete_in_use_body = “{ $name }” li weka mute. Kopuz li tawa kule open.
+theme_name_required = o pana e nimi tawa kule, tenpo ante o awen e ona.
+theme_contrast_low = nimi li lukin ike lon ni (sama { $ratio }:1, o kama lon 4.5:1).
+custom_font_overridden = ala li kepeken: nimi sitelen { $font } lon “ilo” li tawa ona.
+reduce_animations_overrides_motion = ni li lon la, nasin tawa lon “ilo” li ken ala pali.
+interface_motion_overridden = “lukin” li lili e tawa, tan ni tawa li weka.
+interface_font_overrides_file = nimi sitelen ni li kepeken tawa faili sitelen sina pi “lukin”.
+eq_applies_when_on = o open e ilo kalama tawa o kute e ante ni.
+logs_open_failed = mi ken ala open e poki lipu: { $error }
+logs_export_failed = mi ken ala pana e lipu: { $error }
+logs_exported = lipu li tawa lipu.
+plugin_remove_body = { $name } li weka tan Kopuz. ilo ona li pali ala.
+source_delete_body = “{ $name }” en lukin ona li weka, kalama ona li weka tan tomo kalama sina.
+folder_removed = poki { $folder } li weka tan ilo ni.
+radio_registry_removed = { $url } li weka.
+radio_registry_enabled = { $url } li open.
+radio_registry_url = nasin lipu sona URL
+username_required = o sitelen e nimi jan.
+password_required = o sitelen e nimi lukin.
+music_upload_read_failed = mi ken ala lukin e faili ni: { $error }
+lyrics_load_failed = mi ken ala kama e toki kalama
+lyrics_idle = toki kalama li lon ni tenpo kalama li open.
+onboarding_connect_slow = ni li suli tenpo mute. o lukin e nasin, anu o alasa sin.
+onboarding_skip_hint = o open sin e ante lon ilo tan “General”.
+onboarding_source_removed = { $name } li weka.
+onboarding_ready_no_source = o ken pana kalama lon tenpo ale tan ilo tan “Library”.
+onboarding_ready_title = ilo li pona
+palette_search_failed = mi ken ala alasa
+downloads_status = kama jo: { $pending } li lon awen, { $failed } li pakala.
+metadata_batch_progress = o awen e { $done } lon { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] kalama { $count } li ante.
+       *[other] kalama { $count } li ante.
+    }
+cover_read_failed = mi ken ala lukin e sitelen ni: { $error }
+more_options = nasin ante mute
+folder_name_required = poki lipu li wile e nimi
+playlist_link_required = o pana e linja pi kulupu kalama
+prompt_answer_required = o pana e toki sina
+onboarding_connect_slow_no_address = ni li suli tenpo mute. o alasa sin tenpo lili.
+listening_show_stats = o lukin e sitelen sona pi kalama kute
+listening_hide_stats = o len e sitelen sona pi kalama kute
+
+marketplace = esun
+marketplace_themes = kule
+marketplace_themes_description = o lukin o jo e kule tan kulupu.
+marketplace_themes_empty = kule kulupu li lon ala. o pana e kule sina lon nasin lukin.
+marketplace_themes_unreachable = esun kule li ken ala open: { $error }
+marketplace_theme_apply = o kepeken
+marketplace_theme_active = kepeken
+marketplace_theme_open_editor = o open e ilo kule
+theme_share_marketplace = o pana tawa esun
+theme_share_author = jan pali
+theme_share_author_placeholder = nimi sina
+theme_share_author_required = o sitelen e nimi jan pali.
+theme_share_description = nimi sona
+theme_share_description_placeholder = nimi sona lili
+theme_share_publish = o pana
+theme_share_published = kule li tawa esun.
+theme_quick_start = open lili
+theme_from_preset = open tan kule lon
+theme_seed_color = kule suli
+theme_generate = pali
+theme_from_image = tan sitelen
+theme_from_cover = tan kalama lon
+theme_image_failed = mi ken ala kama jo e kule tan sitelen ni.
+theme_live_preview = lukin lon tenpo ni
+theme_reset = sin
+sign_out = Sign out
+source_use = Use this source
+system_language = System default
+welcome_title = Welcome to Kopuz
+source_state_auth_expired = Sign-in expired
+source_state_offline = Unreachable
+source_state_checking = Checking…
+source_state_online = Online
+change_cover = Change Cover
+refresh_artist_image = Refresh Artist Image
+refresh_discover = Refresh Discover
+genres = Genres
+folders = Folders
+import_playlist_csv = Import CSV playlist
+listening_top_tracks = Top tracks
+jam_host = Host
+jam_error = Jam isn't connected
+jam_name = Session name
+jam_seed_queue = Start from the current queue
+jam_policy_shared_queue = Shared queue
+jam_policy_everyone = Everyone controls
+jam_policy_host_only = Host only
+source_tools = Manage
+source_validate = Check status
+daemon_version = Daemon version
+daemon_uptime = Running for
+protocol_revision = Protocol revision
+integration_disconnect = Disconnect
+offline_quality_original = Original
+rating = Rating
+radio_registries = Radio Registries
+radio_registry_found = Found { $count } stations.
+nothing_playing = Nothing playing
+theme = Theme
+skip = Skip
+ui_style_material = Material You
+ui_style_material_description = Android’s shapes and motion with colors from your phone or album cover.
+phone_colors = kule pi ilo toki
+album_colors = kule pi kulupu kalama
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = System
+
+# Android playback and lyrics
+share_card = Share lyric card
+share_card_failed = Couldn’t share this lyric card.
+lyric_translate = Translate lyrics
+lyric_translation_download = Translate to { $language } on this device using Google ML Kit? This may download language packs over your current connection.
+lyric_translation_failed = Couldn’t translate these lyrics. Check the language and your connection.
+lyric_edit_hint = Saved only on this phone. Use plain text or start each line with [mm:ss.xxx]. Clear and save to use the original.
+video_unavailable = Video unavailable. Audio playback can continue.
+video_pip = Picture in picture
+system_output = Android audio output
+system_output_unavailable = Android couldn’t open the output picker.
+identify_song = Identify a song
+identify_install = Install Google song search or Shazam to identify music.
+skip_sponsors = Skip sponsored segments
+skip_sponsors_hint = Ask SponsorBlock for matching segments using part of a hash of the YouTube video ID. SponsorBlock can see your IP address.
+hide_generated = Hide music labeled as AI-generated
+hide_generated_hint = Filter Home and Search using labels like “AI cover” and “made with Suno”. Some matches may be incorrect.
+motion_artwork = Album video loops
+motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
+canvas_add = Choose artwork video
+canvas_remove = Remove artwork video

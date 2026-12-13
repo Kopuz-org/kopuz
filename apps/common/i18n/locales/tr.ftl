@@ -167,6 +167,12 @@ loading_lyrics = Sözler yükleniyor...
 lyrics_not_found = Sözler bulunamadı
 instrumental_break = Enstrümantal
 no_previous_songs = Önceki şarkı yok
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count = { $count } parça
 playlist_folder_count = { $count } çalma listesi
 playlists_synced_count = { $count } çalma listesi eşitlendi
@@ -182,6 +188,7 @@ playlist_name_input = Çalma Listesi Adı
 browser_sign_in_needs_host = Tarayıcıyla oturum açmak için ana makineye erişim gerekiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 browser_playback_needs_host = Oynatma, ana makinedeki bir tarayıcıda çalışır ve bu Flatpak henüz ona erişemiyor. Aşağıdaki komutu çalıştırın ve kopuz'u yeniden başlatın.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Medya Sunucusu
 saved_servers = Kayıtlı Sunucular
@@ -218,6 +225,7 @@ artist_not_found = Sanatçı bulunamadı
 artist_load_failed = Sanatçı yüklenemedi: { $error }
 playlist_not_found = Çalma listesi bulunamadı
 no_playlists_found = Çalma listesi bulunamadı
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = Henüz çalma listesi yok. Kütüphanenize şarkı ekleyin!
 add_music_to_get_started = Başlamak için müzik ekleyin
 
@@ -227,6 +235,8 @@ time = Süre
 genre = Tür
 plays = Çalma
 track_count = { $count } parça
+album_count = { $count } albüm
+artist_count = { $count } sanatçı
 songs = şarkı
 min = dk
 
@@ -263,6 +273,7 @@ no_songs_here = Burada şarkı yok.
 syncing_with_server = Sunucuyla senkronize ediliyor...
 yt_syncing_progress = Senkronize ediliyor — şu ana kadar { $count } parça yüklendi
 yt_synced_total = { $count } beğenilen parça senkronize edildi
+refreshing_everything = Reading everything again
 refresh = Yenile
 most_played_tracks = En çok dinlenen parçalarınız.
 no_more_songs = Kuyrukta daha fazla şarkı yok
@@ -271,6 +282,7 @@ folder_playlists = Klasör çalma listeleri
 folder_playlist = Klasör
 featured_album = Öne Çıkan Albüm
 minimize = Küçült
+restore_window = Restore window
 maximize = Büyüt
 close = Kapat
 mini_player = Mini oynatıcı
@@ -428,7 +440,12 @@ music = Müzik
 made_for_you = Sana özel
 recently_added = Son eklenenler
 customize_home = Ana sayfayı özelleştir
+customize_sidebar = Kenar çubuğunu özelleştir…
+artist_about = Hakkında
+interface_sidebar = Kenar çubuğu
 done_editing = Tamam
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = Sıfırla
 hide_section = Gizle
 show_section = Göster
@@ -455,11 +472,12 @@ player_bar_position = Oynatıcı çubuğu konumu
 position_bottom = Alt
 position_top = Üst
 
+metadata_read_failed = Could not load track metadata
 metadata = Meta veri
 auto_fetch_covers = Albüm kapaklarını otomatik getir
 prefer_local_lyrics = Yerel şarkı sözlerini tercih et (.lrc / gömülü, çevrimiçi yedek yok)
-enable_musixmatch_lyrics = Musixmatch'i yedek şarkı sözü kaynağı olarak kullan
 romanize_lyrics = Şarkı sözlerini Latin harfleriyle göster
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = Şarkı sözü satırlarını etkin satıra olan uzaklığa göre bulanıklaştır
 lyrics_depth_blur_strength = Şarkı sözü bulanıklık gücü
 lyrics_offset = Şarkı sözü kayması
@@ -518,6 +536,7 @@ radio_registries_empty = Yapılandırılmış kayıt defteri yok
 offline_downloads = Çevrimdışı İndirmeler
 download_quality = İndirme Kalitesi
 saving = Kaydediliyor...
+discover_more_failed = Couldn't load more results
 discover_more_loading = Daha fazlası yükleniyor…
 discover_failed = Keşfet yüklenemedi: { $error }
 discover_show_all = Tümünü gör
@@ -580,6 +599,11 @@ disc_heading = Disk { $number }
 duration = Süre
 sample_rate = Örnekleme hızı
 bitrate = Bit hızı
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
 bit_depth = Bit depth
 musicbrainz_release = MusicBrainz yayını
 musicbrainz_recording = MusicBrainz kaydı
@@ -604,6 +628,7 @@ sort_field_genre = Tür
 sort_field_album = Albüm
 sort_field_duration = Süre
 sort_field_date_added = Eklenme tarihi
+sort_field_last_played = Son çalınan
 sort_field_name = Ad
 sort_field_tracks = Parçalar
 sort_field_albums = Albümler
@@ -678,6 +703,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -697,7 +723,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = Geri
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -711,12 +736,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] { $count } şarkı düzenleniyor
        *[other] { $count } şarkı düzenleniyor
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -734,17 +762,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
 romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Akıllı geçiş
+smart_crossfade_description = Bir albümün parçalarını geçişsiz çal ve geçişi sessizlikten sonra değil müziğin bittiği yerde başlat.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -829,9 +860,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Sıra değiştirildi
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -860,6 +893,9 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
@@ -919,6 +955,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Derecelendirme
+rate_stars =
+    { $count ->
+        [one] { $count } yıldız ver
+       *[other] { $count } yıldız ver
+    }
+clear_rating = Derecelendirmeyi temizle
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -938,6 +981,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -980,6 +1024,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = Arka plan hizmeti bu uygulamadan eski. Güncelleyin ya da yeniden başlatın.
@@ -988,7 +1033,6 @@ daemon_newer = Kopuz açıkken güncellendi. Güncellemeyi tamamlamak için yeni
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Uygulama
 settings_group_playback = Oynatma
 settings_group_services = Hizmetler
 settings_group_theme = Tema
@@ -1008,6 +1052,19 @@ music_uploaded =
        *[other] { $count } dosya yüklendi.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1089,7 +1146,7 @@ service_summary_folders = Bu bilgisayardaki ya da bağlı bir sürücüdeki müz
 service_summary_jellyfin = Kendi Jellyfin sunucunuzdaki müzikler
 service_summary_subsonic = Navidrome, Airsonic ya da kendi Subsonic sunucunuz
 service_summary_custom = Subsonic uyumlu API'si olan başka herhangi bir sunucu, girdiğiniz adreste
-service_summary_ytmusic = YouTube Music kataloğu; oturum açtığınızda kütüphaneniz ve beğenileriniz de
+service_summary_ytmusic = YouTube Music’i ücretsiz veya Premium hesapla kullanın ya da oturum açmadan devam edin
 service_summary_soundcloud = SoundCloud hesabınızdaki parçalar, çalma listeleri ve beğeniler
 service_summary_applemusic = Apple Music kataloğu ve kütüphaneniz; çalmak için abonelik gerekir
 service_summary_spotify = Spotify kütüphaneniz, tarayıcıda Spotify üzerinden çalınır; Premium gerekir
@@ -1102,6 +1159,7 @@ onboarding_privacy_title = Gizlilik
 onboarding_privacy_discord = Discord durumu, o an çaldığınız şarkıyı Discord profilinizde gösterir.
 onboarding_privacy_updates = Güncelleme denetimi, uygulama açılırken en yeni Kopuz sürümünü GitHub'a sorar.
 onboarding_privacy_watch_history = YouTube izleme geçmişi, burada çaldığınız şarkıları YouTube geçmişinize ekler ve önerilerinizi buna göre şekillendirir.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary = { $tracks } parça, { $albums } albüm
 onboarding_start_listening = Dinlemeye başla
 onboarding_run_again = Kurulumu yeniden çalıştır
@@ -1164,6 +1222,14 @@ plugin_install = Kur
 plugin_update = Güncelle
 plugin_remove = Kaldır
 plugin_working = Çalışıyor…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Parçalarının sesini okuyabilir. Yalnızca güveniyorsan kur.
+plugin_keeps_storage = Kendi verilerini saklar. Yalnızca güveniyorsan kur.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Henüz çevrimdışı kullanılabilen bir şey yok
 library_empty_offline_detail = Şarkıları indir ya da çevrimiçiyken çal, çevrimdışı dinlemek için saklansınlar.
 
@@ -1179,8 +1245,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1190,12 +1256,345 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = Sıradaki: "{ $title }"
-swiped_add_to_queue = "{ $title }" sıraya eklendi
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
 output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
 output_device_system_default = System default
 exclusive_output = Exclusive mode
 exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = Kenar çubuğuna sabitle
+unpin_from_sidebar = Kenar çubuğundan kaldır
+pinned = Sabitlenenler
+pinned_playlist = Çalma listesi
+pinned_folder = Klasör
+interface_lyrics_size = Şarkı sözü boyutu
+interface_lyrics_size_description = Şarkı sözlerinin oynatıcıda ne kadar büyük gösterileceği.
+sleep_timer_off = Kapalı
+sleep_timer_minutes = { $count } dakika
+sleep_timer_end_of_track = Parça bitince
+sleep_timer_left = { $minutes } dk sonra duracak
+export_m3u = M3U olarak dışa aktar
+playlist_exported = { $count } şarkı çalma listesi dosyasına kaydedildi.
+interface_notifications_track = Şimdi çalan
+interface_notifications_track_description = Parça değişince hangi şarkının başladığını göster.
+interface_notifications_track_in_app = Uygulama içinde
+interface_notifications_track_desktop = Masaüstü bildirimi
+player_on_other_display = Oynatıcıyı diğer ekranda aç
+import_playlist_link = Spotify çalma listesi bağlantısını içe aktar
+listening_day = 24 saat
+listening_week = 7 gün
+listening_month = 30 gün
+listening_year = Yıl
+listening_all_time = Tüm zamanlar
+listening_minutes = { $count } dk
+listening_hours = { $hours } saat
+listening_top_artists = En çok dinlenen sanatçılar
+listening_top_albums = En çok dinlenen albümler
+interface_panel_show_pins = Sabitlenenleri göster
+interface_panel_show_playlists = Çalma listelerini göster
+interface_panel_playlist_covers = Çalma listesi kapaklarını göster
+interface_panel_no_pins = Henüz sabitlenen yok. Bir albüme, sanatçıya veya çalma listesine sağ tıklayıp Kenar çubuğuna sabitle'yi seçin.
+interface_nav_controls_up_top = Kontroller üstte
+interface_nav_controls_up_top_description = Geri, ileri, arama ve durum düğmelerini üstte ince bir çubuğa taşı, kenar çubuğunda yalnızca sayfalar kalsın.
+toggle_sidebar = Kenar çubuğunu göster veya gizle
+listening_nothing_yet = Bu aralıkta henüz bir şey dinlenmedi. Dinlemeler bu sürümden itibaren sayılıyor.
+duplicate = Çoğalt
+export = Dışa aktar
+import = İçe aktar
+theme_exported = Tema dosyaya kaydedildi.
+theme_copy_of = { $name } kopyası
+theme_import_failed = Tema okunamadı: { $error }
+interface_player_tray_lyrics = Sistem tepsisinde şarkı sözleri
+interface_player_tray_lyrics_description = Söylenen satırı tepsi simgesinin başlığı ve ipucu olarak göster. macOS'ta menü çubuğunda görünür. Tepsi simgesi açık olmalı.
+interface_page_width = Sayfa genişliği
+interface_page_width_description = Büyük pencerede sayfaların durup ortalanmadan önce ne kadar genişleyeceği.
+interface_page_width_standard = Standart
+interface_page_width_wide = Geniş
+interface_page_width_full = Tam genişlik
+similar_artists = Benzer sanatçılar
+interface_similar_artists = Sanatçı sayfalarında benzer sanatçılar
+interface_similar_artists_description = Dinleyicilerin bir sanatçıyla birlikte kimi dinlediğini MusicBrainz ve ListenBrainz'e sor. Sanatçının adı onlara gönderilir.
+interface_panel_side = Taraf
+interface_panel_side_description = Çalma listesi sütununun sayfanın hangi tarafında duracağı.
+interface_queue_side = Sıra ve şarkı sözü sütunu tarafı
+interface_queue_side_description = Sabitlenen sıra ve şarkı sözü sütununun sayfanın hangi tarafında açılacağı.
+artist_info_link = Bu sanatçı hakkında daha fazlası
+radio_from_server = Sunucunuzdan
+radio_metadata_basis = AudioMuse bu şarkıları henüz tanımıyor, bu yüzden bu radyo etiketleri ve Last.fm'i izliyor.
+mix_from_queue = Sıradan karışım
+sonic_path_start = Ses yolunu buradan başlat
+sonic_path_end = Buraya ses yolu
+sonic_path_marked = Ses yolu burada başlıyor. Başka bir şarkıda “Buraya ses yolu” seçeneğini seçin.
+integration_controls = Plugin controls
+hub_account = Kopuz Hesabı
+hub_public_title = Merkezi Kopuz sunucusu
+hub_public_description = E-posta ve parolanla giriş yaparak favorilerini, dinleme sayılarını ve uygulama ayarlarını cihazların arasında eşitle. Uzaktan kontrol isteğe bağlıdır. Merkezi sunucu Jam, müzik yükleme veya dosya paylaşımını desteklemez. Telif hakkıyla korunan içerikleri burada paylaşma.
+hub_public_key_missing = İlk cihazında bir şifreleme anahtarı oluştur. Diğer cihazlarında kurtarma kodunu girerek kaynaklarını, temanı, düzenini ve Market eklentilerini geri yükle. Müzik hizmetlerinde ayrıca giriş yapman gerekir.
+hub_account_description = Kitaplığını eşitlemek, cihazlar arasında oynatmayı kontrol etmek ve Jam oturumlarına katılmak için giriş yap.
+hub_server_url = Hub sunucu adresi
+hub_server_url_description = Varsayılan Kopuzer hub sunucusunu kullan veya kendi barındırdığın sunucu adresini gir.
+hub_sync_enabled = Kitaplığı cihazlar arasında eşitle
+hub_remote_control_enabled = Uzaktan kontrole izin ver
+hub_email = E-posta
+hub_display_name = Görünen ad
+hub_sign_in = Giriş yap
+hub_create_account = Hesap oluştur
+hub_sign_out = Çıkış yap
+hub_signing_in = Giriş yapılıyor…
+hub_continue_with = { $provider } ile devam et
+hub_linked_accounts = Bağlı hesaplar
+hub_linked_existing_account = Mevcut Kopuz hesabına bağlandı.
+hub_devices = Cihazlar
+hub_this_device = Bu cihaz
+hub_revoke_device = Kaldır
+hub_passkeys = Geçiş anahtarları
+hub_no_passkeys = Kayıtlı geçiş anahtarı yok
+hub_no_devices = Kayıtlı cihaz yok
+hub_switch_to_register = Hesabın yok mu? Oluştur
+hub_switch_to_login = Zaten hesabın var mı? Giriş yap
+
+hub_jam = Jam
+hub_jam_description = Farklı müzik kaynaklarında bile arkadaşlarınızla senkronize müzik dinleyin.
+hub_jam_start = Jam Başlat
+hub_jam_join = Jam'e Katıl
+hub_jam_leave = Jam'den Ayrıl
+hub_jam_invite_code = Davet kodu veya bağlantısı
+hub_jam_copy_invite = Davet bağlantısını kopyala
+hub_jam_invite_copied = Jam davet bağlantısı kopyalandı
+hub_jam_members = Dinleyiciler
+hub_jam_queue = Jam sırası
+hub_jam_add_current = Çalan parçayı ekle
+
+hub_sync_now = Şimdi eşitle
+hub_sync_status_synced = Eşitlendi
+hub_sync_status_syncing = Eşitleniyor...
+hub_sync_status_pending = { $count } bekliyor
+hub_sync_status_off = Eşitleme kapalı
+
+hub_key_title = Şifreleme anahtarı
+hub_key_missing = Bu cihazda hesabının şifreleme anahtarı olana kadar eşitleme ve uzaktan kontrol kapalı kalır. İlk cihazında yeni bir anahtar oluştur ya da anahtarı olan bir cihazdan kurtarma kodunu gir.
+hub_key_create = Yeni anahtar oluştur
+hub_key_import = Kurtarma kodunu kullan
+hub_key_code_placeholder = Kurtarma kodu
+hub_key_fingerprint = Anahtar { $fingerprint }
+hub_key_show = Kurtarma kodunu göster
+hub_key_hide = Kurtarma kodunu gizle
+hub_key_code_hint = Bu kodu güvenli bir yerde sakla. Kodu bilen herkes eşitlenen verilerini okuyabilir ve hub bu kodu senin için kurtaramaz.
+hub_key_copy = Kopyala
+hub_key_copied = Kurtarma kodu kopyalandı
+hub_key_needed = Şifreleme anahtarı gerekli
+
+# Playlist & Sidebar commands
+tracks_removed_from_playlist =
+    { $count ->
+        [one] Çalma listesinden { $count } parça kaldırıldı
+       *[other] Çalma listesinden { $count } parça kaldırıldı
+    }
+playlist_track_move_up = Parçayı çalma listesinde yukarı taşı
+playlist_track_move_down = Parçayı çalma listesinde aşağı taşı
+panel_move_up = Kenar çubuğunda yukarı taşı
+panel_move_down = Kenar çubuğunda aşağı taşı
+panel_reset_order = Kenar çubuğu sırasını sıfırla
+panel_order_reset = Kenar çubuğu sırası sıfırlandı
+switch_to_source = { $source } kaynağına geç
+delete_from_disk = Diskten sil
+remove_from_library = Kitaplıktan kaldır
+delete_tracks_disk_body =
+    { $count ->
+        [1] “{ $name }” diskten silinecek. Bu işlem geri alınamaz.
+       *[other] { $count } parça diskten silinecek. Bu işlem geri alınamaz.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [1] “{ $name }” kitaplıktan kaldırılacak.
+       *[other] { $count } parça kitaplıktan kaldırılacak.
+    }
+album_delete_disk_body = “{ $name }” ve parçaları diskten silinecek. Bu işlem geri alınamaz.
+album_delete_cache_body = “{ $name }” önbellekten kaldırılacak.
+playlist_delete_local_body = “{ $name }” silinecek. Parçaları kitaplıkta kalır.
+folder_delete_body = “{ $name }” klasörü silinecek. İçindeki çalma listeleri korunur.
+shortcuts_reassign = Bunun yerine burada kullan
+
+# Shared components
+unmute = Sesi aç
+step_down = Azalt
+step_up = Artır
+seek_position = Oynatma konumu
+form_discard_title = Değişiklikler silinsin mi?
+form_discard_body = Kaydedilmemiş değişikliklerin kaybolacak.
+color_invalid = Rengi #rrggbb biçiminde gir.
+remove_cover_body = Mevcut resim kaldırılacak.
+radio_live = Canlı
+radio_connecting = Bağlanıyor…
+radio_no_streams = Bu istasyonun yayını yok
+radio_pin = Seçilenlere ekle
+radio_unpin = Seçilenlerden kaldır
+radio_more_streams = Tüm { $count } yayını göster
+radio_fewer_streams = Daha az yayın göster
+column_move_left = { $column } sütununu sola taşı
+column_move_right = { $column } sütununu sağa taşı
+
+# Pages: home, library, playlists, radio
+reset_home_confirm = Ana sayfadaki tüm bölümler yerlerine geri konsun ve gizlenenler yeniden gösterilsin mi?
+hero_shorter = Öne çıkan albümü kısalt
+hero_taller = Öne çıkan albümü uzat
+for_you_failed = Miksin yüklenemedi
+source_signed_out_discover = Discover'a göz atmak için { $source } hesabına giriş yap.
+server_playlist_detail = Sunucu çalma listesi · { $detail }
+cd_rip_hide = Gizle
+cd_rip_runs_on = Dönüştürme arka planda devam eder.
+no_artists_found = Kitaplığında henüz sanatçı yok
+playlist_tracks_unavailable = Bu parçalar henüz kitaplıkta yok
+playlist_tracks_unavailable_detail = Kitaplık eşitlendikten sonra görünürler.
+playlist_folder_empty = Bu klasör boş
+playlist_folder_empty_detail = Menüsünden bir çalma listesini buraya taşı.
+radio_no_stations = Şu anda kullanılabilir istasyon yok
+radio_showing_top = İlk { $count }
+radio_selected_hidden =
+    { $count ->
+        [1] Aramanın gizlediği { $count } seçili istasyon var
+       *[other] Aramanın gizlediği { $count } seçili istasyon var
+    }
+
+# Pages: settings, onboarding, lyrics, metadata
+settings_locked_count =
+    { $count ->
+        [one] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+       *[other] Uygulama dışında sabitlenmiş { $count } ayar var ve burada değiştirilemez.
+    }
+theme_delete_body = “{ $name }” kalıcı olarak silinecek.
+theme_delete_in_use_body = “{ $name }” kalıcı olarak silinecek ve Kopuz varsayılan temaya geçecek.
+theme_name_required = Kaydetmeden önce temaya bir ad ver.
+theme_contrast_low = Bu arka planda metin okunması zor (kontrast { $ratio }:1, hedef 4,5:1).
+custom_font_overridden = Kullanılmıyor: Arayüz altındaki { $font } yazı tipi bunun yerine geçer.
+reduce_animations_overrides_motion = Bu açık olduğu sürece Arayüz altındaki Hareket ayarı etkisizdir.
+interface_motion_overridden = Görünüm altında Animasyonları azalt açık, bu yüzden hareket kapalı kalır.
+interface_font_overrides_file = Görünüm altında seçilen özel yazı tipi dosyası yerine bu yazı ailesi kullanılır.
+eq_applies_when_on = Bu değişiklikleri duymak için ekolayzeri aç.
+logs_open_failed = Günlükler klasörü açılamadı: { $error }
+logs_export_failed = Günlükler dışa aktarılamadı: { $error }
+logs_exported = Günlükler dışa aktarıldı.
+plugin_remove_body = { $name } Kopuz'dan kaldırılır. Eklediği kaynaklar ve entegrasyonlar çalışmayı durdurur.
+source_delete_body = “{ $name }” ve oturum bilgisi kaldırılır, parçaları kitaplıktan çıkar.
+folder_removed = { $folder } bu kaynaktan kaldırıldı.
+radio_registry_removed = { $url } kaldırıldı.
+radio_registry_enabled = { $url } açık.
+radio_registry_url = Kayıt defteri adresi
+username_required = Kullanıcı adını gir.
+password_required = Parolanı gir.
+music_upload_read_failed = Dosya okunamadı: { $error }
+lyrics_load_failed = Şarkı sözleri yüklenemedi
+lyrics_idle = Bir şarkı çalarken şarkı sözleri burada görünür.
+onboarding_connect_slow = Bu normalden uzun sürüyor. Adresi kontrol et ya da yeniden dene.
+onboarding_skip_hint = Kurulumu Ayarlar, Genel bölümünden yeniden çalıştırabilirsin.
+onboarding_source_removed = { $name } kaldırıldı.
+onboarding_ready_no_source = Müzik eklemeyi istediğin zaman Ayarlar, Kitaplık bölümünden yapabilirsin.
+onboarding_ready_title = Kurulum tamamlandı
+palette_search_failed = Arama yapılamadı
+downloads_status = İndirmeler: { $pending } sırada, { $failed } başarısız
+metadata_batch_progress = { $done } / { $total } kaydediliyor…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } parça güncellendi.
+       *[other] { $count } parça güncellendi.
+    }
+cover_read_failed = Resim okunamadı: { $error }
+more_options = Diğer seçenekler
+folder_name_required = Klasör adı gerekli
+playlist_link_required = Bir playlist bağlantısı yapıştır
+prompt_answer_required = Bir yanıt gir
+onboarding_connect_slow_no_address = Bu normalden uzun sürüyor. Birazdan tekrar dene.
+listening_show_stats = Dinleme istatistiklerini göster
+listening_hide_stats = Dinleme istatistiklerini gizle
+
+marketplace = Pazar Yeri
+marketplace_themes = Temalar
+marketplace_themes_description = Topluluğun paylaştığı temalara göz at ve yükle.
+marketplace_themes_empty = Henüz topluluk teması yok. Ayarlar içindeki Görünüm bölümünden kendi temanı paylaş.
+marketplace_themes_unreachable = Tema pazar yerine ulaşılamadı: { $error }
+marketplace_theme_apply = Uygula
+marketplace_theme_active = Etkin
+marketplace_theme_open_editor = Tema Düzenleyiciyi Aç
+theme_share_marketplace = Pazar Yerinde Paylaş
+theme_share_author = Yazar
+theme_share_author_placeholder = Adın veya kullanıcı adın
+theme_share_author_required = Yayınlamadan önce bir yazar adı gir.
+theme_share_description = Açıklama
+theme_share_description_placeholder = Kısa açıklama (isteğe bağlı)
+theme_share_publish = Yayınla
+theme_share_published = Tema Pazar Yerinde yayınlandı.
+theme_quick_start = Hızlı Başlangıç
+theme_from_preset = Hazır Temadan Başla
+theme_seed_color = Ana Renk
+theme_generate = Oluştur
+theme_from_image = Görselden
+theme_from_cover = Çalan Parçadan
+theme_image_failed = Bu görselden renkler çıkarılamadı.
+theme_live_preview = Canlı Önizleme
+theme_reset = Sıfırla
+sign_out = Oturumu kapat
+source_use = Bu kaynağı kullan
+system_language = Sistem varsayılanı
+welcome_title = Kopuz'a hoş geldin
+source_state_auth_expired = Oturumun süresi doldu
+source_state_offline = Ulaşılamıyor
+source_state_checking = Denetleniyor…
+source_state_online = Çevrimiçi
+change_cover = Kapağı Değiştir
+refresh_artist_image = Sanatçı Görselini Yenile
+refresh_discover = Keşfet'i Yenile
+genres = Türler
+folders = Klasörler
+import_playlist_csv = CSV çalma listesi içe aktar
+listening_top_tracks = En çok dinlenen şarkılar
+jam_host = Sunucu
+jam_error = Jam bağlı değil
+jam_name = Oturum adı
+jam_seed_queue = Mevcut sıradan başlat
+jam_policy_shared_queue = Ortak sıra
+jam_policy_everyone = Herkes kontrol eder
+jam_policy_host_only = Yalnızca sunucu
+source_tools = Yönet
+source_validate = Durumu denetle
+daemon_version = Arka plan hizmeti sürümü
+daemon_uptime = Çalışma süresi
+protocol_revision = Protokol sürümü
+integration_disconnect = Bağlantıyı kes
+offline_quality_original = Orijinal
+rating = Puan
+radio_registries = Radyo Kayıtları
+radio_registry_found = { $count } istasyon bulundu.
+nothing_playing = Şu an hiçbir şey çalmıyor
+theme = Tema
+skip = Atla
+ui_style_material = Material You
+ui_style_material_description = Telefon veya albüm kapağı renkleriyle Android’in kendi şekil ve hareketleri.
+phone_colors = Telefon renkleri
+album_colors = Albüm renkleri
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = Masaüstü uygulamanın temaları, daha düz köşeler ve daha sakin hareketlerle.
+theme_mode_system = Sistem
+
+# Android playback and lyrics
+share_card = Şarkı sözü kartını paylaş
+share_card_failed = Şarkı sözü kartı paylaşılamadı.
+lyric_translate = Şarkı sözlerini çevir
+lyric_translation_download = Şarkı sözleri bu cihazda Google ML Kit ile { $language } diline çevrilsin mi? Mevcut bağlantınız üzerinden dil paketleri indirilebilir.
+lyric_translation_failed = Şarkı sözleri çevrilemedi. Dili ve bağlantınızı kontrol edin.
+lyric_edit_hint = Yalnızca bu telefona kaydedilir. Düz metin kullanın veya her satıra [mm:ss.xxx] ile başlayın. Özgün sözlere dönmek için metni silip kaydedin.
+video_unavailable = Video kullanılamıyor. Ses çalmaya devam edebilir.
+video_pip = Resim içinde resim
+system_output = Android ses çıkışı
+system_output_unavailable = Android ses çıkışı seçicisini açamadı.
+identify_song = Şarkıyı tanı
+identify_install = Şarkıları tanımak için Google veya Shazam uygulamasını yükleyin.
+skip_sponsors = Sponsorlu bölümleri atla
+skip_sponsors_hint = YouTube video kimliğinin özetinin bir kısmını kullanarak SponsorBlock’tan eşleşen bölümleri alır. SponsorBlock IP adresinizi görebilir.
+hide_generated = Yapay zekâ etiketi olan müzikleri gizle
+hide_generated_hint = Ana sayfa ve aramada “AI cover” ve “made with Suno” gibi etiketleri filtreler. Bazı eşleşmeler hatalı olabilir.
+motion_artwork = Albüm videoları
+motion_artwork_hint = Oynatıcı menüsünden albüm için sessiz ve döngü halinde oynatılacak bir video seçin. Diğer kapaklar sabit kalır.
+canvas_add = Kapak videosu seç
+canvas_remove = Kapak videosunu kaldır

@@ -49,6 +49,23 @@ impl QueueMaterializer for StubLibrary {
             _ => Err(ApiError::unsupported("stub resolves raw tracks only")),
         }
     }
+
+    // A mix answers with the basis the stub's source claims.
+    async fn materialize_queue(
+        &self,
+        context: &QueueContext,
+    ) -> Result<server::source::RadioPage, ApiError> {
+        let QueueContext::MixRadio { keys } = context else {
+            return Ok(server::source::RadioPage::last(
+                self.materialize(context).await?,
+            ));
+        };
+        Ok(server::source::RadioPage {
+            tracks: keys.iter().map(|key| track(key)).collect(),
+            more: None,
+            basis: Some(server::source::MixBasis::Metadata),
+        })
+    }
 }
 
 fn track(key: &str) -> Track {
@@ -66,6 +83,7 @@ fn track(key: &str) -> Track {
         khz: 44,
         bitrate: 320,
         bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -273,6 +291,9 @@ async fn spawn_pair() -> Pair {
     }
 }
 
+/// How many times the mock locker was asked to add track 5 to album 7.
+static CLIPPSLY_ALBUM_ADDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 async fn clippsly_pair() -> (Pair, String, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let pair = spawn_pair().await;
@@ -337,8 +358,23 @@ async fn clippsly_pair() -> (Pair, String, tokio::task::JoinHandle<()>) {
             }
             let body = if headers.starts_with("GET /v1/account/storage ") {
                 r#"{"track_count":1,"used_bytes":10,"quota_bytes":10000000,"quota_remaining_bytes":9999990}"#
+            } else if headers.starts_with("POST /v1/upload/album ") {
+                let body = &data[end..end + length];
+                let holds = |part: &[u8]| body.windows(part.len()).any(|window| window == part);
+                assert!(holds(b"name=\"album_title\"\r\n\r\nNew album\r\n"));
+                assert!(holds(b"name=\"artist\"\r\n\r\nAda\r\n"));
+                assert!(holds(b"name=\"files[]\"; filename=\"one.flac\""));
+                assert!(holds(b"name=\"files[]\"; filename=\"two.flac\""));
+                assert!(length > 2 * 1024 * 1024);
+                r#"{"success":true}"#
             } else if headers.starts_with("POST /v1/upload ") {
                 assert!(length > 4 * 1024 * 1024);
+                r#"{"success":true,"track_id":5}"#
+            } else if headers.starts_with("GET /v1/library/albums ") {
+                r#"{"albums":[{"id":7,"title":"Hits","artist":"Ada"},{"id":"singles","title":"Singles"}]}"#
+            } else if headers.starts_with("POST /v1/albums/7/tracks ") {
+                assert_eq!(&data[end..end + length], br#"{"track_ids":[5]}"#);
+                CLIPPSLY_ALBUM_ADDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 r#"{"success":true}"#
             } else {
                 panic!("unexpected mock request: {headers}")
@@ -370,14 +406,62 @@ async fn clippsly_quota_and_large_uploads_agree_across_transports() {
             source_id: id.clone(),
             filename: "song.flac".into(),
             content: vec![b'a'; 5 * 1024 * 1024],
+            album: None,
         })
         .await
         .unwrap();
+        assert_eq!(
+            api.upload_targets(id.clone()).await.unwrap(),
+            api::UploadTargets {
+                albums: vec![api::UploadAlbum {
+                    id: "7".into(),
+                    title: "Hits".into(),
+                    artist: Some("Ada".into()),
+                }],
+                new_albums: true,
+            }
+        );
+        let file = |filename: &str| api::UploadFile {
+            filename: filename.into(),
+            content: vec![b'a'; 1024 * 1024 + 7],
+        };
+        api.upload_album(api::AlbumUpload {
+            source_id: id.clone(),
+            title: " New album ".into(),
+            artist: Some("Ada".into()),
+            files: vec![file("one.flac"), file("two.flac")],
+        })
+        .await
+        .unwrap();
+        let error = api
+            .upload_album(api::AlbumUpload {
+                source_id: id.clone(),
+                title: "New album".into(),
+                artist: None,
+                files: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        let added = CLIPPSLY_ALBUM_ADDS.load(std::sync::atomic::Ordering::SeqCst);
+        api.upload_track(api::TrackUpload {
+            source_id: id.clone(),
+            filename: "song.flac".into(),
+            content: vec![b'a'; 5 * 1024 * 1024],
+            album: Some("7".into()),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            CLIPPSLY_ALBUM_ADDS.load(std::sync::atomic::Ordering::SeqCst),
+            added + 1
+        );
         let error = api
             .upload_track(api::TrackUpload {
                 source_id: id.clone(),
                 filename: "song.flac".into(),
                 content: vec![],
+                album: None,
             })
             .await
             .unwrap_err();
@@ -406,6 +490,7 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
         filename: "song.flac".into(),
         total_bytes: 4,
         content: Vec::new(),
+        album: None,
     };
     for chunks in [
         vec![],
@@ -429,9 +514,74 @@ async fn clippsly_wire_rejects_truncated_oversized_and_changed_upload_metadata()
                 ..Default::default()
             },
         ],
+        vec![
+            header.clone(),
+            proto::TrackUploadChunk {
+                album: Some("7".into()),
+                content: vec![0; 4],
+                ..Default::default()
+            },
+        ],
+        vec![proto::TrackUploadChunk {
+            album: Some(String::new()),
+            ..header.clone()
+        }],
     ] {
         let request = tonic::Request::new(tokio_stream::iter(chunks));
         let error = client.upload_track(request).await.unwrap_err();
+        assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    }
+    let album = proto::AlbumUploadChunk {
+        source_id: id.clone(),
+        title: "New album".into(),
+        total_bytes: 4,
+        ..Default::default()
+    };
+    let opening = proto::AlbumUploadChunk {
+        filename: "one.flac".into(),
+        total_bytes: 4,
+        ..Default::default()
+    };
+    let content = |bytes: usize| proto::AlbumUploadChunk {
+        content: vec![0; bytes],
+        ..Default::default()
+    };
+    for chunks in [
+        vec![],
+        vec![album.clone()],
+        vec![proto::AlbumUploadChunk {
+            title: String::new(),
+            ..album.clone()
+        }],
+        // Content before any file is named.
+        vec![album.clone(), content(4)],
+        // A file that stops short of its size, then one that runs over it.
+        vec![album.clone(), opening.clone(), content(3)],
+        vec![album.clone(), opening.clone(), content(5)],
+        // A second file opened before the first is whole.
+        vec![album.clone(), opening.clone(), content(2), opening.clone()],
+        // Files that add up to more than the album declared.
+        vec![album.clone(), opening.clone(), content(4), opening.clone()],
+        vec![
+            album.clone(),
+            proto::AlbumUploadChunk {
+                filename: "a".repeat(1025),
+                ..opening.clone()
+            },
+            content(4),
+        ],
+        vec![
+            album.clone(),
+            opening.clone(),
+            content(4),
+            proto::AlbumUploadChunk {
+                total_bytes: u64::MAX,
+                ..opening.clone()
+            },
+        ],
+    ] {
+        let request = tonic::Request::new(tokio_stream::iter(chunks));
+        let error = client.upload_album(request).await.unwrap_err();
         assert_eq!(error.code(), tonic::Code::InvalidArgument);
     }
     server.abort();
@@ -1049,6 +1199,31 @@ async fn plugins_are_not_installed_or_removed_over_tcp() {
             .await
             .expect_err("uninstall over tcp"),
     );
+}
+
+#[tokio::test]
+async fn a_mix_reports_how_it_was_picked_on_both_transports() {
+    let pair = spawn_pair().await;
+    let request = SetQueueRequest {
+        mode: QueueMode::Replace,
+        context: QueueContext::MixRadio {
+            keys: vec!["/a.wav".into(), "/b.wav".into()],
+        },
+        start_index: None,
+        shuffle: None,
+    };
+
+    let local = pair.local.set_queue(request.clone()).await.expect("local");
+    let wire = pair.wire.set_queue(request).await.expect("wire");
+
+    assert_eq!(local.basis, Some(api::MixBasis::Metadata));
+    assert_eq!(wire.basis, Some(api::MixBasis::Metadata));
+    let plain = pair
+        .wire
+        .set_queue(replace(&["/a.wav"]))
+        .await
+        .expect("plain queue");
+    assert_eq!(plain.basis, None);
 }
 
 #[tokio::test]
@@ -2122,6 +2297,14 @@ async fn artists_are_keyed_by_identity_on_both_transports() {
             detail.info, **ada,
             "the page names the artist the grid does"
         );
+        assert_eq!(
+            pair.local
+                .artist_info(ada.key.clone())
+                .await
+                .expect("local"),
+            pair.wire.artist_info(ada.key.clone()).await.expect("wire"),
+            "a source without artist info answers none the same way over the wire"
+        );
     }
     let linked = adas
         .iter()
@@ -2161,6 +2344,47 @@ async fn an_artist_key_the_library_files_nothing_under_opens_nothing_on_both_tra
         assert_eq!(local.err().map(|e| e.code), Some(code), "{key}");
         assert_eq!(wire.err().map(|e| e.code), Some(code), "{key}");
     }
+}
+
+#[tokio::test]
+async fn album_letters_agree_across_transports() {
+    let pair = spawn_pair().await;
+    let by_title = api::AlbumQuery {
+        sort: vec![config::SortCriterion::new(
+            config::AlbumSortField::Title,
+            config::SortDirection::Asc,
+        )],
+        ..api::AlbumQuery::default()
+    };
+    let by_name = api::ArtistQuery {
+        sort: vec![config::SortCriterion::new(
+            config::ArtistSortField::Name,
+            config::SortDirection::Asc,
+        )],
+        ..api::ArtistQuery::default()
+    };
+    assert_eq!(
+        pair.local
+            .album_letters(by_title.clone())
+            .await
+            .expect("local"),
+        pair.wire.album_letters(by_title).await.expect("wire"),
+    );
+    assert_eq!(
+        pair.local
+            .artist_letters(by_name.clone())
+            .await
+            .expect("local"),
+        pair.wire.artist_letters(by_name).await.expect("wire"),
+    );
+    assert!(
+        pair.wire
+            .album_letters(api::AlbumQuery::default())
+            .await
+            .expect("wire")
+            .is_empty(),
+        "no title order, no rail"
+    );
 }
 
 #[tokio::test]
@@ -2829,6 +3053,49 @@ async fn queue_snapshot_and_edits_agree_across_transports() {
             .err()
             .map(|error| error.code),
     );
+}
+
+#[tokio::test]
+async fn undo_replace_agrees_across_transports() {
+    let pair = spawn_pair().await;
+    let replace = |keys: &[&str]| SetQueueRequest {
+        mode: QueueMode::Replace,
+        context: QueueContext::Tracks {
+            keys: keys.iter().map(|key| (*key).to_string()).collect(),
+        },
+        start_index: Some(0),
+        shuffle: Some(false),
+    };
+
+    pair.local
+        .set_queue(replace(&["/lib/a.flac", "/lib/b.flac"]))
+        .await
+        .expect("queue A");
+    pair.local
+        .set_queue(replace(&["/lib/c.flac"]))
+        .await
+        .expect("queue B");
+
+    pair.wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect("undo over the wire");
+    let snapshot = pair.local.queue_snapshot().await.expect("snapshot");
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .map(|item| item.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["/lib/a.flac", "/lib/b.flac"],
+    );
+
+    let error = pair
+        .wire
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("nothing left to put back");
+    assert_eq!(error.code, api::ErrorCode::NotFound);
 }
 
 /// Neither transport may queue nothing and answer success.
@@ -3918,6 +4185,46 @@ async fn integrations_agree_across_transports_and_carry_no_secret() {
             .map(|error| error.code),
         "an integration this daemon does not have is refused the same way",
     );
+}
+
+/// A built-in integration has no panel, so the list is empty and acting on
+/// an integration this daemon does not run is refused the same way.
+#[tokio::test]
+async fn integration_panels_agree_across_transports() {
+    let pair = spawn_pair().await;
+    let local = pair.local.integration_panels().await.expect("local");
+    assert!(local.is_empty());
+    assert_eq!(local, pair.wire.integration_panels().await.expect("wire"));
+
+    let act = |value: f32| {
+        (
+            "plugin:none".to_string(),
+            String::new(),
+            "on".to_string(),
+            value,
+        )
+    };
+    let (id, section, control, value) = act(1.0);
+    let local = pair
+        .local
+        .act_on_integration(
+            id.clone(),
+            section.clone(),
+            control.clone(),
+            value,
+            String::new(),
+        )
+        .await
+        .err()
+        .map(|error| error.code);
+    assert_eq!(local, Some(api::ErrorCode::NotFound));
+    let wire = pair
+        .wire
+        .act_on_integration(id, section, control, value, String::new())
+        .await
+        .err()
+        .map(|error| error.code);
+    assert_eq!(local, wire);
 }
 
 /// The profile list is read from the daemon's machine, and connecting takes

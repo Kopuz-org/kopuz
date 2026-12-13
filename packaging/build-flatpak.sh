@@ -4,7 +4,6 @@ set -e
 echo "=== Kopuz Flatpak Builder ==="
 echo "[0/2] Cleaning up previous builds..."
 rm -rf .flatpak-builder build-dir dist
-rm -f target/dx/kopuz-legacy/release/linux/app/kopuz-legacy
 
 flatpak uninstall --user -y moe.kopuz.kopuz || true
 flatpak uninstall --system -y moe.kopuz.kopuz || true
@@ -14,7 +13,9 @@ rm -f ~/.local/share/applications/moe.kopuz.kopuz.desktop
 update-desktop-database ~/.local/share/applications || true
 
 echo "[1/3] Init submodules..."
-git submodule update --init --recursive --remote
+git submodule update --init --recursive
+# The Flatpak manifests follow their own repo; the frontends stay at the commits this checkout pins.
+git submodule update --remote packaging/flatpak
 
 
 echo "[2/3] Build Flatpak..."

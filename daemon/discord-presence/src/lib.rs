@@ -63,7 +63,17 @@ impl StoredActivity {
 
         if let Some((ref image, ref text)) = self.assets {
             let mut assets = Assets::new().large_image(image);
-            if !text.is_empty() {
+            let char_count = text.chars().count();
+            if char_count >= 2 {
+                let text = if char_count > 128 {
+                    let end = text
+                        .char_indices()
+                        .nth(128)
+                        .map_or(text.len(), |(idx, _)| idx);
+                    &text[..end]
+                } else {
+                    text.as_str()
+                };
                 assets = assets.large_text(text);
             }
             act = act.assets(assets);

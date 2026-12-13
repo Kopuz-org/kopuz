@@ -17,6 +17,8 @@ pub struct WebPlaybackInfo {
     pub file_url: String,
     pub kid_base64: String,
     pub uri_prefix: String,
+    /// Total duration summed from the M3U8 `#EXTINF` tags, when present.
+    pub duration: Option<std::time::Duration>,
 }
 
 /// What `webPlayback` handed back for a track.
@@ -226,10 +228,21 @@ async fn read_encrypted_playlist(
         format!("{base_url}/{map_uri}")
     };
 
+    let total_secs: f64 = media_playlist
+        .segments
+        .iter()
+        .map(|s| f64::from(s.duration))
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .sum();
+    let duration = (total_secs > 0.0)
+        .then(|| std::time::Duration::try_from_secs_f64(total_secs).ok())
+        .flatten();
+
     Ok(Some(WebPlaybackInfo {
         file_url,
         kid_base64: kid_base64.to_string(),
         uri_prefix: uri_prefix.to_string(),
+        duration,
     }))
 }
 
@@ -388,13 +401,17 @@ struct Licensing<'a> {
     key_id: Vec<u8>,
     bearer_token: &'a str,
     media_user_token: &'a str,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    duration: Option<std::time::Duration>,
 }
 
 /// Resolve a track to a readable stream.
 ///
 /// Returns as soon as the licence is loaded and the first audio is ready; the
 /// rest decrypts behind the returned track, so playback starts on the first
-/// fragment instead of waiting out the whole download.
+/// fragment instead of waiting out the whole download. On Android, if the init
+/// segment omits a usable duration, startup waits for the download to finish so
+/// it can count samples and size the WAV header.
 pub async fn resolve_and_decrypt(
     adam_id: &str,
     media_user_token: &str,
@@ -403,6 +420,29 @@ pub async fn resolve_and_decrypt(
     progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
     complete: Option<crate::stream::stream_buffer::CompleteSink>,
 ) -> Result<AppleMusicTrack, String> {
+    resolve_and_decrypt_inner(
+        adam_id,
+        media_user_token,
+        storefront,
+        language,
+        progress,
+        complete,
+        false,
+    )
+    .await
+}
+
+async fn resolve_and_decrypt_inner(
+    adam_id: &str,
+    media_user_token: &str,
+    storefront: &str,
+    language: &str,
+    progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
+    complete: Option<crate::stream::stream_buffer::CompleteSink>,
+    for_download: bool,
+) -> Result<AppleMusicTrack, String> {
+    const ANDROID_DOWNLOAD_UNSUPPORTED: &str = "this device can't save Apple Music tracks: its DRM decrypts only into the \
+         audio decoder, never to a file";
     let hand_over = |bytes: &[u8], complete: Option<crate::stream::stream_buffer::CompleteSink>| {
         if let Some(complete) = complete {
             complete(crate::stream::stream_buffer::Captured {
@@ -445,6 +485,9 @@ pub async fn resolve_and_decrypt(
                 && let Ok(cached) = tokio::fs::read(&cache_path).await
                 && !cached.is_empty()
             {
+                if for_download && cfg!(target_os = "android") {
+                    return Err(ANDROID_DOWNLOAD_UNSUPPORTED.to_string());
+                }
                 tracing::info!(
                     "am.stream: reusing encrypted {} ({} bytes), licensing it again",
                     cache_path.display(),
@@ -463,6 +506,7 @@ pub async fn resolve_and_decrypt(
                     key_id,
                     bearer_token: &bearer_token,
                     media_user_token,
+                    duration: None,
                 };
                 return start_playback(track, licensing, progress, move |decrypted| {
                     hand_over(&decrypted, complete);
@@ -475,7 +519,12 @@ pub async fn resolve_and_decrypt(
     tracing::info!("am.stream: resolving web playback for adam_id={adam_id}");
 
     let playback = match get_web_playback(&adam_id, &bearer_token, media_user_token).await? {
-        WebPlayback::Encrypted(info) => info,
+        WebPlayback::Encrypted(info) => {
+            if for_download && cfg!(target_os = "android") {
+                return Err(ANDROID_DOWNLOAD_UNSUPPORTED.to_string());
+            }
+            info
+        }
 
         WebPlayback::Plain { file_url } => {
             tracing::info!("am.stream: downloading unencrypted library asset from {file_url}");
@@ -530,6 +579,7 @@ pub async fn resolve_and_decrypt(
         key_id,
         bearer_token: &bearer_token,
         media_user_token,
+        duration: playback.duration,
     };
     let track = start_playback(track, licensing, progress, move |decrypted| {
         if let Some(path) = plaintext_cache {
@@ -599,8 +649,12 @@ async fn start_playback(
     );
     drop(license);
 
-    track.begin_decrypt(cdm, cdm_session, licensing.key_id, progress, on_complete)?;
-    Ok(AppleMusicTrack::Fmp4(track))
+    tokio::task::spawn_blocking(move || {
+        track.begin_decrypt(cdm, cdm_session, licensing.key_id, progress, on_complete)?;
+        Ok(AppleMusicTrack::Fmp4(track))
+    })
+    .await
+    .map_err(|e| format!("decrypt task failed: {e}"))?
 }
 
 /// License `track` with `MediaDrm` and start decoding it to PCM.
@@ -614,19 +668,63 @@ async fn start_playback(
     progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
     _on_complete: impl FnOnce(Vec<u8>) + Send + 'static,
 ) -> Result<AppleMusicTrack, String> {
-    use super::widevine::android::{DrmSession, MediaCodecAac};
+    use super::widevine::android::{ChallengeOutcome, DrmSession, MediaCodecAac};
 
     let joined = |e: tokio::task::JoinError| format!("MediaDrm task: {e}");
     let init_data = super::widevine::build_pssh(&licensing.key_id);
 
     let phase = std::time::Instant::now();
-    let (drm, challenge) = tokio::task::spawn_blocking(move || {
-        let drm = DrmSession::open()?;
-        let challenge = drm.key_request(&init_data)?;
-        Ok::<_, String>((drm, challenge))
-    })
-    .await
-    .map_err(joined)??;
+    let (drm, challenge) = {
+        let mut provisioned = false;
+        loop {
+            let pssh = init_data.clone();
+            let outcome =
+                tokio::task::spawn_blocking(move || DrmSession::open_and_challenge(&pssh))
+                    .await
+                    .map_err(joined)??;
+            match outcome {
+                ChallengeOutcome::Ready { drm, challenge } => break (drm, challenge),
+                ChallengeOutcome::NeedsProvisioning(req) => {
+                    if provisioned {
+                        return Err(
+                            "MediaDrm still requires provisioning after provisioning succeeded"
+                                .to_string(),
+                        );
+                    }
+                    tracing::info!("am.mediadrm: provisioning Widevine device certificate");
+                    let signed = String::from_utf8(req.request.clone()).map_err(|_| {
+                        "MediaDrm provisioning request was not valid UTF-8".to_string()
+                    })?;
+                    let sep = if req.server_url.contains('?') {
+                        '&'
+                    } else {
+                        '?'
+                    };
+                    let url = format!("{}{sep}signedRequest={signed}", req.server_url);
+                    let resp = utils::http::client()
+                        .post(&url)
+                        .header("Content-Type", "application/json")
+                        .send()
+                        .await
+                        .map_err(|e| format!("MediaDrm provisioning HTTP: {}", e.without_url()))?;
+                    if !resp.status().is_success() {
+                        return Err(format!(
+                            "MediaDrm provisioning server returned HTTP {}",
+                            resp.status()
+                        ));
+                    }
+                    let body = resp
+                        .bytes()
+                        .await
+                        .map_err(|e| format!("MediaDrm provisioning body: {e}"))?;
+                    tokio::task::spawn_blocking(move || req.complete(&body))
+                        .await
+                        .map_err(joined)??;
+                    provisioned = true;
+                }
+            }
+        }
+    };
     tracing::info!(
         "am.timing: MediaDrm challenge in {:.2}s",
         phase.elapsed().as_secs_f64()
@@ -640,23 +738,26 @@ async fn start_playback(
         licensing.media_user_token,
     )
     .await?;
-    drm.provide_key_response(&license_data).map_err(|e| {
-        tracing::warn!("am.license: MediaDrm rejected the licence: {e}");
-        e
-    })?;
-    tracing::info!(
-        "am.timing: licence loaded in {:.2}s",
-        phase.elapsed().as_secs_f64()
-    );
-
     let key_id = licensing.key_id;
+    let known_duration = licensing.duration;
     let pcm = tokio::task::spawn_blocking(move || {
+        drm.provide_key_response(&license_data).map_err(|e| {
+            tracing::warn!("am.license: MediaDrm rejected the licence: {e}");
+            e
+        })?;
+        tracing::info!(
+            "am.timing: licence loaded in {:.2}s",
+            phase.elapsed().as_secs_f64()
+        );
+
         let init = track.init_segment()?;
         let config =
             super::cenc::audio_config(&init).ok_or("the init segment has no AAC configuration")?;
-        let duration = match super::cenc::track_duration(&init) {
+        let duration = match super::cenc::track_duration(&init).or(known_duration) {
             Some(duration) => duration,
             None => {
+                // Without a usable duration in the init segment or playlist, wait
+                // for the download to finish so we can count samples and size the WAV.
                 let samples = track.sample_count()? as u64;
                 std::time::Duration::from_secs_f64(
                     (samples * super::pcm::AAC_FRAME_SAMPLES) as f64
@@ -689,13 +790,14 @@ pub async fn download_decrypted(
     language: &str,
     progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
 ) -> Result<Vec<u8>, String> {
-    let track = resolve_and_decrypt(
+    let track = resolve_and_decrypt_inner(
         adam_id,
         media_user_token,
         storefront,
         language,
         progress,
         None,
+        true,
     )
     .await
     .map_err(|e| format!("resolve for download: {e}"))?;

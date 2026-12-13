@@ -70,6 +70,10 @@ const CAPABILITIES: Capabilities = Capabilities {
     explicit_flags: false,
     watch_history: false,
     complete_play_history: false,
+    ratings: false,
+    artist_info: false,
+    radio_stations: false,
+    sonic_path: false,
     library_actions: LibraryActions::NONE,
 };
 
@@ -227,6 +231,7 @@ impl MediaSource for NextcloudSource {
                     khz: 0,
                     bitrate: 0,
                     bit_depth: 0,
+                    bpm: None,
                     track_number: track.track_number,
                     disc_number: track.disc_number,
                     musicbrainz_release_id: None,
@@ -247,6 +252,8 @@ impl MediaSource for NextcloudSource {
             albums: out_albums,
             tracks: out_tracks,
             artists: Vec::new(),
+            track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 

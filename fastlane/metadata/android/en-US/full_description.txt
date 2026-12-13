@@ -1,0 +1,5 @@
+Play music from folders on your phone or connect to a Jellyfin, Navidrome or other Subsonic server. You can listen to local files without creating an account.
+
+Browse by artist or album, filter your tracks and build playlists. Save music from your server for offline listening, rearrange the queue and follow along with synced lyrics when available.
+
+The F-Droid build includes the plugins built from source with Kopuz. It does not download additional plugins from the Marketplace or restore them from another device.

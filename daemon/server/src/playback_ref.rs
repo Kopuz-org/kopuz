@@ -16,11 +16,13 @@ pub enum PlaybackItemRef<'a> {
     },
 }
 
+/// A source's station id holds a colon (`server-nd:r-1`), a stream id never does,
+/// so `radio:<station>:<stream>` splits at the last one.
 impl<'a> PlaybackItemRef<'a> {
     pub fn parse(value: &'a str) -> Self {
         if let Some((station_id, stream_id)) = value
             .strip_prefix("radio:")
-            .and_then(|rest| rest.split_once(':'))
+            .and_then(|rest| rest.rsplit_once(':'))
         {
             return Self::Radio {
                 station_id,
@@ -53,7 +55,7 @@ impl<'a> PlaybackItemRef<'a> {
             TrackId::Local(path) => match path
                 .to_str()
                 .and_then(|value| value.strip_prefix("radio:"))
-                .and_then(|value| value.split_once(':'))
+                .and_then(|value| value.rsplit_once(':'))
             {
                 Some((station_id, stream_id)) => Self::Radio {
                     station_id,
@@ -150,6 +152,19 @@ mod tests {
                 station_id: "station",
                 stream_id: "stream",
             }
+        );
+    }
+
+    #[test]
+    fn a_source_station_id_keeps_its_colon() {
+        let expected = PlaybackItemRef::Radio {
+            station_id: "server-nd:r-1",
+            stream_id: "live",
+        };
+        assert_eq!(PlaybackItemRef::parse("radio:server-nd:r-1:live"), expected);
+        assert_eq!(
+            PlaybackItemRef::from_id(&reader::TrackId::Local("radio:server-nd:r-1:live".into())),
+            expected
         );
     }
 

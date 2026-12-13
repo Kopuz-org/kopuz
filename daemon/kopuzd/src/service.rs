@@ -1,9 +1,9 @@
 //! The tonic shell over a running session: the gRPC wire.
 //!
-//! Reads and mutations are unary RPCs. Event delivery is a server-streaming
-//! subscription with a replay cursor, so the wire follows gRPC's native
-//! request/response and streaming semantics instead of simulating an HTTP
-//! request/response protocol inside a bidirectional stream.
+//! Reads and mutations are unary RPCs. Event delivery is a live server-streaming
+//! broadcast with a `Resync` greeting (no replay backlog), so the wire follows
+//! gRPC's native request/response and streaming semantics instead of simulating
+//! an HTTP request/response protocol inside a bidirectional stream.
 //! The reflection services are registered so `grpcurl` can list the schema,
 //! which is public in the repository anyway.
 
@@ -96,6 +96,7 @@ impl KopuzGrpc {
         self.0.updater.as_ref()
     }
 
+    #[allow(clippy::result_large_err)]
     async fn player_mutation(
         &self,
         command: api::PlayerCommand,
@@ -103,6 +104,46 @@ impl KopuzGrpc {
         let ack = self.0.api.player_command(command).await.map_err(failed)?;
         Ok(Response::new(proto::MutationResult { rev: ack.rev }))
     }
+
+    #[allow(clippy::result_large_err)]
+    async fn uploads_to(&self, source_id: &str) -> Result<(), Status> {
+        let source = self
+            .0
+            .api
+            .sources()
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .find(|source| source.id == source_id)
+            .ok_or_else(|| Status::not_found("no such source"))?;
+        match source.capabilities.uploads {
+            true => Ok(()),
+            false => Err(Status::unimplemented(
+                "this source does not support music uploads",
+            )),
+        }
+    }
+}
+
+#[allow(clippy::result_large_err)]
+async fn next_upload_message<T>(stream: &mut tonic::Streaming<T>) -> Result<Option<T>, Status> {
+    tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
+        .await
+        .map_err(|_| Status::deadline_exceeded("upload timed out"))?
+}
+
+/// What an album stream may name: without these, tiny files with huge names add up unseen by the size cap.
+const MAX_ALBUM_FILES: usize = 1000;
+const MAX_UPLOAD_FILENAME_BYTES: usize = 1024;
+
+/// One upload is buffered at a time, so several cannot add up in memory.
+#[allow(clippy::result_large_err)]
+async fn upload_buffer() -> Result<tokio::sync::SemaphorePermit<'static>, Status> {
+    static BUFFERING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    BUFFERING
+        .acquire()
+        .await
+        .map_err(|_| Status::unavailable("uploads have stopped"))
 }
 
 /// The live broadcast, nothing else. A subscriber that falls behind is
@@ -205,6 +246,16 @@ impl Kopuz for KopuzGrpc {
     ) -> Result<Response<proto::MutationResult>, Status> {
         self.player_mutation(api::PlayerCommand::SetVolume {
             volume: request.get_ref().volume,
+        })
+        .await
+    }
+
+    async fn set_speed(
+        &self,
+        request: Request<proto::SetSpeed>,
+    ) -> Result<Response<proto::MutationResult>, Status> {
+        self.player_mutation(api::PlayerCommand::SetSpeed {
+            speed: request.get_ref().speed,
         })
         .await
     }
@@ -427,6 +478,24 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::artist_page_to_proto(&artists)))
     }
 
+    async fn get_album_letters(
+        &self,
+        request: Request<proto::AlbumQuery>,
+    ) -> Result<Response<proto::LetterIndex>, Status> {
+        let query = convert::album_query_from_proto(request.get_ref());
+        let letters = self.0.api.album_letters(query).await.map_err(failed)?;
+        Ok(Response::new(convert::letter_index_to_proto(&letters)))
+    }
+
+    async fn get_artist_letters(
+        &self,
+        request: Request<proto::ArtistQuery>,
+    ) -> Result<Response<proto::LetterIndex>, Status> {
+        let query = convert::artist_query_from_proto(request.get_ref());
+        let letters = self.0.api.artist_letters(query).await.map_err(failed)?;
+        Ok(Response::new(convert::letter_index_to_proto(&letters)))
+    }
+
     async fn get_artist_tracks(
         &self,
         request: Request<proto::ArtistTracksRequest>,
@@ -450,6 +519,17 @@ impl Kopuz for KopuzGrpc {
         let artist = request.get_ref().key.clone();
         let detail = self.0.api.artist(artist).await.map_err(failed)?;
         Ok(Response::new(convert::artist_detail_to_proto(&detail)))
+    }
+
+    async fn get_artist_info(
+        &self,
+        request: Request<proto::ArtistRequest>,
+    ) -> Result<Response<proto::ArtistInfoResponse>, Status> {
+        let artist = request.get_ref().key.clone();
+        let about = self.0.api.artist_info(artist).await.map_err(failed)?;
+        Ok(Response::new(proto::ArtistInfoResponse {
+            about: about.as_ref().map(convert::artist_about_to_proto),
+        }))
     }
 
     async fn get_artist_sample_tracks(
@@ -535,6 +615,26 @@ impl Kopuz for KopuzGrpc {
                 .map(convert::search_suggestion_to_proto)
                 .collect(),
         }))
+    }
+
+    async fn get_sponsor_segments(
+        &self,
+        request: Request<proto::TrackRef>,
+    ) -> Result<Response<proto::SponsorSegments>, Status> {
+        let segments = self
+            .0
+            .api
+            .sponsor_segments(request.into_inner().key)
+            .await
+            .map_err(failed)?;
+        let items = segments
+            .into_iter()
+            .map(|s| proto::sponsor_segments::Segment {
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+            })
+            .collect();
+        Ok(Response::new(proto::SponsorSegments { items }))
     }
 
     async fn get_track_web_url(
@@ -774,6 +874,32 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::PlaylistId { id }))
     }
 
+    async fn import_external_playlist(
+        &self,
+        request: Request<proto::ImportExternalPlaylistRequest>,
+    ) -> Result<Response<proto::PlaylistImport>, Status> {
+        use proto::import_external_playlist_request::Source;
+        let source = match request.into_inner().source {
+            Some(Source::Link(link)) => api::ExternalPlaylist::Link(link),
+            Some(Source::Csv(csv)) => api::ExternalPlaylist::Csv {
+                name: csv.name,
+                text: csv.text,
+            },
+            None => return Err(Status::invalid_argument("no playlist to import")),
+        };
+        let import = self
+            .0
+            .api
+            .import_external_playlist(source)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::PlaylistImport {
+            id: import.id,
+            matched: import.matched,
+            missing: import.missing,
+        }))
+    }
+
     async fn import_playlist(
         &self,
         request: Request<proto::ImportPlaylistRequest>,
@@ -945,6 +1071,63 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
+    async fn get_similar_artists(
+        &self,
+        request: Request<proto::SimilarArtistsRequest>,
+    ) -> Result<Response<proto::SimilarArtists>, Status> {
+        let artists = self
+            .0
+            .api
+            .similar_artists(request.into_inner().name)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::SimilarArtists {
+            artists: artists
+                .into_iter()
+                .map(|artist| proto::SimilarArtist {
+                    name: artist.name,
+                    key: artist.key,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn get_listening_stats(
+        &self,
+        request: Request<proto::ListeningStatsRequest>,
+    ) -> Result<Response<proto::ListeningStats>, Status> {
+        let stats = self
+            .0
+            .api
+            .listening_stats(request.into_inner().days)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ListeningStats {
+            plays: stats.plays,
+            seconds: stats.seconds,
+            tracks: stats
+                .tracks
+                .into_iter()
+                .map(|track| proto::RankedTrack {
+                    key: track.key,
+                    title: track.title,
+                    artist: track.artist,
+                    plays: track.plays,
+                })
+                .collect(),
+            artists: stats.artists.into_iter().map(ranked_to_proto).collect(),
+            albums: stats.albums.into_iter().map(ranked_to_proto).collect(),
+            days: stats
+                .days
+                .into_iter()
+                .map(|day| proto::DayPlays {
+                    day: day.day,
+                    plays: day.plays,
+                })
+                .collect(),
+        }))
+    }
+
     async fn get_stats(
         &self,
         _request: Request<proto::GetStatsRequest>,
@@ -1003,11 +1186,14 @@ impl Kopuz for KopuzGrpc {
     async fn set_queue(
         &self,
         request: Request<proto::SetQueueRequest>,
-    ) -> Result<Response<proto::MutationResult>, Status> {
+    ) -> Result<Response<proto::SetQueueResult>, Status> {
         let request = convert::set_queue_from_proto(request.get_ref())
             .ok_or_else(|| Status::invalid_argument("missing queue context"))?;
         let ack = self.0.api.set_queue(request).await.map_err(failed)?;
-        Ok(Response::new(proto::MutationResult { rev: ack.rev }))
+        Ok(Response::new(proto::SetQueueResult {
+            rev: ack.rev,
+            basis: convert::mix_basis_to_proto(ack.basis) as i32,
+        }))
     }
 
     async fn edit_queue(
@@ -1087,6 +1273,21 @@ impl Kopuz for KopuzGrpc {
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::SetFavoriteResponse {}))
+    }
+
+    async fn set_star_rating(
+        &self,
+        request: Request<proto::StarRatingRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.get_ref();
+        // A count past u8 is past 5 too, so the core refuses it as invalid.
+        let stars = u8::try_from(request.stars).unwrap_or(u8::MAX);
+        self.0
+            .api
+            .set_star_rating(request.key.clone(), stars)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
     }
 
     async fn dont_recommend(
@@ -1487,6 +1688,76 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
+    async fn get_plugin_actions(
+        &self,
+        _request: Request<proto::GetPluginActionsRequest>,
+    ) -> Result<Response<proto::PluginActionList>, Status> {
+        let actions = self.0.api.plugin_actions().await.map_err(failed)?;
+        Ok(Response::new(convert::plugin_actions_to_proto(&actions)))
+    }
+
+    async fn run_plugin_action(
+        &self,
+        request: Request<proto::RunPluginActionRequest>,
+    ) -> Result<Response<proto::PluginActionAnswer>, Status> {
+        let (plugin, id, target, input) =
+            convert::run_plugin_action_from_proto(request.into_inner());
+        let message = self
+            .0
+            .api
+            .run_plugin_action(plugin, id, target, input)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::PluginActionAnswer { message }))
+    }
+
+    async fn get_plugin_panels(
+        &self,
+        _request: Request<proto::GetPluginPanelsRequest>,
+    ) -> Result<Response<proto::PluginPanelList>, Status> {
+        let panels = self.0.api.plugin_panels().await.map_err(failed)?;
+        Ok(Response::new(convert::plugin_panels_to_proto(&panels)))
+    }
+
+    async fn get_community_themes(
+        &self,
+        _request: Request<proto::GetCommunityThemesRequest>,
+    ) -> Result<Response<proto::ThemeCatalog>, Status> {
+        let catalog = self.0.api.community_themes().await.map_err(failed)?;
+        Ok(Response::new(convert::theme_catalog_to_proto(&catalog)))
+    }
+
+    async fn submit_community_theme(
+        &self,
+        request: Request<proto::ThemeSubmission>,
+    ) -> Result<Response<proto::CommunityTheme>, Status> {
+        let submission = convert::theme_submission_from_proto(request.get_ref());
+        let theme = self
+            .0
+            .api
+            .submit_community_theme(submission)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::community_theme_to_proto(&theme)))
+    }
+
+    async fn render_plugin_panel(
+        &self,
+        request: Request<proto::RenderPluginPanelRequest>,
+    ) -> Result<Response<proto::PanelBlockList>, Status> {
+        let (plugin, id, target) = convert::render_plugin_panel_from_proto(request.into_inner())
+            .ok_or_else(|| {
+                Status::invalid_argument("a panel is drawn for an album, an artist or a track")
+            })?;
+        let blocks = self
+            .0
+            .api
+            .render_plugin_panel(plugin, id, target)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::panel_blocks_to_proto(&blocks)))
+    }
+
     async fn preview_equalizer(
         &self,
         request: Request<proto::EqualizerSettings>,
@@ -1650,46 +1921,26 @@ impl Kopuz for KopuzGrpc {
         request: Request<tonic::Streaming<proto::TrackUploadChunk>>,
     ) -> Result<Response<proto::Unit>, Status> {
         let mut stream = request.into_inner();
-        let header = tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
-            .await
-            .map_err(|_| Status::deadline_exceeded("upload timed out"))??
+        let header = next_upload_message(&mut stream)
+            .await?
             .ok_or_else(|| Status::invalid_argument("missing upload metadata"))?;
         if header.total_bytes == 0
             || header.total_bytes > api::MAX_MUSIC_UPLOAD_BYTES as u64
             || header.source_id.is_empty()
             || header.filename.is_empty()
             || !header.content.is_empty()
+            || header.album.as_deref().is_some_and(str::is_empty)
         {
             return Err(Status::invalid_argument("invalid upload metadata"));
         }
-        let source = self
-            .0
-            .api
-            .sources()
-            .await
-            .map_err(failed)?
-            .into_iter()
-            .find(|source| source.id == header.source_id)
-            .ok_or_else(|| Status::not_found("no such source"))?;
-        if !source.capabilities.uploads {
-            return Err(Status::unimplemented(
-                "this source does not support music uploads",
-            ));
-        }
-        static BUFFERING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let _buffering = BUFFERING
-            .acquire()
-            .await
-            .map_err(|_| Status::unavailable("uploads have stopped"))?;
+        self.uploads_to(&header.source_id).await?;
+        let _buffering = upload_buffer().await?;
         let mut content = Vec::new();
-        while let Some(chunk) =
-            tokio::time::timeout(std::time::Duration::from_secs(30), stream.message())
-                .await
-                .map_err(|_| Status::deadline_exceeded("upload timed out"))??
-        {
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
             if !chunk.source_id.is_empty()
                 || !chunk.filename.is_empty()
                 || chunk.total_bytes != 0
+                || chunk.album.is_some()
                 || chunk.content.is_empty()
                 || chunk.content.len() > 256 * 1024
                 || content.len() as u64 + chunk.content.len() as u64 > header.total_bytes
@@ -1707,10 +1958,113 @@ impl Kopuz for KopuzGrpc {
                 source_id: header.source_id,
                 filename: header.filename,
                 content,
+                album: header.album,
             })
             .await
             .map_err(failed)?;
         Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn upload_album(
+        &self,
+        request: Request<tonic::Streaming<proto::AlbumUploadChunk>>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let mut stream = request.into_inner();
+        let header = next_upload_message(&mut stream)
+            .await?
+            .ok_or_else(|| Status::invalid_argument("missing upload metadata"))?;
+        if header.total_bytes == 0
+            || header.total_bytes > api::MAX_MUSIC_UPLOAD_BYTES as u64
+            || header.source_id.is_empty()
+            || header.title.is_empty()
+            || !header.filename.is_empty()
+            || !header.content.is_empty()
+        {
+            return Err(Status::invalid_argument("invalid upload metadata"));
+        }
+        self.uploads_to(&header.source_id).await?;
+        let _buffering = upload_buffer().await?;
+        // Each file's declared size, checked against what arrives for it.
+        let mut declared: Vec<u64> = Vec::new();
+        let mut files: Vec<api::UploadFile> = Vec::new();
+        let mut received: u64 = 0;
+        while let Some(chunk) = next_upload_message(&mut stream).await? {
+            if !chunk.source_id.is_empty() || !chunk.title.is_empty() || chunk.artist.is_some() {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            }
+            if !chunk.filename.is_empty() {
+                let complete = files
+                    .last()
+                    .zip(declared.last())
+                    .is_none_or(|(file, size)| file.content.len() as u64 == *size);
+                if !complete
+                    || files.len() >= MAX_ALBUM_FILES
+                    || chunk.filename.len() > MAX_UPLOAD_FILENAME_BYTES
+                    || chunk.total_bytes == 0
+                    || !chunk.content.is_empty()
+                    || received.saturating_add(chunk.total_bytes) > header.total_bytes
+                {
+                    return Err(Status::invalid_argument("invalid upload chunk"));
+                }
+                received += chunk.total_bytes;
+                declared.push(chunk.total_bytes);
+                files.push(api::UploadFile {
+                    filename: chunk.filename,
+                    content: Vec::new(),
+                });
+                continue;
+            }
+            let Some((file, size)) = files.last_mut().zip(declared.last()) else {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            };
+            if chunk.total_bytes != 0
+                || chunk.content.is_empty()
+                || chunk.content.len() > 256 * 1024
+                || file.content.len() as u64 + chunk.content.len() as u64 > *size
+            {
+                return Err(Status::invalid_argument("invalid upload chunk"));
+            }
+            file.content.extend(chunk.content);
+        }
+        let held: u64 = files.iter().map(|file| file.content.len() as u64).sum();
+        if held != header.total_bytes || received != header.total_bytes {
+            return Err(Status::invalid_argument("incomplete upload"));
+        }
+        self.0
+            .api
+            .upload_album(api::AlbumUpload {
+                source_id: header.source_id,
+                title: header.title,
+                artist: header.artist,
+                files,
+            })
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn get_upload_targets(
+        &self,
+        request: Request<proto::SourceId>,
+    ) -> Result<Response<proto::UploadTargets>, Status> {
+        let targets = self
+            .0
+            .api
+            .upload_targets(request.into_inner().id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| proto::UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        }))
     }
 
     async fn check_source_draft(
@@ -2017,6 +2371,38 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(proto::Unit {}))
     }
 
+    async fn get_integration_panels(
+        &self,
+        _: Request<proto::GetIntegrationPanelsRequest>,
+    ) -> Result<Response<proto::IntegrationPanelList>, Status> {
+        let panels = self.0.api.integration_panels().await.map_err(failed)?;
+        Ok(Response::new(proto::IntegrationPanelList {
+            panels: panels
+                .iter()
+                .map(convert::integration_panel_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn act_on_integration(
+        &self,
+        request: Request<proto::ActOnIntegrationRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let request = request.into_inner();
+        self.0
+            .api
+            .act_on_integration(
+                request.id,
+                request.section,
+                request.control,
+                request.value,
+                request.text,
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
     async fn authenticate_integration(
         &self,
         request: Request<proto::IntegrationId>,
@@ -2055,6 +2441,345 @@ impl Kopuz for KopuzGrpc {
             .await
             .map_err(failed)?;
         Ok(Response::new(convert::integration_info_to_proto(&info)))
+    }
+
+    async fn get_hub_status(
+        &self,
+        _: Request<proto::GetHubStatusRequest>,
+    ) -> Result<Response<proto::HubStatus>, Status> {
+        let status = self.0.api.hub_status().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_status_to_proto(&status)))
+    }
+
+    async fn hub_register(
+        &self,
+        request: Request<proto::HubRegisterRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        let request = request.into_inner();
+        let result = self
+            .0
+            .api
+            .hub_register(request.email, request.password, request.display_name)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
+    async fn hub_login(
+        &self,
+        request: Request<proto::HubLoginRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        let request = request.into_inner();
+        let result = self
+            .0
+            .api
+            .hub_login(request.email, request.password)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
+    async fn hub_oauth_login(
+        &self,
+        request: Request<proto::HubOauthLoginRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        let provider = convert::hub_oauth_provider_from_proto(request.into_inner().provider)
+            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
+        let result = self.0.api.hub_oauth_login(provider).await.map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
+    async fn hub_begin_oauth(
+        &self,
+        request: Request<proto::HubBeginOauthRequest>,
+    ) -> Result<Response<proto::HubOauthStart>, Status> {
+        let request = request.into_inner();
+        let provider = convert::hub_oauth_provider_from_proto(request.provider)
+            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
+        let start = self
+            .0
+            .api
+            .hub_begin_oauth(provider, request.redirect_uri, request.code_challenge)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_oauth_start_to_proto(&start)))
+    }
+
+    async fn hub_complete_oauth(
+        &self,
+        request: Request<proto::HubCompleteOauthRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        let request = convert::hub_oauth_complete_from_proto(&request.into_inner())
+            .ok_or_else(|| failed(ApiError::invalid_input("unknown OAuth provider")))?;
+        let result = self
+            .0
+            .api
+            .hub_complete_oauth(request)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        request: Request<proto::HubBeginPasskeyRegistrationRequest>,
+    ) -> Result<Response<proto::HubPasskeyChallenge>, Status> {
+        let challenge = self
+            .0
+            .api
+            .hub_begin_passkey_registration(request.into_inner().passkey_name)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_passkey_challenge_to_proto(
+            &challenge,
+        )))
+    }
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        request: Request<proto::HubFinishPasskeyRegistrationRequest>,
+    ) -> Result<Response<proto::HubPasskeyInfo>, Status> {
+        let request = request.into_inner();
+        let info = self
+            .0
+            .api
+            .hub_finish_passkey_registration(
+                request.challenge_id,
+                request.passkey_name,
+                request.credential_json,
+            )
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_passkey_info_to_proto(&info)))
+    }
+
+    async fn hub_begin_passkey_login(
+        &self,
+        request: Request<proto::HubBeginPasskeyLoginRequest>,
+    ) -> Result<Response<proto::HubPasskeyChallenge>, Status> {
+        let challenge = self
+            .0
+            .api
+            .hub_begin_passkey_login(request.into_inner().email)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_passkey_challenge_to_proto(
+            &challenge,
+        )))
+    }
+
+    async fn hub_finish_passkey_login(
+        &self,
+        request: Request<proto::HubFinishPasskeyLoginRequest>,
+    ) -> Result<Response<proto::HubAuthResult>, Status> {
+        let request = request.into_inner();
+        let result = self
+            .0
+            .api
+            .hub_finish_passkey_login(request.challenge_id, request.credential_json)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_auth_result_to_proto(&result)))
+    }
+
+    async fn hub_list_passkeys(
+        &self,
+        _: Request<proto::HubListPasskeysRequest>,
+    ) -> Result<Response<proto::HubPasskeyList>, Status> {
+        let passkeys = self.0.api.hub_list_passkeys().await.map_err(failed)?;
+        Ok(Response::new(proto::HubPasskeyList {
+            passkeys: passkeys
+                .iter()
+                .map(convert::hub_passkey_info_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn hub_delete_passkey(
+        &self,
+        request: Request<proto::HubDeletePasskeyRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0
+            .api
+            .hub_delete_passkey(request.into_inner().passkey_id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn hub_logout(
+        &self,
+        _: Request<proto::HubLogoutRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0.api.hub_logout().await.map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn hub_list_devices(
+        &self,
+        _: Request<proto::HubListDevicesRequest>,
+    ) -> Result<Response<proto::HubDeviceList>, Status> {
+        let devices = self.0.api.hub_list_devices().await.map_err(failed)?;
+        Ok(Response::new(proto::HubDeviceList {
+            devices: devices
+                .iter()
+                .map(convert::hub_device_info_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn hub_revoke_device(
+        &self,
+        request: Request<proto::HubRevokeDeviceRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0
+            .api
+            .hub_revoke_device(request.into_inner().device_id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn get_jam_status(
+        &self,
+        _request: Request<proto::GetJamStatusRequest>,
+    ) -> Result<Response<proto::JamStatus>, Status> {
+        let status = self.0.api.jam_status().await.map_err(failed)?;
+        Ok(Response::new(convert::jam_status_to_proto(&status)))
+    }
+
+    async fn jam_create(
+        &self,
+        request: Request<proto::JamCreateRequest>,
+    ) -> Result<Response<proto::JamRoomState>, Status> {
+        let req = request.into_inner();
+        let policy = convert::jam_policy_from_proto(req.policy);
+        let room = self
+            .0
+            .api
+            .jam_create(req.name, policy, req.seed_current_queue)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_join(
+        &self,
+        request: Request<proto::JamJoinRequest>,
+    ) -> Result<Response<proto::JamRoomState>, Status> {
+        let room = self
+            .0
+            .api
+            .jam_join(request.into_inner().invite_code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::jam_room_to_proto(&room)))
+    }
+
+    async fn jam_leave(
+        &self,
+        _request: Request<proto::JamLeaveRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0.api.jam_leave().await.map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_set_playback(
+        &self,
+        request: Request<proto::JamSetPlaybackRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let req = request.into_inner();
+        self.0
+            .api
+            .jam_set_playback(req.current_index, req.playing, req.position_ms)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_enqueue(
+        &self,
+        request: Request<proto::JamEnqueueRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        let req = request.into_inner();
+        self.0
+            .api
+            .jam_enqueue(req.track_keys, req.play_next)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn jam_remove_track(
+        &self,
+        request: Request<proto::JamRemoveTrackRequest>,
+    ) -> Result<Response<proto::Unit>, Status> {
+        self.0
+            .api
+            .jam_remove_track(request.into_inner().entry_id)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::Unit {}))
+    }
+
+    async fn get_hub_sync_status(
+        &self,
+        _request: Request<proto::GetHubSyncStatusRequest>,
+    ) -> Result<Response<proto::HubSyncStatus>, Status> {
+        let status = self.0.api.hub_sync_status().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
+    }
+
+    async fn hub_sync_now(
+        &self,
+        _request: Request<proto::HubSyncNowRequest>,
+    ) -> Result<Response<proto::HubSyncStatus>, Status> {
+        let status = self.0.api.hub_sync_now().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_sync_status_to_proto(&status)))
+    }
+
+    async fn get_hub_account_key_status(
+        &self,
+        _request: Request<proto::GetHubAccountKeyStatusRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let status = self.0.api.hub_account_key_status().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn create_hub_account_key(
+        &self,
+        _request: Request<proto::CreateHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let status = self.0.api.hub_create_account_key().await.map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn import_hub_account_key(
+        &self,
+        request: Request<proto::ImportHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubAccountKeyStatus>, Status> {
+        let code = request.into_inner().recovery_code;
+        let status = self
+            .0
+            .api
+            .hub_import_account_key(code)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(convert::hub_account_key_status_to_proto(
+            &status,
+        )))
+    }
+
+    async fn export_hub_account_key(
+        &self,
+        _request: Request<proto::ExportHubAccountKeyRequest>,
+    ) -> Result<Response<proto::HubRecoveryCode>, Status> {
+        let recovery_code = self.0.api.hub_export_account_key().await.map_err(failed)?;
+        Ok(Response::new(proto::HubRecoveryCode { recovery_code }))
     }
 }
 
@@ -2264,5 +2989,13 @@ mod tests {
             b"not a socket",
             "a failed connect is not licence to unlink a file"
         );
+    }
+}
+
+fn ranked_to_proto(ranked: api::Ranked) -> proto::Ranked {
+    proto::Ranked {
+        name: ranked.name,
+        detail: ranked.detail,
+        plays: ranked.plays,
     }
 }

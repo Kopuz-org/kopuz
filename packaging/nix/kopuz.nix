@@ -2,7 +2,6 @@
   lib,
   craneLib,
   gitRev ? null,
-  callPackage,
   makeWrapper,
   pkg-config,
   cmake,
@@ -10,9 +9,6 @@
   openssl,
   alsa-lib,
   libopus,
-  ffmpeg,
-  libcdio,
-  libcdio-paranoia,
   wayland,
   vulkan-loader,
   libxcb,
@@ -20,9 +16,12 @@
   libx11,
   fontconfig,
   freetype,
+  kopuzd,
+  runCommand,
 }:
 let
-  # The GPUI app, with kopuzd and kopuzctl beside it in bin/, where the app looks for the daemon.
+  # The GPUI app (apps/kopuz), with kopuzd and kopuzctl beside it in bin/, where the app looks for
+  # the daemon. It builds against this tree's contract crates by path; pin-frontend.sh stamps the version.
   pname = "kopuz";
   inherit ((lib.importTOML ../../Cargo.toml).workspace.package) version;
 
@@ -37,8 +36,16 @@ let
     freetype
   ];
 
+  # The version is stamped before crane sees the source, which rewrites every manifest for its deps build.
+  src = runCommand "kopuz-pinned-source" { } ''
+    cp -r ${rawSrc} $out
+    chmod -R u+w $out
+    cd $out
+    bash scripts/pin-frontend.sh --no-lock apps/kopuz ${version}
+  '';
+
   commonArgs = {
-    inherit pname version;
+    inherit pname version src;
     nativeBuildInputs = [
       pkg-config
       cmake
@@ -54,40 +61,52 @@ let
     ++ gpuiLibs;
     strictDeps = true;
     doCheck = false;
-    cargoExtraArgs = "--locked -p kopuz -p kopuz-kopuzd -p kopuz-ctl";
-    RUSTY_V8_ARCHIVE = callPackage ./rusty-v8.nix { };
-
-    src =
-      let
-        fs = lib.fileset;
-        s = ../../.;
-      in
-      fs.toSource {
-        root = s;
-        fileset = fs.intersection (fs.fromSource (lib.sources.cleanSource s)) (
-          fs.unions [
-            (s + /.cargo)
-            (s + /shared)
-            (s + /daemon)
-            # Every workspace member's manifest has to be there, including the legacy app's.
-            (s + /apps)
-            (s + /vendor)
-            (s + /data)
-            (s + /packaging/systemd)
-            (s + /Cargo.toml)
-            (s + /Cargo.lock)
-            (s + /.clippy.toml)
-          ]
-        );
-      };
+    # Not --locked: pinning moves the app's version, and cargo follows offline.
+    cargoExtraArgs = "--manifest-path apps/kopuz/Cargo.toml -p kopuz";
+    # The app is its own workspace; this keeps its build, and the deps build it reuses, in crane's target/.
+    CARGO_TARGET_DIR = "target";
+    # Both lockfiles: the app builds from its own, and crane's install step loads kopuz's workspace too.
+    cargoVendorDir = craneLib.vendorMultipleCargoDeps {
+      cargoLockList = [
+        ../../Cargo.lock
+        ../../apps/kopuz/Cargo.lock
+      ];
+    };
   };
+
+  rawSrc =
+    let
+      fs = lib.fileset;
+      s = ../../.;
+    in
+    fs.toSource {
+      root = s;
+      fileset = fs.intersection (fs.fromSource (lib.sources.cleanSource s)) (
+        fs.unions [
+          (s + /.cargo)
+          (s + /shared)
+          (s + /daemon)
+          (s + /apps/common)
+          (s + /apps/kopuz)
+          # A dev-dependency of daemon/kopuzd, so the root workspace loads.
+          (s + /apps/cli)
+          (s + /data)
+          (s + /Cargo.toml)
+          (s + /Cargo.lock)
+          (s + /.clippy.toml)
+          (s + /scripts/pin-frontend.sh)
+        ]
+      );
+    };
 
   # crane stubs every crate in src for the deps build, but the patched gpui platform crate is a dependency.
   dummySrc = craneLib.mkDummySrc {
     inherit (commonArgs) src;
     extraDummyScript = ''
-      rm -rf $out/vendor/gpui-pre-linux
-      cp -r ${lib.cleanSource ../../vendor/gpui-pre-linux} $out/vendor/gpui-pre-linux    '';
+      rm -rf $out/apps/kopuz/vendor/gpui-pre-linux
+      cp -r ${../../apps/kopuz/vendor/gpui-pre-linux} $out/apps/kopuz/vendor/gpui-pre-linux
+      chmod -R u+w $out/apps/kopuz/vendor/gpui-pre-linux
+    '';
   };
 
   cargoArtifacts = craneLib.buildDepsOnly (commonArgs // { inherit dummySrc; });
@@ -101,32 +120,29 @@ craneLib.buildPackage (
   // {
     inherit cargoArtifacts;
 
+    # crane's own install only finds binaries of kopuz's workspace, and the app is in its own.
+    installPhaseCommand = ''
+      install -Dm755 -t $out/bin target/release/kopuz
+    '';
+
     postInstall = ''
-      install -Dm644 packaging/systemd/kopuzd.service $out/share/systemd/user/kopuzd.service
-      substituteInPlace $out/share/systemd/user/kopuzd.service \
-        --replace-fail "ExecStart=kopuzd" "ExecStart=$out/bin/kopuzd"
+      ln -s ${kopuzd}/bin/kopuzd ${kopuzd}/bin/kopuzctl $out/bin/
+      mkdir -p $out/share/systemd/user
+      ln -s ${kopuzd}/share/systemd/user/kopuzd.service $out/share/systemd/user/kopuzd.service
 
       install -Dm644 data/moe.kopuz.kopuz.desktop $out/share/applications/moe.kopuz.kopuz.desktop
       substituteInPlace $out/share/applications/moe.kopuz.kopuz.desktop \
         --replace-fail "Exec=kopuz" "Exec=$out/bin/kopuz"
       install -Dm644 data/moe.kopuz.kopuz.metainfo.xml $out/share/metainfo/moe.kopuz.kopuz.metainfo.xml
-      install -Dm644 apps/legacy/kopuz/assets/logo.png \
-        $out/share/icons/hicolor/256x256/apps/moe.kopuz.kopuz.png
+      install -Dm644 apps/kopuz/assets/logo.svg \
+        $out/share/icons/hicolor/scalable/apps/moe.kopuz.kopuz.svg
 
       wrapProgram $out/bin/kopuz --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath gpuiLibs}
-      # kopuzd dlopens libcdio for audio CDs, so it is found at runtime rather than linked.
-      wrapProgram $out/bin/kopuzd --prefix PATH : ${lib.makeBinPath [ ffmpeg ]} \
-        --prefix LD_LIBRARY_PATH : ${
-          lib.makeLibraryPath [
-            libcdio
-            libcdio-paranoia
-          ]
-        }
     '';
 
     meta = {
       description = "Fast, modern music player with Jellyfin and local library support";
-      homepage = "https://github.com/Kopuz-org/kopuz";
+      homepage = "https://kopuz.moe";
       license = lib.licenses.eupl12;
       maintainers = with lib.maintainers; [
         temidaradev

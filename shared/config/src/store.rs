@@ -83,7 +83,9 @@ fn fold_legacy_directories(table: &mut Table, force: bool) {
 /// `settings-debug.toml` (debug builds, mirroring the `kopuz-debug.db` split
 /// so `dx serve` never touches real settings).
 pub fn settings_path_for(db_dir: &Path) -> PathBuf {
-    if let Ok(p) = std::env::var(ENV_PATH_OVERRIDE) {
+    if let Ok(p) = std::env::var(ENV_PATH_OVERRIDE)
+        && !p.is_empty()
+    {
         return PathBuf::from(p);
     }
     let name = if cfg!(debug_assertions) {
@@ -1024,7 +1026,7 @@ mod tests {
                 lock(SettingKey::Library(LibraryKey::LocalSources)),
                 SettingLock {
                     key: SettingKey::Ui(crate::UiKey::Theme),
-                    by: LockSource::DropIn(dropin.clone()),
+                    by: LockSource::DropIn(dropin),
                 },
             ]
         );
@@ -1052,7 +1054,7 @@ mod tests {
             layers.locks(),
             vec![SettingLock {
                 key: SettingKey::Ui(crate::UiKey::Language),
-                by: LockSource::DropIn(dropin.clone()),
+                by: LockSource::DropIn(dropin),
             }]
         );
 
@@ -1068,7 +1070,7 @@ mod tests {
         );
         assert!(layers.locks().contains(&SettingLock {
             key: SettingKey::Playback(crate::PlaybackKey::CrossfadeSeconds),
-            by: LockSource::Managed(path.clone()),
+            by: LockSource::Managed(path),
         }));
     }
 

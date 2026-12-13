@@ -12,10 +12,11 @@ use plugin_host::manifest;
 use plugin_host::{PluginError, Session, wit};
 
 use super::{
-    AlbumType, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
-    FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, PlaylistMeta,
-    PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RemotePlayQueue, SourceError, StorageQuota,
-    StreamInfo, mirror_added, mirror_created,
+    AlbumType, ArtistInfo, ArtistView, AuthOutcome, Capabilities, Check, CheckOutcome, CheckStep,
+    FavoritesPage, FavoritesSync, LibraryActions, LibrarySnapshot, MediaSource, MixBasis, MixSeed,
+    Opened, PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RadioStation,
+    RemotePlayQueue, SourceError, StorageQuota, StreamInfo, UploadAlbum, UploadFile, UploadTargets,
+    mirror_added, mirror_created,
 };
 
 pub(super) struct PluginSource {
@@ -53,14 +54,50 @@ impl PluginSource {
         })
     }
 
+    /// `stream` as the host plays it from its URL, once that URL may be fetched.
+    fn stream_info(&self, stream: wit::StreamInfo) -> Result<StreamInfo, SourceError> {
+        self.fetchable(&stream.url)?;
+        Ok(StreamInfo {
+            guard: self.artwork().stream_guard(),
+            url: if stream.hls {
+                format!("__SC_HLS:{}", stream.url)
+            } else {
+                stream.url
+            },
+            format: None,
+            user_agent: stream.user_agent,
+            duration_secs: stream.duration_secs,
+            bitrate: stream.bitrate,
+            content_length: stream.content_length,
+            loudness_db: stream.loudness_db,
+        })
+    }
+
+    /// The host fetches a stream outside the sandbox, so a URL off the
+    /// plugin's hosts would carry whatever it wrote into it to anyone.
+    fn fetchable(&self, url: &str) -> Result<(), SourceError> {
+        if self.artwork().allows(url) {
+            return Ok(());
+        }
+        tracing::warn!(service = %self.session.service(), "plugin stream refused: not on its hosts");
+        Err(SourceError::Backend(
+            "the plugin's stream is on a host its manifest does not allow".into(),
+        ))
+    }
+
     fn artwork(&self) -> crate::plugins::Reach {
         crate::plugins::Reach::new(&self.session.plugin(), &self.server_url, &self.folders)
     }
 
+    /// What the plugin reported for a track outside its record.
+    fn details(&self, item_id: &str) -> (u8, Option<f32>) {
+        (self.session.bit_depth(item_id), self.session.bpm(item_id))
+    }
+
     fn track(&self, mut track: wit::Track) -> reader::Track {
         track.cover = self.artwork().cover(track.cover);
-        let bit_depth = self.session.bit_depth(&track.item_id);
-        track_from(self.service, track, bit_depth)
+        let (bit_depth, bpm) = self.details(&track.item_id);
+        track_from(self.service, track, bit_depth, bpm)
     }
 
     fn albums(&self, albums: Vec<wit::Album>) -> Vec<reader::Album> {
@@ -94,6 +131,10 @@ impl PluginSource {
         RadioPage {
             tracks: self.tracks(page.tracks),
             more: page.next,
+            basis: page.basis.map(|basis| match basis {
+                wit::MixBasis::Sonic => MixBasis::Sonic,
+                wit::MixBasis::Metadata => MixBasis::Metadata,
+            }),
         }
     }
 
@@ -103,10 +144,37 @@ impl PluginSource {
             .into_iter()
             .map(|mut track| {
                 track.cover = artwork.cover(track.cover);
-                let bit_depth = self.session.bit_depth(&track.item_id);
-                track_from(self.service, track, bit_depth)
+                let (bit_depth, bpm) = self.details(&track.item_id);
+                track_from(self.service, track, bit_depth, bpm)
             })
             .collect()
+    }
+}
+
+/// The daemon streams a station outside the sandbox, so one off the plugin's hosts is dropped like such a track stream.
+fn reachable_stations(
+    reach: &crate::plugins::Reach,
+    stations: Vec<wit::RadioStation>,
+) -> Vec<RadioStation> {
+    stations
+        .into_iter()
+        .filter(|station| reach.allows(&station.stream_url))
+        .map(|station| RadioStation {
+            id: station.id,
+            name: station.name,
+            stream_url: station.stream_url,
+            homepage: station.homepage,
+        })
+        .collect()
+}
+
+/// Keyed by item id, which is the key a plugin track is stored under.
+fn track_stats(track: &wit::Track) -> db::ServerTrackStats {
+    db::ServerTrackStats {
+        track_key: track.item_id.clone(),
+        play_count: track.play_count,
+        last_played_at: track.last_played,
+        rating: track.rating.filter(|stars| (1..=5).contains(stars)),
     }
 }
 
@@ -143,8 +211,13 @@ fn intern(operation: String) -> &'static str {
     name
 }
 
-/// `bit_depth` travels apart from the record, which has no field for it; see `details.wit`.
-pub(crate) fn track_from(service: MusicService, track: wit::Track, bit_depth: u8) -> reader::Track {
+/// `bit_depth` and `bpm` travel apart from the record, which has no field for them; see `details.wit`.
+pub(crate) fn track_from(
+    service: MusicService,
+    track: wit::Track,
+    bit_depth: u8,
+    bpm: Option<f32>,
+) -> reader::Track {
     reader::Track {
         id: reader::TrackId::Server {
             service,
@@ -159,6 +232,7 @@ pub(crate) fn track_from(service: MusicService, track: wit::Track, bit_depth: u8
         khz: track.sample_rate,
         bitrate: track.bitrate_kbps.min(u16::MAX as u32) as u16,
         bit_depth,
+        bpm,
         track_number: track.track_number,
         disc_number: track.disc_number,
         musicbrainz_release_id: track.musicbrainz_release_id,
@@ -268,6 +342,9 @@ pub(crate) fn capabilities(declared: &manifest::Capabilities) -> Capabilities {
             track: seeds(manifest::RadioSeed::Track),
             playlist: seeds(manifest::RadioSeed::Playlist),
             search: seeds(manifest::RadioSeed::Search),
+            album: seeds(manifest::RadioSeed::Album),
+            artist: seeds(manifest::RadioSeed::Artist),
+            tracks: seeds(manifest::RadioSeed::Tracks),
         },
         play_queue: declared.play_queue,
         playlists: match declared.playlists {
@@ -289,6 +366,10 @@ pub(crate) fn capabilities(declared: &manifest::Capabilities) -> Capabilities {
         explicit_flags: declared.explicit_flags,
         watch_history: declared.watch_history,
         complete_play_history: declared.complete_play_history,
+        ratings: declared.ratings,
+        artist_info: declared.artist_info,
+        radio_stations: declared.radio_stations,
+        sonic_path: declared.sonic_path,
         library_actions: LibraryActions {
             rate: action(manifest::LibraryAction::Rate),
             follow: action(manifest::LibraryAction::Follow),
@@ -379,52 +460,57 @@ impl MediaSource for PluginSource {
                 .resolve_stream(item_id, quality_of(quality))
                 .await,
         )?;
-        // The host fetches it outside the sandbox, so a URL off the plugin's
-        // hosts would carry whatever it wrote into it to anyone.
-        if !self.artwork().allows(&stream.url) {
-            tracing::warn!(service = %self.session.service(), "plugin stream refused: not on its hosts");
-            return Err(SourceError::Backend(
-                "the plugin's stream is on a host its manifest does not allow".into(),
-            ));
+        // What a caller fetches from the URL would be ciphertext.
+        if self.session.decryption(&stream.url).is_some() {
+            return Err(SourceError::unsupported("fetching an encrypted stream"));
         }
-        Ok(StreamInfo {
-            guard: self.artwork().stream_guard(),
-            url: if stream.hls {
-                format!("__SC_HLS:{}", stream.url)
-            } else {
-                stream.url
-            },
-            format: None,
-            user_agent: stream.user_agent,
-            duration_secs: stream.duration_secs,
-            bitrate: stream.bitrate,
-            content_length: stream.content_length,
-            loudness_db: stream.loudness_db,
-        })
+        self.stream_info(stream)
     }
 
     /// A plugin that reads the source's folders streams a file in them, which
-    /// is opened here rather than fetched.
+    /// is opened here rather than fetched, and a stream the plugin said is
+    /// encrypted is decrypted as it is read. Any other stream goes back
+    /// resolved, so the load does not ask the plugin twice.
     async fn open_stream(
         &self,
         item_id: &str,
-        _progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
-        if !self.session.plugin().manifest().permissions.reads_folders() {
-            return Ok(None);
-        }
+        quality: config::StreamQuality,
+        progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
+    ) -> Result<Opened, SourceError> {
+        let plugin = self.session.plugin();
+        let reads_folders = plugin.manifest().permissions.reads_folders();
         let stream = answer(
             self.session
-                .resolve_stream(item_id, wit::StreamQuality::High)
+                .resolve_stream(item_id, quality_of(quality))
                 .await,
         )?;
-        let Some(path) = self.artwork().local_file(&stream.url) else {
-            return Ok(None);
+        if reads_folders && let Some(path) = self.artwork().local_file(&stream.url) {
+            let file = std::fs::File::open(&path).map_err(|error| {
+                SourceError::Backend(format!("could not open {}: {error}", path.display()))
+            })?;
+            return Ok(Opened::Native(Box::new(file)));
+        }
+        let Some(decryption) = self.session.decryption(&stream.url) else {
+            return self.stream_info(stream).map(Opened::Resolved);
         };
-        let file = std::fs::File::open(&path).map_err(|error| {
-            SourceError::Backend(format!("could not open {}: {error}", path.display()))
-        })?;
-        Ok(Some(Box::new(file)))
+        self.fetchable(&stream.url)?;
+        let guard = self.artwork().stream_guard();
+        // The range source's client is a blocking one.
+        let opened = tokio::task::spawn_blocking(move || {
+            use crate::stream::{aes_ctr::AesCtrStream, range_source::RangeStreamSource};
+            let range = RangeStreamSource::new_with_progress(
+                stream.url,
+                stream.user_agent,
+                progress,
+                guard,
+            )?;
+            let total = range.total_size();
+            AesCtrStream::new(range, total, decryption.key, decryption.iv, decryption.skip)
+        })
+        .await
+        .map_err(|error| SourceError::Backend(error.to_string()))?
+        .map_err(|error| SourceError::Backend(format!("could not open the stream: {error}")))?;
+        Ok(Opened::Native(Box::new(opened)))
     }
 
     async fn download_track(
@@ -463,11 +549,57 @@ impl MediaSource for PluginSource {
         })
     }
 
-    async fn upload_track(&self, filename: String, content: Vec<u8>) -> Result<(), SourceError> {
-        let uploaded = self.session.upload_track(&filename, &content).await;
+    async fn upload_track(
+        &self,
+        filename: String,
+        content: Vec<u8>,
+        album: Option<String>,
+    ) -> Result<(), SourceError> {
+        let uploaded = self
+            .session
+            .upload_track(&filename, &content, album.as_deref())
+            .await;
         drop(content);
         self.session.release_idle().await;
         answer(uploaded)
+    }
+
+    async fn upload_album(
+        &self,
+        title: String,
+        artist: Option<String>,
+        files: Vec<UploadFile>,
+    ) -> Result<(), SourceError> {
+        let files: Vec<wit::UploadFile> = files
+            .into_iter()
+            .map(|file| wit::UploadFile {
+                filename: file.filename,
+                content: file.content,
+            })
+            .collect();
+        let uploaded = self
+            .session
+            .upload_album(&title, artist.as_deref(), &files)
+            .await;
+        drop(files);
+        self.session.release_idle().await;
+        answer(uploaded)
+    }
+
+    async fn upload_targets(&self) -> Result<UploadTargets, SourceError> {
+        let targets = answer(self.session.upload_targets().await)?;
+        Ok(UploadTargets {
+            albums: targets
+                .albums
+                .into_iter()
+                .map(|album| UploadAlbum {
+                    id: album.id,
+                    title: album.title,
+                    artist: album.artist,
+                })
+                .collect(),
+            new_albums: targets.new_albums,
+        })
     }
 
     /// Without favorites of its own, the remote set is kopuz's, so a
@@ -528,6 +660,50 @@ impl MediaSource for PluginSource {
     async fn more_radio(&self, cursor: &str) -> Result<RadioPage, SourceError> {
         let page = answer(self.session.more_radio(cursor).await)?;
         Ok(self.radio_page(page))
+    }
+
+    async fn set_rating(&self, item_id: &str, stars: u8) -> Result<(), SourceError> {
+        answer(self.session.set_rating(item_id, stars).await)
+    }
+
+    async fn start_mix(&self, seed: MixSeed, refs: &[String]) -> Result<RadioPage, SourceError> {
+        let seed = match seed {
+            MixSeed::Album => wit::MixSeed::Album,
+            MixSeed::Artist => wit::MixSeed::Artist,
+            MixSeed::Tracks => wit::MixSeed::Tracks,
+        };
+        let page = answer(self.session.start_mix(seed, refs).await)?;
+        Ok(self.radio_page(page))
+    }
+
+    async fn sonic_path(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        count: u32,
+    ) -> Result<RadioPage, SourceError> {
+        let page = answer(self.session.sonic_path(from_id, to_id, count).await)?;
+        Ok(self.radio_page(page))
+    }
+
+    async fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>, SourceError> {
+        let info = answer(self.session.fetch_artist_info(artist_id).await)?;
+        let artwork = self.artwork();
+        Ok(info.map(|info| ArtistInfo {
+            biography: info.biography,
+            image: artwork.cover(info.image),
+            similar: info.similar.into_iter().map(credit_from).collect(),
+            link: info.link,
+        }))
+    }
+
+    fn stream_guard(&self) -> Option<utils::http::Guard> {
+        self.artwork().stream_guard()
+    }
+
+    async fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>, SourceError> {
+        let stations = answer(self.session.fetch_radio_stations().await)?;
+        Ok(reachable_stations(&self.artwork(), stations))
     }
 
     async fn save_play_queue(
@@ -595,10 +771,13 @@ impl MediaSource for PluginSource {
 
     async fn fetch_library(&self) -> Result<LibrarySnapshot, SourceError> {
         let snapshot = answer(self.session.fetch_library().await)?;
+        let track_stats = snapshot.tracks.iter().map(track_stats).collect();
         Ok(LibrarySnapshot {
             albums: self.albums(snapshot.albums),
             tracks: self.tracks(snapshot.tracks),
             artists: self.listings(snapshot.artists),
+            track_stats,
+            play_history: Vec::new(),
         })
     }
 
@@ -744,6 +923,29 @@ mod tests {
     }
 
     #[test]
+    fn a_community_plugin_keeps_only_stations_it_could_reach() {
+        let station = |id: &str, url: &str| wit::RadioStation {
+            id: id.into(),
+            name: id.into(),
+            stream_url: url.into(),
+            homepage: None,
+        };
+        let stations = vec![
+            station("own", "https://music.example/live.mp3"),
+            station("listed", "https://archive.org/stream.ogg"),
+            station("lan", "http://192.168.1.1/admin"),
+            station("elsewhere", "https://radio.example/live"),
+        ];
+
+        let kept: Vec<String> = reachable_stations(&community(), stations)
+            .into_iter()
+            .map(|station| station.id)
+            .collect();
+
+        assert_eq!(kept, ["own", "listed"]);
+    }
+
+    #[test]
     fn a_community_plugin_keeps_only_covers_it_could_reach() {
         let artwork = community();
         let kept = |raw: &str| artwork.cover(Some(raw.into()));
@@ -878,11 +1080,16 @@ mod tests {
                     album_peak: None,
                 },
                 explicit: false,
+                play_count: None,
+                last_played: None,
+                rating: None,
             },
             24,
+            Some(127.5),
         );
         assert_eq!(track.id.uid(), "custom:s1");
         assert_eq!((track.khz, track.bit_depth), (44_100, 24));
+        assert_eq!(track.bpm, Some(127.5));
         assert_eq!(track.bitrate, u16::MAX, "an oversized bitrate saturates");
         assert_eq!(track.credits[0].key.as_deref(), Some("ar-1"));
         assert_eq!(track.replay_gain.track_gain_db, Some(-6.0));

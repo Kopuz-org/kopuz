@@ -24,11 +24,12 @@ service Kopuz {
   rpc Next(NextRequest) returns (MutationResult);
   rpc Previous(PreviousRequest) returns (MutationResult);
   rpc Stop(StopRequest) returns (MutationResult);
-  rpc Seek(Seek) returns (MutationResult);
-  rpc SetVolume(SetVolume) returns (MutationResult);
-  rpc SetMuted(SetMuted) returns (MutationResult);
-  rpc SetMode(SetMode) returns (MutationResult);
-  rpc SetVersion(SetVersion) returns (MutationResult);
+  rpc Seek(.kopuz.v1.Seek) returns (MutationResult);
+  rpc SetVolume(.kopuz.v1.SetVolume) returns (MutationResult);
+  rpc SetMuted(.kopuz.v1.SetMuted) returns (MutationResult);
+  rpc SetSpeed(.kopuz.v1.SetSpeed) returns (MutationResult);
+  rpc SetMode(.kopuz.v1.SetMode) returns (MutationResult);
+  rpc SetVersion(.kopuz.v1.SetVersion) returns (MutationResult);
 
   rpc GetStatus(GetStatusRequest) returns (DaemonStatus);
   rpc GetUpdateStatus(GetUpdateStatusRequest) returns (UpdateStatus);
@@ -47,7 +48,11 @@ service Kopuz {
   rpc GetArtists(ArtistsRequest) returns (ArtistPage);
   rpc GetArtistTracks(ArtistTracksRequest) returns (TrackPage);
   rpc GetArtist(ArtistRequest) returns (ArtistDetail);
+  rpc GetSimilarArtists(SimilarArtistsRequest) returns (SimilarArtists);
+  rpc GetArtistInfo(ArtistRequest) returns (ArtistInfoResponse);
   rpc GetArtistSampleTracks(Page) returns (TrackPage);
+  rpc GetAlbumLetters(AlbumQuery) returns (LetterIndex);
+  rpc GetArtistLetters(ArtistQuery) returns (LetterIndex);
   rpc GetGenres(GetGenresRequest) returns (GenreList);
   rpc GetTopGenre(GetTopGenreRequest) returns (TopGenreResponse);
   rpc GetGenreTracks(GenreTracksRequest) returns (TrackPage);
@@ -55,6 +60,8 @@ service Kopuz {
   rpc Search(SearchRequest) returns (SearchResults);
   rpc GetSearchSuggestions(SearchSuggestionsRequest) returns (SearchSuggestions);
   rpc GetTrackWebUrl(TrackWebUrlRequest) returns (WebUrl);
+  // Only requested when the listener enables SponsorBlock.
+  rpc GetSponsorSegments(TrackRef) returns (SponsorSegments);
   rpc GetAlbumWebUrl(AlbumWebUrlRequest) returns (WebUrl);
   rpc GetCatalog(CatalogRequest) returns (CatalogPage);
   rpc GetCatalogDetail(CatalogDetailRequest) returns (CatalogDetail);
@@ -71,6 +78,7 @@ service Kopuz {
   rpc GetPlaylists(GetPlaylistsRequest) returns (PlaylistCatalog);
   rpc CreatePlaylist(CreatePlaylistRequest) returns (PlaylistId);
   rpc ImportPlaylist(ImportPlaylistRequest) returns (PlaylistImport);
+  rpc ImportExternalPlaylist(ImportExternalPlaylistRequest) returns (PlaylistImport);
   rpc RenamePlaylist(RenamePlaylistRequest) returns (Unit);
   rpc DeletePlaylist(PlaylistId) returns (Unit);
   rpc AddPlaylistTracks(AddPlaylistTracksRequest) returns (Unit);
@@ -82,19 +90,21 @@ service Kopuz {
   rpc DeletePlaylistFolder(PlaylistFolderId) returns (Unit);
   rpc MovePlaylist(MovePlaylistRequest) returns (Unit);
   rpc GetStats(GetStatsRequest) returns (Stats);
+  rpc GetListeningStats(ListeningStatsRequest) returns (ListeningStats);
   rpc GetLyrics(TrackRef) returns (Lyrics);
   rpc GetFavorites(GetFavoritesRequest) returns (Favorites);
   rpc GetJobs(GetJobsRequest) returns (JobList);
   rpc GetDownloads(GetDownloadsRequest) returns (DownloadList);
   rpc GetConfig(GetConfigRequest) returns (ConfigView);
 
-  rpc SetQueue(SetQueueRequest) returns (MutationResult);
+  rpc SetQueue(SetQueueRequest) returns (SetQueueResult);
   rpc EditQueue(QueueEditRequest) returns (MutationResult);
   rpc GetExternalDevices(ExternalDevicesRequest) returns (ExternalDeviceList);
   rpc GetOutputDevices(GetOutputDevicesRequest) returns (OutputDeviceList);
   rpc SelectExternalDevice(SelectExternalDeviceRequest) returns (Unit);
   rpc OpenListenLink(OpenListenLinkRequest) returns (Unit);
   rpc SetFavorite(FavoriteRequest) returns (SetFavoriteResponse);
+  rpc SetStarRating(StarRatingRequest) returns (Unit);
   rpc DontRecommend(DontRecommendRequest) returns (Unit);
   rpc Rate(RateRequest) returns (Unit);
   rpc Follow(FollowRequest) returns (Unit);
@@ -106,6 +116,8 @@ service Kopuz {
   rpc UploadArtwork(ArtworkUpload) returns (Unit);
   rpc GetStorageQuota(SourceId) returns (StorageQuota);
   rpc UploadTrack(stream TrackUploadChunk) returns (Unit);
+  rpc UploadAlbum(stream AlbumUploadChunk) returns (Unit);
+  rpc GetUploadTargets(SourceId) returns (UploadTargets);
   rpc RemoveArtwork(ArtworkTarget) returns (Unit);
   rpc StartJob(StartJobRequest) returns (JobRef);
   rpc CancelJob(JobId) returns (CancelJobResponse);
@@ -132,6 +144,12 @@ service Kopuz {
   rpc GetPlugins(GetPluginsRequest) returns (PluginCatalog);
   rpc InstallPlugin(InstallPluginRequest) returns (PluginInfo);
   rpc UninstallPlugin(PluginId) returns (Unit);
+  rpc GetPluginActions(GetPluginActionsRequest) returns (PluginActionList);
+  rpc RunPluginAction(RunPluginActionRequest) returns (PluginActionAnswer);
+  rpc GetPluginPanels(GetPluginPanelsRequest) returns (PluginPanelList);
+  rpc RenderPluginPanel(RenderPluginPanelRequest) returns (PanelBlockList);
+  rpc GetCommunityThemes(GetCommunityThemesRequest) returns (ThemeCatalog);
+  rpc SubmitCommunityTheme(ThemeSubmission) returns (CommunityTheme);
 
   rpc GetSources(GetSourcesRequest) returns (SourceList);
   rpc GetServices(GetServicesRequest) returns (ServiceList);
@@ -158,9 +176,42 @@ service Kopuz {
   rpc GetIntegrations(GetIntegrationsRequest) returns (IntegrationList);
   rpc SetIntegrationSettings(SetIntegrationSettingsRequest) returns (IntegrationInfo);
   rpc ClearIntegration(IntegrationId) returns (Unit);
+  rpc GetIntegrationPanels(GetIntegrationPanelsRequest) returns (IntegrationPanelList);
+  rpc ActOnIntegration(ActOnIntegrationRequest) returns (Unit);
   rpc AuthenticateIntegration(IntegrationId) returns (IntegrationInfo);
   rpc GetBrowserProfiles(GetBrowserProfilesRequest) returns (BrowserProfileList);
   rpc ConnectIntegrationFromBrowser(ConnectIntegrationFromBrowserRequest) returns (IntegrationInfo);
+
+  rpc GetHubStatus(GetHubStatusRequest) returns (HubStatus);
+  rpc HubRegister(HubRegisterRequest) returns (HubAuthResult);
+  rpc HubLogin(HubLoginRequest) returns (HubAuthResult);
+  rpc HubOauthLogin(HubOauthLoginRequest) returns (HubAuthResult);
+  rpc HubBeginOauth(HubBeginOauthRequest) returns (HubOauthStart);
+  rpc HubCompleteOauth(HubCompleteOauthRequest) returns (HubAuthResult);
+  rpc HubBeginPasskeyRegistration(HubBeginPasskeyRegistrationRequest) returns (HubPasskeyChallenge);
+  rpc HubFinishPasskeyRegistration(HubFinishPasskeyRegistrationRequest) returns (HubPasskeyInfo);
+  rpc HubBeginPasskeyLogin(HubBeginPasskeyLoginRequest) returns (HubPasskeyChallenge);
+  rpc HubFinishPasskeyLogin(HubFinishPasskeyLoginRequest) returns (HubAuthResult);
+  rpc HubListPasskeys(HubListPasskeysRequest) returns (HubPasskeyList);
+  rpc HubDeletePasskey(HubDeletePasskeyRequest) returns (Unit);
+  rpc HubLogout(HubLogoutRequest) returns (Unit);
+  rpc HubListDevices(HubListDevicesRequest) returns (HubDeviceList);
+  rpc HubRevokeDevice(HubRevokeDeviceRequest) returns (Unit);
+
+  rpc GetJamStatus(GetJamStatusRequest) returns (JamStatus);
+  rpc JamCreate(JamCreateRequest) returns (JamRoomState);
+  rpc JamJoin(JamJoinRequest) returns (JamRoomState);
+  rpc JamLeave(JamLeaveRequest) returns (Unit);
+  rpc JamSetPlayback(JamSetPlaybackRequest) returns (Unit);
+  rpc JamEnqueue(JamEnqueueRequest) returns (Unit);
+  rpc JamRemoveTrack(JamRemoveTrackRequest) returns (Unit);
+
+  rpc GetHubSyncStatus(GetHubSyncStatusRequest) returns (HubSyncStatus);
+  rpc HubSyncNow(HubSyncNowRequest) returns (HubSyncStatus);
+  rpc GetHubAccountKeyStatus(GetHubAccountKeyStatusRequest) returns (HubAccountKeyStatus);
+  rpc CreateHubAccountKey(CreateHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ImportHubAccountKey(ImportHubAccountKeyRequest) returns (HubAccountKeyStatus);
+  rpc ExportHubAccountKey(ExportHubAccountKeyRequest) returns (HubRecoveryCode);
 
   rpc GetArtwork(ArtworkRequest) returns (stream ArtworkChunk);
   rpc GetVideo(VideoRequest) returns (VideoChunk);
@@ -218,6 +269,11 @@ message Seek {
   uint64 position_ms = 1;
 }
 
+message SetSpeed {
+  // 0.5 to 2.0; the pitch moves with it.
+  float speed = 1;
+}
+
 message SetVolume {
   // 0.0 to 1.0. Also unmutes.
   float volume = 1;
@@ -241,6 +297,18 @@ message SetVersion {
 message MutationResult {
   // State revision containing the mutation's effect.
   uint64 rev = 1;
+}
+
+// How a radio or mix found its songs; unspecified for a queue that is neither.
+enum MixBasis {
+  MIX_BASIS_UNSPECIFIED = 0;
+  MIX_BASIS_SONIC = 1;
+  MIX_BASIS_METADATA = 2;
+}
+
+message SetQueueResult {
+  uint64 rev = 1;
+  MixBasis basis = 2;
 }
 
 // ---------------- events ----------------
@@ -413,6 +481,8 @@ message PlayerState {
   optional TrackInfo row = 14;
   // Output is silenced; `volume` is still the level unmuting returns to.
   bool muted = 15;
+  // Playback speed; 0 means normal, for daemons that predate it.
+  float speed = 16;
 }
 
 // phase is engine truth; intent is what the daemon is trying to do.
@@ -535,6 +605,15 @@ message QueueContext {
     Key track_radio = 8;
     Id playlist_radio = 9;
     string artist_key = 10;
+    // The source's mix seeded by an album, an artist, or several tracks.
+    Id album_radio = 11;
+    Key artist_radio = 12;
+    TrackKeys mix_radio = 13;
+    SonicPath sonic_path = 14;
+  }
+  message SonicPath {
+    string from = 1;
+    string to = 2;
   }
   message TrackKeys {
     repeated string keys = 1;
@@ -569,12 +648,15 @@ message QueueEditRequest {
     ClearUpcoming clear_upcoming = 6;
     ReplaceUpcoming replace_upcoming = 7;
     ShuffleUpcoming shuffle_upcoming = 8;
+    // The queue the last replace threw away, held by the daemon.
+    UndoReplace undo_replace = 9;
   }
   message ClearUpcoming {}
   message ReplaceUpcoming {
     repeated string keys = 1;
   }
   message ShuffleUpcoming {}
+  message UndoReplace {}
   message Jump {
     uint32 index = 1;
   }
@@ -696,6 +778,16 @@ message ArtistsRequest {
   Page page = 2;
 }
 
+// The first index of one jump letter; letter is one character, "#" for anything not A-Z.
+message LetterOffset {
+  string letter = 1;
+  uint32 offset = 2;
+}
+
+message LetterIndex {
+  repeated LetterOffset letters = 1;
+}
+
 message SortCriterion {
   TrackSortField field = 1;
   bool descending = 2;
@@ -777,6 +869,17 @@ message ArtistTracksRequest {
 message ArtistDetail {
   ArtistInfo info = 1;
   reserved 2; // was the artist's albums, which GetAlbums lists by artist key
+}
+
+message ArtistAbout {
+  optional string biography = 1;
+  optional ArtworkRef image = 2;
+  repeated SimilarArtist similar = 3;
+  optional string link = 4;
+}
+
+message ArtistInfoResponse {
+  optional ArtistAbout about = 1;
 }
 
 message GetGenresRequest {}
@@ -1013,6 +1116,17 @@ message SourceCapabilities {
   bool rip_audio = 34;
   // The playlist holding the account's favorites; a playlist radio of it is the favorites radio.
   optional string favorites_playlist = 35;
+  // The account can rate tracks and albums.
+  bool ratings = 36;
+  bool artist_info = 37;
+  // It lists internet radio stations.
+  bool radio_stations = 38;
+  // It finds songs leading from one track to another.
+  bool sonic_path = 39;
+  bool album_radio = 40;
+  bool artist_radio = 41;
+  // A mix of several tracks.
+  bool mix_radio = 42;
 }
 
 message SearchFilter {
@@ -1025,6 +1139,8 @@ message PageEntry {
   string id = 1;
   Text label = 2;
   Icon icon = 3;
+  // Discover's landing previews this page as a row.
+  bool landing = 4;
 }
 
 // What making a source usable takes.
@@ -1046,6 +1162,8 @@ message ServiceInfo {
   repeated FieldSpec fields = 6;
   // One plain line on what it plays from, for a picker.
   Text summary = 7;
+  // Tagged as sponsored where sources are picked.
+  bool sponsored = 8;
 }
 
 // Which service a configured source speaks: what to call it, how to draw it.
@@ -1299,6 +1417,66 @@ message IntegrationId {
 message SetIntegrationSettingsRequest {
   string id = 1;
   repeated FieldValue values = 2;
+}
+
+message GetIntegrationPanelsRequest {}
+
+enum PanelControlTag {
+  PANEL_CONTROL_TAG_UNSPECIFIED = 0;
+  // A line of text in `text`.
+  PANEL_CONTROL_TAG_STATUS = 1;
+  // A level from 0 to 1 in `value`.
+  PANEL_CONTROL_TAG_METER = 2;
+  PANEL_CONTROL_TAG_BUTTON = 3;
+  PANEL_CONTROL_TAG_TOGGLE = 4;
+  PANEL_CONTROL_TAG_SLIDER = 5;
+  PANEL_CONTROL_TAG_CHOICE = 6;
+}
+
+message PanelControlKind {
+  PanelControlTag tag = 1;
+  // SLIDER only.
+  float min = 2;
+  float max = 3;
+  float step = 4;
+  // CHOICE only.
+  repeated ChoiceOption options = 5;
+}
+
+message PanelControl {
+  string key = 1;
+  string label = 2;
+  PanelControlKind kind = 3;
+  float value = 4;
+  string text = 5;
+  // Also offered from the player.
+  bool quick = 6;
+}
+
+message PanelSection {
+  string key = 1;
+  string title = 2;
+  repeated PanelControl controls = 3;
+}
+
+// What a running integration plugin shows; its words are the plugin's own.
+message IntegrationPanel {
+  string id = 1;
+  Text name = 2;
+  repeated PanelSection sections = 3;
+}
+
+message IntegrationPanelList {
+  repeated IntegrationPanel panels = 1;
+}
+
+// `value` for a meter, toggle, slider or button, `text` for a choice.
+message ActOnIntegrationRequest {
+  string id = 1;
+  string section = 2;
+  string control = 3;
+  float value = 4;
+  string text = 5;
 }
 
 message GetBrowserProfilesRequest {}
@@ -1562,6 +1740,8 @@ message RadioStationInfo {
   bool pinned = 6;
   optional ArtworkRef artwork = 7;
   string icon = 8;
+  // Listed by the active source rather than a registry.
+  bool from_source = 9;
 }
 
 message GetRadioStationsRequest {}
@@ -1620,6 +1800,19 @@ message PlaylistFolderId {
 message CreatePlaylistRequest {
   string name = 1;
   repeated string keys = 2;
+}
+
+message ImportExternalPlaylistRequest {
+  oneof source {
+    // A public Spotify playlist or album link.
+    string link = 1;
+    CsvPlaylist csv = 2;
+  }
+}
+
+message CsvPlaylist {
+  string name = 1;
+  string text = 2;
 }
 
 message ImportPlaylistRequest {
@@ -1746,6 +1939,7 @@ message TrackRef {
 
 message Stats {
   map<string, uint64> listen_counts = 1;
+  map<string, uint32> ratings = 2;
 }
 
 message Lyrics {
@@ -1782,6 +1976,11 @@ message Favorites {
 message FavoriteRequest {
   string key = 1;
   bool favorite = 2;
+}
+
+message StarRatingRequest {
+  string key = 1;
+  uint32 stars = 2;
 }
 
 message StartJobRequest {
@@ -1956,6 +2155,7 @@ message ConfigEdit {
   oneof edit {
     float volume_scroll_step = 40;
     uint32 crossfade_seconds = 41;
+    bool smart_crossfade = 93;
     BackBehavior back_behavior = 43;
     ChannelMode channel_mode = 44;
     EqualizerSettings equalizer = 45;
@@ -1964,6 +2164,7 @@ message ConfigEdit {
     SampleRateMode sample_rate_mode = 47;
     OptionalString output_device = 90;
     bool exclusive_output = 91;
+    bool prefer_word_synced_lyrics = 92;
     StreamQuality stream_quality = 72;
     bool autoplay_radio = 73;
     bool skip_explicit = 74;
@@ -1986,7 +2187,6 @@ message ConfigEdit {
     uint32 cover_art_blur = 30;
     string custom_background_path = 31;
     bool prefer_local_lyrics = 63;
-    bool enable_musixmatch_lyrics = 64;
     bool romanize_lyrics = 89;
     int32 lyrics_offset_ms = 65;
     bool lyrics_offset_auto = 66;
@@ -2013,7 +2213,12 @@ message ConfigEdit {
     bool offline_cache_enabled = 84;
     uint64 offline_cache_max_bytes = 85;
     string listen_address = 86;
+    string hub_url = 94;
+    bool hub_sync_enabled = 95;
+    bool hub_remote_control_enabled = 96;
+    bool hub_public_remote_control_enabled = 97;
   }
+  reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
 }
 
 // One member of custom_themes, by the name it is stored under.
@@ -2114,7 +2319,7 @@ enum SettingKey {
   SETTING_KEY_COVER_FETCH_STRATEGY = 60;
   SETTING_KEY_RADIO_REGISTRIES = 61;
   SETTING_KEY_PREFER_LOCAL_LYRICS = 63;
-  SETTING_KEY_ENABLE_MUSIXMATCH_LYRICS = 64;
+  reserved 64; // was SETTING_KEY_ENABLE_MUSIXMATCH_LYRICS: Musixmatch was dropped
   SETTING_KEY_ROMANIZE_LYRICS = 89;
   SETTING_KEY_LYRICS_OFFSET_MS = 65;
   SETTING_KEY_LYRICS_OFFSET_AUTO = 66;
@@ -2126,6 +2331,7 @@ enum SettingKey {
   SETTING_KEY_AUTOPLAY_RADIO = 73;
   SETTING_KEY_SKIP_EXPLICIT = 74;
   SETTING_KEY_PAUSE_WATCH_HISTORY = 75;
+  SETTING_KEY_SMART_CROSSFADE = 93;
   SETTING_KEY_SYNC_INTERVAL_MINUTES = 78;
   SETTING_KEY_DISCORD_PRESENCE = 79;
   SETTING_KEY_DISCORD_PRESENCE_SOURCE = 80;
@@ -2141,6 +2347,11 @@ enum SettingKey {
   SETTING_KEY_DISCORD_PRESENCE_LISTEN_BUTTON = 88;
   SETTING_KEY_OUTPUT_DEVICE = 90;
   SETTING_KEY_EXCLUSIVE_OUTPUT = 91;
+  SETTING_KEY_PREFER_WORD_SYNCED_LYRICS = 92;
+  SETTING_KEY_HUB_URL = 94;
+  SETTING_KEY_HUB_SYNC_ENABLED = 95;
+  SETTING_KEY_HUB_REMOTE_CONTROL_ENABLED = 96;
+  SETTING_KEY_HUB_PUBLIC_REMOTE_CONTROL_ENABLED = 97;
 }
 
 message GetFrontendPrefsRequest {
@@ -2199,6 +2410,95 @@ enum PluginOrigin {
   PLUGIN_ORIGIN_COMMUNITY = 2;
 }
 
+enum ActionPlace {
+  ACTION_PLACE_UNSPECIFIED = 0;
+  ACTION_PLACE_PALETTE = 1;
+  ACTION_PLACE_TRACK = 2;
+  ACTION_PLACE_ALBUM = 3;
+  ACTION_PLACE_ARTIST = 4;
+}
+
+message GetPluginActionsRequest {}
+
+message PluginAction {
+  string plugin = 1;
+  string id = 2;
+  string label = 3;
+  repeated ActionPlace places = 4;
+  optional string ask = 5;
+}
+
+message PluginActionList {
+  repeated PluginAction actions = 1;
+}
+
+message RunPluginActionRequest {
+  string plugin = 1;
+  string id = 2;
+  // Set for an action run on tracks; `album_id` for one run on an album; neither for the palette.
+  repeated string track_keys = 3;
+  optional string album_id = 4;
+  optional string input = 5;
+  // Set for an action run on an artist.
+  optional string artist_key = 6;
+}
+
+message PluginActionAnswer {
+  optional string message = 1;
+}
+
+enum PanelPlace {
+  PANEL_PLACE_UNSPECIFIED = 0;
+  PANEL_PLACE_ALBUM = 1;
+  PANEL_PLACE_ARTIST = 2;
+  PANEL_PLACE_NOW_PLAYING = 3;
+}
+
+message GetPluginPanelsRequest {}
+
+message PluginPanel {
+  string plugin = 1;
+  string id = 2;
+  string title = 3;
+  repeated PanelPlace places = 4;
+}
+
+message PluginPanelList {
+  repeated PluginPanel panels = 1;
+}
+
+message RenderPluginPanelRequest {
+  string plugin = 1;
+  string id = 2;
+  oneof target {
+    string album_id = 3;
+    string artist_key = 4;
+    string track_key = 5;
+  }
+}
+
+message PanelTracks {
+  repeated string keys = 1;
+}
+
+message PanelActionButton {
+  string label = 1;
+  string action = 2;
+}
+
+message PanelBlock {
+  oneof kind {
+    string heading = 1;
+    string text = 2;
+    PanelTracks tracks = 3;
+    PanelActionButton action = 4;
+  }
+}
+
+message PanelBlockList {
+  repeated PanelBlock blocks = 1;
+}
+
 // One plugin, as installed, as the marketplace lists it, or both.
 message PluginInfo {
   string id = 1;
@@ -2219,12 +2519,44 @@ message PluginInfo {
   bool system = 13;
   // Reads the files in the folders picked for each of its sources.
   bool reads_folders = 14;
+  // Adds an integration, turned on under Connectivity, instead of a source.
+  bool integration = 15;
+  // May play, pause, skip and change what is queued.
+  bool controls_playback = 16;
+  // May read the library: its tracks, playlists and favorites.
+  bool reads_library = 17;
+  // May read the decoded audio of library tracks.
+  bool reads_audio = 18;
+  // Keeps a small store of its own.
+  bool keeps_storage = 19;
 }
 
 message PluginCatalog {
   repeated PluginInfo plugins = 1;
   // Set when the marketplace could not be read.
   optional string marketplace_error = 2;
+}
+
+message GetCommunityThemesRequest {}
+
+message CommunityTheme {
+  string id = 1;
+  string name = 2;
+  string author = 3;
+  string description = 4;
+  map<string, string> vars = 5;
+}
+
+message ThemeCatalog {
+  repeated CommunityTheme themes = 1;
+  optional string marketplace_error = 2;
+}
+
+message ThemeSubmission {
+  string name = 1;
+  string author = 2;
+  string description = 3;
+  map<string, string> vars = 4;
 }
 
 
@@ -2320,7 +2652,7 @@ message Config {
   FetchStrategy cover_fetch_strategy = 60;
   repeated RegistryEntry radio_registries = 61;
   bool prefer_local_lyrics = 63;
-  bool enable_musixmatch_lyrics = 64;
+  reserved 64; // was enable_musixmatch_lyrics: Musixmatch was dropped
   bool romanize_lyrics = 89;
   int32 lyrics_offset_ms = 65;
   bool lyrics_offset_auto = 66;
@@ -2332,6 +2664,7 @@ message Config {
   bool autoplay_radio = 73;
   bool skip_explicit = 74;
   bool pause_watch_history = 75;
+  optional bool smart_crossfade = 93;
   // Absent from a peer that predates it, which must not read as 0 (never).
   optional uint32 sync_interval_minutes = 78;
   optional bool discord_presence = 79;
@@ -2351,6 +2684,12 @@ message Config {
   // Absent means the system default output.
   optional string output_device = 90;
   bool exclusive_output = 91;
+  bool prefer_word_synced_lyrics = 92;
+  // Absent from a peer that predates the hub settings, which must read as the defaults.
+  optional string hub_url = 94;
+  optional bool hub_sync_enabled = 95;
+  optional bool hub_remote_control_enabled = 96;
+  optional bool hub_public_remote_control_enabled = 97;
 }
 
 message DownloaderOptions {
@@ -2473,6 +2812,7 @@ enum AlbumOrderField {
   ALBUM_ORDER_FIELD_GENRE = 4;
   ALBUM_ORDER_FIELD_RECENTLY_ADDED = 5;
   ALBUM_ORDER_FIELD_TRACK_COUNT = 6;
+  ALBUM_ORDER_FIELD_LAST_PLAYED = 7;
 }
 
 enum ArtistOrderField {
@@ -2530,6 +2870,14 @@ message ArtworkRequest {
 }
 
 // The picture follows the playing cut's position anchor one to one.
+message SponsorSegments {
+  message Segment {
+    uint64 start_ms = 1;
+    uint64 end_ms = 2;
+  }
+  repeated Segment items = 1;
+}
+
 message VideoRequest {
   // A queued track whose version is the video.
   string key = 1;
@@ -2665,6 +3013,7 @@ enum Table {
   TABLE_STATIONS = 8;
   TABLE_ARTISTS = 9;
   TABLE_PLUGINS = 10;
+  TABLE_HUB = 11;
 }
 
 enum JobKind {
@@ -2713,9 +3062,343 @@ message TrackUploadChunk {
   string filename = 2;
   uint64 total_bytes = 3;
   bytes content = 4;
+  optional string album = 5;
+}
+
+message UploadAlbum {
+  string id = 1;
+  string title = 2;
+  optional string artist = 3;
+}
+
+message UploadTargets {
+  repeated UploadAlbum albums = 1;
+  bool new_albums = 2;
+}
+
+// The first message names the album and the size of all its files. Each file
+// then opens with a message holding its name and size, and its content
+// follows in bounded chunks.
+message AlbumUploadChunk {
+  string source_id = 1;
+  string title = 2;
+  optional string artist = 3;
+  string filename = 4;
+  uint64 total_bytes = 5;
+  bytes content = 6;
 }
 
 message RipAudioRequest {
   repeated string keys = 1;
   string output_dir = 2;
 }
+
+message ListeningStatsRequest {
+  optional uint32 days = 1;
+}
+
+message RankedTrack {
+  string key = 1;
+  string title = 2;
+  string artist = 3;
+  uint32 plays = 4;
+}
+
+message Ranked {
+  string name = 1;
+  string detail = 2;
+  uint32 plays = 3;
+}
+
+message DayPlays {
+  int64 day = 1;
+  uint32 plays = 2;
+}
+
+message ListeningStats {
+  uint32 plays = 1;
+  uint64 seconds = 2;
+  repeated RankedTrack tracks = 3;
+  repeated Ranked artists = 4;
+  repeated Ranked albums = 5;
+  repeated DayPlays days = 6;
+}
+
+message SimilarArtistsRequest {
+  string name = 1;
+}
+
+message SimilarArtist {
+  string name = 1;
+  // Set when the library has this artist.
+  optional string key = 2;
+}
+
+message SimilarArtists {
+  repeated SimilarArtist artists = 1;
+}
+
+// ---------------- Kopuzer hub account & auth ----------------
+
+enum HubOauthProvider {
+  HUB_OAUTH_PROVIDER_UNSPECIFIED = 0;
+  HUB_OAUTH_PROVIDER_GOOGLE = 1;
+  HUB_OAUTH_PROVIDER_APPLE = 2;
+  HUB_OAUTH_PROVIDER_FACEBOOK = 3;
+}
+
+message GetHubStatusRequest {}
+message HubListPasskeysRequest {}
+message HubLogoutRequest {}
+message HubListDevicesRequest {}
+
+message HubRegisterRequest {
+  string email = 1;
+  string password = 2;
+  string display_name = 3;
+}
+
+message HubLoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message HubOauthLoginRequest {
+  HubOauthProvider provider = 1;
+}
+
+message HubBeginOauthRequest {
+  HubOauthProvider provider = 1;
+  string redirect_uri = 2;
+  string code_challenge = 3;
+}
+
+message HubOauthStart {
+  string authorization_url = 1;
+  string state = 2;
+}
+
+message HubCompleteOauthRequest {
+  HubOauthProvider provider = 1;
+  string code = 2;
+  string redirect_uri = 3;
+  string state = 4;
+  string code_verifier = 5;
+  string id_token = 6;
+  string access_token = 7;
+  string display_name_hint = 8;
+}
+
+message HubBeginPasskeyRegistrationRequest {
+  string passkey_name = 1;
+}
+
+message HubFinishPasskeyRegistrationRequest {
+  string challenge_id = 1;
+  string passkey_name = 2;
+  string credential_json = 3;
+}
+
+message HubBeginPasskeyLoginRequest {
+  optional string email = 1;
+}
+
+message HubFinishPasskeyLoginRequest {
+  string challenge_id = 1;
+  string credential_json = 2;
+}
+
+message HubPasskeyChallenge {
+  string challenge_id = 1;
+  string options_json = 2;
+}
+
+message HubPasskeyInfo {
+  string id = 1;
+  string name = 2;
+  int64 created_at_unix = 3;
+  int64 last_used_at_unix = 4;
+}
+
+message HubPasskeyList {
+  repeated HubPasskeyInfo passkeys = 1;
+}
+
+message HubDeletePasskeyRequest {
+  string passkey_id = 1;
+}
+
+message HubLinkedIdentity {
+  HubOauthProvider provider = 1;
+  string email = 2;
+  bool email_verified = 3;
+  int64 linked_at_unix = 4;
+}
+
+message HubUserProfile {
+  string user_id = 1;
+  string email = 2;
+  bool email_verified = 3;
+  string display_name = 4;
+  string avatar_url = 5;
+  bool has_password = 6;
+  repeated HubLinkedIdentity linked_identities = 7;
+  int64 created_at_unix = 8;
+}
+
+message HubDeviceInfo {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  int64 created_at_unix = 4;
+  int64 last_seen_at_unix = 5;
+  bool is_current = 6;
+}
+
+message HubDeviceList {
+  repeated HubDeviceInfo devices = 1;
+}
+
+message HubRevokeDeviceRequest {
+  string device_id = 1;
+}
+
+message HubAuthResult {
+  HubUserProfile user = 1;
+  HubDeviceInfo device = 2;
+  bool linked_existing_account = 3;
+}
+
+message HubStatus {
+  bool signed_in = 1;
+  string hub_url = 2;
+  string device_id = 3;
+  optional HubUserProfile user = 4;
+}
+
+// ---------------- Kopuzer hub Listen-Together Jam ----------------
+
+enum JamControlPolicy {
+  JAM_CONTROL_POLICY_UNSPECIFIED = 0;
+  JAM_CONTROL_POLICY_HOST_TRANSPORT_SHARED_QUEUE = 1;
+  JAM_CONTROL_POLICY_EVERYONE = 2;
+  JAM_CONTROL_POLICY_HOST_ONLY = 3;
+}
+
+message JamSourceHint {
+  string service = 1;
+  string key = 2;
+}
+
+message JamTrackInfo {
+  string entry_id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint64 duration_ms = 5;
+  string musicbrainz_recording_id = 6;
+  string isrc = 7;
+  repeated JamSourceHint source_hints = 8;
+  string added_by_user_id = 9;
+  string added_by_name = 10;
+}
+
+message JamMemberInfo {
+  string user_id = 1;
+  string display_name = 2;
+  string device_id = 3;
+  bool is_host = 4;
+  int64 joined_at_unix_ms = 5;
+}
+
+message JamPlaybackInfo {
+  uint64 rev = 1;
+  uint32 current_index = 2;
+  bool playing = 3;
+  int64 anchor_server_ms = 4;
+  uint64 anchor_position_ms = 5;
+  repeated JamTrackInfo queue = 6;
+}
+
+message JamRoomState {
+  string room_id = 1;
+  string invite_code = 2;
+  string name = 3;
+  string host_user_id = 4;
+  JamControlPolicy policy = 5;
+  JamPlaybackInfo playback = 6;
+  repeated JamMemberInfo members = 7;
+  int64 created_at_unix_ms = 8;
+  bool is_host = 9;
+  int64 clock_offset_ms = 10;
+  string invite_url = 11;
+}
+
+message JamStatus {
+  optional JamRoomState active = 1;
+  bool connected = 2;
+  optional string last_error = 3;
+}
+
+message GetJamStatusRequest {}
+message JamLeaveRequest {}
+
+message JamCreateRequest {
+  string name = 1;
+  JamControlPolicy policy = 2;
+  bool seed_current_queue = 3;
+}
+
+message JamJoinRequest {
+  string invite_code = 1;
+}
+
+message JamSetPlaybackRequest {
+  uint32 current_index = 1;
+  bool playing = 2;
+  uint64 position_ms = 3;
+}
+
+message JamEnqueueRequest {
+  repeated string track_keys = 1;
+  bool play_next = 2;
+}
+
+message JamRemoveTrackRequest {
+  string entry_id = 1;
+}
+
+// ---------------- Kopuzer hub E2EE sync ----------------
+
+message GetHubSyncStatusRequest {}
+message HubSyncNowRequest {}
+
+message HubSyncStatus {
+  bool enabled = 1;
+  bool connected = 2;
+  bool syncing = 3;
+  uint64 pending_ops = 4;
+  uint64 last_server_seq = 5;
+  int64 last_synced_at_unix = 6;
+  optional string last_error = 7;
+}
+
+// ---------------- Kopuzer hub end-to-end key ----------------
+
+message GetHubAccountKeyStatusRequest {}
+message CreateHubAccountKeyRequest {}
+message ExportHubAccountKeyRequest {}
+
+message ImportHubAccountKeyRequest {
+  string recovery_code = 1;
+}
+
+message HubAccountKeyStatus {
+  bool present = 1;
+  string fingerprint = 2;
+}
+
+message HubRecoveryCode {
+  string recovery_code = 1;
+}
+

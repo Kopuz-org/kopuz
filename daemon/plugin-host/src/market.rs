@@ -44,6 +44,21 @@ pub struct Listing {
     /// picked for its sources.
     #[serde(default)]
     pub folders: FolderAccess,
+    /// Shown before install: an integration rather than a source.
+    #[serde(default)]
+    pub integration: bool,
+    /// Shown before install: whether it may play, pause, skip and queue.
+    #[serde(default)]
+    pub playback: crate::manifest::PlaybackAccess,
+    /// Shown before install: whether it reads the library.
+    #[serde(default)]
+    pub library: crate::manifest::LibraryAccess,
+    /// Shown before install: whether it reads decoded audio.
+    #[serde(default)]
+    pub audio: crate::manifest::AudioAccess,
+    /// Shown before install: whether it keeps a store of its own.
+    #[serde(default)]
+    pub storage: crate::manifest::StorageAccess,
     pub manifest: Download,
     pub component: Download,
 }
@@ -195,6 +210,11 @@ pub fn check_manifest(
     if declared != asked
         || services != listed_services
         || manifest.permissions.folders != listing.folders
+        || manifest.is_integration() != listing.integration
+        || manifest.permissions.playback != listing.playback
+        || manifest.permissions.library != listing.library
+        || manifest.permissions.audio != listing.audio
+        || manifest.permissions.storage != listing.storage
     {
         return Err(MarketError::PermissionsDiffer);
     }
@@ -211,8 +231,29 @@ pub fn lock(dir: &Path) -> Result<std::fs::File, MarketError> {
         .truncate(false)
         .write(true)
         .open(dir.join(LOCK_FILE))?;
-    file.lock()?;
+    lock_exclusive(&file)?;
     Ok(file)
+}
+
+/// Android's std has no `File::lock`, so the flock it would have used is called directly, on the
+/// descriptor `file` keeps open for the whole call.
+#[cfg(target_os = "android")]
+fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    loop {
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    file.lock()
 }
 
 const LOCK_FILE: &str = ".lock";
@@ -303,7 +344,7 @@ mod tests {
         id = "bandcamp"
         name = "Bandcamp"
         version = "0.2.0"
-        api = "0.1"
+        api = "0.2"
 
         [permissions]
         network = ["*.bandcamp.com"]
@@ -318,13 +359,18 @@ mod tests {
             id: "bandcamp".into(),
             name: "Bandcamp".into(),
             version: "0.2.0".into(),
-            api: "0.1".into(),
+            api: "0.2".into(),
             description: String::new(),
             author: "someone".into(),
             homepage: None,
             services: vec!["bandcamp".into()],
             network: vec!["*.bandcamp.com".into()],
             folders: FolderAccess::None,
+            integration: false,
+            playback: crate::manifest::PlaybackAccess::None,
+            library: crate::manifest::LibraryAccess::None,
+            audio: crate::manifest::AudioAccess::None,
+            storage: crate::manifest::StorageAccess::None,
             manifest: Download {
                 url: "https://example.test/kopuz-plugin.toml".into(),
                 sha256: sha(MANIFEST.as_bytes()),
@@ -338,7 +384,7 @@ mod tests {
 
     #[test]
     fn an_index_reads_its_listings_and_refuses_another_format() {
-        let json = br#"{"schema":1,"plugins":[{"id":"bandcamp","name":"Bandcamp","version":"0.2.0","api":"0.1",
+        let json = br#"{"schema":1,"plugins":[{"id":"bandcamp","name":"Bandcamp","version":"0.2.0","api":"0.2",
             "manifest":{"url":"https://x/m","sha256":"00"},"component":{"url":"https://x/c","sha256":"11"}}]}"#;
         let index = Index::parse(json).expect("valid index");
         assert_eq!(index.listing("bandcamp").unwrap().version, "0.2.0");

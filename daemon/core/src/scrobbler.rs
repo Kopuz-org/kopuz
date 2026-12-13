@@ -198,7 +198,7 @@ impl Scrobbler {
     ) {
         let duration_secs = track.duration;
         let threshold = listen_threshold(duration_secs);
-        let started_at = scrobble::musicbrainz::now_unix();
+        let started_at = utils::unix_now();
 
         if duration_secs < 30 {
             return;
@@ -219,6 +219,7 @@ impl Scrobbler {
         let Credentials {
             musicbrainz_token: token_mb,
             librefm_session_key,
+            ..
         } = credentials;
         let has_librefm = !librefm_session_key.is_empty();
         if has_librefm && !offline {
@@ -249,7 +250,9 @@ impl Scrobbler {
             return;
         }
 
-        if !offline && let (Some(source), Some(id)) = (&source, item_id.as_deref()) {
+        if !session.offline().offline_mode()
+            && let (Some(source), Some(id)) = (&source, item_id.as_deref())
+        {
             match source.scrobble(id).await {
                 Ok(_) => tracing::info!("scrobbled: {} - {}", track.artist, track.title),
                 Err(error) => tracing::warn!(%error, "scrobble failed"),

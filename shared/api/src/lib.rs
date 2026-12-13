@@ -12,6 +12,7 @@ mod artwork;
 mod catalog;
 mod error;
 mod events;
+mod hub;
 mod jobs;
 mod library;
 mod mutations;
@@ -25,7 +26,10 @@ pub mod schema;
 mod sources;
 mod updates;
 
-pub use sources::{MAX_MUSIC_UPLOAD_BYTES, StorageQuota, TrackUpload};
+pub use sources::{
+    AlbumUpload, MAX_MUSIC_UPLOAD_BYTES, StorageQuota, TrackUpload, UploadAlbum, UploadFile,
+    UploadTargets,
+};
 
 pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkTarget};
 pub use catalog::{
@@ -38,14 +42,22 @@ pub use events::{
     ApiEvent, JobKind, JobProgress, NetworkStatus, NoticeLevel, OfflineCacheStatus, OfflineMode,
     SourceState, Table,
 };
+pub use hub::{
+    HubAccountKeyStatus, HubAuthResult, HubDeviceInfo, HubLinkedIdentity, HubOauthCompleteRequest,
+    HubOauthProvider, HubOauthStart, HubPasskeyChallenge, HubPasskeyInfo, HubStatus, HubSyncStatus,
+    HubUserProfile, JamControlPolicy, JamMemberInfo, JamPlaybackInfo, JamRoomState, JamStatus,
+    JamTrackInfo,
+};
 pub use jobs::{
     DownloadCandidate, DownloadHistoryEntry, DownloadItemState, DownloadItemStatus, DownloadState,
 };
 pub use library::{
-    AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistPage,
-    ArtistQuery, DEFAULT_PAGE_LIMIT, LyricChunkView, LyricLineView, LyricsView, Page,
-    SearchRequest, SearchResults, SearchSuggestion, StatsView, TrackCounterpart, TrackFilter,
-    TrackInfo, TrackPage, TrackSort, TrackVersion, total_duration_secs,
+    AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
+    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListeningStats,
+    LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest,
+    SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter,
+    TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    total_duration_secs,
 };
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
@@ -54,18 +66,23 @@ pub use player::{
     VideoRequest,
 };
 pub use playlists::{
-    PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport, PlaylistInfo,
-    PlaylistPrivacy, PlaylistReorder,
+    ExternalPlaylist, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport,
+    PlaylistInfo, PlaylistPrivacy, PlaylistReorder,
 };
-pub use plugins::{PluginCatalog, PluginInfo, PluginOrigin, PluginUpdate};
+pub use plugins::{
+    AUDIO_GRANT, ActionPlace, ActionTarget, CommunityTheme, FOLDERS_GRANT, LIBRARY_GRANT,
+    PLAYBACK_GRANT, PanelBlock, PanelPlace, PanelTarget, PluginAction, PluginCatalog, PluginInfo,
+    PluginOrigin, PluginPanel, PluginUpdate, STORAGE_GRANT, ThemeCatalog, ThemeSubmission,
+};
 pub use prefs::{
     FrontendPref, MAX_PREF_ENTRIES_PER_CALL, MAX_PREF_FRONTEND_BYTES, MAX_PREF_KEY_BYTES,
     MAX_PREF_TOTAL_BYTES, MAX_PREF_VALUE_BYTES, PrefEntry,
 };
 pub use queue::{
-    QueueContext, QueueEdit, QueueItem, QueueMode, QueueSnapshot, QueueWindow, SetQueueRequest,
+    MixBasis, QueueContext, QueueEdit, QueueItem, QueueMode, QueueSnapshot, QueueWindow,
+    SetQueueRequest,
 };
-pub use radio::{RadioStationInfo, RadioStreamInfo};
+pub use radio::{RadioOrigin, RadioStationInfo, RadioStreamInfo};
 pub use schema::{
     ChoiceOption, FieldKind, FieldSpec, FieldValue, Icon, Problem, Text, decode_directories,
     encode_directories, spec_value, toggle_of, value_of,
@@ -73,9 +90,10 @@ pub use schema::{
 pub use sources::{
     AlbumPresentation, ArtistPresentation, BrowserProfile, BrowserSession, CheckOutcome, CheckStep,
     ConnectKind, ConnectionCheck, CredentialProvision, DraftCheck, DraftProbe, FavoritesSyncMode,
-    FolderProbe, IntegrationInfo, PageEntry, PlaylistCapability, SearchFilter, ServerProbe,
-    ServiceInfo, ServiceRef, SignInKind, SourceAccount, SourceCapabilities, SourceDraft,
-    SourceFolderEntry, SourceInfo, SourceLoginRequest,
+    FolderProbe, IntegrationInfo, IntegrationPanel, PageEntry, PanelControl, PanelControlKind,
+    PanelSection, PlaylistCapability, SearchFilter, ServerProbe, ServiceInfo, ServiceRef,
+    SignInKind, SourceAccount, SourceCapabilities, SourceDraft, SourceFolderEntry, SourceInfo,
+    SourceLoginRequest,
 };
 
 pub use updates::{AvailableUpdate, UpdateStatus};
@@ -129,6 +147,14 @@ pub struct DaemonStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandAck {
     pub rev: u64,
+    /// For a queue built from a radio or mix: how the source picked its songs.
+    pub basis: Option<MixBasis>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SponsorSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
 }
 
 pub type EventStream = futures_util::stream::BoxStream<'static, ApiEvent>;
@@ -233,10 +259,21 @@ pub trait LibraryApi: Send + Sync {
     /// A window of the artists `query` selects; `total` counts the whole filtered set.
     async fn artists(&self, query: ArtistQuery, page: Page) -> Result<ArtistPage, ApiError>;
 
+    /// The first index of each jump letter in `query`'s order; empty unless titles lead the order.
+    async fn album_letters(&self, query: AlbumQuery) -> Result<Vec<LetterOffset>, ApiError>;
+
+    /// The first index of each jump letter in `query`'s order; empty unless names lead the order.
+    async fn artist_letters(&self, query: ArtistQuery) -> Result<Vec<LetterOffset>, ApiError>;
+
     async fn artist_tracks(&self, artist: String, page: Page) -> Result<TrackPage, ApiError>;
 
     /// One artist's name, photo, count and billed albums.
     async fn artist(&self, artist: String) -> Result<ArtistDetail, ApiError>;
+
+    async fn similar_artists(&self, name: String) -> Result<Vec<SimilarArtist>, ApiError>;
+    /// What the active source says about an artist: biography, similar artists, a link. `None` when
+    /// its capability [`SourceCapabilities::artist_info`] is off or it knows nothing of them.
+    async fn artist_info(&self, artist: String) -> Result<Option<ArtistInfoView>, ApiError>;
 
     /// One track per artist, for the artist grid's tiles.
     async fn artist_sample_tracks(&self, page: Page) -> Result<TrackPage, ApiError>;
@@ -262,6 +299,9 @@ pub trait LibraryApi: Send + Sync {
     /// source has no web pages, which is a client's cue to fall back to a
     /// metadata lookup rather than to build a URL from a service name.
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError>;
+
+    /// Opt-in lookup for skipping sponsored portions of a recording.
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<SponsorSegment>, ApiError>;
 
     /// The same for an album, by the id it is browsed under.
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError>;
@@ -314,12 +354,18 @@ pub trait LibraryApi: Send + Sync {
 
     async fn stats(&self) -> Result<StatsView, ApiError>;
 
+    async fn listening_stats(&self, days: Option<u32>) -> Result<ListeningStats, ApiError>;
+
     async fn favorites(&self) -> Result<FavoritesView, ApiError>;
 
     /// Optimistic set: recorded locally and reflected immediately, pushed to
     /// the remote in the background of the call; a rejected push reverts the
     /// local state and surfaces the error.
     async fn set_favorite(&self, key: String, favorite: bool) -> Result<(), ApiError>;
+
+    /// 1 to 5 stars on a track, 0 clears; more than 5 is invalid input. Gated by
+    /// [`SourceCapabilities::ratings`]; a source without it answers `unsupported`.
+    async fn set_star_rating(&self, key: String, stars: u8) -> Result<(), ApiError>;
 
     /// Tell the active source to stop recommending this track. Gated by
     /// [`SourceCapabilities::dont_recommend`]; a source without it answers
@@ -376,6 +422,11 @@ pub trait PlaylistApi: Send + Sync {
         name: String,
         m3u: String,
         base_dir: Option<String>,
+    ) -> Result<PlaylistImport, ApiError>;
+
+    async fn import_external_playlist(
+        &self,
+        source: ExternalPlaylist,
     ) -> Result<PlaylistImport, ApiError>;
 
     async fn rename_playlist(&self, id: String, name: String) -> Result<(), ApiError>;
@@ -503,6 +554,11 @@ pub trait SourceApi: Send + Sync {
     /// Upload one audio file. Refresh the library after a batch has finished.
     async fn upload_track(&self, upload: TrackUpload) -> Result<(), ApiError>;
 
+    /// Upload several files as one new album, where [`UploadTargets::new_albums`] says so.
+    async fn upload_album(&self, upload: AlbumUpload) -> Result<(), ApiError>;
+
+    async fn upload_targets(&self, id: String) -> Result<UploadTargets, ApiError>;
+
     async fn sources(&self) -> Result<Vec<SourceInfo>, ApiError>;
 
     /// Every service this daemon can be pointed at, each with the form that
@@ -610,6 +666,22 @@ pub trait SourceApi: Send + Sync {
 
     async fn clear_integration(&self, id: String) -> Result<(), ApiError>;
 
+    /// What each running integration plugin that has a panel shows now. Cheap
+    /// enough to ask a few times a second while someone looks.
+    async fn integration_panels(&self) -> Result<Vec<IntegrationPanel>, ApiError>;
+
+    /// The person changed a panel control: `value` for a meter, toggle, slider
+    /// or button, `text` for a choice. The last value of a toggle, slider or
+    /// choice is kept and put back when the integration next opens.
+    async fn act_on_integration(
+        &self,
+        id: String,
+        section: String,
+        control: String,
+        value: f32,
+        text: String,
+    ) -> Result<(), ApiError>;
+
     /// Run a service's web sign-in and keep the session key it returns.
     async fn authenticate_integration(&self, id: String) -> Result<IntegrationInfo, ApiError>;
 
@@ -706,8 +778,8 @@ pub trait PluginApi: Send + Sync {
 
     /// Install a community plugin, or update an installed one, while sources
     /// keep running: the marketplace's version, or the update waiting in the
-    /// plugin directory. `network` is the hosts the user was shown; a plugin
-    /// reaching any other set is refused. Calls already running finish on the
+    /// plugin directory. `network` is the hosts and grants the user was shown
+    /// (`PluginInfo::consent`); a plugin asking for any other set is refused. Calls already running finish on the
     /// old version and its sources keep their rows and credentials.
     async fn install_plugin(
         &self,
@@ -718,6 +790,145 @@ pub trait PluginApi: Send + Sync {
     /// Remove an installed community plugin. Sources of its services stay,
     /// reading what they cached, until it is installed again.
     async fn uninstall_plugin(&self, id: String) -> Result<(), ApiError>;
+
+    /// What the integration plugins turned on offer to run, in the order
+    /// their manifests list it. Changes with `Table::Plugins`.
+    async fn plugin_actions(&self) -> Result<Vec<PluginAction>, ApiError>;
+
+    /// Run one of [`Self::plugin_actions`] on `target`; `input` answers its
+    /// `ask`. A line the plugin answered with is for the person to read.
+    async fn run_plugin_action(
+        &self,
+        plugin: String,
+        id: String,
+        target: ActionTarget,
+        input: Option<String>,
+    ) -> Result<Option<String>, ApiError>;
+
+    /// Community themes offered by the marketplace. An unreachable index
+    /// returns an empty list with `marketplace_error` set.
+    async fn community_themes(&self) -> Result<ThemeCatalog, ApiError>;
+
+    /// Publish a custom theme from the in-app editor to the community marketplace.
+    async fn submit_community_theme(
+        &self,
+        submission: ThemeSubmission,
+    ) -> Result<CommunityTheme, ApiError>;
+
+    /// The sections the integration plugins turned on fill, in the order
+    /// their manifests list them. Changes with `Table::Plugins`.
+    async fn plugin_panels(&self) -> Result<Vec<PluginPanel>, ApiError>;
+
+    /// What one of [`Self::plugin_panels`] shows for `target` now; nothing to
+    /// show is an empty list.
+    async fn render_plugin_panel(
+        &self,
+        plugin: String,
+        id: String,
+        target: PanelTarget,
+    ) -> Result<Vec<PanelBlock>, ApiError>;
+}
+
+/// Kopuzer hub account authentication, passkeys, and linked devices.
+#[async_trait::async_trait]
+pub trait HubApi: Send + Sync {
+    async fn hub_status(&self) -> Result<HubStatus, ApiError>;
+
+    async fn hub_register(
+        &self,
+        email: String,
+        password: String,
+        display_name: String,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_login(&self, email: String, password: String) -> Result<HubAuthResult, ApiError>;
+
+    /// Desktop browser OAuth flow with PKCE and a local loopback callback handled by the daemon.
+    async fn hub_oauth_login(&self, provider: HubOauthProvider) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_begin_oauth(
+        &self,
+        provider: HubOauthProvider,
+        redirect_uri: String,
+        code_challenge: String,
+    ) -> Result<HubOauthStart, ApiError>;
+
+    async fn hub_complete_oauth(
+        &self,
+        request: HubOauthCompleteRequest,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_begin_passkey_registration(
+        &self,
+        passkey_name: String,
+    ) -> Result<HubPasskeyChallenge, ApiError>;
+
+    async fn hub_finish_passkey_registration(
+        &self,
+        challenge_id: String,
+        passkey_name: String,
+        credential_json: String,
+    ) -> Result<HubPasskeyInfo, ApiError>;
+
+    async fn hub_begin_passkey_login(
+        &self,
+        email: Option<String>,
+    ) -> Result<HubPasskeyChallenge, ApiError>;
+
+    async fn hub_finish_passkey_login(
+        &self,
+        challenge_id: String,
+        credential_json: String,
+    ) -> Result<HubAuthResult, ApiError>;
+
+    async fn hub_list_passkeys(&self) -> Result<Vec<HubPasskeyInfo>, ApiError>;
+
+    async fn hub_delete_passkey(&self, passkey_id: String) -> Result<(), ApiError>;
+
+    async fn hub_logout(&self) -> Result<(), ApiError>;
+
+    async fn hub_list_devices(&self) -> Result<Vec<HubDeviceInfo>, ApiError>;
+
+    async fn hub_revoke_device(&self, device_id: String) -> Result<(), ApiError>;
+
+    async fn jam_status(&self) -> Result<JamStatus, ApiError>;
+
+    async fn jam_create(
+        &self,
+        name: String,
+        policy: JamControlPolicy,
+        seed_current_queue: bool,
+    ) -> Result<JamRoomState, ApiError>;
+
+    async fn jam_join(&self, invite_code: String) -> Result<JamRoomState, ApiError>;
+
+    async fn jam_leave(&self) -> Result<(), ApiError>;
+
+    async fn jam_set_playback(
+        &self,
+        current_index: u32,
+        playing: bool,
+        position_ms: u64,
+    ) -> Result<(), ApiError>;
+
+    async fn jam_enqueue(&self, track_keys: Vec<String>, play_next: bool) -> Result<(), ApiError>;
+
+    async fn jam_remove_track(&self, entry_id: String) -> Result<(), ApiError>;
+
+    async fn hub_sync_status(&self) -> Result<HubSyncStatus, ApiError>;
+
+    async fn hub_sync_now(&self) -> Result<HubSyncStatus, ApiError>;
+
+    async fn hub_account_key_status(&self) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// Make a fresh key on the account's first device; refused when one exists.
+    async fn hub_create_account_key(&self) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// Take the key from a recovery code another device exported.
+    async fn hub_import_account_key(&self, code: String) -> Result<HubAccountKeyStatus, ApiError>;
+
+    /// The recovery code for this device's key.
+    async fn hub_export_account_key(&self) -> Result<String, ApiError>;
 }
 
 /// Subscribe to the state stream. Every subscriber gets every event from the
@@ -742,6 +953,7 @@ pub trait KopuzApi:
     + ConfigApi
     + PrefsApi
     + PluginApi
+    + HubApi
     + EventApi
     + Send
     + Sync
@@ -758,6 +970,7 @@ impl<T> KopuzApi for T where
         + ConfigApi
         + PrefsApi
         + PluginApi
+        + HubApi
         + EventApi
         + Send
         + Sync
@@ -769,8 +982,8 @@ impl<T> KopuzApi for T where
 /// `dyn KopuzApi` -- a method is only callable with its own trait in scope.
 pub mod prelude {
     pub use super::{
-        ArtworkApi, ConfigApi, EventApi, JobApi, KopuzApi, LibraryApi, PlayerApi, PlaylistApi,
-        PluginApi, PrefsApi, SourceApi,
+        ArtworkApi, ConfigApi, EventApi, HubApi, JobApi, KopuzApi, LibraryApi, PlayerApi,
+        PlaylistApi, PluginApi, PrefsApi, SourceApi,
     };
 }
 

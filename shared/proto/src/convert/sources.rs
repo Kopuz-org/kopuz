@@ -33,6 +33,13 @@ pub fn capabilities_to_proto(value: &api::SourceCapabilities) -> SourceCapabilit
         explicit_flags: value.explicit_flags,
         watch_history: value.watch_history,
         complete_play_history: value.complete_play_history,
+        ratings: value.ratings,
+        artist_info: value.artist_info,
+        radio_stations: value.radio_stations,
+        sonic_path: value.sonic_path,
+        album_radio: value.album_radio,
+        artist_radio: value.artist_radio,
+        mix_radio: value.mix_radio,
         playlists: match value.playlists {
             PlaylistCapability::None => crate::PlaylistCapability::None,
             PlaylistCapability::AddRemove => crate::PlaylistCapability::AddRemove,
@@ -67,6 +74,7 @@ pub fn page_entry_to_proto(value: &api::PageEntry) -> PageEntry {
         id: value.id.clone(),
         label: Some(text_to_proto(&value.label)),
         icon: Some(icon_to_proto(&value.icon)),
+        landing: value.landing,
     }
 }
 
@@ -79,6 +87,7 @@ pub fn page_entry_from_proto(value: &PageEntry) -> api::PageEntry {
             .map(text_from_proto)
             .unwrap_or_default(),
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
+        landing: value.landing,
     }
 }
 
@@ -134,6 +143,13 @@ pub fn capabilities_from_proto(value: Option<&SourceCapabilities>) -> api::Sourc
         explicit_flags: value.explicit_flags,
         watch_history: value.watch_history,
         complete_play_history: value.complete_play_history,
+        ratings: value.ratings,
+        artist_info: value.artist_info,
+        radio_stations: value.radio_stations,
+        sonic_path: value.sonic_path,
+        album_radio: value.album_radio,
+        artist_radio: value.artist_radio,
+        mix_radio: value.mix_radio,
         playlists: match crate::PlaylistCapability::try_from(value.playlists) {
             Ok(crate::PlaylistCapability::AddRemove) => api::PlaylistCapability::AddRemove,
             Ok(crate::PlaylistCapability::Reorder) => api::PlaylistCapability::Reorder,
@@ -193,6 +209,7 @@ pub fn service_info_to_proto(value: &api::ServiceInfo) -> ServiceInfo {
         icon: Some(icon_to_proto(&value.icon)),
         accent: value.accent.clone(),
         experimental: value.experimental,
+        sponsored: value.sponsored,
         fields: value.fields.iter().map(field_spec_to_proto).collect(),
     }
 }
@@ -209,6 +226,7 @@ pub fn service_info_from_proto(value: &ServiceInfo) -> api::ServiceInfo {
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
         accent: value.accent.clone(),
         experimental: value.experimental,
+        sponsored: value.sponsored,
         fields: value.fields.iter().map(field_spec_from_proto).collect(),
     }
 }
@@ -427,6 +445,109 @@ pub fn integration_info_from_proto(value: &IntegrationInfo) -> api::IntegrationI
     }
 }
 
+pub fn panel_kind_to_proto(value: &api::PanelControlKind) -> PanelControlKind {
+    use api::PanelControlKind as Kind;
+    let tag = match value {
+        Kind::Status => PanelControlTag::Status,
+        Kind::Meter => PanelControlTag::Meter,
+        Kind::Button => PanelControlTag::Button,
+        Kind::Toggle => PanelControlTag::Toggle,
+        Kind::Slider { .. } => PanelControlTag::Slider,
+        Kind::Choice { .. } => PanelControlTag::Choice,
+    };
+    let (min, max, step) = match value {
+        Kind::Slider { min, max, step } => (*min, *max, *step),
+        _ => (0.0, 0.0, 0.0),
+    };
+    let options = match value {
+        Kind::Choice { options } => options.iter().map(choice_option_to_proto).collect(),
+        _ => Vec::new(),
+    };
+    PanelControlKind {
+        tag: tag as i32,
+        min,
+        max,
+        step,
+        options,
+    }
+}
+
+pub fn panel_kind_from_proto(value: &PanelControlKind) -> api::PanelControlKind {
+    use api::PanelControlKind as Kind;
+    match PanelControlTag::try_from(value.tag).unwrap_or(PanelControlTag::Unspecified) {
+        PanelControlTag::Meter => Kind::Meter,
+        PanelControlTag::Button => Kind::Button,
+        PanelControlTag::Toggle => Kind::Toggle,
+        PanelControlTag::Slider => Kind::Slider {
+            min: value.min,
+            max: value.max,
+            step: value.step,
+        },
+        PanelControlTag::Choice => Kind::Choice {
+            options: value.options.iter().map(choice_option_from_proto).collect(),
+        },
+        PanelControlTag::Status | PanelControlTag::Unspecified => Kind::Status,
+    }
+}
+
+pub fn integration_panel_to_proto(value: &api::IntegrationPanel) -> IntegrationPanel {
+    IntegrationPanel {
+        id: value.id.clone(),
+        name: Some(text_to_proto(&value.name)),
+        sections: value
+            .sections
+            .iter()
+            .map(|section| PanelSection {
+                key: section.key.clone(),
+                title: section.title.clone(),
+                controls: section
+                    .controls
+                    .iter()
+                    .map(|control| PanelControl {
+                        key: control.key.clone(),
+                        label: control.label.clone(),
+                        kind: Some(panel_kind_to_proto(&control.kind)),
+                        value: control.value,
+                        text: control.text.clone(),
+                        quick: control.quick,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+pub fn integration_panel_from_proto(value: &IntegrationPanel) -> api::IntegrationPanel {
+    api::IntegrationPanel {
+        id: value.id.clone(),
+        name: value.name.as_ref().map(text_from_proto).unwrap_or_default(),
+        sections: value
+            .sections
+            .iter()
+            .map(|section| api::PanelSection {
+                key: section.key.clone(),
+                title: section.title.clone(),
+                controls: section
+                    .controls
+                    .iter()
+                    .map(|control| api::PanelControl {
+                        key: control.key.clone(),
+                        label: control.label.clone(),
+                        kind: control
+                            .kind
+                            .as_ref()
+                            .map(panel_kind_from_proto)
+                            .unwrap_or_default(),
+                        value: control.value,
+                        text: control.text.clone(),
+                        quick: control.quick,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
 pub fn browser_profile_to_proto(value: &api::BrowserProfile) -> BrowserProfile {
     BrowserProfile {
         id: value.id.clone(),
@@ -465,6 +586,54 @@ mod tests {
             value: Some("https://jelly.example".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_integration_panel_round_trips_every_control_kind() {
+        let control = |key: &str, kind| api::PanelControl {
+            key: key.into(),
+            label: format!("label {key}"),
+            kind,
+            value: 0.5,
+            text: "text".into(),
+            quick: key == "volume",
+        };
+        let panel = api::IntegrationPanel {
+            id: "plugin:toy".into(),
+            name: api::Text::literal("Toy"),
+            sections: vec![api::PanelSection {
+                key: "dev-1".into(),
+                title: "Device".into(),
+                controls: vec![
+                    control("state", api::PanelControlKind::Status),
+                    control("level", api::PanelControlKind::Meter),
+                    control("scan", api::PanelControlKind::Button),
+                    control("on", api::PanelControlKind::Toggle),
+                    control(
+                        "volume",
+                        api::PanelControlKind::Slider {
+                            min: 0.0,
+                            max: 2.0,
+                            step: 0.25,
+                        },
+                    ),
+                    control(
+                        "follow",
+                        api::PanelControlKind::Choice {
+                            options: vec![api::ChoiceOption {
+                                value: "beat".into(),
+                                label: api::Text::literal("Beat"),
+                                unavailable: None,
+                            }],
+                        },
+                    ),
+                ],
+            }],
+        };
+        assert_eq!(
+            integration_panel_from_proto(&integration_panel_to_proto(&panel)),
+            panel
+        );
     }
 
     #[test]
@@ -519,6 +688,13 @@ mod tests {
                 explicit_flags: true,
                 watch_history: true,
                 complete_play_history: true,
+                ratings: true,
+                artist_info: true,
+                radio_stations: true,
+                sonic_path: true,
+                album_radio: true,
+                artist_radio: true,
+                mix_radio: true,
                 playlists: api::PlaylistCapability::Reorder,
                 artists: api::ArtistPresentation::Library,
                 albums: api::AlbumPresentation::Standard,
@@ -527,6 +703,7 @@ mod tests {
                     id: "FEmusic_home".into(),
                     label: api::Text::key("home"),
                     icon: api::Icon::Class("fa-solid fa-house".into()),
+                    landing: true,
                 }],
                 search_filters: vec![api::SearchFilter {
                     id: "songs".into(),
@@ -569,6 +746,7 @@ mod tests {
             icon: api::Icon::Svg("M0 0h24v24H0z".into()),
             accent: "#aa5cc3".into(),
             experimental: false,
+            sponsored: true,
             fields: vec![
                 url_field(),
                 api::FieldSpec {

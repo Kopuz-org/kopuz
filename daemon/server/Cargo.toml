@@ -29,13 +29,15 @@ uuid = { workspace = true }
 md5 = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
+aes = { workspace = true }
+ctr = { workspace = true }
 thiserror = { workspace = true }
 base64 = { workspace = true }
 httpdate = { workspace = true }
 hex = { workspace = true }
 webbrowser = { workspace = true }
 tokio = { workspace = true, features = ["fs", "process", "rt", "sync", "net", "io-util"] }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 futures-util = { workspace = true }
 reader = { workspace = true }
 db = { workspace = true }
@@ -67,6 +69,8 @@ cc = "1"
 # The NDK's MediaDrm and MediaCodec, which play Apple Music on Android.
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-sys = { version = "0.6", features = ["media"] }
+jni = "0.21"
+ndk-context = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
@@ -111,4 +115,5 @@ path = "examples/duration_probe.rs"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+bundled-plugins = { workspace = true, features = ["examples"] }
 tempfile = { workspace = true }

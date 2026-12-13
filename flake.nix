@@ -54,15 +54,17 @@
           pkgs = pkgsForEach system;
           craneLib = mkCraneLib pkgs;
           gitRev = self.rev or self.dirtyRev or null;
-          legacy = pkgs.callPackage ./packaging/nix/crane.nix { inherit craneLib gitRev; };
+          kopuzd = pkgs.callPackage ./packaging/nix/kopuzd.nix { inherit craneLib gitRev; };
         in
         {
-          kopuz-legacy = legacy;
-          # The GPUI app is Linux-only here, so Darwin's default stays the legacy app.
-          default = self.packages.${system}.kopuz or legacy;
+          inherit kopuzd;
+          default = self.packages.${system}.kopuz or kopuzd;
         }
         // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-          kopuz = pkgs.callPackage ./packaging/nix/kopuz.nix { inherit craneLib gitRev; };
+          kopuz = pkgs.callPackage ./packaging/nix/kopuz.nix {
+            inherit craneLib gitRev;
+            inherit (self.packages.${system}) kopuzd;
+          };
         }
       );
 

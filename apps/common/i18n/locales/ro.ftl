@@ -167,6 +167,12 @@ loading_lyrics = Se încarcă versurile...
 lyrics_not_found = Versurile nu au fost găsite
 instrumental_break = Instrumental
 no_previous_songs = Nu există piese anterioare
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count =
     { $count ->
         [one] { $count } piesă
@@ -207,6 +213,7 @@ playlist_name_input = Nume Listă de Redare
 browser_sign_in_needs_host = Autentificarea prin browser are nevoie de acces la gazdă. Rulează comanda de mai jos și repornește kopuz.
 browser_playback_needs_host = Redarea rulează într-un browser de pe gazdă, pe care acest Flatpak nu îl poate accesa încă. Rulează comanda de mai jos și repornește kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Server Media
 saved_servers = Servere Salvate
@@ -243,6 +250,7 @@ artist_not_found = Artist not found
 artist_load_failed = Couldn't load this artist: { $error }
 playlist_not_found = Lista de redare nu a fost găsită
 no_playlists_found = Nu au fost găsite liste de redare
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = Încă nu ai liste de redare. Adaugă piese din biblioteca ta!
 add_music_to_get_started = Adaugă muzică pentru a începe
 
@@ -256,6 +264,18 @@ track_count =
         [one] { $count } piesă
         [few] { $count } piese
        *[other] { $count } de piese
+    }
+album_count =
+    { $count ->
+        [one] { $count } album
+        [few] { $count } albume
+       *[other] { $count } de albume
+    }
+artist_count =
+    { $count ->
+        [one] { $count } artist
+        [few] { $count } artiști
+       *[other] { $count } de artiști
     }
 songs = piese
 min = min
@@ -303,6 +323,7 @@ yt_synced_total =
         [few] { $count } piese preferate sincronizate
        *[other] { $count } de piese preferate sincronizate
     }
+refreshing_everything = Reading everything again
 refresh = Reîmprospătează
 most_played_tracks = Cele mai ascultate piese.
 no_more_songs = Nu mai sunt piese în coadă
@@ -311,6 +332,7 @@ folder_playlists = Playlisturi de foldere
 folder_playlist = Folder
 featured_album = Album recomandat
 minimize = Minimizează
+restore_window = Restore window
 maximize = Maximizează
 close = Închide
 mini_player = Mini player
@@ -468,7 +490,12 @@ music = Muzică
 made_for_you = Făcut pentru tine
 recently_added = Adăugate recent
 customize_home = Personalizează pagina principală
+customize_sidebar = Personalizează bara laterală…
+artist_about = Despre
+interface_sidebar = Bara laterală
 done_editing = Gata
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = Resetează
 hide_section = Ascunde
 show_section = Afișează
@@ -495,11 +522,12 @@ player_bar_position = Poziție bară player
 position_bottom = Jos
 position_top = Sus
 
+metadata_read_failed = Could not load track metadata
 metadata = Metadate
 auto_fetch_covers = Preia automat coperțile albumelor
 prefer_local_lyrics = Preferă versurile locale (.lrc / încorporate, fără rezervă online)
-enable_musixmatch_lyrics = Folosește Musixmatch ca sursă de rezervă pentru versuri
 romanize_lyrics = Romanizează versurile
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = Estompează liniile versurilor în funcție de distanța față de linia activă
 lyrics_depth_blur_strength = Intensitatea estompării versurilor
 lyrics_offset = Decalaj versuri
@@ -558,6 +586,7 @@ radio_registries_empty = Niciun registru configurat
 offline_downloads = Descărcări Offline
 download_quality = Calitatea descărcării
 saving = Se salvează...
+discover_more_failed = Couldn't load more results
 discover_more_loading = Se încarcă mai mult…
 discover_failed = Nu s-a putut încărca Descoperă: { $error }
 discover_show_all = Afișează toate
@@ -620,6 +649,11 @@ disc_heading = Discul { $number }
 duration = Durată
 sample_rate = Rată de eșantionare
 bitrate = Rată de biți
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
 bit_depth = Bit depth
 musicbrainz_release = Lansare MusicBrainz
 musicbrainz_recording = Înregistrare MusicBrainz
@@ -644,6 +678,7 @@ sort_field_genre = Gen
 sort_field_album = Album
 sort_field_duration = Durată
 sort_field_date_added = Data adăugării
+sort_field_last_played = Ultima redare
 sort_field_name = Nume
 sort_field_tracks = Piese
 sort_field_albums = Albume
@@ -718,6 +753,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -737,7 +773,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = Înapoi
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -751,12 +786,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] Editing { $count } track
        *[other] Editing { $count } tracks
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -774,17 +812,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
 romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Crossfade inteligent
+smart_crossfade_description = Redă piesele unui album fără tranziție și începe tranziția acolo unde se termină muzica, nu după liniște.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -869,9 +910,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Coadă înlocuită
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -900,6 +943,9 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
@@ -959,6 +1005,14 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Evaluare
+rate_stars =
+    { $count ->
+        [one] Evaluează cu { $count } stea
+        [few] Evaluează cu { $count } stele
+       *[other] Evaluează cu { $count } de stele
+    }
+clear_rating = Șterge evaluarea
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -978,6 +1032,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -1020,6 +1075,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = The background service is older than this app. Update it or restart it.
@@ -1028,7 +1084,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Aplicație
 settings_group_playback = Redare
 settings_group_services = Servicii
 settings_group_theme = Temă
@@ -1048,6 +1103,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1129,7 +1197,7 @@ service_summary_folders = Music files on this computer or a mounted drive
 service_summary_jellyfin = Music from your own Jellyfin server
 service_summary_subsonic = Navidrome, Airsonic or a Subsonic server of your own
 service_summary_custom = Any other server with a Subsonic-compatible API, at the address you enter
-service_summary_ytmusic = YouTube Music's catalog, plus your library and likes when you sign in
+service_summary_ytmusic = YouTube Music with a free or Premium account, or continue without signing in
 service_summary_soundcloud = Tracks, playlists and likes from your SoundCloud account
 service_summary_applemusic = Apple Music's catalog and your library; playback needs a subscription
 service_summary_spotify = Your Spotify library, played through Spotify in a browser; needs Premium
@@ -1142,6 +1210,7 @@ onboarding_privacy_title = Privacy
 onboarding_privacy_discord = Discord presence shows the song you're playing on your Discord profile.
 onboarding_privacy_updates = Update checks ask GitHub for the newest Kopuz release when the app starts.
 onboarding_privacy_watch_history = YouTube watch history adds the songs you play here to your YouTube history, which shapes its recommendations.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary =
     { $tracks ->
         [one] { $tracks } track
@@ -1215,6 +1284,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1230,8 +1307,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1241,12 +1318,348 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = „{ $title }” va fi redată în continuare
-swiped_add_to_queue = „{ $title }” a fost adăugată în coadă
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
 output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
 output_device_system_default = System default
 exclusive_output = Exclusive mode
 exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = Fixează în bara laterală
+unpin_from_sidebar = Anulează fixarea din bara laterală
+pinned = Fixate
+pinned_playlist = Playlist
+pinned_folder = Dosar
+interface_lyrics_size = Dimensiunea versurilor
+interface_lyrics_size_description = Cât de mari apar versurile în player.
+sleep_timer_off = Oprit
+sleep_timer_minutes = { $count } minute
+sleep_timer_end_of_track = La finalul piesei
+sleep_timer_left = Se oprește în { $minutes } min
+export_m3u = Exportă ca M3U
+playlist_exported = { $count } piese salvate în fișier.
+interface_notifications_track = Se redă acum
+interface_notifications_track_description = Arată ce melodie a început la schimbarea piesei.
+interface_notifications_track_in_app = În aplicație
+interface_notifications_track_desktop = Notificare pe desktop
+player_on_other_display = Player pe celălalt ecran
+import_playlist_link = Importă link de playlist Spotify
+listening_day = 24 de ore
+listening_week = 7 zile
+listening_month = 30 de zile
+listening_year = An
+listening_all_time = Dintotdeauna
+listening_minutes = { $count } min
+listening_hours = { $hours } ore
+listening_top_artists = Artiști de top
+listening_top_albums = Albume de top
+interface_panel_show_pins = Arată elementele fixate
+interface_panel_show_playlists = Arată playlisturile
+interface_panel_playlist_covers = Arată copertele playlisturilor
+interface_panel_no_pins = Nimic fixat încă. Clic dreapta pe un album, artist sau playlist și alege Fixează în bara laterală.
+interface_nav_controls_up_top = Controale sus
+interface_nav_controls_up_top_description = Pune înapoi, înainte, căutarea și butoanele de stare într-o bară subțire sus, iar bara laterală rămâne pentru locuri.
+toggle_sidebar = Arată sau ascunde bara laterală
+listening_nothing_yet = Nimic redat încă în această perioadă. Redările se numără de la această versiune.
+duplicate = Duplică
+export = Exportă
+import = Importă
+theme_exported = Tema a fost salvată într-un fișier.
+theme_copy_of = Copie { $name }
+theme_import_failed = Tema nu a putut fi citită: { $error }
+interface_player_tray_lyrics = Versuri în bara de sistem
+interface_player_tray_lyrics_description = Arată versul cântat ca titlu și indiciu al pictogramei. Pe macOS apare în bara de meniu. Necesită pictograma activă.
+interface_page_width = Lățimea paginii
+interface_page_width_description = Cât de late se fac paginile într-o fereastră mare înainte să se centreze.
+interface_page_width_standard = Standard
+interface_page_width_wide = Lată
+interface_page_width_full = Lățime completă
+similar_artists = Artiști similari
+interface_similar_artists = Artiști similari pe paginile artiștilor
+interface_similar_artists_description = Întreabă MusicBrainz și ListenBrainz pe cine ascultă oamenii alături de un artist. Numele artistului le este trimis.
+interface_panel_side = Parte
+interface_panel_side_description = Pe ce parte a paginii stă coloana de playlisturi.
+interface_queue_side = Partea coloanei de coadă și versuri
+interface_queue_side_description = Pe ce parte se deschide coloana de coadă și versuri.
+artist_info_link = Mai multe despre acest artist
+radio_from_server = De pe serverul tău
+radio_metadata_basis = AudioMuse nu cunoaște încă aceste melodii, așa că acest radio urmează etichetele și Last.fm.
+mix_from_queue = Mix din coadă
+sonic_path_start = Începe traseul sonor aici
+sonic_path_end = Traseu sonor până aici
+sonic_path_marked = Traseul sonor începe aici. Alege „Traseu sonor până aici” la altă melodie.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_public_title = Central Kopuz server
+hub_public_description = Sign in with email and password to sync favorites, play counts and app settings across your devices. Remote control is optional. The central server does not support Jam, music uploads or file sharing. Do not use it to share copyrighted material.
+hub_public_key_missing = Create an encryption key on your first device. On your other devices, enter its recovery code to restore sources, themes, layout and Marketplace plugins. Sign in to music services separately.
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Comenzi pentru listă și bara laterală
+tracks_removed_from_playlist =
+    { $count ->
+        [one] A fost scoasă { $count } piesă din lista de redare
+       *[other] Au fost scoase { $count } piese din lista de redare
+    }
+playlist_track_move_up = Mută piesa mai sus în lista de redare
+playlist_track_move_down = Mută piesa mai jos în lista de redare
+panel_move_up = Mută mai sus în bara laterală
+panel_move_down = Mută mai jos în bara laterală
+panel_reset_order = Resetează ordinea din bara laterală
+panel_order_reset = Ordinea din bara laterală a fost resetată
+switch_to_source = Comută la { $source }
+delete_from_disk = Șterge de pe disc
+remove_from_library = Elimină din bibliotecă
+delete_tracks_disk_body =
+    { $count ->
+        [one] „{ $name }” va fi ștearsă de pe disc. Acțiunea nu poate fi anulată.
+        [few] { $count } piese vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+       *[other] { $count } de piese vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] „{ $name }” va fi eliminată din biblioteca ta.
+        [few] { $count } piese vor fi eliminate din biblioteca ta.
+       *[other] { $count } de piese vor fi eliminate din biblioteca ta.
+    }
+album_delete_disk_body = „{ $name }” și piesele sale vor fi șterse de pe disc. Acțiunea nu poate fi anulată.
+album_delete_cache_body = „{ $name }” va fi eliminat din cache.
+playlist_delete_local_body = „{ $name }” va fi ștearsă. Piesele ei rămân în bibliotecă.
+folder_delete_body = Dosarul „{ $name }” va fi șters. Listele de redare din el sunt păstrate.
+shortcuts_reassign = Folosește-l aici
+
+# Componente comune
+unmute = Repornește sunetul
+step_down = Scade
+step_up = Crește
+seek_position = Poziția de redare
+form_discard_title = Renunți la modificări?
+form_discard_body = Modificările nesalvate vor fi pierdute.
+color_invalid = Introdu o culoare sub forma #rrggbb.
+remove_cover_body = Imaginea actuală va fi eliminată.
+radio_live = Live
+radio_connecting = Se conectează…
+radio_no_streams = Această stație nu are fluxuri
+radio_pin = Adaugă la selectate
+radio_unpin = Elimină din selectate
+radio_more_streams = Arată toate cele { $count } fluxuri
+radio_fewer_streams = Arată mai puține fluxuri
+column_move_left = Mută { $column } la stânga
+column_move_right = Mută { $column } la dreapta
+
+# Pagini: acasă, bibliotecă, liste de redare, radio
+reset_home_confirm = Pune fiecare secțiune de pe Acasă la locul ei și arată din nou cele ascunse?
+hero_shorter = Fă albumul evidențiat mai scurt
+hero_taller = Fă albumul evidențiat mai înalt
+for_you_failed = Nu s-a putut încărca mixul tău
+source_signed_out_discover = Autentifică-te la { $source } ca să explorezi Descoperă.
+server_playlist_detail = Listă de redare de pe server · { $detail }
+cd_rip_hide = Ascunde
+cd_rip_runs_on = Extragerea continuă în fundal.
+no_artists_found = Nu există încă artiști în biblioteca ta
+playlist_tracks_unavailable = Aceste piese nu sunt încă în biblioteca ta
+playlist_tracks_unavailable_detail = Apar după ce biblioteca se sincronizează.
+playlist_folder_empty = Acest dosar este gol
+playlist_folder_empty_detail = Mută o listă de redare aici din meniul ei.
+radio_no_stations = Nicio stație disponibilă momentan
+radio_showing_top = Top { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } stație selectată ascunsă de căutare
+        [few] { $count } stații selectate ascunse de căutare
+       *[other] { $count } de stații selectate ascunse de căutare
+    }
+
+# Pagini: setări, configurare inițială, versuri, metadate
+settings_locked_count =
+    { $count ->
+        [one] { $count } setare este fixată din afara aplicației și nu poate fi schimbată aici.
+       *[other] { $count } setări sunt fixate din afara aplicației și nu pot fi schimbate aici.
+    }
+theme_delete_body = „{ $name }” va fi ștearsă definitiv.
+theme_delete_in_use_body = „{ $name }” va fi ștearsă definitiv, iar Kopuz revine la tema implicită.
+theme_name_required = Dă un nume temei înainte s-o salvezi.
+theme_contrast_low = Textul se citește greu pe acest fundal (contrast { $ratio }:1, ținta este 4,5:1).
+custom_font_overridden = Nu este folosită: fontul interfeței { $font }, de sub Interfață, îi ia locul.
+reduce_animations_overrides_motion = Cât timp este activată, setarea Mișcare din Interfață nu are efect.
+interface_motion_overridden = Reducerea animațiilor este activată la Aspect, deci mișcarea rămâne oprită.
+interface_font_overrides_file = Această familie este folosită în locul fișierului de font personalizat ales la Aspect.
+eq_applies_when_on = Activează egalizatorul ca să auzi aceste modificări.
+logs_open_failed = Nu s-a putut deschide dosarul cu jurnale: { $error }
+logs_export_failed = Nu s-au putut exporta jurnalele: { $error }
+logs_exported = Jurnalele au fost exportate.
+plugin_remove_body = { $name } este eliminat din Kopuz. Sursele și integrările pe care le-a adăugat nu mai funcționează.
+source_delete_body = „{ $name }” și autentificarea lui sunt eliminate, iar piesele lui ies din biblioteca ta.
+folder_removed = { $folder } a fost eliminat din această sursă.
+radio_registry_removed = { $url } a fost eliminat.
+radio_registry_enabled = { $url } este activat.
+radio_registry_url = URL registru
+username_required = Introdu numele de utilizator.
+password_required = Introdu parola.
+music_upload_read_failed = Fișierul nu a putut fi citit: { $error }
+lyrics_load_failed = Versurile nu au putut fi încărcate
+lyrics_idle = Versurile apar aici când redai o piesă.
+onboarding_connect_slow = Durează mai mult decât de obicei. Verifică adresa sau încearcă din nou.
+onboarding_skip_hint = Poți rula din nou configurarea din Setări, General.
+onboarding_source_removed = { $name } a fost eliminat.
+onboarding_ready_no_source = Poți adăuga muzică oricând din Setări, Bibliotecă.
+onboarding_ready_title = Configurare finalizată
+palette_search_failed = Nu s-a putut căuta
+downloads_status = Descărcări: { $pending } în așteptare, { $failed } eșuate
+metadata_batch_progress = Se salvează { $done } din { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] A fost actualizată { $count } piesă.
+       *[other] Au fost actualizate { $count } piese.
+    }
+cover_read_failed = Imaginea nu a putut fi citită: { $error }
+more_options = Mai multe opțiuni
+folder_name_required = Numele folderului este obligatoriu
+playlist_link_required = Lipește un link de playlist
+prompt_answer_required = Introdu un răspuns
+onboarding_connect_slow_no_address = Durează mai mult decât de obicei. Încearcă din nou în câteva clipe.
+listening_show_stats = Afișează statisticile de ascultare
+listening_hide_stats = Ascunde statisticile de ascultare
+
+marketplace = Magazin
+marketplace_themes = Teme
+marketplace_themes_description = Răsfoiește și instalează teme distribuite de comunitate.
+marketplace_themes_empty = Nu există încă teme ale comunității. Distribuie tema ta din Aspect în Setări.
+marketplace_themes_unreachable = Nu s-a putut accesa magazinul de teme: { $error }
+marketplace_theme_apply = Aplică
+marketplace_theme_active = Activă
+marketplace_theme_open_editor = Deschide editorul de teme
+theme_share_marketplace = Distribuie în Magazin
+theme_share_author = Autor
+theme_share_author_placeholder = Numele sau pseudonimul tău
+theme_share_author_required = Introdu un nume de autor înainte de publicare.
+theme_share_description = Descriere
+theme_share_description_placeholder = Scurtă descriere (opțional)
+theme_share_publish = Publică
+theme_share_published = Tema a fost publicată în Magazin.
+theme_quick_start = Pornire rapidă
+theme_from_preset = Pornește dintr-un preset
+theme_seed_color = Culoare de bază
+theme_generate = Generează
+theme_from_image = Din imagine
+theme_from_cover = Din piesa curentă
+theme_image_failed = Nu s-au putut extrage culorile din acea imagine.
+theme_live_preview = Previzualizare live
+theme_reset = Resetează
+sign_out = Sign out
+source_use = Use this source
+system_language = System default
+welcome_title = Welcome to Kopuz
+source_state_auth_expired = Sign-in expired
+source_state_offline = Unreachable
+source_state_checking = Checking…
+source_state_online = Online
+change_cover = Change Cover
+refresh_artist_image = Refresh Artist Image
+refresh_discover = Refresh Discover
+genres = Genres
+folders = Folders
+import_playlist_csv = Import CSV playlist
+listening_top_tracks = Top tracks
+jam_host = Host
+jam_error = Jam isn't connected
+jam_name = Session name
+jam_seed_queue = Start from the current queue
+jam_policy_shared_queue = Shared queue
+jam_policy_everyone = Everyone controls
+jam_policy_host_only = Host only
+source_tools = Manage
+source_validate = Check status
+daemon_version = Daemon version
+daemon_uptime = Running for
+protocol_revision = Protocol revision
+integration_disconnect = Disconnect
+offline_quality_original = Original
+rating = Rating
+radio_registries = Radio Registries
+radio_registry_found = Found { $count } stations.
+nothing_playing = Nothing playing
+theme = Theme
+skip = Skip
+ui_style_material = Material You
+ui_style_material_description = Android’s shapes and motion with colors from your phone or album cover.
+phone_colors = Culorile telefonului
+album_colors = Culorile albumului
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = Sistem
+
+# Android playback and lyrics
+share_card = Share lyric card
+share_card_failed = Couldn’t share this lyric card.
+lyric_translate = Translate lyrics
+lyric_translation_download = Translate to { $language } on this device using Google ML Kit? This may download language packs over your current connection.
+lyric_translation_failed = Couldn’t translate these lyrics. Check the language and your connection.
+lyric_edit_hint = Saved only on this phone. Use plain text or start each line with [mm:ss.xxx]. Clear and save to use the original.
+video_unavailable = Video unavailable. Audio playback can continue.
+video_pip = Picture in picture
+system_output = Android audio output
+system_output_unavailable = Android couldn’t open the output picker.
+identify_song = Identify a song
+identify_install = Install Google song search or Shazam to identify music.
+skip_sponsors = Skip sponsored segments
+skip_sponsors_hint = Ask SponsorBlock for matching segments using part of a hash of the YouTube video ID. SponsorBlock can see your IP address.
+hide_generated = Hide music labeled as AI-generated
+hide_generated_hint = Filter Home and Search using labels like “AI cover” and “made with Suno”. Some matches may be incorrect.
+motion_artwork = Album video loops
+motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
+canvas_add = Choose artwork video
+canvas_remove = Remove artwork video

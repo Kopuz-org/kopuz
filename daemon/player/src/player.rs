@@ -10,8 +10,9 @@ use std::time::Duration;
 use config::{ChannelMode, EqualizerSettings, ReplayGainInfo, ReplayGainSettings};
 
 use crate::engine::{
-    ActorMsg, AudioSink, Command, CpalSink, EngineHandle, EngineStatus, Event, LoadReply,
-    LoadRequest, Phase, SinkEvent, SourceFactory, Transition,
+    ActorMsg, AudioSink, Command, CpalSink, DeckMix, EngineHandle, EngineStatus, Event,
+    IncomingMix, LeadingSilence, LoadReply, LoadRequest, Phase, SinkEvent, SourceFactory,
+    Transition,
 };
 #[cfg(any(
     target_os = "macos",
@@ -56,11 +57,14 @@ pub struct LoadArgs {
     pub factory: SourceFactory,
     pub meta: NowPlayingMeta,
     pub transition: Transition,
+    pub leading_silence: LeadingSilence,
     pub start_at: Option<Duration>,
     /// The queue is walking an album; see [`LoadRequest::album_context`].
     pub album_context: bool,
     /// See [`LoadRequest::service_replay_gain`].
     pub service_replay_gain: ReplayGainInfo,
+    /// See [`LoadRequest::mix`].
+    pub mix: Option<IncomingMix>,
     /// Resolves once the source is playing or failed; dropped on cancellation.
     pub reply: Option<LoadReply>,
 }
@@ -123,6 +127,11 @@ impl Player {
         Self::try_new().expect("failed to initialize audio player")
     }
 
+    /// What the output plays; see [`crate::meter`].
+    pub fn audio_meter(&self) -> std::sync::Arc<crate::meter::AudioMeter> {
+        self.engine.meter()
+    }
+
     /// Subscribe to the engine's event stream. Multiple subscribers are
     /// supported — each receives every event; a subscriber whose receiver is
     /// dropped is pruned on the next emit.
@@ -143,9 +152,11 @@ impl Player {
             factory,
             meta,
             transition,
+            leading_silence,
             start_at,
             album_context,
             service_replay_gain,
+            mix,
             reply,
         } = args;
         self.engine.send(Command::Load(LoadRequest {
@@ -153,9 +164,11 @@ impl Player {
             factory,
             duration: meta.duration,
             transition,
+            leading_silence,
             start_at,
             album_context,
             service_replay_gain,
+            mix,
             reply,
         }));
         // Push the OS now-playing display now only for an immediate switch (the
@@ -180,6 +193,16 @@ impl Player {
         self.update_now_playing_system();
     }
 
+    /// Plan session `token`'s outgoing deck; see [`Command::PlanOutgoing`].
+    pub fn plan_outgoing(&self, token: u64, at: Duration, mix: DeckMix) {
+        self.engine.send(Command::PlanOutgoing { token, at, mix });
+    }
+
+    /// Drop session `token`'s plan before its mix begins.
+    pub fn cancel_plan(&self, token: u64) {
+        self.engine.send(Command::CancelPlan { token });
+    }
+
     /// Drop a load that is still resolving without touching live playback.
     pub fn cancel_pending_load(&self) {
         self.engine.send(Command::CancelPending);
@@ -195,20 +218,17 @@ impl Player {
         self.push_now_playing(self.get_position(), true);
     }
 
-    pub fn seek(&self, time: Duration) {
-        // Mirror the engine's end-guard clamp so the system position display
-        // matches what will actually play.
+    fn clamp_seek(&self, time: Duration) -> Duration {
         const END_GUARD: Duration = Duration::from_millis(2000);
-        let time = if let Some(meta) = &self.now_playing {
-            if meta.duration > END_GUARD {
-                time.min(meta.duration - END_GUARD)
-            } else {
-                Duration::ZERO
-            }
-        } else {
-            time
-        };
+        match &self.now_playing {
+            Some(meta) if meta.duration > END_GUARD => time.min(meta.duration - END_GUARD),
+            Some(_) => Duration::ZERO,
+            None => time,
+        }
+    }
 
+    pub fn seek(&self, time: Duration) {
+        let time = self.clamp_seek(time);
         self.engine.send(Command::Seek {
             position: time,
             token: None,
@@ -243,6 +263,10 @@ impl Player {
 
     pub fn set_volume(&self, volume: f32) {
         self.engine.send(Command::SetVolume(volume));
+    }
+
+    pub fn set_speed(&self, speed: f32) {
+        self.engine.send(Command::SetSpeed(speed));
     }
 
     pub fn set_channel_mode(&self, mode: ChannelMode) {
@@ -348,11 +372,15 @@ impl Player {
     /// Seek a specific session; the engine ignores it if a completed crossfade
     /// has since promoted a different one.
     pub fn seek_for_session(&self, time: Duration, token: u64) {
+        let matches = self.metadata_token == Some(token);
+        let time = if matches { self.clamp_seek(time) } else { time };
         self.engine.send(Command::Seek {
             position: time,
             token: Some(token),
         });
-        self.push_now_playing(time, !self.is_paused());
+        if matches {
+            self.push_now_playing(time, !self.is_paused());
+        }
     }
 
     fn status(&self) -> Arc<EngineStatus> {
@@ -417,9 +445,11 @@ mod tests {
                 artwork: None,
             },
             transition: Transition::Crossfade(Duration::from_secs(2)),
+            leading_silence: LeadingSilence::Keep,
             start_at: None,
             album_context: false,
             service_replay_gain: ReplayGainInfo::default(),
+            mix: None,
             reply: None,
         };
         let mut first = load(1);

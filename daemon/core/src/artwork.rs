@@ -33,6 +33,9 @@ const REMOTE_ARTWORK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ARTWORK_REDIRECTS: usize = 10;
 /// A cover cached by item id rather than URL never sees its URL change, so it is fetched again after this.
 const REMOTE_ARTWORK_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How many remote covers download at once. A grid of covers otherwise opens a
+/// connection per tile, which on HTTP/1.1 servers runs past macOS's 256 open files.
+const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
 /// The version an [`ArtworkRef`] carries: a hash of the resolved cover
 /// reference, so it changes when and only when the picture would -- a photo
@@ -166,6 +169,7 @@ pub struct ArtworkService {
     radio: OnceLock<Arc<crate::radio::RadioService>>,
     cache_dir: PathBuf,
     http: reqwest::Client,
+    downloads: tokio::sync::Semaphore,
 }
 
 #[derive(Debug)]
@@ -240,6 +244,7 @@ impl ArtworkService {
             radio: OnceLock::new(),
             cache_dir,
             http: utils::http::client(),
+            downloads: tokio::sync::Semaphore::new(MAX_CONCURRENT_DOWNLOADS),
         })
     }
 
@@ -456,9 +461,9 @@ impl ArtworkService {
     ) -> Result<ArtworkPayload, ApiError> {
         let cache_path = self.cache_dir.join(format!(
             "remote_{}_{cache_name}",
-            if hq { "hq" } else { "thumb" },
+            if hq { "hq2" } else { "thumb" },
         ));
-        let cached = tokio::fs::read(&cache_path).await.ok();
+        let cached = read_cached(&cache_path).await;
         let fresh = tokio::fs::metadata(&cache_path)
             .await
             .and_then(|meta| meta.modified())
@@ -494,6 +499,28 @@ impl ArtworkService {
         hq: bool,
         reach: Option<&server::plugins::Reach>,
     ) -> Result<(Vec<u8>, &'static str), ApiError> {
+        let _permit = self
+            .downloads
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal("artwork downloads have shut down"))?;
+        let candidates = hq_candidates(url, hq);
+        let mut last_error = None;
+        for candidate in &candidates {
+            match self.download_one(candidate, hq, reach).await {
+                Ok(image) => return Ok(image),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| ApiError::not_found("artwork not found")))
+    }
+
+    async fn download_one(
+        &self,
+        url: &str,
+        hq: bool,
+        reach: Option<&server::plugins::Reach>,
+    ) -> Result<(Vec<u8>, &'static str), ApiError> {
         let mut response = get(&self.http, url, reach)
             .await?
             .error_for_status()
@@ -511,6 +538,13 @@ impl ArtworkService {
             }
             bytes.extend_from_slice(&chunk);
         }
+
+        // Kept out of the cache, or the error would be served as a cover for a week.
+        if !is_picture(&bytes) {
+            return Err(ApiError::not_found(
+                "the server answered with an error, not artwork",
+            ));
+        }
         Ok(resize_remote(bytes, hq).await)
     }
 
@@ -520,6 +554,54 @@ impl ArtworkService {
             content_type,
         }
     }
+}
+
+/// Ordered artwork URLs to try when `hq` is requested: highest quality first, falling back to `url`.
+fn hq_candidates(url: &str, hq: bool) -> Vec<String> {
+    if !hq {
+        return vec![url.to_string()];
+    }
+    let mut out = Vec::new();
+    if let Ok(parsed) = reqwest::Url::parse(url) {
+        let host = parsed.host_str().unwrap_or_default();
+        if matches!(
+            host,
+            "lh3.googleusercontent.com" | "yt3.googleusercontent.com"
+        ) && let Some(index) = url.rfind('=')
+            && (url[index..].starts_with("=w") || url[index..].starts_with("=s"))
+        {
+            out.push(format!("{}=w1200-h1200-l90-rj", &url[..index]));
+        } else if matches!(host, "i.ytimg.com" | "i9.ytimg.com")
+            && let Some(mut segments) = parsed.path_segments()
+            && matches!(segments.next(), Some("vi" | "vi_webp"))
+            && let Some(video_id) = segments.next().filter(|id| !id.is_empty())
+        {
+            out.push(format!(
+                "https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg"
+            ));
+            out.push(format!("https://i.ytimg.com/vi/{video_id}/sddefault.jpg"));
+        }
+    }
+    if !out.iter().any(|candidate| candidate == url) {
+        out.push(url.to_string());
+    }
+    out
+}
+
+/// A cached remote cover. Bytes that are no picture, e.g. an error answer
+/// cached before downloads were checked, count as no cover, so they are
+/// neither served nor kept as fallback.
+async fn read_cached(path: &std::path::Path) -> Option<Vec<u8>> {
+    let bytes = tokio::fs::read(path).await.ok()?;
+    is_picture(&bytes).then_some(bytes)
+}
+
+/// Whether `bytes` are a picture, judged by the bytes alone. Subsonic servers
+/// report a bad `getCoverArt` id with HTTP 200 and a JSON or XML error, and a
+/// header can be wrong either way: a picture sent as `text/plain` is kept, an
+/// error page sent as `image/jpeg` is not.
+fn is_picture(bytes: &[u8]) -> bool {
+    image::guess_format(bytes).is_ok()
 }
 
 /// A client that follows no redirect, for a fetch that checks each hop itself.
@@ -726,6 +808,136 @@ mod tests {
         assert_eq!(edge_of(&bytes), small, "shrinking only ever goes down");
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_burst_of_remote_covers_opens_a_bounded_number_of_connections() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const COVERS: usize = MAX_CONCURRENT_DOWNLOADS * 3;
+        let root = tempfile::tempdir().expect("tempdir");
+        let db = db::init(&root.path().join("library.db")).await.expect("db");
+        let library = Arc::new(crate::LibraryService::new(
+            db.clone(),
+            config::Source::default(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            root.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("player");
+        let session = crate::SessionHandle::spawn_with_player(
+            library,
+            player,
+            crate::PlaybackServices::default(),
+        );
+        let service = ArtworkService::new(db, session, root.path().join("cache"));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let open = Arc::new(AtomicUsize::new(0));
+        let most_open = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let jpeg = Arc::new(jpeg_of(8));
+        {
+            let (open, most_open, release) = (open.clone(), most_open.clone(), release.clone());
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                    most_open.fetch_max(now, Ordering::SeqCst);
+                    let (open, release, jpeg) = (open.clone(), release.clone(), jpeg.clone());
+                    tokio::spawn(async move {
+                        let _ = stream.read(&mut [0u8; 4096]).await;
+                        release.notified().await;
+                        open.fetch_sub(1, Ordering::SeqCst);
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            jpeg.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(&jpeg).await;
+                        let _ = stream.shutdown().await;
+                    });
+                }
+            });
+        }
+
+        let fetches: Vec<_> = (0..COVERS)
+            .map(|index| {
+                let service = service.clone();
+                let cover = CoverRef::EmbeddedUrl(format!("http://{address}/{index}.jpg"));
+                tokio::spawn(async move { service.fetch_cover(None, cover, false).await })
+            })
+            .collect();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while open.load(Ordering::SeqCst) < MAX_CONCURRENT_DOWNLOADS {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the first downloads connect");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+
+        let releasing = tokio::spawn(async move {
+            loop {
+                release.notify_waiters();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        for fetch in fetches {
+            fetch.await.expect("join").expect("every cover arrives");
+        }
+        releasing.abort();
+        assert_eq!(most_open.load(Ordering::SeqCst), MAX_CONCURRENT_DOWNLOADS);
+    }
+
+    #[test]
+    fn a_subsonic_error_answer_is_not_a_cover() {
+        // Navidrome answers a bad `getCoverArt` id with 200 and a JSON error.
+        let body = br#"{"subsonic-response":{"status":"failed","error":{"code":0}}}"#;
+        assert!(!is_picture(body));
+        assert!(!is_picture(b"<subsonic-response/>"));
+        assert!(is_picture(&jpeg_of(4)));
+    }
+
+    #[tokio::test]
+    async fn an_error_answer_cached_before_the_check_is_no_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = dir.path().join("remote_thumb_error");
+        let cover = dir.path().join("remote_thumb_cover");
+        std::fs::write(&error, br#"{"subsonic-response":{"status":"failed"}}"#).unwrap();
+        std::fs::write(&cover, jpeg_of(4)).unwrap();
+
+        assert_eq!(read_cached(&error).await, None);
+        assert_eq!(read_cached(&cover).await, Some(jpeg_of(4)));
+        assert_eq!(read_cached(&dir.path().join("missing")).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_cached_body_that_is_no_picture_is_no_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("remote_thumb_text");
+        std::fs::write(&text, b"Internal server error").unwrap();
+
+        assert_eq!(read_cached(&text).await, None, "plain text is not artwork");
+    }
+
+    #[test]
+    fn the_body_decides_over_a_wrong_or_missing_header() {
+        assert!(!is_picture(
+            br#"<?xml version="1.0"?><subsonic-response status="failed"/>"#
+        ));
+        assert!(!is_picture(b"\n  {\"error\":1}"));
+    }
+
+    #[test]
+    fn a_body_that_is_no_picture_is_no_cover_whatever_its_header() {
+        // Sent as `image/jpeg`. Cached, it would count as none and be fetched again on every request.
+        assert!(!is_picture(b"Internal server error"));
+    }
+
     #[tokio::test]
     async fn a_remote_cover_that_will_not_decode_is_served_as_it_arrived() {
         let raw = b"\x89PNG\r\n\x1a\nnot an image".to_vec();
@@ -745,6 +957,7 @@ mod tests {
             khz: 44,
             bitrate: 320,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -936,6 +1149,29 @@ pub mod settings {
             assert_eq!(
                 config.library.cover_fetch_strategy,
                 FetchStrategy::MusicBrainzOnly
+            );
+        }
+
+        #[test]
+        fn hq_candidates_upgrade_youtube_and_google_thumbnails_with_fallback() {
+            let yt = "https://i.ytimg.com/vi/7pY2y3ABo_Y/hqdefault.jpg?sqp=abc";
+            assert_eq!(
+                super::super::hq_candidates(yt, true),
+                vec![
+                    "https://i.ytimg.com/vi/7pY2y3ABo_Y/maxresdefault.jpg",
+                    "https://i.ytimg.com/vi/7pY2y3ABo_Y/sddefault.jpg",
+                    yt,
+                ]
+            );
+            assert_eq!(super::super::hq_candidates(yt, false), vec![yt]);
+
+            let lh3 = "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj";
+            assert_eq!(
+                super::super::hq_candidates(lh3, true),
+                vec![
+                    "https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj",
+                    lh3,
+                ]
             );
         }
     }

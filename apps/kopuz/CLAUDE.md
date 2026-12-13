@@ -2,21 +2,27 @@
 
 `kopuz` (package and binary) is the GPUI frontend for the Kopuz music daemon. It talks to the
 daemon over a socket and nothing else: no database, no media source, no
-credentials, no audio. The Dioxus frontend it is porting lives in
-`apps/legacy/` beside it, and `docs/PARITY.md` is the
+credentials, no audio. The Dioxus frontend it is porting is the
+[kopuz-legacy](https://github.com/Kopuz-org/kopuz-legacy) repo, and `docs/PARITY.md` is the
 feature-by-feature checklist that port is measured against.
 
 ## Commands
 
-Everything runs inside the dev shell: `nix develop --command <cmd>`. A bare
-`cargo` fails on this machine.
+This app is its own Cargo workspace inside the kopuz repo, and builds against the
+checkout it lives in: the daemon, the contract crates (`api`, `config`, `i18n`,
+`client`, ...), the dev shell and the version come from `../..` by path.
 
-- **Check your crate:** `nix develop --command cargo clippy -p <crate> --all-targets -- -D warnings`
-- **Whole workspace:** `nix develop --command cargo clippy --workspace --all-targets -- -D warnings`
-- **Format:** `nix develop --command cargo fmt --all`
-- **Run:** `just gpui run` (from the repo root) builds both halves and starts
-  them on a dev socket; `just gpui app` attaches to a daemon already listening.
+Everything runs inside kopuz's dev shell: `nix develop ../.. --command <cmd>`. A
+bare `cargo` fails on this machine.
+
+- **Check your crate:** `nix develop ../.. --command cargo clippy -p <crate> --all-targets -- -D warnings`
+- **Whole workspace:** `just check`
+- **Format:** `just fmt`
+- **Run:** `just run` builds both halves and starts them on a dev socket;
+  `just app` attaches to a daemon already listening.
   `KOPUZ_DAEMON_ADDR=host:port` attaches to a `--listen` daemon instead.
+- **Versions:** there is one, the root workspace's. `Cargo.toml` says `0.0.0`;
+  `scripts/pin-frontend.sh` stamps the real one in for a release build.
 
 ## Architecture
 

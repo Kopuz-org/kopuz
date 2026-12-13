@@ -19,11 +19,15 @@ use std::collections::HashMap;
 pub use db::ScrobbleService;
 
 /// Whether a failed request is worth retrying later: no response at all
-/// (offline, DNS, timeout) or a server-side 5xx. A 4xx means the server
-/// understood and refused (bad credentials etc.), retrying can't help.
+/// (offline, DNS, timeout), HTTP 408/429, or a server-side 5xx. Other 4xx
+/// responses mean the server understood and refused (bad credentials etc.).
 pub fn is_transient(error: &reqwest::Error) -> bool {
     match error.status() {
-        Some(status) => status.is_server_error(),
+        Some(status) => {
+            status.is_server_error()
+                || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                || status == reqwest::StatusCode::REQUEST_TIMEOUT
+        }
         None => true,
     }
 }

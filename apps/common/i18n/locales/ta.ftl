@@ -200,6 +200,7 @@ remove_from_cache = கேஷிலிருந்து அகற்று
 create = உருவாக்கு
 save = சேமி
 minimize = சிறிதாக்கு
+restore_window = Restore window
 maximize = பெரிதாக்கு
 close = மூடு
 mini_player = மினி பிளேயர்
@@ -233,6 +234,12 @@ loading_lyrics = வரிகள் ஏற்றப்படுகிறது..
 lyrics_not_found = வரிகள் கண்டுபிடிக்கப்படவில்லை
 instrumental_break = இசைப் பகுதி
 no_previous_songs = முந்தைய பாடல்கள் இல்லை
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count =
     { $count ->
         [one] { $count } தடம்
@@ -272,6 +279,7 @@ playlist_name_input = பிளேலிஸ்ட் பெயர்
 browser_sign_in_needs_host = உலாவி உள்நுழைவுக்கு ஹோஸ்டை அணுகும் அனுமதி தேவை. கீழே உள்ள கட்டளையை இயக்கி kopuz-ஐ மீண்டும் தொடங்கவும்.
 browser_playback_needs_host = இயக்கம் ஹோஸ்டில் உள்ள உலாவியில் நடைபெறுகிறது, அதை இந்த Flatpak இன்னும் அணுக முடியாது. கீழே உள்ள கட்டளையை இயக்கி kopuz-ஐ மீண்டும் தொடங்கவும்.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = மீடியா சேவையகம்
 saved_servers = சேமிக்கப்பட்ட சேவையகங்கள்
@@ -308,6 +316,7 @@ artist_not_found = Artist not found
 artist_load_failed = Couldn't load this artist: { $error }
 playlist_not_found = பிளேலிஸ்ட் கண்டுபிடிக்கப்படவில்லை
 no_playlists_found = பிளேலிஸ்ட்கள் எதுவும் கண்டுபிடிக்கப்படவில்லை
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = இன்னும் பிளேலிஸ்ட்கள் இல்லை. உங்கள் நூலகத்திலிருந்து பாடல்களைச் சேர்க்கவும்!
 add_music_to_get_started = தொடங்க இசையைச் சேர்
 
@@ -320,6 +329,16 @@ track_count =
     { $count ->
         [one] { $count } தடம்
        *[other] { $count } தடங்கள்
+    }
+album_count =
+    { $count ->
+        [one] { $count } ஆல்பம்
+       *[other] { $count } ஆல்பங்கள்
+    }
+artist_count =
+    { $count ->
+        [one] { $count } கலைஞர்
+       *[other] { $count } கலைஞர்கள்
     }
 songs = பாடல்கள்
 min = நிமி
@@ -365,8 +384,10 @@ yt_synced_total =
         [one] { $count } விரும்பிய தடம் ஒத்திசைக்கப்பட்டது
        *[other] { $count } விரும்பிய தடங்கள் ஒத்திசைக்கப்பட்டன
     }
+refreshing_everything = Reading everything again
 refresh = புதுப்பி
 discover = கண்டறி
+discover_more_failed = Couldn't load more results
 discover_more_loading = மேலும் ஏற்றுகிறது…
 discover_failed = கண்டறிதலை ஏற்ற முடியவில்லை: { $error }
 discover_show_all = அனைத்தையும் காட்டு
@@ -429,7 +450,12 @@ music = இசை
 made_for_you = உங்களுக்காக உருவாக்கப்பட்டது
 recently_added = சமீபத்தில் சேர்க்கப்பட்டது
 customize_home = முகப்பைத் தனிப்பயனாக்கு
+customize_sidebar = பக்கப்பட்டியைத் தனிப்பயனாக்கு…
+artist_about = பற்றி
+interface_sidebar = பக்கப்பட்டி
 done_editing = முடிந்தது
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = மீட்டமை
 hide_section = மறை
 show_section = காட்டு
@@ -550,11 +576,12 @@ back_behavior = பின் பொத்தான் நடத்தை
 back_behavior_rewind = ரிவைண்ட் → முந்தைய
 back_behavior_always_prev = எப்போதும் முந்தைய
 
+metadata_read_failed = Could not load track metadata
 metadata = மெட்டாடேட்டா
 auto_fetch_covers = ஆல்பம் கவர்களைத் தானாகப் பெறு
 prefer_local_lyrics = உள்ளூர் வரிகளை விரும்பு (.lrc / உட்பொதிந்த, ஆன்லைன் மாற்று இல்லை)
-enable_musixmatch_lyrics = Musixmatch வரிகள் மாற்றைப் பயன்படுத்து
 romanize_lyrics = Romanize lyrics
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = செயலில் உள்ள வரியிலிருந்து உள்ள தூரத்திற்கு ஏற்ப பாடல் வரிகளை மங்கலாக்கு
 lyrics_depth_blur_strength = பாடல் வரிகள் மங்கல் அளவு
 lyrics_offset = பாடல் வரிகள் நேர மாற்றம்
@@ -610,6 +637,11 @@ disc_heading = வட்டு { $number }
 duration = கால அளவு
 sample_rate = மாதிரி விகிதம்
 bitrate = பிட்ரேட்
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
 bit_depth = Bit depth
 musicbrainz_release = MusicBrainz வெளியீடு
 musicbrainz_recording = MusicBrainz பதிவு
@@ -634,6 +666,7 @@ sort_field_genre = வகை
 sort_field_album = ஆல்பம்
 sort_field_duration = கால அளவு
 sort_field_date_added = சேர்க்கப்பட்ட தேதி
+sort_field_last_played = கடைசியாக இயக்கியது
 sort_field_name = பெயர்
 sort_field_tracks = தடங்கள்
 sort_field_albums = ஆல்பங்கள்
@@ -708,6 +741,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -727,7 +761,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = பின்செல்
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -741,12 +774,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] Editing { $count } track
        *[other] Editing { $count } tracks
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -764,17 +800,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
 romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = ஸ்மார்ட் கிராஸ்ஃபேட்
+smart_crossfade_description = ஒரே ஆல்பத்தின் பாடல்களை ஃபேட் இல்லாமல் இயக்கு, அமைதிக்குப் பின் அல்லாமல் இசை முடியும் இடத்தில் ஃபேடைத் தொடங்கு.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -859,9 +898,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = வரிசை மாற்றப்பட்டது
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -890,6 +931,9 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
@@ -949,6 +993,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = மதிப்பீடு
+rate_stars =
+    { $count ->
+        [one] { $count } நட்சத்திரம் மதிப்பிடுங்கள்
+       *[other] { $count } நட்சத்திரம் மதிப்பிடுங்கள்
+    }
+clear_rating = மதிப்பீட்டை அழி
 library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
@@ -968,6 +1019,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -1010,6 +1062,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = The background service is older than this app. Update it or restart it.
@@ -1018,7 +1071,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = ஆப்
 settings_group_playback = இயக்கம்
 settings_group_services = சேவைகள்
 settings_group_theme = தீம்
@@ -1038,6 +1090,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1119,7 +1184,7 @@ service_summary_folders = Music files on this computer or a mounted drive
 service_summary_jellyfin = Music from your own Jellyfin server
 service_summary_subsonic = Navidrome, Airsonic or a Subsonic server of your own
 service_summary_custom = Any other server with a Subsonic-compatible API, at the address you enter
-service_summary_ytmusic = YouTube Music's catalog, plus your library and likes when you sign in
+service_summary_ytmusic = YouTube Music with a free or Premium account, or continue without signing in
 service_summary_soundcloud = Tracks, playlists and likes from your SoundCloud account
 service_summary_applemusic = Apple Music's catalog and your library; playback needs a subscription
 service_summary_spotify = Your Spotify library, played through Spotify in a browser; needs Premium
@@ -1132,6 +1197,7 @@ onboarding_privacy_title = Privacy
 onboarding_privacy_discord = Discord presence shows the song you're playing on your Discord profile.
 onboarding_privacy_updates = Update checks ask GitHub for the newest Kopuz release when the app starts.
 onboarding_privacy_watch_history = YouTube watch history adds the songs you play here to your YouTube history, which shapes its recommendations.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary =
     { $tracks ->
         [one] { $tracks } track
@@ -1205,6 +1271,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1220,8 +1294,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1231,12 +1305,345 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = "{ $title }" அடுத்து இயக்கப்படும்
-swiped_add_to_queue = "{ $title }" வரிசையில் சேர்க்கப்பட்டது
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
 output_device = Output device
 output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
 output_device_system_default = System default
 exclusive_output = Exclusive mode
 exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = பக்கப்பட்டியில் பொருத்து
+unpin_from_sidebar = பக்கப்பட்டியிலிருந்து நீக்கு
+pinned = பொருத்தியவை
+pinned_playlist = பிளேலிஸ்ட்
+pinned_folder = கோப்புறை
+interface_lyrics_size = பாடல் வரிகளின் அளவு
+interface_lyrics_size_description = பிளேயரில் பாடல் வரிகள் எவ்வளவு பெரிதாகக் காட்டப்படும்.
+sleep_timer_off = அணை
+sleep_timer_minutes = { $count } நிமிடங்கள்
+sleep_timer_end_of_track = பாடல் முடிவில்
+sleep_timer_left = { $minutes } நிமிடத்தில் நிற்கும்
+export_m3u = M3U ஆக ஏற்றுமதி செய்
+playlist_exported = { $count } பாடல்கள் கோப்பில் சேமிக்கப்பட்டன.
+interface_notifications_track = இப்போது இசைப்பது
+interface_notifications_track_description = பாடல் மாறும்போது எந்தப் பாடல் தொடங்கியது எனக் காட்டு.
+interface_notifications_track_in_app = செயலியில்
+interface_notifications_track_desktop = டெஸ்க்டாப் அறிவிப்பு
+player_on_other_display = மற்ற திரையில் பிளேயர்
+import_playlist_link = Spotify பிளேலிஸ்ட் இணைப்பை இறக்குமதி செய்
+listening_day = 24 மணிநேரம்
+listening_week = 7 நாட்கள்
+listening_month = 30 நாட்கள்
+listening_year = ஆண்டு
+listening_all_time = எப்போதும்
+listening_minutes = { $count } min
+listening_hours = { $hours } மணிநேரம்
+listening_top_artists = முன்னணி கலைஞர்கள்
+listening_top_albums = முன்னணி ஆல்பங்கள்
+interface_panel_show_pins = பொருத்தியவற்றைக் காட்டு
+interface_panel_show_playlists = பிளேலிஸ்ட்களைக் காட்டு
+interface_panel_playlist_covers = பிளேலிஸ்ட் அட்டைகளைக் காட்டு
+interface_panel_no_pins = இன்னும் எதுவும் பொருத்தப்படவில்லை. ஆல்பம், கலைஞர் அல்லது பிளேலிஸ்டில் வலது கிளிக் செய்து பக்கப்பட்டியில் பொருத்து என்பதைத் தேர்வுசெய்யவும்.
+interface_nav_controls_up_top = கட்டுப்பாடுகள் மேலே
+interface_nav_controls_up_top_description = பின், முன், தேடல், நிலை பொத்தான்களை மேலே மெல்லிய பட்டியில் வைத்து, பக்கப்பட்டியை இடங்களுக்கு மட்டும் வை.
+toggle_sidebar = பக்கப்பட்டியைக் காட்டு அல்லது மறை
+listening_nothing_yet = இந்தக் காலத்தில் இன்னும் எதுவும் இசைக்கப்படவில்லை. இந்தப் பதிப்பிலிருந்து எண்ணப்படுகிறது.
+duplicate = நகலெடு
+export = ஏற்றுமதி
+import = இறக்குமதி
+theme_exported = தீம் கோப்பில் சேமிக்கப்பட்டது.
+theme_copy_of = { $name } நகல்
+theme_import_failed = தீமைப் படிக்க முடியவில்லை: { $error }
+interface_player_tray_lyrics = ட்ரேயில் பாடல் வரிகள்
+interface_player_tray_lyrics_description = பாடப்படும் வரியை ட்ரே ஐகானின் தலைப்பாகவும் குறிப்பாகவும் காட்டு. macOS-இல் மெனு பட்டியில். ட்ரே ஐகான் தேவை.
+interface_page_width = பக்க அகலம்
+interface_page_width_description = பெரிய சாளரத்தில் பக்கங்கள் மையப்படுவதற்கு முன் எவ்வளவு அகலமாகும்.
+interface_page_width_standard = நிலையான
+interface_page_width_wide = அகலமான
+interface_page_width_full = முழு அகலம்
+similar_artists = ஒத்த கலைஞர்கள்
+interface_similar_artists = கலைஞர் பக்கங்களில் ஒத்த கலைஞர்கள்
+interface_similar_artists_description = ஒரு கலைஞருடன் கேட்பவர்கள் யாரைக் கேட்கிறார்கள் என MusicBrainz, ListenBrainz-இடம் கேள். கலைஞரின் பெயர் அனுப்பப்படும்.
+interface_panel_side = பக்கம்
+interface_panel_side_description = பிளேலிஸ்ட் நெடுவரிசை பக்கத்தின் எந்தப் பக்கம்.
+interface_queue_side = வரிசை, வரிகள் நெடுவரிசையின் பக்கம்
+interface_queue_side_description = வரிசையும் வரிகளும் எந்தப் பக்கம் திறக்கும்.
+artist_info_link = இந்தக் கலைஞர் பற்றி மேலும்
+radio_from_server = உங்கள் சேவையகத்திலிருந்து
+radio_metadata_basis = AudioMuse-க்கு இந்தப் பாடல்கள் இன்னும் தெரியாது, எனவே இந்த வானொலி குறிச்சொற்களையும் Last.fm-ஐயும் பின்பற்றுகிறது.
+mix_from_queue = வரிசையிலிருந்து கலவை
+sonic_path_start = இங்கிருந்து ஒலிப் பாதையைத் தொடங்கு
+sonic_path_end = இது வரை ஒலிப் பாதை
+sonic_path_marked = ஒலிப் பாதை இங்கே தொடங்குகிறது. மற்றொரு பாடலில் “இது வரை ஒலிப் பாதை” என்பதைத் தேர்ந்தெடுக்கவும்.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_public_title = Central Kopuz server
+hub_public_description = Sign in with email and password to sync favorites, play counts and app settings across your devices. Remote control is optional. The central server does not support Jam, music uploads or file sharing. Do not use it to share copyrighted material.
+hub_public_key_missing = Create an encryption key on your first device. On your other devices, enter its recovery code to restore sources, themes, layout and Marketplace plugins. Sign in to music services separately.
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# பிளேலிஸ்ட் & பக்கப்பட்டி கட்டளைகள்
+tracks_removed_from_playlist =
+    { $count ->
+        [one] பிளேலிஸ்டிலிருந்து { $count } பாடல் நீக்கப்பட்டது
+       *[other] பிளேலிஸ்டிலிருந்து { $count } பாடல்கள் நீக்கப்பட்டன
+    }
+playlist_track_move_up = பிளேலிஸ்டில் பாடலை மேலே நகர்த்து
+playlist_track_move_down = பிளேலிஸ்டில் பாடலை கீழே நகர்த்து
+panel_move_up = பக்கப்பட்டியில் மேலே நகர்த்து
+panel_move_down = பக்கப்பட்டியில் கீழே நகர்த்து
+panel_reset_order = பக்கப்பட்டி வரிசையை மீட்டமை
+panel_order_reset = பக்கப்பட்டி வரிசை மீட்டமைக்கப்பட்டது
+switch_to_source = { $source } க்கு மாறு
+delete_from_disk = வட்டிலிருந்து நீக்கு
+remove_from_library = நூலகத்திலிருந்து அகற்று
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+       *[other] { $count } பாடல்கள் வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” உங்கள் நூலகத்திலிருந்து அகற்றப்படும்.
+       *[other] { $count } பாடல்கள் உங்கள் நூலகத்திலிருந்து அகற்றப்படும்.
+    }
+album_delete_disk_body = “{ $name }” மற்றும் அதன் பாடல்கள் வட்டிலிருந்து நீக்கப்படும். இதைச் செயல்தவிர்க்க முடியாது.
+album_delete_cache_body = “{ $name }” தற்காலிக சேமிப்பிலிருந்து அகற்றப்படும்.
+playlist_delete_local_body = “{ $name }” நீக்கப்படும். அதன் பாடல்கள் உங்கள் நூலகத்திலேயே இருக்கும்.
+folder_delete_body = “{ $name }” கோப்புறை நீக்கப்படும். அதிலுள்ள பிளேலிஸ்ட்கள் வைக்கப்படும்.
+shortcuts_reassign = அதற்கு பதில் இங்கே பயன்படுத்து
+
+# பகிரப்பட்ட கூறுகள்
+unmute = ஒலியை இயக்கு
+step_down = குறை
+step_up = அதிகரி
+seek_position = இயக்க நிலை
+form_discard_title = மாற்றங்களை நிராகரிக்கவா?
+form_discard_body = சேமிக்கப்படாத மாற்றங்கள் இழக்கப்படும்.
+color_invalid = நிறத்தை #rrggbb வடிவில் உள்ளிடவும்.
+remove_cover_body = தற்போதைய படம் அகற்றப்படும்.
+radio_live = நேரலை
+radio_connecting = இணைக்கிறது…
+radio_no_streams = இந்த நிலையத்தில் ஸ்ட்ரீம்கள் இல்லை
+radio_pin = தேர்ந்தவற்றில் சேர்
+radio_unpin = தேர்ந்தவற்றிலிருந்து நீக்கு
+radio_more_streams = எல்லா { $count } ஸ்ட்ரீம்களையும் காட்டு
+radio_fewer_streams = குறைவான ஸ்ட்ரீம்களைக் காட்டு
+column_move_left = { $column } ஐ இடப்புறம் நகர்த்து
+column_move_right = { $column } ஐ வலப்புறம் நகர்த்து
+
+# பக்கங்கள்: முகப்பு, நூலகம், பிளேலிஸ்ட்கள், வானொலி
+reset_home_confirm = முகப்பின் ஒவ்வொரு பகுதியையும் அதன் இடத்திற்குத் திருப்பி, மறைக்கப்பட்டவற்றை மீண்டும் காட்டவா?
+hero_shorter = சிறப்பு ஆல்பத்தைக் குறை
+hero_taller = சிறப்பு ஆல்பத்தை உயர்த்து
+for_you_failed = உங்கள் மிக்ஸை ஏற்ற முடியவில்லை
+source_signed_out_discover = Discover உலாவ { $source } இல் உள்நுழையவும்.
+server_playlist_detail = சேவையக பிளேலிஸ்ட் · { $detail }
+cd_rip_hide = மறை
+cd_rip_runs_on = பின்னணியில் ரிப்பிங் தொடரும்.
+no_artists_found = உங்கள் நூலகத்தில் இன்னும் கலைஞர்கள் இல்லை
+playlist_tracks_unavailable = இந்தப் பாடல்கள் இன்னும் உங்கள் நூலகத்தில் இல்லை
+playlist_tracks_unavailable_detail = நூலகம் ஒத்திசைந்த பின் இவை தோன்றும்.
+playlist_folder_empty = இந்தக் கோப்புறை காலியாக உள்ளது
+playlist_folder_empty_detail = ஒரு பிளேலிஸ்டை அதன் மெனுவிலிருந்து இங்கே நகர்த்து.
+radio_no_stations = இப்போது நிலையங்கள் எதுவும் இல்லை
+radio_showing_top = முதல் { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } தேர்ந்த நிலையம் உங்கள் தேடலால் மறைக்கப்பட்டுள்ளது
+       *[other] { $count } தேர்ந்த நிலையங்கள் உங்கள் தேடலால் மறைக்கப்பட்டுள்ளன
+    }
+
+# பக்கங்கள்: அமைப்புகள், தொடக்க அமைப்பு, வரிகள், மெட்டாடேட்டா
+settings_locked_count =
+    { $count ->
+        [one] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்பை இங்கே மாற்ற முடியாது.
+       *[other] ஆப்புக்கு வெளியே பொருத்தப்பட்ட { $count } அமைப்புகளை இங்கே மாற்ற முடியாது.
+    }
+theme_delete_body = “{ $name }” நிரந்தரமாக நீக்கப்படும்.
+theme_delete_in_use_body = “{ $name }” நிரந்தரமாக நீக்கப்படும், மேலும் Kopuz இயல்புருவுக்குத் திரும்பும்.
+theme_name_required = சேமிப்பதற்கு முன் தீமுக்கு ஒரு பெயர் கொடுக்கவும்.
+theme_contrast_low = இந்தப் பின்னணியில் உரையைப் படிப்பது கடினம் (மாறுபாடு { $ratio }:1, இலக்கு 4.5:1).
+custom_font_overridden = பயன்பாட்டில் இல்லை: “இடைமுகம்” கீழ் உள்ள { $font } எழுத்துரு அதற்குப் பதிலாக உள்ளது.
+reduce_animations_overrides_motion = இது இயக்கத்தில் இருக்கும்போது, “இடைமுகம்” கீழ் உள்ள இயக்க அமைப்பு செயல்படாது.
+interface_motion_overridden = “தோற்றம்” கீழ் அனிமேஷன் குறைப்பு இயக்கத்தில் உள்ளது, எனவே இயக்கம் அணைந்தே இருக்கும்.
+interface_font_overrides_file = “தோற்றம்” கீழ் தேர்ந்த தனிப்பயன் எழுத்துரு கோப்புக்குப் பதிலாக இந்தக் குடும்பம் பயன்படுத்தப்படுகிறது.
+eq_applies_when_on = இந்த மாற்றங்களைக் கேட்க சமநிலைப்படுத்தியை இயக்கவும்.
+logs_open_failed = பதிவுகள் கோப்புறையைத் திறக்க முடியவில்லை: { $error }
+logs_export_failed = பதிவுகளை ஏற்றுமதி செய்ய முடியவில்லை: { $error }
+logs_exported = பதிவுகள் ஏற்றுமதி செய்யப்பட்டன.
+plugin_remove_body = { $name } Kopuz இலிருந்து அகற்றப்படும். அது சேர்த்த மூலங்களும் ஒருங்கிணைப்புகளும் வேலை செய்யாது.
+source_delete_body = “{ $name }” மற்றும் அதன் உள்நுழைவு அகற்றப்படும், அதன் பாடல்கள் உங்கள் நூலகத்திலிருந்து வெளியேறும்.
+folder_removed = இந்த மூலத்திலிருந்து { $folder } அகற்றப்பட்டது.
+radio_registry_removed = { $url } அகற்றப்பட்டது.
+radio_registry_enabled = { $url } இயக்கத்தில் உள்ளது.
+radio_registry_url = பதிவேட்டு URL
+username_required = உங்கள் பயனர் பெயரை உள்ளிடவும்.
+password_required = உங்கள் கடவுச்சொல்லை உள்ளிடவும்.
+music_upload_read_failed = அந்தக் கோப்பைப் படிக்க முடியவில்லை: { $error }
+lyrics_load_failed = பாடல் வரிகளை ஏற்ற முடியவில்லை
+lyrics_idle = பாடல் இயங்கும்போது வரிகள் இங்கே தோன்றும்.
+onboarding_connect_slow = இது வழக்கத்தை விட அதிக நேரம் எடுக்கிறது. முகவரியைச் சரிபார்க்கவும் அல்லது மீண்டும் முயலவும்.
+onboarding_skip_hint = அமைப்புகளில், General இலிருந்து அமைவை மீண்டும் இயக்கலாம்.
+onboarding_source_removed = { $name } அகற்றப்பட்டது.
+onboarding_ready_no_source = அமைப்புகளில், Library இலிருந்து எப்போது வேண்டுமானாலும் இசையைச் சேர்க்கலாம்.
+onboarding_ready_title = அமைப்பு முடிந்தது
+palette_search_failed = தேட முடியவில்லை
+downloads_status = பதிவிறக்கங்கள்: { $pending } வரிசையில், { $failed } தோல்வி
+metadata_batch_progress = { $total } இல் { $done } சேமிக்கப்படுகிறது…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } பாடல் புதுப்பிக்கப்பட்டது.
+       *[other] { $count } பாடல்கள் புதுப்பிக்கப்பட்டன.
+    }
+cover_read_failed = அந்தப் படத்தைப் படிக்க முடியவில்லை: { $error }
+more_options = கூடுதல் விருப்பங்கள்
+folder_name_required = கோப்புறையின் பெயர் தேவை
+playlist_link_required = ஒரு பிளேலிஸ்ட் இணைப்பை ஒட்டவும்
+prompt_answer_required = ஒரு பதிலை உள்ளிடவும்
+onboarding_connect_slow_no_address = இது வழக்கத்தை விட அதிக நேரம் எடுக்கிறது. சிறிது நேரத்தில் மீண்டும் முயலவும்.
+listening_show_stats = கேட்கும் புள்ளிவிவரங்களைக் காட்டு
+listening_hide_stats = கேட்கும் புள்ளிவிவரங்களை மறை
+
+marketplace = சந்தை
+marketplace_themes = தீம்கள்
+marketplace_themes_description = சமூகம் பகிர்ந்த தீம்களை உலாவி நிறுவவும்.
+marketplace_themes_empty = இன்னும் சமூகத் தீம்கள் இல்லை. அமைப்புகளில் உள்ள தோற்றத்திலிருந்து உங்களுடையதைப் பகிரவும்.
+marketplace_themes_unreachable = தீம் சந்தையை அணுக முடியவில்லை: { $error }
+marketplace_theme_apply = பயன்படுத்து
+marketplace_theme_active = செயலில்
+marketplace_theme_open_editor = தீம் திருத்தியைத் திற
+theme_share_marketplace = சந்தையில் பகிர்
+theme_share_author = உருவாக்கியவர்
+theme_share_author_placeholder = உங்கள் பெயர் அல்லது அடையாளம்
+theme_share_author_required = வெளியிடுவதற்கு முன் உருவாக்கியவர் பெயரை உள்ளிடவும்.
+theme_share_description = விளக்கம்
+theme_share_description_placeholder = சுருக்கமான விளக்கம் (விருப்பம்)
+theme_share_publish = வெளியிடு
+theme_share_published = தீம் சந்தையில் வெளியிடப்பட்டது.
+theme_quick_start = விரைவு தொடக்கம்
+theme_from_preset = முன்னமைப்பிலிருந்து தொடங்கு
+theme_seed_color = அடிப்படை நிறம்
+theme_generate = உருவாக்கு
+theme_from_image = படத்திலிருந்து
+theme_from_cover = இப்போது ஒலிக்கும் பாடலிலிருந்து
+theme_image_failed = அந்தப் படத்திலிருந்து நிறங்களைப் பிரித்தெடுக்க முடியவில்லை.
+theme_live_preview = நேரடி முன்னோட்டம்
+theme_reset = மீட்டமை
+sign_out = Sign out
+source_use = Use this source
+system_language = System default
+welcome_title = Welcome to Kopuz
+source_state_auth_expired = Sign-in expired
+source_state_offline = Unreachable
+source_state_checking = Checking…
+source_state_online = Online
+change_cover = Change Cover
+refresh_artist_image = Refresh Artist Image
+refresh_discover = Refresh Discover
+genres = Genres
+folders = Folders
+import_playlist_csv = Import CSV playlist
+listening_top_tracks = Top tracks
+jam_host = Host
+jam_error = Jam isn't connected
+jam_name = Session name
+jam_seed_queue = Start from the current queue
+jam_policy_shared_queue = Shared queue
+jam_policy_everyone = Everyone controls
+jam_policy_host_only = Host only
+source_tools = Manage
+source_validate = Check status
+daemon_version = Daemon version
+daemon_uptime = Running for
+protocol_revision = Protocol revision
+integration_disconnect = Disconnect
+offline_quality_original = Original
+rating = Rating
+radio_registries = Radio Registries
+radio_registry_found = Found { $count } stations.
+nothing_playing = Nothing playing
+theme = Theme
+skip = Skip
+ui_style_material = Material You
+ui_style_material_description = Android’s shapes and motion with colors from your phone or album cover.
+phone_colors = தொலைபேசி நிறங்கள்
+album_colors = ஆல்பம் நிறங்கள்
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = சிஸ்டம்
+
+# Android playback and lyrics
+share_card = Share lyric card
+share_card_failed = Couldn’t share this lyric card.
+lyric_translate = Translate lyrics
+lyric_translation_download = Translate to { $language } on this device using Google ML Kit? This may download language packs over your current connection.
+lyric_translation_failed = Couldn’t translate these lyrics. Check the language and your connection.
+lyric_edit_hint = Saved only on this phone. Use plain text or start each line with [mm:ss.xxx]. Clear and save to use the original.
+video_unavailable = Video unavailable. Audio playback can continue.
+video_pip = Picture in picture
+system_output = Android audio output
+system_output_unavailable = Android couldn’t open the output picker.
+identify_song = Identify a song
+identify_install = Install Google song search or Shazam to identify music.
+skip_sponsors = Skip sponsored segments
+skip_sponsors_hint = Ask SponsorBlock for matching segments using part of a hash of the YouTube video ID. SponsorBlock can see your IP address.
+hide_generated = Hide music labeled as AI-generated
+hide_generated_hint = Filter Home and Search using labels like “AI cover” and “made with Suno”. Some matches may be incorrect.
+motion_artwork = Album video loops
+motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
+canvas_add = Choose artwork video
+canvas_remove = Remove artwork video

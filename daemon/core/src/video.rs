@@ -124,7 +124,7 @@ impl VideoService {
         if stream.content_length.is_some_and(|total| start >= total) {
             return Ok(chunk(stream.content_length, Vec::new()));
         }
-        let end = start + length - 1;
+        let end = start.saturating_add(length.saturating_sub(1));
         let end = stream
             .content_length
             .map_or(end, |total| end.min(total.saturating_sub(1)));

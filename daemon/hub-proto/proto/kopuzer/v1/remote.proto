@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service RemoteControlService {
+  // Bidirectional tunnel kept open by each running Kopuz daemon. The daemon
+  // announces its presence and encrypted playback state updates, and receives
+  // E2EE remote commands from the user's other devices across any network.
+  rpc ConnectDevice(stream DeviceTunnelFrame) returns (stream ServerTunnelFrame);
+
+  // List the authenticated user's currently online Kopuz devices.
+  rpc ListOnlineDevices(ListOnlineDevicesRequest) returns (ListOnlineDevicesResponse);
+
+  // Relay an E2EE command envelope to a target device belonging to the same user.
+  rpc SendCommand(SendCommandRequest) returns (SendCommandResponse);
+}
+
+message ListOnlineDevicesRequest {}
+
+message OnlineDevice {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  bytes public_key = 4;
+  // Optional E2EE playback summary published by the device.
+  bytes state_ciphertext = 5;
+  bytes state_nonce = 6;
+  int64 last_heartbeat_unix_ms = 7;
+}
+
+message ListOnlineDevicesResponse {
+  repeated OnlineDevice devices = 1;
+}
+
+message DeviceHello {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  bytes public_key = 4;
+}
+
+message DeviceStateUpdate {
+  bytes state_ciphertext = 1;
+  bytes state_nonce = 2;
+}
+
+message CommandAck {
+  string command_id = 1;
+  bool ok = 2;
+  string error = 3;
+}
+
+message DeviceTunnelFrame {
+  oneof payload {
+    DeviceHello hello = 1;
+    DeviceStateUpdate state_update = 2;
+    CommandAck command_ack = 3;
+    int64 ping_unix_ms = 4;
+  }
+}
+
+message RelayedCommand {
+  string command_id = 1;
+  string from_device_id = 2;
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+  int64 sent_at_unix_ms = 5;
+}
+
+message ServerTunnelFrame {
+  oneof payload {
+    RelayedCommand command = 1;
+    CommandAck ack = 2;
+    int64 pong_unix_ms = 3;
+  }
+}
+
+message SendCommandRequest {
+  string from_device_id = 1;
+  string target_device_id = 2;
+  bytes ciphertext = 3;
+  bytes nonce = 4;
+}
+
+message SendCommandResponse {
+  string command_id = 1;
+  bool delivered = 2;
+}

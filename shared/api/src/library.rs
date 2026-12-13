@@ -211,10 +211,49 @@ pub struct LyricsView {
     pub plain_romanized: Vec<Option<String>>,
 }
 
-/// Listening stats: the active source's play counts keyed by track uid.
+/// Listening stats: the active source's play counts keyed by track uid, and its
+/// 1-5 star ratings keyed by track key.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StatsView {
     pub listen_counts: std::collections::HashMap<String, u64>,
+    pub ratings: std::collections::HashMap<String, u8>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimilarArtist {
+    pub name: String,
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListeningStats {
+    pub plays: u32,
+    pub seconds: u64,
+    pub tracks: Vec<RankedTrack>,
+    pub artists: Vec<Ranked>,
+    pub albums: Vec<Ranked>,
+    pub days: Vec<DayPlays>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RankedTrack {
+    pub key: String,
+    pub title: String,
+    pub artist: String,
+    pub plays: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ranked {
+    pub name: String,
+    pub detail: String,
+    pub plays: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DayPlays {
+    pub day: i64,
+    pub plays: u32,
 }
 
 /// A window into a filtered track listing. `total` always reflects the whole
@@ -262,6 +301,16 @@ pub struct ArtistInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtistDetail {
     pub info: ArtistInfo,
+}
+
+/// What the active source says about an artist, for the artist page's About section.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtistInfoView {
+    pub biography: Option<String>,
+    pub image: Option<crate::ArtworkRef>,
+    pub similar: Vec<SimilarArtist>,
+    /// A page about the artist elsewhere.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -363,9 +412,65 @@ pub fn total_duration_secs<'a>(tracks: impl IntoIterator<Item = &'a TrackInfo>) 
         .reduce(u64::saturating_add)
 }
 
+/// Where the first entry under one jump letter sits in a listing's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LetterOffset {
+    pub letter: char,
+    pub offset: u32,
+}
+
+/// An ASCII letter uppercased, anything else `#`, read off the lowercased first character.
+pub fn jump_letter(text: &str) -> char {
+    match text
+        .chars()
+        .next()
+        .and_then(|first| first.to_lowercase().next())
+    {
+        Some(first) if first.is_ascii_alphabetic() => first.to_ascii_uppercase(),
+        _ => '#',
+    }
+}
+
+/// The first offset of each letter in `ordered`, ascending by offset.
+pub fn letter_offsets<'a>(ordered: impl IntoIterator<Item = &'a str>) -> Vec<LetterOffset> {
+    let mut seen = std::collections::HashSet::new();
+    ordered
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, text)| {
+            let letter = jump_letter(text);
+            seen.insert(letter).then_some(LetterOffset {
+                letter,
+                offset: at as u32,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ArtistCredit, TrackInfo, total_duration_secs};
+    use super::{
+        ArtistCredit, LetterOffset, TrackInfo, jump_letter, letter_offsets, total_duration_secs,
+    };
+
+    #[test]
+    fn letter_offsets_keep_the_first_index_of_each_letter() {
+        let ordered = ["1999", "apple", "Apple 2", "banana", "échelle"];
+        let at = |letter, offset| LetterOffset { letter, offset };
+        assert_eq!(
+            letter_offsets(ordered),
+            [at('#', 0), at('A', 1), at('B', 3)]
+        );
+        assert!(letter_offsets([]).is_empty());
+    }
+
+    #[test]
+    fn a_jump_letter_is_read_off_the_lowercased_first_character() {
+        assert_eq!(jump_letter("İstanbul"), 'I');
+        assert_eq!(jump_letter("zebra"), 'Z');
+        assert_eq!(jump_letter(""), '#');
+        assert_eq!(jump_letter("(untitled)"), '#');
+    }
 
     #[test]
     fn quality_names_what_is_known() {

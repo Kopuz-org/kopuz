@@ -75,6 +75,7 @@ async fn upsert_track(
     let khz = t.khz as i64;
     let bitrate = t.bitrate as i64;
     let bit_depth = i64::from(t.bit_depth);
+    let bpm = t.bpm.map(f64::from);
     let track_number = t.track_number.map(|n| n as i64);
     let disc_number = t.disc_number.map(|n| n as i64);
     let rg_track_gain = t.replay_gain.track_gain_db.map(f64::from);
@@ -88,16 +89,16 @@ async fn upsert_track(
         "INSERT INTO tracks \
                (source, track_key, path, service, source_album_id, title, artist, album, duration, \
                 khz, bitrate, track_number, disc_number, cover_path, added_at, \
-                rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, explicit, plays, bit_depth) \
+                rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, explicit, plays, bit_depth, bpm) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
-                     CASE WHEN ?4 IS NULL THEN 0 ELSE unixepoch() END, ?15, ?16, ?17, ?18, ?19, ?20, ?21) \
+                     CASE WHEN ?4 IS NULL THEN 0 ELSE unixepoch() END, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22) \
              ON CONFLICT(source, track_key) DO UPDATE SET \
                path=?3, service=?4, \
                source_album_id=CASE WHEN ?5 != '' THEN ?5 ELSE tracks.source_album_id END, \
                title=?6, artist=?7, album=?8, duration=?9, \
                khz=?10, bitrate=?11, track_number=?12, disc_number=?13, cover_path=?14, \
                rg_track_gain=?15, rg_track_peak=?16, rg_album_gain=?17, rg_album_peak=?18, \
-               explicit=MAX(tracks.explicit, ?19), plays=COALESCE(?20, tracks.plays), bit_depth=?21 \
+               explicit=MAX(tracks.explicit, ?19), plays=COALESCE(?20, tracks.plays), bit_depth=?21, bpm=?22 \
              RETURNING rowid_pk AS \"pk!: i64\"",
         src,
         track_key,
@@ -119,7 +120,8 @@ async fn upsert_track(
         rg_album_peak,
         explicit,
         t.plays,
-        bit_depth
+        bit_depth,
+        bpm
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -382,7 +384,7 @@ pub async fn upsert_albums(
     albums: &[Album],
 ) -> Result<(), DbError> {
     let src = source.as_str();
-    let mut tx = pool.begin().await?;
+    let mut tx = super::begin_immediate(pool).await?;
     for a in albums {
         upsert_album(&mut tx, src, a).await?;
     }
@@ -392,7 +394,7 @@ pub async fn upsert_albums(
 
 /// The artist an unlinked album is billed to when every track credits several of the same artist rows, matched by row, never by name.
 async fn credited_album_artist(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    conn: &mut sqlx::SqliteConnection,
     src: &str,
     album_id: &str,
 ) -> Result<Option<i64>, DbError> {
@@ -403,7 +405,7 @@ async fn credited_album_artist(
     )
     .bind(src)
     .bind(album_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(conn)
     .await?;
     Ok(album_artist_among(&credits))
 }
@@ -430,7 +432,7 @@ fn album_artist_among(credits: &[(i64, i64)]) -> Option<i64> {
 }
 
 async fn upsert_album(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    conn: &mut sqlx::SqliteConnection,
     src: &str,
     a: &Album,
 ) -> Result<(), DbError> {
@@ -448,10 +450,10 @@ async fn upsert_album(
         .filter(|id| !id.is_empty());
     let artist_pk = match (billed.is_empty(), artist_id) {
         (true, _) => None,
-        (false, Some(id)) => Some(file_artist(tx, src, billed, Some(id)).await?),
-        (false, None) => match credited_album_artist(tx, src, &a.id).await? {
+        (false, Some(id)) => Some(file_artist(conn, src, billed, Some(id)).await?),
+        (false, None) => match credited_album_artist(conn, src, &a.id).await? {
             Some(pk) => Some(pk),
-            None => Some(file_artist(tx, src, billed, None).await?),
+            None => Some(file_artist(conn, src, billed, None).await?),
         },
     };
 
@@ -473,7 +475,7 @@ async fn upsert_album(
             manual,
             artist_pk
         )
-        .execute(&mut **tx)
+        .execute(conn)
         .await?;
     Ok(())
 }

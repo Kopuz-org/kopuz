@@ -41,9 +41,12 @@ fn read_box(data: &[u8], pos: usize) -> Option<(usize, usize, usize)> {
         if pos + 16 > data.len() {
             return None;
         }
-        let ext = u64be(data, pos + 8) as usize;
+        let ext = usize::try_from(u64be(data, pos + 8)).ok()?;
+        if ext < 16 {
+            return None;
+        }
         let body_start = pos + 16;
-        let body_end = pos + ext;
+        let body_end = pos.checked_add(ext)?;
         if body_end > data.len() {
             return None;
         }
@@ -397,14 +400,14 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
         let moof_start_pos = moof_pos as u64;
 
         let mdat_pos = moof_pos + moof_total;
-        let Some((_, _, mdat_total_size)) = read_box(data, mdat_pos) else {
+        let Some((mdat_body_start, mdat_body_end, mdat_total_size)) = read_box(data, mdat_pos)
+        else {
             break;
         };
         if box_type(data, mdat_pos) != MDAT {
             pos = moof_be;
             continue;
         }
-        let mdat_body_start = mdat_pos + 8;
         let mdat_payload_offset = mdat_body_start as u64;
 
         for (traf_pos, traf_bs, traf_be) in find_all_children(data, moof_bs, moof_be) {
@@ -456,7 +459,7 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
                 continue;
             }
 
-            let mdat_body_len = mdat_total_size.saturating_sub(8);
+            let mdat_body_len = mdat_body_end.saturating_sub(mdat_body_start);
             if mdat_body_start + mdat_body_len > data.len() {
                 continue;
             }
@@ -495,12 +498,13 @@ pub fn index_fmp4(data: &[u8]) -> Result<Fmp4Layout, String> {
     Ok(layout)
 }
 
-/// Relabel `enca`/`encv` as `mp4a` so the decoder reads the track as plain AAC.
-/// Only the 4-byte box type changes, so every offset is preserved.
-pub fn patch_init(buf: &mut [u8], layout: &Fmp4Layout) {
-    for pos in &layout.enca_positions {
+/// Set the 4-byte type of the sample entries at `positions` to `kind`: `mp4a`
+/// so the decoder reads the track as plain AAC, `enca` to index it again.
+/// Every offset is preserved.
+pub fn relabel(buf: &mut [u8], positions: &[usize], kind: &[u8; 4]) {
+    for &pos in positions {
         if pos + 8 <= buf.len() {
-            buf[pos + 4..pos + 8].copy_from_slice(b"mp4a");
+            buf[pos + 4..pos + 8].copy_from_slice(kind);
         }
     }
 }
@@ -735,8 +739,33 @@ const MDHD: u32 = u32::from_be_bytes(*b"mdhd");
 const MVHD: u32 = u32::from_be_bytes(*b"mvhd");
 const MEHD: u32 = u32::from_be_bytes(*b"mehd");
 
-/// `(timescale, duration)` from an `mdhd` or `mvhd` body, which share a layout.
-fn header_times(data: &[u8], body_start: usize, body_end: usize) -> Option<(u32, u64)> {
+/// Read a 32-bit (v0) or 64-bit (v1) MP4 duration field, rejecting each width's
+/// "unknown" sentinel (`0` or all ones) before widening.
+fn known_duration(data: &[u8], at: usize, wide: bool) -> Option<u64> {
+    if wide {
+        let raw = u64be(data, at);
+        (raw != 0 && raw != u64::MAX).then_some(raw)
+    } else {
+        let raw = u32be(data, at);
+        (raw != 0 && raw != u32::MAX).then_some(u64::from(raw))
+    }
+}
+
+/// Convert `duration` ticks at `timescale` Hz into a `Duration` without float
+/// rounding or panics.
+fn ticks_to_duration(timescale: u32, duration: u64) -> Option<std::time::Duration> {
+    if timescale == 0 || duration == 0 {
+        return None;
+    }
+    let scale = u64::from(timescale);
+    let secs = duration / scale;
+    let rem = u128::from(duration % scale);
+    let nanos = ((rem * 1_000_000_000) / u128::from(scale)) as u32;
+    Some(std::time::Duration::new(secs, nanos))
+}
+
+/// `(timescale, known_duration)` from an `mdhd` or `mvhd` body, which share a layout.
+fn header_times(data: &[u8], body_start: usize, body_end: usize) -> Option<(u32, Option<u64>)> {
     let wide = *data.get(body_start)? == 1;
     let (timescale_at, duration_at, duration_len) = if wide {
         (body_start + 20, body_start + 24, 8)
@@ -746,12 +775,10 @@ fn header_times(data: &[u8], body_start: usize, body_end: usize) -> Option<(u32,
     if duration_at + duration_len > body_end {
         return None;
     }
-    let duration = if wide {
-        u64be(data, duration_at)
-    } else {
-        u64::from(u32be(data, duration_at))
-    };
-    Some((u32be(data, timescale_at), duration))
+    Some((
+        u32be(data, timescale_at),
+        known_duration(data, duration_at, wide),
+    ))
 }
 
 /// The track's length, read from its init segment.
@@ -760,19 +787,13 @@ fn header_times(data: &[u8], body_start: usize, body_end: usize) -> Option<(u32,
 /// state the length in `mehd` instead, counted in `mvhd`'s timescale. Each is
 /// tried in turn.
 pub fn track_duration(data: &[u8]) -> Option<std::time::Duration> {
-    let usable = |timescale: u32, duration: u64| {
-        let known = duration != 0 && duration != u64::from(u32::MAX) && duration != u64::MAX;
-        (timescale != 0 && known)
-            .then(|| std::time::Duration::from_secs_f64(duration as f64 / f64::from(timescale)))
-    };
-
     let (moov_bs, moov_be) = find_deep(data, 0, data.len(), MOOV)?;
     let movie =
         find_child(data, moov_bs, moov_be, MVHD).and_then(|(bs, be, _)| header_times(data, bs, be));
 
     let media = find_deep(data, moov_bs, moov_be, MDHD)
         .and_then(|(bs, be)| header_times(data, bs, be))
-        .and_then(|(timescale, duration)| usable(timescale, duration));
+        .and_then(|(timescale, duration)| ticks_to_duration(timescale, duration?));
     if media.is_some() {
         return media;
     }
@@ -783,19 +804,15 @@ pub fn track_duration(data: &[u8]) -> Option<std::time::Duration> {
         if bs + 4 + len > be {
             return None;
         }
-        Some(if wide {
-            u64be(data, bs + 4)
-        } else {
-            u64::from(u32be(data, bs + 4))
-        })
+        known_duration(data, bs + 4, wide)
     });
     if let (Some((timescale, _)), Some(duration)) = (movie, fragments)
-        && let Some(found) = usable(timescale, duration)
+        && let Some(found) = ticks_to_duration(timescale, duration)
     {
         return Some(found);
     }
 
-    movie.and_then(|(timescale, duration)| usable(timescale, duration))
+    movie.and_then(|(timescale, duration)| ticks_to_duration(timescale, duration?))
 }
 
 #[cfg(test)]
@@ -1076,5 +1093,26 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0, "no cached tracks to check");
+    }
+
+    #[test]
+    fn v1_duration_accepts_u32_max_and_large_values_without_panicking() {
+        let mdhd_v1 = |timescale: u32, duration: u64| {
+            let mut body = vec![1, 0, 0, 0];
+            body.extend_from_slice(&[0u8; 16]);
+            body.extend_from_slice(&timescale.to_be_bytes());
+            body.extend_from_slice(&duration.to_be_bytes());
+            boxed(b"moov", &boxed(b"trak", &boxed(b"mdhd", &body)))
+        };
+
+        let d = track_duration(&mdhd_v1(1_000_000, u64::from(u32::MAX)))
+            .expect("u32::MAX is a valid 64-bit duration");
+        assert_eq!(d, std::time::Duration::new(4294, 967_295_000));
+
+        let huge = track_duration(&mdhd_v1(1, u64::MAX - 1))
+            .expect("u64::MAX - 1 at 1 Hz must convert without panicking");
+        assert_eq!(huge, std::time::Duration::new(u64::MAX - 1, 0));
+
+        assert!(track_duration(&mdhd_v1(1_000, u64::MAX)).is_none());
     }
 }

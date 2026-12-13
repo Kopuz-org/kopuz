@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use api::JobKind;
 use server::sources::Sources;
@@ -23,13 +23,6 @@ const KINDS: [JobKind; 3] = [
 /// How soon a sync held back by offline mode looks again.
 const OFFLINE_RECHECK: Duration = Duration::from_secs(60);
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-}
-
 pub fn stamp_key(kind: JobKind) -> Option<&'static str> {
     match kind {
         JobKind::LibrarySync => Some("synced:library"),
@@ -43,7 +36,11 @@ pub fn stamp_key(kind: JobKind) -> Option<&'static str> {
 pub async fn mark_synced(db: &db::Db, kind: JobKind, source: &config::Source) {
     let Some(key) = stamp_key(kind) else { return };
     if let Err(error) = db
-        .meta_put(key, source.as_str(), &unix_now().to_string())
+        .meta_put(
+            key,
+            source.as_str(),
+            &(utils::unix_now() as u64).to_string(),
+        )
         .await
     {
         tracing::warn!(%error, ?kind, "could not record the sync time");
@@ -78,7 +75,9 @@ async fn until_due(
     interval: Duration,
 ) -> Duration {
     match last_synced(db, kind, source).await {
-        Some(at) => interval.saturating_sub(Duration::from_secs(unix_now().saturating_sub(at))),
+        Some(at) => interval.saturating_sub(Duration::from_secs(
+            (utils::unix_now() as u64).saturating_sub(at),
+        )),
         None => Duration::ZERO,
     }
 }
@@ -166,12 +165,17 @@ impl Syncs {
 
 const RETRY_BLOCKED: Duration = Duration::from_secs(60);
 
-/// What re-arms the schedule: the source, the interval, and whether the source can sync at all.
-fn arm_key(config: &config::Settings, sources: &Sources) -> (config::Source, u32, bool) {
+/// What re-arms the schedule: the source, the interval, whether the source can sync at all, and
+/// whether it holds a credential, since a plugin source resolves before it is signed in.
+fn arm_key(config: &config::Settings, sources: &Sources) -> (config::Source, u32, bool, bool) {
     (
         sources.active.clone(),
         config.library.sync_interval_minutes,
         server::server_ops::ServerConn::resolve(sources).is_some(),
+        sources
+            .server
+            .as_ref()
+            .is_some_and(|server| server.access_token.is_some()),
     )
 }
 
@@ -289,6 +293,7 @@ mod tests {
             khz: 44,
             bitrate: 320,
             bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -306,7 +311,7 @@ mod tests {
     }
 
     async fn stamp_ago(db: &db::Db, kind: JobKind, ago: Duration) {
-        let at = super::unix_now() - ago.as_secs();
+        let at = utils::unix_now() as u64 - ago.as_secs();
         db.meta_put(stamp_key(kind).unwrap(), server().as_str(), &at.to_string())
             .await
             .unwrap();
@@ -614,6 +619,34 @@ mod tests {
         sources.send_modify(|sources| {
             if let Some(server) = Arc::make_mut(sources).server.as_mut() {
                 server.access_token = Some("cookie".into());
+            }
+        });
+        settle().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    /// A plugin source resolves with no token, so the token itself has to wake the schedule.
+    #[tokio::test(start_paused = true)]
+    async fn signing_a_plugin_source_in_rechecks_at_once() {
+        let signed_out = Sources {
+            active: server(),
+            server: Some(config::MusicServer::new_with_service(
+                "premium".into(),
+                String::new(),
+                config::MusicService::Plugin,
+            )),
+            ..Default::default()
+        };
+        let (_tx, rx) = watch::channel(config_every(60));
+        let (sources, srx) = watch::channel(Arc::new(signed_out));
+        let count = Arc::new(AtomicUsize::new(0));
+        let check = counting(count.clone());
+        tokio::spawn(drive(rx, srx, check));
+        settle().await;
+
+        sources.send_modify(|sources| {
+            if let Some(server) = Arc::make_mut(sources).server.as_mut() {
+                server.access_token = Some("token".into());
             }
         });
         settle().await;

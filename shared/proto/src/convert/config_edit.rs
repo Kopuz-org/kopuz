@@ -5,9 +5,10 @@ use super::service::{config_view_from_proto, config_view_to_proto};
 use crate::*;
 use config::{
     BackgroundEdit as Bg, BackgroundKey, CustomThemeOp as ThemeOp, DownloadsEdit as Dl,
-    DownloadsKey, IntegrationsEdit as In, IntegrationsKey, LibraryEdit as Li, LibraryKey,
-    LyricsEdit as Ly, LyricsKey, PlaybackEdit as Pb, PlaybackKey, RadioRegistryOp as RegistryOp,
-    SettingsEdit as Se, SpotifyEdit as Sp, SpotifyKey, SystemEdit as Sy, SystemKey, UiEdit, UiKey,
+    DownloadsKey, HubEdit as Hb, HubKey, IntegrationsEdit as In, IntegrationsKey,
+    LibraryEdit as Li, LibraryKey, LyricsEdit as Ly, LyricsKey, PlaybackEdit as Pb, PlaybackKey,
+    RadioRegistryOp as RegistryOp, SettingsEdit as Se, SpotifyEdit as Sp, SpotifyKey,
+    SystemEdit as Sy, SystemKey, UiEdit, UiKey,
 };
 use config_edit::Edit;
 
@@ -29,6 +30,7 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             PlaybackKey::AutoplayRadio => SettingKey::AutoplayRadio,
             PlaybackKey::SkipExplicit => SettingKey::SkipExplicit,
             PlaybackKey::PauseWatchHistory => SettingKey::PauseWatchHistory,
+            PlaybackKey::SmartCrossfade => SettingKey::SmartCrossfade,
         },
         K::Ui(key) => match key {
             UiKey::Theme => SettingKey::Theme,
@@ -53,8 +55,8 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
         },
         K::Lyrics(key) => match key {
             LyricsKey::PreferLocalLyrics => SettingKey::PreferLocalLyrics,
-            LyricsKey::EnableMusixmatchLyrics => SettingKey::EnableMusixmatchLyrics,
             LyricsKey::RomanizeLyrics => SettingKey::RomanizeLyrics,
+            LyricsKey::PreferWordSyncedLyrics => SettingKey::PreferWordSyncedLyrics,
             LyricsKey::LyricsOffsetMs => SettingKey::LyricsOffsetMs,
             LyricsKey::LyricsOffsetAuto => SettingKey::LyricsOffsetAuto,
             LyricsKey::LyricsDepthBlur => SettingKey::LyricsDepthBlur,
@@ -83,6 +85,12 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
         K::Spotify(key) => match key {
             SpotifyKey::SpotifyBrowser => SettingKey::SpotifyBrowser,
             SpotifyKey::SpotifyPreferActiveDevice => SettingKey::SpotifyPreferActiveDevice,
+        },
+        K::Hub(key) => match key {
+            HubKey::HubUrl => SettingKey::HubUrl,
+            HubKey::HubSyncEnabled => SettingKey::HubSyncEnabled,
+            HubKey::HubRemoteControlEnabled => SettingKey::HubRemoteControlEnabled,
+            HubKey::HubPublicRemoteControlEnabled => SettingKey::HubPublicRemoteControlEnabled,
         },
         K::System(key) => match key {
             SystemKey::TracingEnabled => SettingKey::TracingEnabled,
@@ -113,6 +121,7 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::AutoplayRadio => K::Playback(PlaybackKey::AutoplayRadio),
         SettingKey::SkipExplicit => K::Playback(PlaybackKey::SkipExplicit),
         SettingKey::PauseWatchHistory => K::Playback(PlaybackKey::PauseWatchHistory),
+        SettingKey::SmartCrossfade => K::Playback(PlaybackKey::SmartCrossfade),
         SettingKey::Theme => K::Ui(UiKey::Theme),
         SettingKey::LiveThemePath => K::Ui(UiKey::LiveThemePath),
         SettingKey::CustomThemes => K::Ui(UiKey::CustomThemes),
@@ -131,8 +140,8 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::CoverArtBlur => K::Background(BackgroundKey::CoverArtBlur),
         SettingKey::CustomBackgroundPath => K::Background(BackgroundKey::CustomBackgroundPath),
         SettingKey::PreferLocalLyrics => K::Lyrics(LyricsKey::PreferLocalLyrics),
-        SettingKey::EnableMusixmatchLyrics => K::Lyrics(LyricsKey::EnableMusixmatchLyrics),
         SettingKey::RomanizeLyrics => K::Lyrics(LyricsKey::RomanizeLyrics),
+        SettingKey::PreferWordSyncedLyrics => K::Lyrics(LyricsKey::PreferWordSyncedLyrics),
         SettingKey::LyricsOffsetMs => K::Lyrics(LyricsKey::LyricsOffsetMs),
         SettingKey::LyricsOffsetAuto => K::Lyrics(LyricsKey::LyricsOffsetAuto),
         SettingKey::LyricsDepthBlur => K::Lyrics(LyricsKey::LyricsDepthBlur),
@@ -159,6 +168,10 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::DownloaderOptions => K::Downloads(DownloadsKey::DownloaderOptions),
         SettingKey::SpotifyBrowser => K::Spotify(SpotifyKey::SpotifyBrowser),
         SettingKey::SpotifyPreferActiveDevice => K::Spotify(SpotifyKey::SpotifyPreferActiveDevice),
+        SettingKey::HubUrl => K::Hub(HubKey::HubUrl),
+        SettingKey::HubSyncEnabled => K::Hub(HubKey::HubSyncEnabled),
+        SettingKey::HubRemoteControlEnabled => K::Hub(HubKey::HubRemoteControlEnabled),
+        SettingKey::HubPublicRemoteControlEnabled => K::Hub(HubKey::HubPublicRemoteControlEnabled),
         SettingKey::TracingEnabled => K::System(SystemKey::TracingEnabled),
         SettingKey::AutoCheckUpdates => K::System(SystemKey::AutoCheckUpdates),
         SettingKey::MinimizeToTray => K::System(SystemKey::MinimizeToTray),
@@ -188,6 +201,7 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Pb::AutoplayRadio(value) => Edit::AutoplayRadio(value),
             Pb::SkipExplicit(value) => Edit::SkipExplicit(value),
             Pb::PauseWatchHistory(value) => Edit::PauseWatchHistory(value),
+            Pb::SmartCrossfade(value) => Edit::SmartCrossfade(value),
         },
         Se::Ui(edit) => match edit {
             UiEdit::Theme(value) => Edit::Theme(value),
@@ -226,8 +240,8 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
         },
         Se::Lyrics(edit) => match edit {
             Ly::PreferLocalLyrics(value) => Edit::PreferLocalLyrics(value),
-            Ly::EnableMusixmatchLyrics(value) => Edit::EnableMusixmatchLyrics(value),
             Ly::RomanizeLyrics(value) => Edit::RomanizeLyrics(value),
+            Ly::PreferWordSyncedLyrics(value) => Edit::PreferWordSyncedLyrics(value),
             Ly::LyricsOffsetMs(value) => Edit::LyricsOffsetMs(value),
             Ly::LyricsOffsetAuto(value) => Edit::LyricsOffsetAuto(value),
             Ly::LyricsDepthBlur(value) => Edit::LyricsDepthBlur(value),
@@ -278,6 +292,12 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Sp::SpotifyBrowser(value) => Edit::SpotifyBrowser(OptionalString { value }),
             Sp::SpotifyPreferActiveDevice(value) => Edit::SpotifyPreferActiveDevice(value),
         },
+        Se::Hub(edit) => match edit {
+            Hb::HubUrl(value) => Edit::HubUrl(value),
+            Hb::HubSyncEnabled(value) => Edit::HubSyncEnabled(value),
+            Hb::HubRemoteControlEnabled(value) => Edit::HubRemoteControlEnabled(value),
+            Hb::HubPublicRemoteControlEnabled(value) => Edit::HubPublicRemoteControlEnabled(value),
+        },
         Se::System(edit) => match edit {
             Sy::TracingEnabled(value) => Edit::TracingEnabled(value),
             Sy::AutoCheckUpdates(value) => Edit::AutoCheckUpdates(value),
@@ -322,6 +342,7 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::AutoplayRadio(value) => Se::Playback(Pb::AutoplayRadio(value)),
         Edit::SkipExplicit(value) => Se::Playback(Pb::SkipExplicit(value)),
         Edit::PauseWatchHistory(value) => Se::Playback(Pb::PauseWatchHistory(value)),
+        Edit::SmartCrossfade(value) => Se::Playback(Pb::SmartCrossfade(value)),
         Edit::Theme(value) => Se::Ui(UiEdit::Theme(value)),
         Edit::LiveThemePath(value) => Se::Ui(UiEdit::LiveThemePath(value)),
         Edit::CustomThemes(value) => Se::Ui(UiEdit::CustomThemes(match value.op? {
@@ -350,8 +371,8 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::CoverArtBlur(value) => Se::Background(Bg::CoverArtBlur(byte(value))),
         Edit::CustomBackgroundPath(value) => Se::Background(Bg::CustomBackgroundPath(value)),
         Edit::PreferLocalLyrics(value) => Se::Lyrics(Ly::PreferLocalLyrics(value)),
-        Edit::EnableMusixmatchLyrics(value) => Se::Lyrics(Ly::EnableMusixmatchLyrics(value)),
         Edit::RomanizeLyrics(value) => Se::Lyrics(Ly::RomanizeLyrics(value)),
+        Edit::PreferWordSyncedLyrics(value) => Se::Lyrics(Ly::PreferWordSyncedLyrics(value)),
         Edit::LyricsOffsetMs(value) => Se::Lyrics(Ly::LyricsOffsetMs(value)),
         Edit::LyricsOffsetAuto(value) => Se::Lyrics(Ly::LyricsOffsetAuto(value)),
         Edit::LyricsDepthBlur(value) => Se::Lyrics(Ly::LyricsDepthBlur(value)),
@@ -395,6 +416,12 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         )),
         Edit::SpotifyBrowser(value) => Se::Spotify(Sp::SpotifyBrowser(value.value)),
         Edit::SpotifyPreferActiveDevice(value) => Se::Spotify(Sp::SpotifyPreferActiveDevice(value)),
+        Edit::HubUrl(value) => Se::Hub(Hb::HubUrl(value)),
+        Edit::HubSyncEnabled(value) => Se::Hub(Hb::HubSyncEnabled(value)),
+        Edit::HubRemoteControlEnabled(value) => Se::Hub(Hb::HubRemoteControlEnabled(value)),
+        Edit::HubPublicRemoteControlEnabled(value) => {
+            Se::Hub(Hb::HubPublicRemoteControlEnabled(value))
+        }
         Edit::TracingEnabled(value) => Se::System(Sy::TracingEnabled(value)),
         Edit::AutoCheckUpdates(value) => Se::System(Sy::AutoCheckUpdates(value)),
         Edit::MinimizeToTray(value) => Se::System(Sy::MinimizeToTray(value)),
