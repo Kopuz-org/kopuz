@@ -396,6 +396,14 @@ impl LibraryService {
             .tracks_by_keys(&source, &keys)
             .await
             .map_err(db_error)?;
+        // A song played from the catalog is in the history but not the library; the queue and
+        // what was browsed keep it, so the history does not skip what is playing.
+        let missing: Vec<reader::Track> = keys
+            .iter()
+            .filter(|key| !rows.iter().any(|track| track.id.key() == key.as_str()))
+            .filter_map(|key| self.transient_track(key))
+            .collect();
+        rows.extend(missing);
         self.keep_offline(&mut rows);
         let ordered: Vec<_> = keys
             .iter()

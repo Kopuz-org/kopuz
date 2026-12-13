@@ -1486,6 +1486,38 @@ mod tests {
         }
     }
 
+    /// A song played from the catalog is recorded in the history but never stored as a library
+    /// row; the history still lists it while the transient cache holds it.
+    #[tokio::test]
+    async fn recent_tracks_lists_a_catalog_song_the_library_never_stored() {
+        let (_dir, library) = seeded_library().await;
+        let source = config::Source::default();
+        let first = track(0, "Ada");
+        for key in [first.id.key().into_owned(), "vid-1".to_owned()] {
+            library
+                .db
+                .push_recent(&source, &key)
+                .await
+                .expect("record play");
+        }
+        let page = Page {
+            offset: 0,
+            limit: 10,
+        };
+
+        let before = library.recent_tracks(page).await.expect("recents");
+        assert_eq!(before.items.len(), 1, "an unknown key has nothing to show");
+
+        library.register_transient(&[remote("vid-1")]);
+        let after = library.recent_tracks(page).await.expect("recents");
+        let titles: Vec<_> = after
+            .items
+            .iter()
+            .map(|track| track.title.as_str())
+            .collect();
+        assert_eq!(titles, ["remote vid-1", first.title.as_str()]);
+    }
+
     /// Holds one album, playlist and track the library has never seen, and nothing else.
     struct FakeCatalog;
 
