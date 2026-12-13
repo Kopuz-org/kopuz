@@ -430,26 +430,39 @@ extension View {
     /// The scroll view stays inside the column and only stops clipping: extending it into the
     /// side safe areas makes the page as wide as the window, and opening the inspector then
     /// pushes the split view past the window's edges.
-    @ViewBuilder
     func shelfOverflow(margin: CGFloat = 28) -> some View {
-        if #available(macOS 26.0, *) {
-            contentMargins(.horizontal, margin, for: .scrollContent)
-                .scrollClipDisabled()
-        } else {
-            contentMargins(.horizontal, margin, for: .scrollContent)
-        }
+        modifier(ShelfMargins(margin: margin))
+    }
+}
+
+private struct ShelfMargins: ViewModifier {
+    @Environment(\.windowIsFullScreen) private var fullScreen
+    let margin: CGFloat
+
+    func body(content: Content) -> some View {
+        // In full screen the gutter belongs outside the scroll view, even halfway through a row.
+        content.contentMargins(.horizontal, fullScreen ? 0 : margin, for: .scrollContent)
+            .scrollClipDisabled(overflow)
+            .padding(.horizontal, fullScreen ? margin : 0)
+    }
+
+    private var overflow: Bool {
+        if #available(macOS 26.0, *) { return !fullScreen }
+        return false
     }
 }
 
 /// A titled, horizontally scrolling row of content, the way Music lays out its shelves.
 struct Shelf<Content: View>: View {
     let title: LocalizedStringKey
+    var tileWidth: CGFloat = 170
     /// Opens the shelf's full page; the title then shows a chevron and becomes a link.
     var seeAll: (() -> Void)?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var metrics = Metrics()
     @State private var hovering = false
+    @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     private struct Metrics: Equatable {
@@ -467,7 +480,7 @@ struct Shelf<Content: View>: View {
             header
                 .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 18) {
+                LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: metrics.visible, tile: tileWidth) : 18) {
                     content
                 }
                 .scrollTargetLayout()
@@ -558,6 +571,14 @@ struct Shelf<Content: View>: View {
             position.scrollTo(x: target - metrics.leading)
         }
     }
+}
+
+/// Distribute a small remainder between covers so the last tile meets the page margin.
+func shelfSpacing(width: CGFloat, tile: CGFloat) -> CGFloat {
+    let count = floor((width + 14) / (tile + 14))
+    guard count >= 2 else { return 18 }
+    let gap = (width - count * tile) / (count - 1)
+    return gap <= 34 ? gap : 18
 }
 
 /// A large page title with optional trailing controls, for pages without a header image.

@@ -232,6 +232,13 @@ import SwiftUI
     #expect(VideoIndex(bytes, total: 4069) == nil)
 }
 
+@Test func fullScreenShelvesDistributeSpareSpaceWithoutResizingCovers() {
+    #expect(shelfSpacing(width: 1367, tile: 170) * 6 + 7 * 170 == 1367)
+    #expect(shelfSpacing(width: 1170, tile: 150) == 20)
+    #expect(shelfSpacing(width: 0, tile: 170) == 18)
+    #expect(shelfSpacing(width: 480, tile: 170) == 18)
+}
+
 @Test @MainActor func homeBannerFollowsPlaybackWithoutWaitingForHistory() throws {
     let old = Album.with {
         $0.id = "old"

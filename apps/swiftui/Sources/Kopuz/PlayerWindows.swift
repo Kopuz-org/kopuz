@@ -1,10 +1,60 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var windowIsFullScreen = false
+}
+
+/// The library and detached player can be on different displays and in different Spaces.
+struct WindowLayout: ViewModifier {
+    @State private var fullScreen = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.windowIsFullScreen, fullScreen)
+            .background(FullScreenReader(fullScreen: $fullScreen))
+    }
+}
+
+private struct FullScreenReader: NSViewRepresentable {
+    @Binding var fullScreen: Bool
+
+    func makeNSView(context: Context) -> Reader {
+        let reader = Reader()
+        reader.fullScreen = $fullScreen
+        return reader
+    }
+
+    func updateNSView(_ view: Reader, context: Context) { view.fullScreen = $fullScreen }
+
+    final class Reader: NSView {
+        var fullScreen: Binding<Bool>?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+            for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                center.addObserver(self, selector: #selector(refresh(_:)), name: name, object: window)
+            }
+            DispatchQueue.main.async { [weak self] in self?.refresh(nil) }
+        }
+
+        @objc private func refresh(_ notification: Notification?) {
+            guard let window else { return }
+            fullScreen?.wrappedValue = window.styleMask.contains(.fullScreen)
+        }
+    }
+}
+
 struct PlayerWindows: Scene {
     var body: some Scene {
         Window("Mini Player", id: "mini") {
             MiniPlayer()
                 .modifier(AppAppearance())
+                .background(MiniPlayerSpace())
         }
         .windowResizability(.contentSize)
         .windowLevel(.floating)
@@ -14,14 +64,33 @@ struct PlayerWindows: Scene {
         Window("Now Playing", id: "presentation") {
             NowPlayingView(separateWindow: true)
                 .modifier(AppAppearance())
+                .modifier(WindowLayout())
                 .frame(minWidth: 800, minHeight: 560)
-                .ignoresSafeArea()
                 .background(OtherDisplay())
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 720)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+    }
+}
+
+/// A floating level alone leaves the mini player on the desktop behind a full-screen window.
+struct MiniPlayerSpace: NSViewRepresentable {
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
+
+    final class Marker: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            var behavior = window.collectionBehavior
+            behavior.subtract([.fullScreenPrimary, .fullScreenNone, .canJoinAllSpaces])
+            behavior.formUnion([.fullScreenAuxiliary, .moveToActiveSpace])
+            window.collectionBehavior = behavior
+        }
     }
 }
 
@@ -96,6 +165,8 @@ struct WindowButtonInset: NSViewRepresentable {
 
     final class Reader: NSView {
         var inset: Binding<CGFloat>?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
