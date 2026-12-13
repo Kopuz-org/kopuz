@@ -135,6 +135,12 @@ struct VideoIndex {
     }
 
     init?(_ bytes: Data, total: UInt64) {
+        var needsMore = false
+        self.init(bytes, total: total, needsMore: &needsMore)
+    }
+
+    init?(_ bytes: Data, total: UInt64, needsMore: inout Bool) {
+        needsMore = false
         var cursor = 0
         func integer(_ width: Int) -> UInt64 {
             defer { cursor += width }
@@ -143,26 +149,32 @@ struct VideoIndex {
         var sawMovie = false
         while cursor + 8 <= bytes.count {
             let start = cursor
-            let size = Int(integer(4))
-            guard size >= 8, start + size <= bytes.count else { return nil }
-            let end = start + size
+            var size = integer(4)
             let type = integer(4)
+            if type == 0x6d646174 { return nil } // mdat, fall back to the whole file
+            if size == 1 {
+                guard cursor + 8 <= bytes.count else { needsMore = true; return nil }
+                size = integer(8)
+            }
+            guard size >= UInt64(cursor - start), UInt64(start) <= total, size <= total - UInt64(start) else { return nil }
+            guard size <= UInt64(bytes.count - start) else { needsMore = true; return nil }
+            let end = start + Int(size)
             if type == 0x6d6f6f76 { sawMovie = true } // moov
             guard type == 0x73696478 else { cursor = end; continue } // sidx
-            guard sawMovie, size >= 32 else { return nil }
+            guard sawMovie, end - cursor >= 24 else { return nil }
             let version = integer(4) >> 24
-            guard version <= 1, version == 0 || size >= 40 else { return nil }
+            guard version <= 1, version == 0 || end - cursor >= 28 else { return nil }
             cursor += 4 // reference ID
             let scale = Double(integer(4))
             let width = version == 0 ? 4 : 8
-            cursor += width // timestamps in each independent clip start at zero
+            let earliest = integer(width)
             let skip = integer(width)
             guard scale > 0, total >= UInt64(end), skip <= total - UInt64(end) else { return nil }
             var offset = UInt64(end) + skip
             let count = Int(integer(4) & 0xffff)
             guard count > 0, count <= (end - cursor) / 12 else { return nil }
             var entries: [Segment] = []
-            var time = 0.0
+            var time = Double(earliest) / scale
             for _ in 0..<count {
                 let length = integer(4)
                 let duration = Double(integer(4)) / scale
@@ -178,6 +190,7 @@ struct VideoIndex {
             segments = entries
             return
         }
+        needsMore = UInt64(bytes.count) < total
         return nil
     }
 }
@@ -201,9 +214,28 @@ final class VideoSession {
     }
 
     func prepare() async throws {
-        let header = try await api.getVideo(.with { $0.key = key; $0.length = 65536 })
-        try Task.checkCancellation()
-        if header.hasTotal { index = VideoIndex(header.data, total: header.total) }
+        var header = Data()
+        var limit: UInt64 = 2 * 1024 * 1024
+        var length: UInt64 = 65536
+        // A non-indexed file or a source returning tiny ranges must not delay playback indefinitely.
+        for _ in 0..<8 {
+            guard header.count < limit else { return }
+            let start = UInt64(header.count)
+            let chunk = try await api.getVideo(.with {
+                $0.key = key
+                $0.start = start
+                $0.length = min(length, limit - start)
+            })
+            try Task.checkCancellation()
+            guard chunk.hasTotal, chunk.start == start, !chunk.data.isEmpty,
+                  chunk.data.count <= limit - start else { return }
+            limit = min(limit, chunk.total)
+            header.append(chunk.data)
+            var needsMore = false
+            index = VideoIndex(header, total: chunk.total, needsMore: &needsMore)
+            if !needsMore { return }
+            length = min(limit, length * 2)
+        }
     }
 
     func close() {
@@ -253,6 +285,10 @@ final class VideoSession {
         if let error = current.feed.failure { throw error }
         let item = current.item
         if item.status == .failed { throw item.error ?? URLError(.cannotDecodeContentData) }
+        if let index, position < index.segments[desired].start {
+            player.pause()
+            return
+        }
         if player.rate != rate { player.rate = rate }
         guard item.status == .readyToPlay else { return }
         let local = position - (index?.segments[current.number].start ?? 0)

@@ -311,3 +311,38 @@ import SwiftUI
     let values = try JSONDecoder().decode([String: String].self, from: data)
     #expect(values == ["kind": "folder", "id": "1", "name": "F"])
 }
+
+@Test func wordTimingKeepsProviderSpacingAndHighlightsOnlyElapsedChunks() {
+    let line = Kopuz_V1_LyricLine.with {
+        $0.chunks = [.with { $0.text = "one "; $0.startMs = 100 }, .with { $0.text = "two"; $0.startMs = 500 }]
+    }
+    let first = line.highlighted(at: 100)
+    #expect(String(first.characters) == "one two")
+    #expect(first.runs.count == 2)
+    #expect(line.highlighted(at: 500).runs.count == 1)
+}
+
+@Test func videoIndexReadsLargeBoxesAndPresentationTime() throws {
+    var bytes = Data()
+    func word(_ value: UInt32) {
+        withUnsafeBytes(of: value.bigEndian) { bytes.append(contentsOf: $0) }
+    }
+    word(1)
+    bytes.append(Data("moov".utf8))
+    word(0)
+    word(70000)
+    bytes.append(Data(count: 70000 - bytes.count))
+    word(1)
+    bytes.append(Data("sidx".utf8))
+    for value: UInt32 in [0, 60, 0x01000000, 1, 1000, 0, 2500, 0, 0, 1, 500, 4000, 0x90000000] {
+        word(value)
+    }
+    var needsMore = false
+    #expect(VideoIndex(bytes.prefix(65536), total: 70560, needsMore: &needsMore) == nil)
+    #expect(needsMore)
+    let index = try #require(VideoIndex(bytes, total: 70560))
+    #expect(index.segments.first?.start == 2.5)
+    #expect(index.segments.first?.offset == 70060)
+    bytes[8] = 0xff
+    #expect(VideoIndex(bytes, total: .max) == nil)
+}

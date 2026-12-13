@@ -488,6 +488,7 @@ private struct SyncedLyrics: View {
                                 line: lines[index],
                                 large: large,
                                 style: style(index),
+                                delay: delay,
                                 seek: {
                                     guard daemon.track?.seekable != false else { return }
                                     daemon.seek(to: Double(lines[index].startMs) / 1000 + delay)
@@ -579,8 +580,23 @@ private struct SyncedLyrics: View {
         let distance = abs(index - active)
         let passed = index < active
         let opacity = browsing ? (passed ? 0.5 : 0.6) : (passed ? 0.22 : max(0.42 - Double(distance - 1) * 0.04, 0.24))
-        let blur = browsing || reduceMotion ? 0 : min(CGFloat(distance), large ? 7 : 5) * (large ? 1 : 0.8)
+        let config = Preferences.shared.config
+        let strength = CGFloat(config.lyricsDepthBlurStrength) / 100
+        let blur = browsing || reduceMotion || !config.lyricsDepthBlur ? 0
+            : min(CGFloat(distance), large ? 7 : 5) * (large ? 1 : 0.8) * strength
         return .init(current: false, browsing: browsing, opacity: opacity, blur: blur)
+    }
+}
+
+extension Kopuz_V1_LyricLine {
+    func highlighted(at time: UInt64) -> AttributedString {
+        var result = AttributedString()
+        for chunk in chunks {
+            var word = AttributedString(chunk.text)
+            if chunk.startMs > time { word.foregroundColor = Color.primary.opacity(0.38) }
+            result += word
+        }
+        return result
     }
 }
 
@@ -596,6 +612,7 @@ private struct LyricLineView: View {
     let line: Kopuz_V1_LyricLine?
     let large: Bool
     let style: Style
+    var delay: TimeInterval = 0
     let seek: () -> Void
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -603,9 +620,18 @@ private struct LyricLineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let line, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
-                Text(line.text)
-                    .font(LyricsType.font(large: large))
-                    .lineSpacing(large ? 4 : 2)
+                Group {
+                    if style.current, Preferences.shared.config.preferWordSyncedLyrics, !line.chunks.isEmpty {
+                        TimelineView(.playhead(every: 0.06, paused: !Daemon.shared.playing || !lyricsInView(large: large))) { _ in
+                            let time = UInt64(max(0, Daemon.shared.position() - delay) * 1000)
+                            Text(line.highlighted(at: time))
+                        }
+                    } else {
+                        Text(line.text)
+                    }
+                }
+                .font(LyricsType.font(large: large))
+                .lineSpacing(large ? 4 : 2)
                 if line.hasRomanized, !line.romanized.isEmpty {
                     Text(line.romanized)
                         .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))

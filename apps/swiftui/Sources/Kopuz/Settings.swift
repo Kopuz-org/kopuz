@@ -818,6 +818,15 @@ private struct LyricsSettings: View {
                 }
                 .setting(.romanizeLyrics)
             }
+            Section("Display") {
+                Toggle("Blur inactive lines", isOn: preferences.binding(\.lyricsDepthBlur) { .lyricsDepthBlur($0) })
+                    .setting(.lyricsDepthBlur)
+                Stepper("Blur strength: \(config.lyricsDepthBlurStrength)%",
+                        value: preferences.binding(\.lyricsDepthBlurStrength) { .lyricsDepthBlurStrength($0) },
+                        in: 10...200, step: 10)
+                    .disabled(!config.lyricsDepthBlur)
+                    .setting(.lyricsDepthBlurStrength)
+            }
             Section("Timing") {
                 Toggle(isOn: preferences.binding(\.lyricsOffsetAuto) { .lyricsOffsetAuto($0) }) {
                     Text("Adjust timing automatically")
@@ -834,6 +843,7 @@ private struct LyricsSettings: View {
                             .monospacedDigit()
                     }
                 }
+                .disabled(config.lyricsOffsetAuto)
                 .setting(.lyricsOffsetMs)
             }
         }
