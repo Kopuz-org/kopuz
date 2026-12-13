@@ -141,68 +141,114 @@ struct Sidebar: View {
     private var shell: Shell { .shared }
     @AppStorage("sidebar.library") private var libraryExpanded = true
     @AppStorage("sidebar.playlists") private var playlistsExpanded = true
+    @State private var expandedFolders: Set<String> = []
+    @State private var iconInset: CGFloat = 18
+    @State private var titleInset: CGFloat = 45
 
     var body: some View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
             SourceMenu()
-            Section {
-                rows(listen)
-            }
-            Section("Library", isExpanded: $libraryExpanded) {
-                rows(library)
-            }
+            rows(listen)
+            sectionToggle(fluent("library"), expanded: $libraryExpanded)
+            if libraryExpanded { rows(library) }
             PinnedSection()
-            Section(isExpanded: $playlistsExpanded) {
+            HStack(spacing: 8) {
+                sectionToggle(fluent("playlists"), expanded: $playlistsExpanded)
+                if daemon.capabilities.folders {
+                    Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("New Folder")
+                }
+                if daemon.capabilities.playlists != .none {
+                    Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("New Playlist")
+                }
+            }
+            .selectionDisabled()
+            if playlistsExpanded {
                 rows([.playlists])
                 let filed = Set(daemon.folders.flatMap(\.playlistIds))
                 ForEach(daemon.folders, id: \.id) { folder in
-                    let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
-                    DisclosureGroup {
-                        ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
-                    } label: {
-                        Label {
-                            Text(folder.name)
-                        } icon: {
-                            SidebarIcon(symbol: "folder")
+                    let expanded = expandedFolders.contains(folder.id)
+                    // A native DisclosureGroup reserves a leading arrow for every row in the list.
+                    HStack(spacing: 4) {
+                        Label { Text(folder.name) } icon: { SidebarIcon(symbol: "folder") }
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
+                            .onTapGesture { shell.open(.playlistFolder(folder.id)) }
+                        if !folder.playlistIds.isEmpty {
+                            Button {
+                                if expanded { expandedFolders.remove(folder.id) }
+                                else { expandedFolders.insert(folder.id) }
+                            } label: {
+                                Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 22, height: 24)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(expanded ? "Collapse folder" : "Expand folder")
                         }
-                        .lineLimit(1)
-                        .onTapGesture { shell.open(.playlistFolder(folder.id)) }
-                        .contextMenu { FolderMenu(folder: folder) }
+                    }
+                    .contextMenu { FolderMenu(folder: folder) }
+                    if expanded {
+                        let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
+                        ForEach(members, id: \.id) { playlist in
+                            PlaylistRow(playlist: playlist).padding(.leading, 18)
+                        }
                     }
                 }
                 ForEach(daemon.playlists.filter { !filed.contains($0.id) }, id: \.id) { playlist in
                     PlaylistRow(playlist: playlist)
                 }
-            } header: {
-                HStack {
-                    Text("Playlists")
-                    Spacer()
-                    if daemon.capabilities.folders {
-                        Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .help("New Folder")
-                    }
-                    if daemon.capabilities.playlists != .none {
-                        Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
-                            .help("New Playlist")
-                    }
-                }
             }
         }
         .listStyle(.sidebar)
-        .bottomBar { SidebarStatus() }
+        // The native list can reserve a second gutter even with overlay scrollers preferred.
+        .scrollIndicators(.never, axes: .vertical)
+        .bottomBar {
+            SidebarStatus()
+                .labelStyle(FooterLabelStyle(iconInset: iconInset, titleInset: titleInset))
+        }
+        .coordinateSpace(name: "sidebar")
+    }
+
+    // Native macOS sidebar sections insert a fixed gap above every header.
+    private func sectionToggle(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button { expanded.wrappedValue.toggle() } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.forward")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .selectionDisabled()
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
     }
 
     private func rows(_ destinations: [Destination]) -> some View {
         ForEach(destinations, id: \.self) { destination in
             Label {
                 Text(destination.title)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar")).minX } action: { x in
+                        if destination == .home, x > 0 { titleInset = x }
+                    }
             } icon: {
                 SidebarIcon(symbol: destination.symbol)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar")).minX } action: { x in
+                        if destination == .home, x > 0 { iconInset = x }
+                    }
             }
             .lineLimit(1)
             .tag(destination)
@@ -357,11 +403,10 @@ private struct FooterRowStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .labelStyle(FooterLabelStyle())
             .lineLimit(1)
             .foregroundStyle(enabled && hovering ? .primary : .secondary)
             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.horizontal, 8)
+            .padding(.trailing, 8)
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(.quaternary.opacity(configuration.isPressed ? 1 : enabled && hovering ? 0.6 : 0))
@@ -372,12 +417,17 @@ private struct FooterRowStyle: ButtonStyle {
 }
 
 private struct FooterLabelStyle: LabelStyle {
+    // Native sidebar rows change their indentation with the system sidebar icon size.
+    let iconInset: CGFloat
+    let titleInset: CGFloat
+
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: titleInset - iconInset - 20) {
             configuration.icon
                 .frame(width: 20)
             configuration.title
         }
+        .padding(.leading, iconInset - 10)
     }
 }
 
@@ -436,19 +486,21 @@ struct SourceMenu: View {
             }
             Button("Settings…") { openSettings() }
         } label: {
-            HStack(spacing: 6) {
+            Label {
+                HStack(spacing: 6) {
+                    Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(stateColor)
                     .frame(width: 20)
-                    .padding(.leading, 3)
-                Text(daemon.activeSource?.name ?? String(localized: "No Source"))
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
             }
             .contentShape(.rect)
         }
