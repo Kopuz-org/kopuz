@@ -20,8 +20,8 @@ func fluentIfKey(_ text: String) -> String {
 enum Strings {
     private final class Catalog: Observable, Sendable {
         private let registrar = ObservationRegistrar()
-        private let messages = Mutex(parse(catalog("en") ?? ""))
-        var table: [String: String] {
+        private let messages = Mutex((language: "en", patterns: parse(catalog("en") ?? "")))
+        var table: (language: String, patterns: [String: String]) {
             get {
                 registrar.access(self, keyPath: \.table)
                 return messages.withLock { $0 }
@@ -34,7 +34,6 @@ enum Strings {
         }
     }
     private static let current = Catalog()
-    private static var table: [String: String] { current.table }
 
     static let directory: URL = {
         if let url = Bundle.main.url(forResource: "locales", withExtension: nil) { return url }
@@ -58,6 +57,7 @@ enum Strings {
         let parts = bare.split { $0 == "-" || $0 == "_" }
         guard let first = parts.first else { return nil }
         let code = first == "el" ? "gr" : String(first)
+        if code == "zh", parts.contains("hans") { return "zh-CN" }
         let codes = languages.keys.sorted()
         if let region = parts.dropFirst().last,
            let match = codes.first(where: { $0.lowercased() == "\(code)-\(region)" }) { return match }
@@ -65,31 +65,31 @@ enum Strings {
         return parts.count == 1 ? codes.first { $0.hasPrefix(code + "-") } : nil
     }
 
-    @MainActor private(set) static var selected = "en"
+    static var selected: String { current.table.language }
 
     @MainActor static func useLanguage(_ saved: String) {
         let code = (saved.isEmpty || saved == "auto"
             ? Locale.preferredLanguages.lazy.compactMap(language(for:)).first
             : language(for: saved)) ?? "en"
         guard code != selected else { return }
-        selected = code
         var merged = parse(catalog("en") ?? "")
         if code != "en" { merged.merge(parse(catalog(code) ?? "")) { _, localized in localized } }
-        current.table = merged
+        current.table = (code, merged)
     }
 
-    static func contains(_ key: String) -> Bool { table[key] != nil }
+    static func contains(_ key: String) -> Bool { current.table.patterns[key] != nil }
 
     static func lookup(_ key: String, _ arguments: [String: String]) -> String {
-        guard let pattern = table[key] else { return humanized(key) }
-        return render(pattern, arguments)
+        let table = current.table
+        guard let pattern = table.patterns[key] else { return humanized(key) }
+        return render(pattern, arguments, language: table.language)
     }
 
     private static func catalog(_ language: String) -> String? {
         try? String(contentsOf: directory.appendingPathComponent(language + ".ftl"), encoding: .utf8)
     }
 
-    private static func parse(_ text: String) -> [String: String] {
+    static func parse(_ text: String) -> [String: String] {
         var messages: [String: String] = [:]
         var key: String?
         var lines: [String] = []
@@ -106,7 +106,11 @@ enum Strings {
             }
             if line.first?.isWhitespace == true {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if key != nil, !trimmed.hasPrefix(".") { lines.append(trimmed) }
+                if trimmed.hasPrefix("."), trimmed.contains("=") {
+                    flush()
+                } else if key != nil {
+                    lines.append(trimmed)
+                }
                 continue
             }
             flush()
@@ -119,15 +123,14 @@ enum Strings {
         return messages
     }
 
-    /// Fill placeables, picking the `one` or default variant of a plural select by `$count`.
-    private static func render(_ pattern: String, _ arguments: [String: String]) -> String {
+    private static func render(_ pattern: String, _ arguments: [String: String], language: String) -> String {
         var output = ""
         var rest = Substring(pattern)
         while let open = rest.firstIndex(of: "{") {
             output += rest[..<open]
             guard let close = matchingBrace(in: rest, from: open) else { break }
             let inner = rest[rest.index(after: open)..<close].trimmingCharacters(in: .whitespacesAndNewlines)
-            output += placeable(inner, arguments)
+            output += placeable(inner, arguments, language: language)
             rest = rest[rest.index(after: close)...]
         }
         output += rest
@@ -148,7 +151,7 @@ enum Strings {
         return nil
     }
 
-    private static func placeable(_ inner: String, _ arguments: [String: String]) -> String {
+    private static func placeable(_ inner: String, _ arguments: [String: String], language: String) -> String {
         if inner.hasPrefix("\""), inner.hasSuffix("\""), inner.count >= 2 {
             return String(inner.dropFirst().dropLast())
         }
@@ -167,12 +170,42 @@ enum Strings {
             let name = String(body[body.index(after: body.startIndex)..<end])
             variants.append((name, body[body.index(after: end)...].trimmingCharacters(in: .whitespaces), fallback))
         }
-        let plural = Int(value).map { $0 == 1 ? "one" : "other" }
+        let plural = Int(value).map { cardinal($0, language: language) }
         let chosen = variants.first { $0.name == value }
             ?? variants.first { $0.name == plural }
             ?? variants.first(where: \.fallback)
             ?? variants.first
-        return chosen.map { render($0.body, arguments) } ?? value
+        return chosen.map { render($0.body, arguments, language: language) } ?? value
+    }
+
+    /// Integer cardinal rules for the languages shipped in apps/common/i18n.
+    static func cardinal(_ value: Int, language: String) -> String {
+        let n = value.magnitude
+        let last = n % 10
+        let pair = n % 100
+        switch language {
+        case "ar":
+            if n == 0 { return "zero" }
+            if n == 1 { return "one" }
+            if n == 2 { return "two" }
+            if (3...10).contains(pair) { return "few" }
+            return pair >= 11 ? "many" : "other"
+        case "ru", "uk", "pl":
+            if language == "pl" ? n == 1 : last == 1 && pair != 11 { return "one" }
+            return (2...4).contains(last) && !(12...14).contains(pair) ? "few" : "many"
+        case "ro":
+            if n == 1 { return "one" }
+            return n == 0 || (1...19).contains(pair) ? "few" : "other"
+        case "he":
+            if n == 2 { return "two" }
+        case "fr", "pt-BR", "pt-PT", "it", "es":
+            if n == 0, language == "fr" || language == "pt-BR" { return "one" }
+            if n > 0, n.isMultiple(of: 1_000_000) { return "many" }
+        case "fil": return [4, 6, 9].contains(last) ? "other" : "one"
+        case "zh-CN", "ja", "ko", "id", "vi-VN", "tok", "tok-SP": return "other"
+        default: break
+        }
+        return n == 1 ? "one" : "other"
     }
 
     private static func humanized(_ key: String) -> String {

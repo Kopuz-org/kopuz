@@ -727,6 +727,7 @@ struct MetadataEditor: View {
 
 /// The daemon's latest notice as a capsule over the player bar.
 struct NoticeToast: View {
+    @Environment(\.themeColors) private var colors
     let notice: Notice
 
     var body: some View {
@@ -767,7 +768,7 @@ struct NoticeToast: View {
 
     private var tint: AnyShapeStyle {
         switch notice.level {
-        case .error: AnyShapeStyle(.red)
+        case .error: AnyShapeStyle(colors["danger"] ?? .red)
         case .warning: AnyShapeStyle(.orange)
         default: AnyShapeStyle(.tint)
         }

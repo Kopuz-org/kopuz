@@ -657,11 +657,12 @@ struct PlayheadFill: NSViewRepresentable {
     let opacity: Double
     let dark: Bool
     @Environment(\.artworkAccent) private var accent
+    @Environment(\.themeColors) private var colors
 
     func makeNSView(context: Context) -> FillView { FillView() }
 
     func updateNSView(_ view: FillView, context: Context) {
-        let color = accent.flatMap { NSColor($0).usingColorSpace(.sRGB)?.withAlphaComponent(opacity).cgColor }
+        let color = (accent ?? colors["progress"]).flatMap { NSColor($0).usingColorSpace(.sRGB)?.withAlphaComponent(opacity).cgColor }
         view.update(value: value, rate: rate, color: color ?? CGColor(gray: dark ? 1 : 0, alpha: opacity))
     }
 
