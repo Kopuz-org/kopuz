@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
-# The app itself; main.rs runs it on the desktop, mobile/kopuz-android on Android.
+# The app itself; main.rs runs it.
 [lib]
 name = "kopuz_app"
 path = "src/lib.rs"

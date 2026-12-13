@@ -153,6 +153,8 @@ pub struct CpalSink {
     exclusive: bool,
     caps: Option<DeviceCaps>,
     stream: Option<cpal::Stream>,
+    /// Whether the stream was last started, so a second start does not reach AAudio, which refuses it.
+    running: bool,
     config: Option<SinkConfig>,
     on_event: std::sync::Arc<dyn Fn(SinkEvent) + Send + Sync + 'static>,
     watcher_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -186,6 +188,7 @@ impl CpalSink {
             exclusive,
             caps: None,
             stream: None,
+            running: false,
             config: None,
             on_event,
             watcher_stop,
@@ -234,6 +237,7 @@ impl CpalSink {
             // A raw hw: device admits one opener, and that may be the stream being replaced.
             Err(e) if e.kind() == cpal::ErrorKind::DeviceBusy && self.stream.is_some() => {
                 self.stream = None;
+                self.running = false;
                 self.config = None;
                 DeviceCaps::query(&self.device)
                     .map_err(|e| PlayerInitError::OutputStream(e).to_string())?
@@ -449,6 +453,7 @@ impl AudioSink for CpalSink {
             .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
 
         self.stream = Some(stream);
+        self.running = true;
         self.config = Some(config);
         Ok(config)
     }
@@ -458,10 +463,14 @@ impl AudioSink for CpalSink {
     }
 
     fn play(&mut self) -> Result<(), String> {
-        if let Some(stream) = &self.stream {
-            stream.play().map_err(|e| e.to_string())
-        } else {
-            Ok(())
+        match &self.stream {
+            Some(_) if self.running => Ok(()),
+            Some(stream) => {
+                stream.play().map_err(|e| e.to_string())?;
+                self.running = true;
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 
@@ -469,10 +478,12 @@ impl AudioSink for CpalSink {
         if let Some(stream) = &self.stream {
             let _ = stream.pause();
         }
+        self.running = false;
     }
 
     fn close(&mut self) {
         self.stream = None;
+        self.running = false;
         self.config = None;
     }
 

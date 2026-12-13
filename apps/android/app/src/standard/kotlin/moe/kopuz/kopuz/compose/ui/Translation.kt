@@ -1,0 +1,25 @@
+package moe.kopuz.kopuz.compose.ui
+
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kopuz.v1.KopuzOuterClass as K
+import kotlinx.coroutines.tasks.await
+
+internal const val translationAvailable = true
+
+internal suspend fun translateLines(lines: List<K.LyricLine>, targetTag: String): Map<String, String> {
+    val input = lines.map { it.text }.filter { it.any(Char::isLetter) }.distinct()
+    val lang = LanguageIdentification.getClient().use {
+        it.identifyLanguage(input.joinToString("\n").take(1500)).await()
+    }
+    val source = requireNotNull(TranslateLanguage.fromLanguageTag(lang))
+    val target = requireNotNull(TranslateLanguage.fromLanguageTag(targetTag))
+    require(source != target)
+    val options = TranslatorOptions.Builder().setSourceLanguage(source).setTargetLanguage(target).build()
+    return Translation.getClient(options).use { translator ->
+        translator.downloadModelIfNeeded().await()
+        input.associateWith { translator.translate(it).await() }
+    }
+}

@@ -14,8 +14,9 @@
 //! ## Engine seam
 //!
 //! JS execution is behind [`JsEngine`]: desktop defaults to [`DenoCoreEngine`]
-//! (in-process `deno_core`, no WebView/external runtime); Android falls back to
-//! a system runtime ([`SubprocessEngine`]).
+//! (in-process `deno_core`, no WebView/external runtime); Android's host installs
+//! its WebView isolate with [`set_engine`], else it falls back to a system runtime
+//! ([`SubprocessEngine`]).
 //!
 //! ## Solver scripts
 //!
@@ -61,6 +62,11 @@ pub trait JsEngine: Send + Sync {
 }
 
 static ENGINE: OnceLock<Box<dyn JsEngine>> = OnceLock::new();
+
+/// Installs a host's engine, such as Android's WebView isolate; false once one is in use.
+pub fn set_engine(engine: Box<dyn JsEngine>) -> bool {
+    ENGINE.set(engine).is_ok()
+}
 
 fn engine() -> &'static dyn JsEngine {
     ENGINE
@@ -134,7 +140,7 @@ const KEEP_INHERITS: &str = r#"t.body=function(){var k=function(x){return x&&"Id
 /// The vendored solver itself (`lib` + `jsc`), with no player attached. A
 /// persistent engine runs this once at isolate boot; a subprocess engine gets
 /// it prepended to every program.
-pub(super) fn solver_bootstrap() -> String {
+pub fn solver_bootstrap() -> String {
     format!("{LIB}\nObject.assign(globalThis, lib);\n{}", patched_core())
 }
 

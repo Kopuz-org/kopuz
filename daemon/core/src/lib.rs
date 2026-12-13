@@ -53,6 +53,7 @@ pub mod scrobbler;
 pub mod services;
 pub mod session;
 pub mod sources;
+mod sponsorblock;
 pub mod spotify;
 pub mod themes;
 pub mod transition;
