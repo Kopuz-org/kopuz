@@ -55,6 +55,8 @@ func localLibraryRoundTrip() async throws {
     _ = try await api.getAlbumLetters(.init())
     _ = try await api.getArtistLetters(.init())
     _ = try await api.getStats(.init())
+    let daily = try await api.getListeningStats(.with { $0.days = 1 })
+    #expect(daily.plays == 0)
     _ = try await api.getTopGenre(.init())
     let report = try await api.editConfig(.with {
         $0.edits = [

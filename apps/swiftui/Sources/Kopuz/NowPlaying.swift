@@ -24,6 +24,11 @@ struct NowPlayingView: View {
             HStack(spacing: metrics.gap) {
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
+                    .overlay(alignment: .top) {
+                        CutPicker()
+                            .frame(height: Metrics.controlHeight)
+                            .offset(y: Metrics.controlInset - Metrics.top)
+                    }
                     .transaction { if reduceMotion { $0.animation = nil } }
                 if let side {
                     ZStack {
@@ -54,7 +59,7 @@ struct NowPlayingView: View {
         .overlay {
             NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.vertical, Metrics.controlInset)
         }
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
@@ -82,6 +87,8 @@ struct NowPlayingView: View {
 /// under it still fit on the smallest one.
 private struct Metrics {
     /// Keeps the artwork clear of the window controls and volume slider.
+    static let controlInset: CGFloat = 10
+    static let controlHeight: CGFloat = 36
     static let top: CGFloat = 64
     static let bottom: CGFloat = 54
     /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
@@ -135,11 +142,6 @@ private struct PlayerColumn: View {
             }
             .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
             .scaleEffect(daemon.playing ? 1 : 0.95)
-            .overlay(alignment: .top) {
-                CutPicker()
-                    .alignmentGuide(.top) { $0.height + 10 }
-                    .offset(y: daemon.playing ? 0 : cover * 0.025)
-            }
             .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
             .padding(.bottom, 24)
             info
@@ -249,7 +251,7 @@ private struct NowPlayingControls: View {
                 }
                 .padding(.leading, 4)
                 .padding(.trailing, 10)
-                .frame(height: 36)
+                .frame(height: Metrics.controlHeight)
                 .glassCapsule()
             }
             .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)

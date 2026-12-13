@@ -341,6 +341,7 @@ struct StatsPage: View {
             VStack(alignment: .leading, spacing: 28) {
                 PageHeader(title: "Listening") {
                     Picker("Period", selection: $days) {
+                        Text(fluent("listening_day")).tag(UInt32(1))
                         Text("Week").tag(UInt32(7))
                         Text("Month").tag(UInt32(30))
                         Text("Year").tag(UInt32(365))
@@ -357,7 +358,7 @@ struct StatsPage: View {
                         figure("Artists", "\(stats.artists.count)", "music.microphone")
                     }
                     .padding(.horizontal, 28)
-                    if stats.days.count > 1 {
+                    if days != 1, stats.days.count > 1 {
                         Chart(stats.days, id: \.day) { day in
                             BarMark(
                                 x: .value("Day", Date(timeIntervalSince1970: TimeInterval(day.day) * 86400), unit: .day),
@@ -385,9 +386,12 @@ struct StatsPage: View {
         .task(id: "\(days)-\(daemon.generation(.recents))") {
             guard let api = daemon.api else { return }
             do {
-                stats = try await api.getListeningStats(.with { if days > 0 { $0.days = days } })
+                let result = try await api.getListeningStats(.with { if days > 0 { $0.days = days } })
+                guard !Task.isCancelled else { return }
+                stats = result
                 error = nil
             } catch {
+                guard !Task.isCancelled else { return }
                 self.error = Daemon.describe(error)
             }
         }
