@@ -783,6 +783,8 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/kotlinc.zip" \
             https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip
           unzip -q "$RUNNER_TEMP/kotlinc.zip" -d "$RUNNER_TEMP"
+          test -s "$RUNNER_TEMP/kotlinc/lib/kotlin-stdlib.jar"
+          echo "KOTLIN_STDLIB=$RUNNER_TEMP/kotlinc/lib/kotlin-stdlib.jar" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
 
       - name: Install the Android platform the app links against
