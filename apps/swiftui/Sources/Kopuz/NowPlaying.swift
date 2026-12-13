@@ -51,10 +51,10 @@ struct NowPlayingView: View {
             CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .topTrailing) {
+        .overlay {
             NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
-                .padding(.top, 14)
-                .padding(.trailing, 16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
         }
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
@@ -81,19 +81,17 @@ struct NowPlayingView: View {
 /// Sizes the cover from the window, so it fills its half on a large window and the controls
 /// under it still fit on the smallest one.
 private struct Metrics {
-    /// Clears the traffic lights and the glass controls at the top right.
+    /// Keeps the artwork clear of the window controls and volume slider.
     static let top: CGFloat = 64
-    static let bottom: CGFloat = 36
+    static let bottom: CGFloat = 54
     /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
     static let chrome: CGFloat = 24 + 48 + 16 + 32 + 12 + 64
-    static let volumeRow: CGFloat = 16 + 20
 
     let margin: CGFloat
     let gap: CGFloat
     let column: CGFloat
     let height: CGFloat
     let cover: CGFloat
-    let volume: Bool
 
     init(size: CGSize, split: Bool) {
         margin = min(max(size.width * 0.045, 36), 72)
@@ -101,8 +99,7 @@ private struct Metrics {
         height = max(size.height - Self.top - Self.bottom, 1)
         gap = split ? min(max(width * 0.05, 32), 80) : 0
         column = split ? (width - gap) / 2 : width
-        volume = height - Self.chrome - Self.volumeRow >= 360
-        let room = height - Self.chrome - (volume ? Self.volumeRow : 0)
+        let room = height - Self.chrome
         let across = split ? column * 0.86 : min(column * 0.6, 760)
         cover = max(min(across, room), 200).rounded()
     }
@@ -123,15 +120,28 @@ private struct PlayerColumn: View {
         // The transport needs about 260pt; below that the text runs a little past the cover.
         let width = max(cover, 260)
         VStack(spacing: 0) {
-            Artwork(ref: artwork, hq: true)
-                .cover(cover, radius: min(max(cover * 0.025, 10), 16))
-                .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
-                    if let track = daemon.track { TrackMenu(track: track, play: nil) }
+            ZStack {
+                if daemon.capabilities.musicVideos, let track, track.cut == .video {
+                    MusicVideo(key: track.key)
+                        .id(track.key)
+                        .frame(width: width, height: cover)
+                } else {
+                    Artwork(ref: artwork, hq: true)
+                        .cover(cover, radius: min(max(cover * 0.025, 10), 16))
                 }
-                .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
-                .scaleEffect(daemon.playing ? 1 : 0.95)
-                .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
-                .padding(.bottom, 24)
+            }
+            .pictureMenu(artwork, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
+                if let track = daemon.track { TrackMenu(track: track, play: nil) }
+            }
+            .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
+            .scaleEffect(daemon.playing ? 1 : 0.95)
+            .overlay(alignment: .top) {
+                CutPicker()
+                    .alignmentGuide(.top) { $0.height + 10 }
+                    .offset(y: daemon.playing ? 0 : cover * 0.025)
+            }
+            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
+            .padding(.bottom, 24)
             info
                 .frame(height: 48)
                 .padding(.bottom, 16)
@@ -140,11 +150,6 @@ private struct PlayerColumn: View {
                 .padding(.bottom, 12)
             LargeTransport()
                 .frame(height: 64)
-            if metrics.volume {
-                VolumeRow()
-                    .frame(height: 20)
-                    .padding(.top, 16)
-            }
         }
         .frame(width: width)
     }
@@ -209,50 +214,98 @@ private struct PlayerColumn: View {
     private var cover: CGFloat { metrics.cover }
 }
 
-/// Glass toggles for what sits beside the artwork, and the close button. Tapping the lit one
-/// again leaves the artwork alone.
 private struct NowPlayingControls: View {
     private var shell: Shell { .shared }
+    private var daemon: Daemon { .shared }
     @Binding var side: Pane?
     let separateWindow: Bool
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
+    @State private var devices: [Kopuz_V1_OutputDevice] = []
+    @State private var windowButtonInset: CGFloat = 0
+    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
-        Group {
-            if #available(macOS 26.0, *) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        toggles
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                        close
-                            .glassEffect(.regular.interactive(), in: .circle)
+        VStack(spacing: 0) {
+            HStack {
+                HStack(spacing: 0) {
+                    Button("Close Now Playing", systemImage: "xmark") { close() }
+                        .keyboardShortcut(.cancelAction)
+                        .help("Close Now Playing")
+                    Button("Mini Player", systemImage: "pip.enter") {
+                        openWindow(id: "mini")
+                        close()
                     }
+                    .help("Open Mini Player")
                 }
-            } else {
-                HStack(spacing: 8) {
-                    toggles
-                        .background(.ultraThinMaterial, in: .capsule)
-                    close
-                        .background(.ultraThinMaterial, in: .circle)
+                .buttonStyle(GlyphButton(size: 32))
+                .padding(2)
+                .glassCapsule()
+                Spacer()
+                HStack(spacing: 6) {
+                    output
+                    Divider().frame(height: 16)
+                    VolumeRow().frame(width: 152)
+                }
+                .padding(.leading, 4)
+                .padding(.trailing, 10)
+                .frame(height: 36)
+                .glassCapsule()
+            }
+            .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)
+            .background {
+                WindowButtonInset(inset: $windowButtonInset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            Spacer()
+            HStack(spacing: 2) {
+                ForEach(panes) { pane in
+                    toggle(pane)
+                        .buttonStyle(GlyphButton(size: 32, lit: side == pane ? .soft : nil))
                 }
             }
+            .padding(2)
+            .glassCapsule()
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .labelStyle(.iconOnly)
         .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .animation(.snappy(duration: 0.2), value: side)
+        .task(id: daemon.connected) {
+            guard daemon.connected else { return }
+            devices = (try? await daemon.api?.getOutputDevices(.init()).devices) ?? []
+        }
     }
 
-    /// The pane toggles in one capsule, each glyph centered in its own circle.
-    private var toggles: some View {
-        HStack(spacing: 2) {
-            ForEach(panes) { pane in
-                toggle(pane)
-                    .buttonStyle(GlyphButton(size: 34, lit: side == pane ? .soft : nil))
+    private var output: some View {
+        let prefs = Preferences.shared
+        return Menu {
+            Picker("Audio Output", selection: prefs.outputDeviceBinding) {
+                Text("System Default").tag("")
+                ForEach(devices, id: \.id) { device in Text(device.name).tag(device.id) }
             }
+            .pickerStyle(.inline)
+            .disabled(prefs.lock(.outputDevice) != nil)
+            if daemon.deviceSource != nil {
+                Divider()
+                ExternalDevicesMenu()
+            }
+        } label: {
+            Label("Audio Output", systemImage: "airplayaudio")
+                .frame(width: 30, height: 32)
+                .contentShape(.rect)
         }
-        .padding(3)
+        .buttonStyle(.plain)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .help("Audio Output")
+    }
+
+    private func close() {
+        if separateWindow { dismissWindow(id: "presentation") }
+        else { shell.fullPlayer = false }
     }
 
     private var panes: [Pane] {
@@ -265,16 +318,6 @@ private struct NowPlayingControls: View {
         }
         .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
         .accessibilityAddTraits(side == pane ? .isSelected : [])
-    }
-
-    private var close: some View {
-        Button("Close", systemImage: separateWindow ? "xmark" : "chevron.down") {
-            if separateWindow { dismissWindow(id: "presentation") }
-            else { shell.fullPlayer = false }
-        }
-            .buttonStyle(GlyphButton(size: 40))
-            .keyboardShortcut(.cancelAction)
-            .help("Close Now Playing")
     }
 }
 
@@ -402,13 +445,13 @@ private struct VolumeRow: View {
                 change: { daemon.setVolume(Float($0)) },
                 commit: { daemon.setVolume(Float($0)) }
             )
-            .frame(height: 14)
+            .frame(height: 18)
             Image(systemName: "speaker.wave.3.fill")
                 .frame(width: 22)
                 .accessibilityHidden(true)
         }
-        .font(.system(size: 11))
-        .foregroundStyle(.white.opacity(0.6))
+        .font(.system(size: 12))
+        .foregroundStyle(.white.opacity(0.9))
     }
 }
 
@@ -493,7 +536,7 @@ struct CoverWash: View {
     }
 
     /// The cover averaged down to 4x4, more saturated and no brighter than mid grey-white.
-    private static func sample(_ image: NSImage) -> [Color]? {
+    static func sample(_ image: NSImage) -> [Color]? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(

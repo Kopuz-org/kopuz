@@ -20,13 +20,25 @@ struct SongsTable: View {
     @State private var tracks: [Track]?
     @State private var error: String?
     @State private var selection: Set<String> = []
-    @State private var order = [KeyPathComparator(\Track.album)]
+    private struct Song: Identifiable {
+        let track: Track
+        let plays: UInt64
+        let rating: UInt32
+        var id: String { track.key }
+        var title: String { track.title }
+        var album: String { track.album }
+        var artist: String { track.artist }
+        var durationMs: UInt64 { UInt64(track.durationMs) }
+    }
+
+    @State private var stats = Kopuz_V1_Stats()
+    @State private var order = [KeyPathComparator(\Song.album)]
     /// `tracks` in `order`, sorted once per load or click on a column rather than per redraw.
-    @State private var rows: [Track] = []
+    @State private var rows: [Song] = []
     private static let list = PlayTarget.songs("library")
 
     private func playRow(_ index: Int) {
-        Playback.shared.play(row: index, of: rows, in: Self.list)
+        Playback.shared.play(row: index, of: rows.map(\.track), in: Self.list)
     }
 
     var body: some View {
@@ -35,8 +47,9 @@ struct SongsTable: View {
         let starting = Playback.shared.startingTrack
         let favorites = daemon.favorites
         Loadable(value: tracks, error: error, isEmpty: \.isEmpty, empty: ("No Songs", "music.note")) { _ in
-            Table(of: Track.self, selection: $selection, sortOrder: $order) {
-                TableColumn("Title", value: \.title) { track in
+            Table(of: Song.self, selection: $selection, sortOrder: $order) {
+                TableColumn("Title", value: \.title) { song in
+                    let track = song.track
                     HStack(spacing: 10) {
                         Artwork(ref: track.hasArtwork ? track.artwork : nil)
                             .overlay {
@@ -58,13 +71,22 @@ struct SongsTable: View {
                     .width(min: 60, ideal: 180)
                 TableColumn("Album", value: \.album)
                     .width(min: 60, ideal: 200)
-                TableColumn("") { track in
+                TableColumn("Plays", value: \.plays) { song in
+                    Text(song.plays.formatted()).monospacedDigit()
+                }.width(min: 44, ideal: 54)
+                TableColumn("Rating", value: \.rating) { song in
+                    if song.rating > 0 {
+                        Label(String(song.rating), systemImage: "star.fill").monospacedDigit()
+                    }
+                }.width(min: 50, ideal: 62)
+                TableColumn("") { song in
+                    let track = song.track
                     FavoriteButton(key: track.key, favorite: favorites.contains(track.key))
                         .opacity(favorites.contains(track.key) ? 1 : 0.3)
                 }
                 .width(24)
-                TableColumn("Time", value: \.durationMs) { track in
-                    Text(track.durationText)
+                TableColumn("Time", value: \.durationMs) { song in
+                    Text(song.track.durationText)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -72,18 +94,18 @@ struct SongsTable: View {
                 .width(44)
             } rows: {
                 ForEach(rows) { track in
-                    TableRow(track).draggable(track.key)
+                    TableRow(track).draggable(track.id)
                 }
             }
             .contextMenu(forSelectionType: String.self) { keys in
-                if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {
-                    TrackMenu(track: rows[index]) { playRow(index) }
+                if keys.count == 1, let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
+                    TrackMenu(track: rows[index].track) { playRow(index) }
                 } else if keys.count > 1 {
-                    let picked = rows.filter { keys.contains($0.key) }
+                    let picked = rows.filter { keys.contains($0.id) }.map(\.track)
                     TrackMenu(tracks: picked) { Playback.shared.play(.songs("library-selection"), tracks: picked) }
                 }
             } primaryAction: { keys in
-                if let key = keys.first, let index = rows.firstIndex(where: { $0.key == key }) {
+                if let key = keys.first, let index = rows.firstIndex(where: { $0.id == key }) {
                     playRow(index)
                 }
             }
@@ -97,13 +119,20 @@ struct SongsTable: View {
                 Spacer()
                 PlayButtons(
                     target: Self.list,
-                    play: { Playback.shared.play(Self.list, tracks: rows) },
-                    shuffle: { Playback.shared.play(Self.list, tracks: rows, shuffle: true) }
+                    play: { Playback.shared.play(Self.list, tracks: rows.map(\.track)) },
+                    shuffle: { Playback.shared.play(Self.list, tracks: rows.map(\.track), shuffle: true) }
                 )
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 8)
             .opacity(rows.isEmpty ? 0 : 1)
+        }
+        .task(id: [daemon.generation(.tracks), daemon.generation(.recents)]) {
+            guard let api = daemon.api else { return }
+            let updated = try? await api.getStats(.init())
+            guard !Task.isCancelled else { return }
+            stats = updated ?? .init()
+            resort()
         }
         .task(id: daemon.generation(.tracks)) {
             guard let api = daemon.api else { return }
@@ -121,7 +150,9 @@ struct SongsTable: View {
     }
 
     private func resort() {
-        rows = (tracks ?? []).sorted(using: order)
+        rows = (tracks ?? []).map { track in
+            Song(track: track, plays: stats.listenCounts[track.key] ?? 0, rating: stats.ratings[track.key] ?? 0)
+        }.sorted(using: order)
     }
 }
 
@@ -134,6 +165,8 @@ struct AlbumsPage: View {
     private var shell: Shell { .shared }
     @State private var albums: [Album]?
     @State private var error: String?
+    @State private var letters: [Kopuz_V1_LetterOffset] = []
+    @State private var position = ScrollPosition(idType: String.self)
     @SceneStorage("albums.sort") private var sort: AlbumSort = .artist
 
     enum AlbumSort: String, CaseIterable, Identifiable {
@@ -173,6 +206,11 @@ struct AlbumsPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader("Albums")
                 GridStrip(count: albums.map { counted($0.count, "album") }) {
+                    LetterMenu(letters: letters) { index in
+                        if let albums, albums.indices.contains(index) {
+                            position.scrollTo(id: albums[index].id, anchor: .top)
+                        }
+                    }
                     Picker("Sort By", selection: $sort) {
                         ForEach(AlbumSort.allCases) { sort in
                             Text(sort.label).tag(sort)
@@ -193,26 +231,35 @@ struct AlbumsPage: View {
                                 open: { shell.open(.album(id: album.id, title: album.title)) },
                                 menu: AnyView(AlbumMenu(id: album.id, title: album.title))
                             )
+                            .id(album.id)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 28)
                     .padding(.top, 4)
                 }
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Albums")
+        .scrollPosition($position)
+        .navigationTitle(fluent("albums"))
         .task(id: "\(daemon.generation(.albums))-\(sort.rawValue)") {
             guard let api = daemon.api else { return }
+            letters = []
             do {
-                albums = try await readAll { page in
+                let loaded = try await readAll { page in
                     let answer = try await api.getAlbums(.with {
                         $0.query.sort = [sort.order]
                         $0.page = page
                     })
                     return (answer.albums, answer.total)
                 }
+                guard !Task.isCancelled else { return }
+                albums = loaded
                 error = nil
+                let index = try? await api.getAlbumLetters(.with { $0.sort = [sort.order] })
+                guard !Task.isCancelled else { return }
+                letters = index?.letters ?? []
             } catch {
                 if albums == nil { self.error = String(describing: error) }
             }
@@ -225,6 +272,8 @@ struct ArtistsPage: View {
     private var shell: Shell { .shared }
     @State private var artists: [Artist]?
     @State private var error: String?
+    @State private var letters: [Kopuz_V1_LetterOffset] = []
+    @State private var position = ScrollPosition(idType: String.self)
     @SceneStorage("artists.sort") private var sort: ArtistSort = .name
 
     enum ArtistSort: String, CaseIterable, Identifiable {
@@ -260,6 +309,11 @@ struct ArtistsPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader("Artists")
                 GridStrip(count: artists.map { counted($0.count, "artist") }) {
+                    LetterMenu(letters: letters) { index in
+                        if let artists, artists.indices.contains(index) {
+                            position.scrollTo(id: artists[index].key, anchor: .top)
+                        }
+                    }
                     Picker("Sort By", selection: $sort) {
                         ForEach(ArtistSort.allCases) { sort in
                             Text(sort.label).tag(sort)
@@ -280,26 +334,35 @@ struct ArtistsPage: View {
                                 open: { shell.open(.artist(key: artist.key, name: artist.name)) },
                                 menu: AnyView(ArtistMenu(key: artist.key, name: artist.name))
                             )
+                            .id(artist.key)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 28)
                     .padding(.top, 4)
                 }
             }
             .padding(.bottom, 24)
         }
-        .navigationTitle("Artists")
+        .scrollPosition($position)
+        .navigationTitle(fluent("artists"))
         .task(id: "\(daemon.generation(.artists))-\(sort.rawValue)") {
             guard let api = daemon.api else { return }
+            letters = []
             do {
-                artists = try await readAll { page in
+                let loaded = try await readAll { page in
                     let answer = try await api.getArtists(.with {
                         $0.query.sort = [sort.order]
                         $0.page = page
                     })
                     return (answer.artists, answer.total)
                 }
+                guard !Task.isCancelled else { return }
+                artists = loaded
                 error = nil
+                let index = try? await api.getArtistLetters(.with { $0.sort = [sort.order] })
+                guard !Task.isCancelled else { return }
+                letters = index?.letters ?? []
             } catch {
                 if artists == nil { self.error = String(describing: error) }
             }
@@ -453,5 +516,20 @@ private struct GridStrip<Controls: View>: View {
         }
         .padding(.horizontal, 28)
         .padding(.vertical, 8)
+    }
+}
+
+private struct LetterMenu: View {
+    let letters: [Kopuz_V1_LetterOffset]
+    let jump: (Int) -> Void
+
+    var body: some View {
+        if !letters.isEmpty {
+            Menu("Jump to Letter", systemImage: "textformat.abc") {
+                ForEach(letters, id: \.letter) { item in
+                    Button(item.letter) { jump(Int(item.offset)) }
+                }
+            }.fixedSize()
+        }
     }
 }

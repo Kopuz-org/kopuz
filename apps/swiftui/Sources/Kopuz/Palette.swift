@@ -453,6 +453,7 @@ struct PaletteView: View {
 
     private var settings: [PaletteItem] {
         let tabs: [(String, String.LocalizationValue, String, [String])] = [
+            ("appearance", "Appearance Settings", "paintpalette", ["theme", "language", "colors"]),
             ("general", "General Settings", "gearshape", ["updates", "library", "offline", "cache"]),
             ("playback", "Playback Settings", "play.circle", ["output", "device", "crossfade", "quality"]),
             ("sound", "Sound Settings", "slider.vertical.3", ["equalizer", "eq", "replaygain", "volume"]),

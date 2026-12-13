@@ -9,6 +9,18 @@ app="build/Kopuz.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp ".build-native/$configuration/Kopuz" "$app/Contents/MacOS/Kopuz"
+icons="build/Kopuz.iconset"
+mkdir -p "$icons"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+    pixels=$((size * scale))
+    sips -z "$pixels" "$pixels" ../kopuz/assets/logo.png \
+      --out "$icons/icon_${size}x${size}${suffix}.png" >/dev/null
+  done
+done
+iconutil -c icns "$icons" -o "$app/Contents/Resources/Kopuz.icns"
 cp -R ../common/i18n/locales "$app/Contents/Resources/locales"
 if [[ -n "${KOPUZD:-}" ]]; then
   cp "$KOPUZD" "$app/Contents/MacOS/kopuzd"
@@ -32,6 +44,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
       <array><string>kopuz</string></array>
     </dict>
   </array>
+  <key>CFBundleIconFile</key>
+  <string>Kopuz.icns</string>
   <key>CFBundleName</key>
   <string>Kopuz</string>
   <key>CFBundleDisplayName</key>
@@ -54,5 +68,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+version="$(awk -F '"' '/^\[workspace.package\]/{in_package=1;next} in_package && /^version = / {print $2; exit}' ../../Cargo.toml)"
+if [[ -n "$version" ]]; then
+  plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+fi
+if [[ -n "${KOPUZD:-}" ]]; then
+  helper="$(../../scripts/macos-daemon-helper.sh "$app" kopuzd)"
+  codesign --force --sign - "$helper" >/dev/null
+fi
 codesign --force --sign - "$app" >/dev/null
 echo "$app"

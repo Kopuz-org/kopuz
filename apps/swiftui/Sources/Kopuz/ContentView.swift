@@ -250,9 +250,16 @@ private struct PlaylistRow: View {
 
     var body: some View {
         Label {
-            Text(playlist.name)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            HStack {
+                Text(playlist.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if Playback.shared.isCurrent(.playlist(playlist.id)) {
+                    Spacer(minLength: 0)
+                    Image(systemName: daemon.playing ? "waveform" : "pause.fill")
+                        .accessibilityLabel(daemon.playing ? "Playing" : "Paused")
+                }
+            }
         } icon: {
             if let ref {
                 Artwork(ref: ref, symbol: "music.note.list")

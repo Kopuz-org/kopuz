@@ -8,6 +8,7 @@ struct HomePage: View {
     private var shell: Shell { .shared }
     @State private var feed: Feed?
     @State private var error: String?
+    @State private var topGenre: String?
     @State private var forYou: [Track] = []
 
     struct Feed {
@@ -53,6 +54,13 @@ struct HomePage: View {
                     }
                     if !feed.recents.isEmpty {
                         RecentlyPlayed(tracks: Array(feed.recents.prefix(12)))
+                    }
+                    if let topGenre {
+                        Button {
+                            shell.open(.genre(topGenre))
+                        } label: {
+                            Label("Top Genre · \(topGenre)", systemImage: "music.quarternote.3")
+                        }.padding(.horizontal, 28)
                     }
                     if !forYou.isEmpty {
                         Shelf(title: "For You") {
@@ -137,7 +145,13 @@ struct HomePage: View {
         } catch {
             if feed == nil { self.error = String(describing: error) }
         }
-        if case .mix(let mix)? = try? await api.getForYou(.init()).outcome { forYou = mix.items }
+        async let top = try? api.getTopGenre(.init())
+        let suggestions = try? await api.getForYou(.init()).outcome
+        let genre = await top
+        guard !Task.isCancelled else { return }
+        topGenre = genre?.hasGenre == true ? genre?.genre : nil
+        if case .mix(let mix)? = suggestions { forYou = mix.items }
+        else { forYou = [] }
     }
 }
 

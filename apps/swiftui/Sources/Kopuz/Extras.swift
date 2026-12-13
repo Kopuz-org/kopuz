@@ -181,6 +181,16 @@ struct SourceAccounts: View {
     }
 }
 
+extension Daemon {
+    var deviceSource: String? {
+        if let activeSource, activeSource.authenticated && activeSource.capabilities.externalDevices {
+            return activeSource.id
+        }
+        guard Hub.shared.signedIn, Preferences.shared.config.allowsRemoteControl else { return nil }
+        return activeSource?.id ?? "hub"
+    }
+}
+
 /// Where the source plays: this Mac or one of its own devices, such as a speaker it controls.
 struct ExternalDevicesMenu: View {
     private var daemon: Daemon { .shared }
@@ -214,16 +224,17 @@ struct ExternalDevicesMenu: View {
         .menuIndicator(.hidden)
         .frame(width: 30, height: 30)
         .help("Play On")
-        .task(id: daemon.activeSource?.id) { await load() }
+        .accessibilityLabel("Play On")
+        .task(id: daemon.deviceSource) { await load() }
     }
 
     private func load() async {
-        guard let id = daemon.activeSource?.id, let api = daemon.api else { return }
+        guard let id = daemon.deviceSource, let api = daemon.api else { return }
         devices = (try? await api.getExternalDevices(.with { $0.sourceID = id }))?.devices ?? []
     }
 
     private func select(_ device: String?) {
-        guard let source = daemon.activeSource?.id else { return }
+        guard let source = daemon.deviceSource else { return }
         Task {
             _ = await daemon.perform { try await $0.selectExternalDevice(.with {
                 $0.sourceID = source

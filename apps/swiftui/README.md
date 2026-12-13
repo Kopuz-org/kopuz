@@ -38,7 +38,8 @@ KOPUZ_TEST_DAEMON="$PWD/../../target/debug/kopuzd" swift test --build-system nat
 
 The playback test starts an offline daemon with a temporary database, music folder
 and socket. It scans a silent WAV, imports a playlist with a relative path, changes
-favorites and checks playback through the event stream. Without `KOPUZ_TEST_DAEMON`
+favorites and checks playback through the event stream. It also probes the source before
+saving it, checks the playlist queue, and saves language and theme edits in the temporary profile. Without `KOPUZ_TEST_DAEMON`
 only the unit tests run.
 
 ## Layout
@@ -50,6 +51,9 @@ apps/swiftui/
   Sources/KopuzProto/   the contract: a symlink to kopuz.proto plus the generator config
   Sources/Kopuz/
     Daemon.swift        the connection: socket, event stream, player state, notices, commands
+    Appearance.swift    theme editor, community themes, live palettes and macOS appearance
+    MusicVideo.swift    song and video switching, muted video synced to daemon playback
+    SourceTools.swift   draft tests, remote folder selection and radio registries
     Shell.swift         window state: sidebar selection, navigation path, search, prompts
     Strings.swift       reads the shared Fluent catalogs, for the labels the daemon sends as keys
     ContentView.swift   NavigationSplitView, sidebar, source menu, inspector, overlays
@@ -81,8 +85,11 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
   `KOPUZ_RUNTIME_DIR`, matching `proto::default_socket_path`. Its 0600 mode is the access control.
 - The transport sets `:authority` to `localhost`. Left alone, grpc-swift sends the socket path,
   which the daemon's HTTP/2 server rejects as malformed.
-- When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`, beside
-  the binary, or `PATH`, like `client::launch`. An app bundle should ship kopuzd beside itself.
+- When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`,
+  the bundled helper, a sibling executable, an installed Kopuz app or `PATH`. The helper lives at
+  `Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd` and shares the app’s icon and version.
+  Settings displays the version of the running daemon. A running daemon stays in use across
+  frontend restarts. To switch versions, quit the connected apps and let the idle daemon exit.
 - `Subscribe` is the one event stream: `PlayerState`, `Position` (anchor plus the daemon's clock;
   keep one offset and interpolate), `QueueChanged`, `LibraryInvalidated`, `Resync` (re-read
   everything), `Notice`, job progress, `ConfigChanged`, `SourceStatus`, `NetworkStatus`. When it
@@ -124,6 +131,16 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## macOS controls
 
+- Settings → Appearance selects a language and theme. Default and System follow the Mac’s
+  appearance. AMOLED uses pure black. Album Artwork uses the cover for button accents.
+  Settings keeps native control colors in every theme. Live Theme reads a flat palette
+  or a pywal colors file. You can import, edit, export and share custom themes.
+- On supported sources, use the Song and Video switch in Now Playing. The daemon provides
+  the audio for both versions. Controls → Stop returns playback to the start.
+- Use Jump to Letter in Albums or Artists when the source provides a letter index.
+  In Songs, click Plays or Rating to sort by listening history or server ratings.
+- Settings → Advanced validates new radio registries. Settings → Sources can test a draft
+  and browse remote music folders on supported signed-in sources.
 - The View menu opens a floating Mini Player and a separate Now Playing window.
   Back and Forward navigate the current stack with Command-[ and Command-].
 - The Controls menu offers playback speed, a sleep timer and quick controls
@@ -139,13 +156,12 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## i18n
 
-Labels the daemon sends (`Text` values, form fields, notices, job names) are looked up in
-`apps/common/i18n/locales/*.ftl` at runtime, in the user's preferred language, so they read the
-same as in the other frontends. The app's own strings are English for now; the plan is to
-generate a String Catalog from the same Fluent files at build time.
+The app reads `apps/common/i18n/locales/*.ftl` for daemon labels, sidebar destinations and
+several Settings tabs. Changing the language updates these labels in place. Labels without
+a shared catalog entry are still in English.
 
 ## Open questions
 
-- An Xcode project (or `xcodegen`) for a real `.app` with kopuzd bundled, signing and notarization.
+- Developer ID signing and notarization for distribution. Local builds use ad hoc signing.
 - How this relates to the GPUI app on macOS: replace it or sit beside it.
 - Whether to share the Rust client through FFI later instead of a second gRPC client.

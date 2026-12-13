@@ -36,36 +36,6 @@ struct InspectorPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .background {
-            if shell.pane == .lyrics {
-                LyricsWash()
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-            }
-        }
-        .environment(\.colorScheme, shell.pane == .lyrics ? .dark : colorScheme)
-        .animation(.smooth(duration: 0.3), value: shell.pane)
-    }
-
-    @Environment(\.colorScheme) private var colorScheme
-}
-
-/// The playing song's colours behind its lyrics, the way Music sets its lyrics pane apart from
-/// the queue. It drifts only while playing and motion is allowed.
-private struct LyricsWash: View {
-    private var daemon: Daemon { .shared }
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
-    var body: some View {
-        let track = daemon.track
-        CoverWash(
-            ref: track?.hasArtwork == true ? track?.artwork : nil,
-            animate: daemon.playing && Shell.shared.inspector && Shell.shared.barInView
-                && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
-        )
-        // Deeper than the full-window wash: the pane sits beside a page, not over the whole window.
-        .overlay(Color.black.opacity(0.2))
-        .accessibilityHidden(true)
     }
 }
 
