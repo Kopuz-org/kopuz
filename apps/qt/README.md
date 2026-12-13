@@ -28,6 +28,13 @@ Qt ships its own gRPC client, and the first cut of this app used it. It cannot r
 Going through the Rust client sidesteps both and keeps one client implementation for every
 desktop frontend.
 
+## Nix
+
+On Linux, run `nix run github:Kopuz-org/kopuz#kopuz-qt` or install
+`inputs.kopuz.packages.${pkgs.system}.kopuz-qt` in your NixOS or Home Manager
+configuration. The default package and `#kopuz` still launch GPUI. Both desktop
+entries can be installed together and share the same daemon and library.
+
 ## Building
 
 The app is its own Cargo workspace, outside the root one, like `apps/kopuz`. It needs Qt 6.8 or
