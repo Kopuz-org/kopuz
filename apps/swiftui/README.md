@@ -1,5 +1,8 @@
 # Kopuz for macOS (SwiftUI)
 
+**Experimental, English-only preview.** Some shared labels and daemon messages are translated.
+The interface still requires English. GPUI remains the standard macOS release.
+
 A native macOS frontend for `kopuzd`, written in SwiftUI. It talks to the daemon only through the
 gRPC contract in `shared/proto/proto/kopuz.proto`, using [grpc-swift 2](https://github.com/grpc/grpc-swift-2)
 over the daemon's Unix socket.
@@ -8,7 +11,14 @@ over the daemon's Unix socket.
 
 It is a Swift package, outside every Cargo workspace. It needs Xcode 26 or newer, macOS 15, and
 `protoc` on `PATH` (or `PROTOC_PATH`); the client and messages are generated from the shared proto
-at build time by grpc-swift-protobuf's build plugin.
+at build time by grpc-swift-protobuf's build plugin. To build the daemon, install the
+Rust target for bundled plugins with `rustup target add wasm32-wasip2`.
+
+From the repository root, run `just swiftui test` to test against a release daemon and
+`just swiftui build` to produce `apps/swiftui/build/Kopuz.app` with that daemon inside.
+The SwiftUI workflow builds and tests this preview separately from stable releases and nightlies.
+
+For a frontend-only build or a specific daemon, run these commands inside `apps/swiftui`.
 
 ```sh
 ./bundle.sh            # build/Kopuz.app, release
@@ -25,6 +35,11 @@ newer.
 
 From the nix dev shell, run it with a clean environment so Swift does not pick up nix's compiler
 flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bundle.sh`.
+
+The default signature is ad hoc. For a Developer ID build set `KOPUZ_SIGN_IDENTITY` to a
+Developer ID Application identity. Set `KOPUZ_NOTARY_PROFILE` as well to submit the signed app
+using a configured notarytool keychain profile and staple the ticket. In-place installation of
+stable updates is disabled in preview bundles because the stable disk image contains GPUI.
 
 ## Tests
 
@@ -88,7 +103,8 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 - When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`,
   the bundled helper, a sibling executable, an installed Kopuz app or `PATH`. The helper lives at
   `Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd` and shares the app’s icon and version.
-  Settings displays the version of the running daemon. A running daemon stays in use across
+  The client checks the wire revision before using the connection and waits for the first
+  resync before opening links. Settings displays the version of the running daemon. A running daemon stays in use across
   frontend restarts. To switch versions, quit the connected apps and let the idle daemon exit.
 - `Subscribe` is the one event stream: `PlayerState`, `Position` (anchor plus the daemon's clock;
   keep one offset and interpolate), `QueueChanged`, `LibraryInvalidated`, `Resync` (re-read
@@ -131,14 +147,16 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## macOS controls
 
-- Settings → Appearance selects a language and theme. Default and System follow the Mac’s
-  appearance. AMOLED uses pure black. Album Artwork uses the cover for button accents.
+- Settings → Appearance selects a language and theme. System follows the Mac’s appearance.
+  Default uses the dark Kopuz palette. AMOLED uses pure black. Album Artwork uses the cover for button accents.
   Settings keeps native control colors in every theme. Live Theme reads a flat palette
   or a pywal colors file. You can import, edit, export and share custom themes.
 - On supported sources, use the Song and Video switch in Now Playing. The daemon provides
   the audio for both versions. Controls → Stop returns playback to the start.
 - Use Jump to Letter in Albums or Artists when the source provides a letter index.
-  In Songs, click Plays or Rating to sort by listening history or server ratings.
+  Songs loads 200 rows per page. Play queues the full library in the selected order.
+  Sorting by Rating builds a temporary list of track keys because the daemon only
+  exposes ratings through listening statistics. It may take longer on large libraries.
 - Settings → Advanced validates new radio registries. Settings → Sources can test a draft
   and browse remote music folders on supported signed-in sources.
 - The View menu opens a floating Mini Player and a separate Now Playing window.
@@ -151,8 +169,10 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 - Sources that accept uploads offer file selection and album destinations in
   Settings → Sources. Sources that report storage show available space there.
 - The bundle opens [Kopuz links](../../docs/protocol.md) for navigation, search,
-  playback, the queue, Jam and source setup. Source links only prefill nonsecret
-  service options and the display name. Sign in through the app after adding the source.
+  playback, the queue, Jam and source setup. The form only accepts nonsecret
+  service options and the display name. After you confirm Add, a username and password
+  from the link can fill the separate sign-in form. With both supplied, sign-in starts
+  automatically. Use a revocable app password because links can appear in history.
 
 ## i18n
 
@@ -162,6 +182,5 @@ a shared catalog entry are still in English.
 
 ## Open questions
 
-- Developer ID signing and notarization for distribution. Local builds use ad hoc signing.
 - How this relates to the GPUI app on macOS: replace it or sit beside it.
 - Whether to share the Rust client through FFI later instead of a second gRPC client.
