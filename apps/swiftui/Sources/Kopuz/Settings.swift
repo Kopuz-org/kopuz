@@ -95,10 +95,23 @@ struct SettingsView: View {
     private var preferences: Preferences { .shared }
     @AppStorage("settings.tab") private var tab = "general"
 
+    // Color the selected gear's strokes directly to avoid the toolbar's tint halo.
+    private static let selectedGear: Image = {
+        guard let gear = NSImage(systemSymbolName: "gear", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.controlAccentColor])) else {
+            return Image(systemName: "gear")
+        }
+        return Image(nsImage: gear)
+    }()
+
     var body: some View {
         TabView(selection: $tab) {
             Group {
-                Tab(fluent("general"), systemImage: "gear", value: "general") { GeneralSettings() }
+                Tab(value: "general") { GeneralSettings() } label: {
+                    Label { Text(fluent("general")) } icon: {
+                        tab == "general" ? Self.selectedGear : Image(systemName: "gear")
+                    }
+                }
                 Tab(fluent("appearance"), systemImage: "paintpalette", value: "appearance") { AppearanceSettings() }
                 Tab(fluent("playback_extras"), systemImage: "play.circle", value: "playback") { PlaybackSettings() }
             }
