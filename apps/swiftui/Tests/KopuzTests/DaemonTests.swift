@@ -1,4 +1,5 @@
 import Foundation
+import GRPCCore
 import KopuzProto
 import Testing
 @testable import Kopuz
@@ -36,6 +37,9 @@ func localLibraryRoundTrip() async throws {
     defer { client.cancel() }
     try await eventually { player.connected }
     let api = try #require(player.api)
+    #expect(try await api.getStatus(.init()).protoRevision == Contract.wireRevision)
+    #expect(Daemon.socketTaken(socket))
+    #expect(!Daemon.socketTaken(root.appendingPathComponent("absent.sock").path))
     let song = music.appendingPathComponent("Silence.wav")
     try silentWave().write(to: song)
     let draft = Kopuz_V1_SourceDraft.with {
@@ -72,6 +76,10 @@ func localLibraryRoundTrip() async throws {
     let result = try await input.send(to: api)
     #expect(result.matched == 1)
     try await eventually { player.playlists.contains { $0.id == result.id && $0.trackKeys == [track.key] } }
+    let empty = try await api.createPlaylistFolder(.with { $0.name = "Empty" })
+    try await eventually { player.folders.contains { $0.id == empty.id && $0.playlistIds.isEmpty } }
+    _ = try await api.renamePlaylistFolder(.with { $0.id = empty.id; $0.name = "Renamed" })
+    try await eventually { player.folders.contains { $0.id == empty.id && $0.name == "Renamed" } }
     player.setFavorite(track.key, true)
     try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
     player.play(.playlist(result.id))
@@ -112,4 +120,58 @@ private func silentWave() -> Data {
     append(size)
     bytes.append(Data(count: Int(size)))
     return bytes
+}
+
+@Test @MainActor func playerRejectsStaleRevisionsAndFollowsTheOutgoingToken() async throws {
+    let player = Daemon()
+    try await player.handle(.with {
+        $0.playerState.rev = 8
+        $0.playerState.intent.committed.token = 20
+        $0.playerState.row.key = "new"
+        $0.playerState.fading.row.key = "old"
+        $0.playerState.fading.fromToken = 19
+        $0.playerState.external.device = "Kitchen"
+        $0.playerState.position.ms = 5000
+    })
+    try await player.handle(.with { $0.playerState.rev = 7 })
+    #expect(player.track?.key == "old")
+    #expect(player.external?.device == "Kitchen")
+    try await player.handle(.with { $0.position.token = 20; $0.position.positionMs = 100 })
+    #expect(player.position() == 5)
+    try await player.handle(.with { $0.position.token = 19; $0.position.positionMs = 7000 })
+    #expect(player.position() == 7)
+    try await player.handle(.with { $0.buffered.token = 20; $0.buffered.ranges = [.with { $0.end = 300 }] })
+    #expect(player.state.buffered.first?.end == 300)
+    try await player.handle(.with { $0.playerState.rev = 9; $0.playerState.row.key = "new" })
+    #expect(player.track?.key == "new")
+    #expect(player.external == nil)
+}
+
+@Test @MainActor func seekIgnoresLatePositionsAndReanchorsOnLanding() async throws {
+    let player = Daemon()
+    try await player.handle(.with {
+        $0.playerState.intent.committed.token = 4
+        $0.playerState.nowMs = 3000
+        $0.playerState.position.ms = 800
+    })
+    player.seek(to: 50)
+    try await player.handle(.with { $0.position.token = 4; $0.position.atMs = 2999; $0.position.positionMs = 810 })
+    #expect(player.position() == 50)
+    try await player.handle(.with {
+        $0.position.token = 4
+        $0.position.atMs = 1_000_000
+        $0.position.positionMs = 50_100
+        $0.position.playing = true
+    })
+    #expect((51.09...51.5).contains(player.position(at: ProcessInfo.processInfo.systemUptime + 1)))
+}
+
+@Test @MainActor func rpcDetailTakesPrecedenceOverStatusCode() throws {
+    let detail = Kopuz_V1_ErrorDetail.with { $0.reason = .settingLocked }
+    var metadata = Metadata()
+    metadata.addBinary(Array(try detail.serializedData()), forKey: "grpc-status-details-bin")
+    let locked = RPCError(code: .invalidArgument, message: "raw", metadata: metadata)
+    #expect(Daemon.describe(locked) == fluent("error_setting_locked"))
+    let conflict = RPCError(code: .alreadyExists, message: "name")
+    #expect(Daemon.describe(conflict) == fluent("error_code_conflict", ["detail": "name"]))
 }

@@ -76,7 +76,11 @@ private struct NowPlaying: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .layoutPriority(1)
-                        if let from = shell.playingFrom {
+                        if let external = daemon.external {
+                            Label(external.hasDevice ? external.device : external.kind, systemImage: "hifispeaker")
+                                .font(.caption)
+                                .lineLimit(1)
+                        } else if let from = shell.playingFrom {
                             Button("\u{00B7} \(from.name)") { shell.open(from.route) }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 12))

@@ -23,7 +23,10 @@ let package = Package(
                 .plugin(name: "GRPCProtobufGenerator", package: "grpc-swift-protobuf"),
             ]
         ),
-        .testTarget(name: "KopuzTests", dependencies: ["Kopuz", "KopuzProto"]),
+        .testTarget(
+            name: "KopuzTests",
+            dependencies: ["Kopuz", "KopuzProto", .product(name: "GRPCCore", package: "grpc-swift-2")]
+        ),
         .executableTarget(
             name: "Kopuz",
             dependencies: [
