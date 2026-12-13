@@ -125,13 +125,28 @@ struct SettingsView: View {
     }
 }
 
+@available(macOS 26.0, *)
+private struct SettingsGlassButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .contentShape(.capsule)
+            .glassEffect(.regular.interactive(enabled), in: .capsule)
+            .opacity(enabled ? 1 : 0.5)
+    }
+}
+
 struct GroupedSettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         Form {
             if #available(macOS 26.0, *) {
-                content.buttonStyle(.glass).buttonBorderShape(.capsule)
+                content.buttonStyle(SettingsGlassButtonStyle())
             } else {
                 content
             }
