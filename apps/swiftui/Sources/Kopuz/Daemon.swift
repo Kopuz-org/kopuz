@@ -27,6 +27,7 @@ final class Daemon {
     /// when their own value does, so a volume step does not redraw every song row.
     @ObservationIgnored private(set) var state = Kopuz_V1_PlayerState()
     private(set) var track: Track?
+    private(set) var external: Kopuz_V1_ExternalPlayback?
     /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
     private(set) var playing = false
     /// The daemon is fetching or opening the current song and no sound has started yet.
@@ -56,6 +57,9 @@ final class Daemon {
     /// The latest notice the daemon raised, shown until it times out or the next one arrives.
     var notice: Notice?
 
+    @ObservationIgnored private var revision: UInt64?
+    @ObservationIgnored private var seekStarted: TimeInterval?
+    @ObservationIgnored private var installingUpdate = false
     private var anchor = Kopuz_V1_PositionAnchor()
     @ObservationIgnored private var clockOffset: Double = 0
     @ObservationIgnored private(set) var api: KopuzClient?
@@ -112,58 +116,85 @@ final class Daemon {
             return
         }
         let client = GRPCClient(transport: transport)
-        api = KopuzClient(wrapping: client)
+        let service = KopuzClient(wrapping: client)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { try? await client.runConnections() }
-            group.addTask { await self.follow(launchIfNeeded: launchIfNeeded) }
+            group.addTask { await self.follow(service, socket: socket, launchIfNeeded: launchIfNeeded) }
             await group.next()
             client.beginGracefulShutdown()
             group.cancelAll()
         }
     }
 
-    private func follow(launchIfNeeded: Bool) async {
+    private static var probe: CallOptions {
+        var options = CallOptions.defaults
+        options.timeout = .seconds(5)
+        return options
+    }
+
+    private func follow(_ service: KopuzClient, socket: String, launchIfNeeded: Bool) async {
+        var child: Process?
         var starts = 0
         while !Task.isCancelled {
-            guard let api else { return }
             do {
-                show(try await api.getPlayerState(.init()))
-                connected = true
+                let info = try await service.getStatus(.init(), options: Self.probe)
+                guard info.protoRevision == Contract.wireRevision else {
+                    status = "kopuzd uses protocol \(info.protoRevision). This app needs \(Contract.wireRevision). Quit the other Kopuz apps and restart with a matching daemon."
+                    try await Task.sleep(for: .seconds(2))
+                    continue
+                }
                 status = ""
+                api = service
                 starts = 0
-                // Subscribe begins with Resync, after the daemon has registered the listener.
-                try await api.subscribe(.init()) { response in
+                // Subscribe registers the listener before sending its initial Resync.
+                try await service.subscribe(.init()) { response in
                     for try await envelope in response.messages {
-                        await self.handle(envelope.event)
+                        try await self.handle(envelope.event)
                     }
                 }
-                connected = false
                 status = String(localized: "kopuzd closed the connection")
             } catch {
-                connected = false
-                status = String(describing: error)
-                if launchIfNeeded, starts < 3 {
+                status = Self.describe(error)
+                if !Task.isCancelled, api == nil, launchIfNeeded, starts < 3,
+                   child?.isRunning != true, !Self.socketTaken(socket) {
                     starts += 1
-                    Self.startDaemon()
+                    do { child = try Self.startDaemon(socket: socket) }
+                    catch { status = error.localizedDescription }
                 }
             }
+            api = nil
+            connected = false
             try? await Task.sleep(for: .seconds(2))
         }
     }
 
-    private func handle(_ event: Kopuz_V1_Event) async {
+    func handle(_ event: Kopuz_V1_Event) async throws {
         switch event.kind {
         case .playerState(let state):
             show(state)
         case .position(let position):
-            let anchor = Kopuz_V1_PositionAnchor.with {
+            guard position.token == (state.hasFading ? state.fading.fromToken : token) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let seekStarted, now - seekStarted < 2,
+               position.atMs < anchor.atMs || abs(Double(position.positionMs) - Double(anchor.ms)) > 1500 {
+                return
+            }
+            seekStarted = nil
+            clockOffset = Double(position.atMs) - now * 1000
+            anchor = .with {
                 $0.ms = position.positionMs
                 $0.atMs = position.atMs
                 $0.playing = position.playing
             }
-            if anchor != self.anchor { self.anchor = anchor }
+            state.position = anchor
+            state.nowMs = position.atMs
+        case .buffered(let event):
+            if event.token == token { state.buffered = event.ranges }
         case .queueChanged(let change):
-            if change.rev != queueRevision { queueRevision = change.rev }
+            if change.rev > queueRevision {
+                queueRevision = change.rev
+                queueIndex = change.hasIndex ? change.index : nil
+            }
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
             switch invalidated.table {
@@ -171,7 +202,7 @@ final class Daemon {
             case .servers: await loadSources()
             case .plugins: await Plugins.shared.load()
             case .favorites: await loadFavorites()
-            case .playlists: await loadPlaylists()
+            case .playlists, .folders: await loadPlaylists()
             default: break
             }
         case .sourceStatus:
@@ -186,7 +217,7 @@ final class Daemon {
             stoppingJobs.remove(finished.id)
             if !finished.ok, !finished.automatic {
                 let failed = fluent("job_failed", ["job": finished.kind.title])
-                raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.message)" : failed))
+                raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.displayMessage)" : failed))
             }
         case .notice(let notice):
             let text = notice.hasMessage && !notice.message.isEmpty
@@ -196,34 +227,53 @@ final class Daemon {
         case .networkStatus(let status):
             network = status
         case .update(let status):
-            update = status
+            receiveUpdate(status)
         case .frontendPrefsChanged(let changed):
             if changed.frontend == Pins.frontend, changed.keys.isEmpty || changed.keys.contains(Pins.key) {
                 await Pins.shared.load()
             }
         case .resync:
-            if let state = try? await api?.getPlayerState(.init()) {
-                show(state)
-            }
-            if let snapshot = try? await api?.getJobs(.init()) {
+            guard let api else { return }
+            let snapshotState = try await api.getPlayerState(.init(), options: Self.probe)
+            revision = nil
+            queueRevision = snapshotState.queue.rev
+            show(snapshotState)
+            if let snapshot = try? await api.getJobs(.init(), options: Self.probe) {
                 jobs = Self.runningJobs(in: snapshot)
                 stoppingJobs.formIntersection(jobs.keys)
             }
             await reloadEverything()
             await Pins.shared.load()
+            connected = true
         default:
             break
         }
     }
 
+    private var token: UInt64? {
+        switch state.intent.kind {
+        case .loading(let load): load.token
+        case .committed(let commit): commit.token
+        default: nil
+        }
+    }
+
     private func show(_ state: Kopuz_V1_PlayerState) {
+        if let revision, state.rev < revision { return }
+        revision = state.rev
+        seekStarted = nil
+        if state.hasError, !self.state.hasError || state.error != self.state.error {
+            raise(.init(level: .error, text: state.error.displayMessage))
+        }
+        let external = state.hasExternal ? state.external : nil
+        if external != self.external { self.external = external }
         self.state = state
         let speed = state.speed > 0 ? Double(state.speed) : 1
         if speed != self.speed { self.speed = speed }
         clockOffset = Double(state.nowMs) - ProcessInfo.processInfo.systemUptime * 1000
         let anchor = state.hasPosition ? state.position : .init()
         if anchor != self.anchor { self.anchor = anchor }
-        let track = state.hasRow ? state.row : nil
+        let track = state.hasFading ? state.fading.row : (state.hasRow ? state.row : nil)
         if track != self.track { self.track = track }
         sleepTimer.update(track: track?.key)
         var loading = false
@@ -231,10 +281,11 @@ final class Daemon {
         let playing = loading || state.phase == .playing
         if playing != self.playing { self.playing = playing }
         if loading != self.loading { self.loading = loading }
-        let context = state.queue.hasContext ? state.queue.context : nil
-        if context != self.context { self.context = context }
         if state.volume != volume { volume = state.volume }
         if state.muted != muted { muted = state.muted }
+        guard state.queue.rev >= queueRevision else { return }
+        let context = state.queue.hasContext ? state.queue.context : nil
+        if context != self.context { self.context = context }
         if state.queue.shuffle != shuffle { shuffle = state.queue.shuffle }
         if state.queue.loop != loop { loop = state.queue.loop }
         let index = state.queue.hasIndex ? state.queue.index : nil
@@ -249,13 +300,33 @@ final class Daemon {
         _ = await (favorites, sources, playlists)
         if let api {
             network = (try? await api.getNetworkStatus(.init())) ?? network
-            update = try? await api.getUpdateStatus(.init())
+            if let status = try? await api.getUpdateStatus(.init()) { receiveUpdate(status) }
         }
         configRevision += 1
         for table in Kopuz_V1_Table.allCases {
             generations[table, default: 0] += 1
         }
         queueEpoch += 1
+    }
+
+    func installUpdate() {
+        guard !installingUpdate else { return }
+        installingUpdate = true
+        let pid = UInt32(ProcessInfo.processInfo.processIdentifier)
+        Task {
+            if await perform({ try await $0.installUpdate(.with { $0.appPid = pid }) }) == nil {
+                installingUpdate = false
+            }
+        }
+    }
+
+    private func receiveUpdate(_ status: Kopuz_V1_UpdateStatus) {
+        update = status
+        switch status.state {
+        case .ready where installingUpdate: NSApp.terminate(nil)
+        case .failed: installingUpdate = false
+        default: break
+        }
     }
 
     private func loadFavorites() async {
@@ -293,7 +364,7 @@ final class Daemon {
 
     /// The daemon's own message for a failed call, without the transport's framing.
     nonisolated static func describe(_ error: any Error) -> String {
-        if let rpc = error as? RPCError { return rpc.message }
+        if let rpc = error as? RPCError { return rpc.displayMessage }
         return error.localizedDescription
     }
 
@@ -316,7 +387,27 @@ final class Daemon {
         }
     }
 
-    private nonisolated static func startDaemon() {
+    // A leftover socket file alone does not mean another daemon is listening.
+    nonisolated static func socketTaken(_ path: String) -> Bool {
+        var address = sockaddr_un()
+        let bytes = Array(path.utf8) + [0]
+        guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return true }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { close(fd) }
+        guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { return true }
+        return withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+                    || (errno != ECONNREFUSED && errno != ENOENT)
+            }
+        }
+    }
+
+    private nonisolated static func startDaemon(socket: String) throws -> Process {
         let process = Process()
         let local = Bundle.main.executableURL?.deletingLastPathComponent()
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "moe.kopuz.kopuz")?
@@ -329,11 +420,12 @@ final class Daemon {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["kopuzd"]
         }
-        process.arguments = (process.arguments ?? []) + ["--socket", socketPath, "--exit-with-app"]
+        process.arguments = (process.arguments ?? []) + ["--socket", socket, "--exit-with-app"]
         process.standardInput = nil
         process.standardOutput = nil
         process.standardError = nil
-        try? process.run()
+        try process.run()
+        return process
     }
 
     func stop() { send { try await $0.stop(.init()) } }
@@ -347,6 +439,7 @@ final class Daemon {
 
     func seek(to seconds: TimeInterval) {
         let ms = UInt64(max(0, seconds) * 1000)
+        seekStarted = ProcessInfo.processInfo.systemUptime
         anchor.ms = ms
         anchor.atMs = UInt64(max(0, ProcessInfo.processInfo.systemUptime * 1000 + clockOffset))
         send { try await $0.seek(.with { $0.positionMs = ms }) }
@@ -478,10 +571,12 @@ final class Daemon {
     /// Remove queue entries one call after another, highest index first, so each index still
     /// names the entry it did when the person chose it.
     func removeFromQueue(_ indexes: [UInt32]) {
-        guard let api, !indexes.isEmpty else { return }
+        guard !indexes.isEmpty else { return }
         Task {
             for index in Set(indexes).sorted(by: >) {
-                _ = try? await api.editQueue(.with { $0.remove = .with { $0.index = index } })
+                guard await perform({ try await $0.editQueue(.with {
+                    $0.remove = .with { $0.index = index }
+                }) }) != nil else { break }
             }
         }
     }

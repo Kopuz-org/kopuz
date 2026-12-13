@@ -372,14 +372,14 @@ private struct UpdateRow: View {
             HStack {
                 switch daemon.update?.state {
                 case .available(let update) where update.installable:
-                    Button("Install \(update.version)") { install() }
+                    Button("Install \(update.version)") { daemon.installUpdate() }
                 case .available(let update):
                     Link("Get \(update.version)", destination: URL(string: update.releaseURL) ?? URL(string: "https://github.com/Kopuz-org/kopuz/releases")!)
                 case .downloading(let download):
                     ProgressView(value: Double(download.done), total: Double(max(download.total, download.done, 1)))
                         .frame(width: 120)
                 case .ready:
-                    Button("Restart to Update") { install() }
+                    Button("Quit to Update") { NSApp.terminate(nil) }
                 default:
                     if checking {
                         ProgressView().controlSize(.small)
@@ -417,10 +417,6 @@ private struct UpdateRow: View {
             _ = await daemon.perform { try await $0.checkForUpdate(.init()) }
             checking = false
         }
-    }
-
-    private func install() {
-        Task { _ = await daemon.perform { try await $0.installUpdate(.init()) } }
     }
 }
 
