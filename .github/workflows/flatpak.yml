@@ -1,6 +1,5 @@
 name: Flatpak
 
-# Builds Kopuz, Kopuz Legacy or Kopuz Nightly's Flatpaks from a tag's published .debs onto the repo served from R2 at flatpak.kopuz.moe.
 on:
   # release.yml calls this once its tag's packages are on the GitHub release.
   workflow_call:
@@ -54,21 +53,9 @@ jobs:
             else
               printf '%s\t%s\t%s\t%s\n' packaging/kopuz/flatpak moe.kopuz.kopuz \
                 "kopuz_${version}-1_amd64.deb" "Kopuz"
-              printf '%s\t%s\t%s\t%s\n' packaging/kopuz-legacy/flatpak moe.kopuz.legacy \
-                "kopuz-legacy_${version}_amd64.deb" "Kopuz Legacy"
             fi
           } > "$RUNNER_TEMP/flatpak-apps"
           cat "$RUNNER_TEMP/flatpak-apps"
-
-          # Kopuz Legacy's tray library comes from Flathub's shared modules, pinned so a release rebuilds the same.
-          if [[ "$TAG" != *-nightly.* ]]; then
-            git init -q packaging/kopuz-legacy/flatpak/shared-modules
-            git -C packaging/kopuz-legacy/flatpak/shared-modules fetch -q --depth=1 \
-              https://github.com/flathub/shared-modules.git c91a81101cf9bcf9fc8132e8c3ebed741ad8bae6
-            git -C packaging/kopuz-legacy/flatpak/shared-modules checkout -q FETCH_HEAD
-            # Its manifest takes the icon from the legacy app, a submodule actions/checkout leaves empty.
-            git submodule update --init --depth 1 apps/legacy
-          fi
 
       - name: Read the R2 secrets and the signing key
         env:
@@ -121,11 +108,6 @@ jobs:
           while IFS=$'\t' read -r dir id deb title; do
             echo "::group::${id}"
             dpkg-deb -x "dist/${deb}" "${dir}/payload"
-            # Kopuz Legacy's .deb leaves the daemon to the kopuz package; its sandbox carries that kopuzd.
-            if [[ "$id" == moe.kopuz.legacy ]]; then
-              dpkg-deb -x "dist/kopuz_${version}-1_amd64.deb" "$RUNNER_TEMP/kopuz-payload"
-              install -Dm755 "$RUNNER_TEMP/kopuz-payload/usr/bin/kopuzd" "${dir}/payload/usr/bin/kopuzd"
-            fi
             flatpak-builder --user --force-clean --disable-rofiles-fuse \
               --default-branch=stable --gpg-sign="$GPG_KEY" --repo=repo \
               --subject="${title} ${version}" \
@@ -162,4 +144,3 @@ jobs:
               s3 sync "repo/$dir" "s3://$R2_BUCKET/repo/$dir" --delete
             fi
           done
-

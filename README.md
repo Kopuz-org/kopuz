@@ -4,7 +4,7 @@
   <h1>Kopuz</h1>
   <p>
     Kopuz is a modern, lightweight, music player application built with Rust
-    and the Dioxus framework. It provides a clean and responsive interface
+    and GPUI. It provides a clean and responsive interface
     for managing and enjoying your local music collection.
   </p>
   <p><a href="https://kopuz.moe">kopuz.moe</a></p>
@@ -181,16 +181,9 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
 
 ## Installation
 
-Every desktop release has two apps. **Kopuz** is the native GPUI app; its
-packages also install `kopuzd`, the music daemon it starts and talks to, and
-`kopuzctl`. **Kopuz Legacy** is the previous Dioxus interface; it runs on the
-same `kopuzd`, which its AppImage, macOS app, Windows installer and Flatpak
-carry and its `.deb`, `.rpm` and AUR package take from the Kopuz package. Both
-read the same library and settings. On the
-[releases page](https://github.com/Kopuz-org/kopuz/releases) Kopuz is
-`Kopuz_<version>_…` / `kopuz_<version>-1_amd64.deb`, and Kopuz Legacy is
-`Kopuz-Legacy-<version>-…` / `kopuz-legacy_<version>_amd64.deb`. Android ships
-the GPUI app, still named Kopuz.
+
+[Desktop releases](https://github.com/Kopuz-org/kopuz/releases) include the GPUI app,
+its daemon `kopuzd` and the command-line client `kopuzctl`. Android uses Jetpack Compose.
 
 Every way to install Kopuz is in the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki):
@@ -261,7 +254,6 @@ How Kopuz stays quick with large libraries is on the
 ## Tech Stack
 
 - **GPUI**: UI framework of the Kopuz app
-- **Dioxus**: UI framework of Kopuz Legacy
 - **Symphonia**: Audio decoding library
 - **Cpal**: Audio I/O library
 - **Lofty**: Metadata parsing

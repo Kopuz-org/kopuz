@@ -1,8 +1,7 @@
 [workspace]
 members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 # daemon/plugins holds crates but is not one; its crates are listed by name.
-# The frontends have workspaces of their own: apps/kopuz in this tree, apps/legacy a submodule; see scripts/pin-frontend.sh.
-exclude = ["daemon/plugins", "apps/kopuz", "apps/legacy"]
+exclude = ["daemon/plugins", "apps/kopuz"]
 default-members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 resolver = "3"
 
@@ -10,11 +9,11 @@ resolver = "3"
 version = "1.2.1"
 edition = "2024"
 rust-version = "1.95.0"
-description = "A modern, lightweight music player built with Rust and Dioxus."
+description = "A modern, lightweight music player built with Rust."
 license = "EUPL-1.2"
 repository = "https://github.com/Kopuz-org/kopuz"
 homepage = "https://kopuz.moe"
-keywords = ["music", "player", "audio", "dioxus"]
+keywords = ["music", "player", "audio", "gpui"]
 
 [workspace.dependencies]
 dioxus = { version = "0.7.9", features = [] }

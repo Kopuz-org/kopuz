@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: pin-frontend.sh [--no-lock] <frontend dir> [version]. Ties a frontend workspace (apps/kopuz, apps/legacy) to this
+# Usage: pin-frontend.sh [--no-lock] <frontend dir> [version]. Ties a frontend workspace (apps/kopuz) to this
 # kopuz checkout for a release or package build: its Kopuz-org/kopuz git dependencies become path dependencies
 # on this tree, kopuz's version (or the one given) replaces its 0.0.0, and its lockfiles follow. Kopuz
 # has one version and one daemon contract, and a frontend ships with the ones it is released beside.

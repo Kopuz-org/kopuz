@@ -1,22 +1,17 @@
 # The GPUI frontend (apps/kopuz): `just gpui run`, `just gpui check`, and the rest.
 mod gpui "apps/kopuz/justfile"
-# The legacy Dioxus frontend (the apps/legacy submodule): `just legacy serve`, `just legacy build`, and the rest.
-mod? legacy "apps/legacy/justfile"
 
 default:
     @just --list
 
-# The legacy app on a debug kopuzd and a socket of its own, never the daemon serving the real library.
 serve:
-    just legacy serve
+    just gpui run
 
 build:
-    just legacy build
+    just gpui build release
 
-# The legacy app on its own debug kopuzd, as `serve` runs it. Extra flags reach cargo,
-# so `just run --release` builds the app released.
 run *FLAGS:
-    just legacy run {{FLAGS}}
+    just gpui run {{replace(FLAGS, "--release", "release")}}
 
 daemon *FLAGS:
     cargo run {{FLAGS}} -p kopuz-kopuzd --bin kopuzd
@@ -30,10 +25,10 @@ plugin-market:
     nu scripts/plugin_market.nu
 
 serve-market: plugin-market
-    KOPUZ_PLUGIN_INDEX="file://{{justfile_directory()}}/target/plugin-market/index.json" just legacy serve
+    KOPUZ_PLUGIN_INDEX="file://{{justfile_directory()}}/target/plugin-market/index.json" just gpui run
 
 run-release:
-    just legacy run-release
+    just gpui run release
 
 clean:
     cargo clean
