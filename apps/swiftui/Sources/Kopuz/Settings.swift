@@ -125,14 +125,27 @@ struct SettingsView: View {
     }
 }
 
+struct GroupedSettingsForm<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form {
+            if #available(macOS 26.0, *) {
+                content.buttonStyle(.glass).buttonBorderShape(.capsule)
+            } else {
+                content
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 /// A grouped form at the height its content needs, the shape every settings pane takes.
 struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        Form { content }
-            .formStyle(.grouped)
-            .glassButton()
+        GroupedSettingsForm { content }
             .frame(minHeight: 460, idealHeight: 560)
     }
 }

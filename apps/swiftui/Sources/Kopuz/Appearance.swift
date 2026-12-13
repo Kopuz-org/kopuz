@@ -308,7 +308,7 @@ private struct ThemeEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Form {
+        GroupedSettingsForm {
             TextField("Name", text: $name)
             Section("Colors") {
                 ForEach(ThemeColors.keys, id: \.self) { key in
@@ -325,7 +325,6 @@ private struct ThemeEditor: View {
                 if let result { Text(result) }
             }
         }
-        .formStyle(.grouped)
         .frame(width: 460, height: 480)
         .confirmationDialog("Publish this theme, author name and description to the community?", isPresented: $confirming) {
             Button("Submit") { submit() }

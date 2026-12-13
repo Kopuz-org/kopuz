@@ -171,7 +171,7 @@ private struct SourceDetail: View {
     }
 
     var body: some View {
-        Form {
+        GroupedSettingsForm {
             Section {
                 LabeledContent("Service") {
                     Text(source.service.name.string)
@@ -228,7 +228,6 @@ private struct SourceDetail: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .sheet(isPresented: $signingIn) {
             PasswordSignIn(source: source)
@@ -470,7 +469,7 @@ struct AddSourceSheet: View {
     }
 
     private func form(_ service: Kopuz_V1_ServiceInfo) -> some View {
-        Form {
+        GroupedSettingsForm {
             Section {
                 LabeledContent("Service") {
                     Label {
@@ -496,7 +495,6 @@ struct AddSourceSheet: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .task {
             browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
         }

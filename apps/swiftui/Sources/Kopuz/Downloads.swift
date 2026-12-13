@@ -281,11 +281,10 @@ struct ServiceOptionsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Form {
+            GroupedSettingsForm {
                 if let error { Text(error).foregroundStyle(.red) }
                 SchemaFields(fields: fields, answers: $answers)
             }
-            .formStyle(.grouped)
             .frame(minHeight: 320)
             HStack {
                 Spacer()
