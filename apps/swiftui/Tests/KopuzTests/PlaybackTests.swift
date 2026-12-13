@@ -222,3 +222,26 @@ import Testing
     bytes[52] = 0x80
     #expect(VideoIndex(bytes, total: 4069) == nil)
 }
+
+@Test @MainActor func homeWaitsForTheMatchingFeedBeforeShowingContinue() {
+    let track = Track.with {
+        $0.key = "new"
+        $0.albumID = "album"
+    }
+    var feed = HomePage.Feed(playingKey: "old")
+    #expect(!feed.showsContinueCard(for: track))
+    feed.playingKey = track.key
+    #expect(feed.showsContinueCard(for: track))
+    feed.jumpBackIn = [.with { $0.id = track.albumID }]
+    #expect(!feed.showsContinueCard(for: track))
+}
+
+@Test @MainActor func lyricScrollFitsBetweenRapidLines() {
+    let lines = [3000, 3100, 3100, 5200].map { time in
+        Kopuz_V1_LyricLine.with { $0.startMs = UInt64(time) }
+    }
+    #expect(LyricsPane.transitionDuration(for: -1, in: lines) == 0.35)
+    #expect(LyricsPane.transitionDuration(for: 0, in: lines) == 0.05)
+    #expect(LyricsPane.transitionDuration(for: 1, in: lines) == 0)
+    #expect(LyricsPane.transitionDuration(for: 3, in: lines) == 0.35)
+}
