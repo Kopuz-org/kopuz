@@ -39,6 +39,23 @@ pub(crate) use stations::has_unrecorded_station;
 use load::{LoadFailure, LoadFinished, PreparedLoad};
 use radio_feed::RadioFeed;
 
+enum Sleep {
+    At { at_ms: u64, duration_ms: u64 },
+    EndOfTrack(Option<String>),
+}
+
+impl Sleep {
+    fn timer(&self) -> api::SleepTimer {
+        match self {
+            Self::At { at_ms, duration_ms } => api::SleepTimer::At {
+                at_ms: *at_ms,
+                duration_ms: *duration_ms,
+            },
+            Self::EndOfTrack(_) => api::SleepTimer::EndOfTrack,
+        }
+    }
+}
+
 /// Events buffered per subscriber before it is considered lagged.
 pub const EVENT_BUFFER: usize = 512;
 const POSITION_CORRECTION_INTERVAL: Duration = Duration::from_secs(10);
@@ -341,6 +358,7 @@ enum SessionCmd {
 pub struct SessionHandle {
     cmd_tx: mpsc::UnboundedSender<SessionCmd>,
     state_rx: watch::Receiver<PlayerState>,
+    epoch: Instant,
     settings_rx: watch::Receiver<config::Settings>,
     sources_rx: watch::Receiver<Arc<server::sources::Sources>>,
     events: broadcast::Sender<ApiEvent>,
@@ -420,6 +438,7 @@ impl SessionHandle {
             queue_rev: 0,
             volume,
             speed: 1.0,
+            sleep: None,
             muted: services.muted,
             origin: None,
             epoch: Instant::now(),
@@ -455,10 +474,12 @@ impl SessionHandle {
         // A fresh start is not a clear, and must not wipe what another device saved before the boot adopt reads it.
         session.remote_loaded = Some(session.remote_mark());
         let (state_tx, state_rx) = watch::channel(session.build_state());
+        let epoch = session.epoch;
         tokio::spawn(session.run(cmd_rx, engine_events, state_tx));
         Self {
             cmd_tx,
             state_rx,
+            epoch,
             settings_rx,
             sources_rx,
             events,
@@ -486,7 +507,10 @@ impl SessionHandle {
     }
 
     pub fn state(&self) -> PlayerState {
-        self.state_rx.borrow().clone()
+        let mut state = self.state_rx.borrow().clone();
+        // A paused player can go minutes between snapshots.
+        state.now_ms = self.epoch.elapsed().as_millis() as u64;
+        state
     }
 
     /// Resolve a track the database has never seen: live search results live
@@ -867,6 +891,7 @@ struct Session {
     volume: f32,
     muted: bool,
     speed: f32,
+    sleep: Option<Sleep>,
     /// The container the queue was built from; None for a raw track list.
     origin: Option<QueueContext>,
     epoch: Instant,
@@ -930,10 +955,20 @@ impl Session {
         persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
+            let deadline = match self.sleep {
+                Some(Sleep::At { at_ms, .. }) => {
+                    self.epoch.checked_add(Duration::from_millis(at_ms))
+                }
+                _ => None,
+            };
             // The correction branch is disabled while nothing plays, so an
             // idle daemon takes zero timer wakeups and this task parks until
             // a command or engine event arrives.
             tokio::select! {
+                _ = tokio::time::sleep_until(deadline.unwrap_or(self.epoch).into()), if deadline.is_some() => {
+                    self.sleep = None;
+                    let _ = self.handle_player_command(PlayerCommand::Pause, &state_tx);
+                }
                 command = cmd_rx.recv() => {
                     let Some(command) = command else { break };
                     self.handle_command(command, &state_tx).await;
@@ -1164,7 +1199,9 @@ impl Session {
         // Next and previous stay with Kopuz's queue when it owns a multi-track
         // queue matching what is playing, and otherwise forward to a remote
         // player that manages its own queue (such as a Jellyfin session).
-        let forward_to_external = if let Some(ext) = self.external.as_ref() {
+        let forward_to_external = if matches!(command, PlayerCommand::SetSleepTimer { .. }) {
+            false
+        } else if let Some(ext) = self.external.as_ref() {
             if matches!(command, PlayerCommand::Next | PlayerCommand::Previous) {
                 let local_queue_drives = self.model.len() > 1
                     && self.model.current_track().is_some_and(|local| {
@@ -1234,6 +1271,33 @@ impl Session {
             PlayerCommand::SetMuted { muted } => {
                 self.muted = muted;
                 self.player.set_volume(self.output_volume());
+            }
+            PlayerCommand::SetSleepTimer { after } => {
+                self.sleep = match after {
+                    None => None,
+                    Some(api::SleepAfter::Millis(ms)) => {
+                        let at = self.now_ms().saturating_add(ms);
+                        if self.epoch.checked_add(Duration::from_millis(at)).is_none() {
+                            return Err(ApiError::invalid_input("sleep deadline out of range"));
+                        }
+                        Some(Sleep::At {
+                            at_ms: at,
+                            duration_ms: ms,
+                        })
+                    }
+                    Some(api::SleepAfter::EndOfTrack) => {
+                        // Cancel a preload while the outgoing track still owns the engine.
+                        if self
+                            .pending_transition
+                            .as_ref()
+                            .is_some_and(|p| p.stage != TransitionStage::Fading)
+                        {
+                            self.revert_transition();
+                        }
+                        Some(Sleep::EndOfTrack(None))
+                    }
+                };
+                self.arm_gapless_now();
             }
             PlayerCommand::SetSpeed { speed } => {
                 self.speed = speed.clamp(0.5, 2.0);
@@ -2172,7 +2236,10 @@ impl Session {
             // The queue is kopuz's, so its end-of-track is kopuz's too: the
             // next item may be another Spotify track or a local file, and
             // either way the load path decides who plays it.
-            if let Err(error) = self.play_next(false, state_tx) {
+            if matches!(self.sleep, Some(Sleep::EndOfTrack(_))) {
+                self.sleep = None;
+                self.dispatch_external(PlayerCommand::Pause);
+            } else if let Err(error) = self.play_next(false, state_tx) {
                 tracing::warn!(%error, "advancing after an external track failed");
             }
         }
@@ -2256,6 +2323,7 @@ impl Session {
                 PlayerCommand::SetVolume { volume } => player.set_volume(volume).await,
                 PlayerCommand::Toggle
                 | PlayerCommand::SetMuted { .. }
+                | PlayerCommand::SetSleepTimer { .. }
                 | PlayerCommand::SetSpeed { .. }
                 | PlayerCommand::SetMode { .. }
                 | PlayerCommand::SetVersion { .. } => Ok(()),

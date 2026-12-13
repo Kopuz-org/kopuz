@@ -1309,6 +1309,41 @@ async fn commands_and_errors_map_identically() {
 }
 
 #[tokio::test]
+async fn sleep_timer_is_shared_across_transports() {
+    let pair = spawn_pair().await;
+    pair.wire
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::Millis(60_000)),
+        })
+        .await
+        .unwrap();
+    let armed = pair.local.player_state().await.unwrap();
+    let Some(api::SleepTimer::At { at_ms, duration_ms }) = armed.sleep else {
+        panic!("expected a timed pause");
+    };
+    assert_eq!(duration_ms, 60_000);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let later = pair.tcp.player_state().await.unwrap();
+    assert_eq!(later.sleep, armed.sleep);
+    assert!(later.now_ms > armed.now_ms && later.now_ms < at_ms);
+    pair.tcp
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::EndOfTrack),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        pair.wire.player_state().await.unwrap().sleep,
+        Some(api::SleepTimer::EndOfTrack)
+    );
+    pair.wire
+        .player_command(PlayerCommand::SetSleepTimer { after: None })
+        .await
+        .unwrap();
+    assert_eq!(pair.local.player_state().await.unwrap().sleep, None);
+}
+
+#[tokio::test]
 async fn mute_round_trips_across_transports_and_keeps_the_volume() {
     let pair = spawn_pair().await;
     pair.wire
@@ -2184,7 +2219,8 @@ async fn the_tcp_transport_serves_a_client_without_a_token() {
 
     let over_socket = pair.wire.player_state().await.expect("socket");
     let over_tcp = pair.tcp.player_state().await.expect("tcp without a token");
-    assert_eq!(over_socket, over_tcp);
+    assert!(over_tcp.now_ms >= over_socket.now_ms);
+    assert_eq!(normalized(over_socket), normalized(over_tcp));
 }
 
 /// The other half of the UNAVAILABLE split: tonic raises that code itself

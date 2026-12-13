@@ -70,5 +70,6 @@ pub(super) fn sample_state() -> api::PlayerState {
         }),
         output_latency_ms: Some(120),
         speed: 1.25,
+        sleep: None,
     }
 }

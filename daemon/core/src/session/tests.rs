@@ -1150,6 +1150,115 @@ async fn crossfade_load_can_be_superseded_without_a_stale_switch() {
 }
 
 #[tokio::test]
+async fn sleep_timer_expires_once_without_a_subscriber() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track"])).await.unwrap();
+    wait_committed(api).await;
+    api.player_command(PlayerCommand::SetSleepTimer {
+        after: Some(api::SleepAfter::Millis(100)),
+    })
+    .await
+    .unwrap();
+    let state = api.player_state().await.unwrap();
+    assert!(
+        matches!(state.sleep, Some(api::SleepTimer::At { at_ms, duration_ms: 100 }) if at_ms >= state.now_ms)
+    );
+    wait_state(api, "sleep timer expired", |s| {
+        s.phase == ApiPhase::Paused && s.sleep.is_none()
+    })
+    .await;
+    api.player_command(PlayerCommand::Play).await.unwrap();
+    wait_committed(api).await;
+}
+
+#[tokio::test]
+async fn sleep_timer_can_be_replaced_and_cancelled() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-track", "next"]))
+        .await
+        .unwrap();
+    wait_committed(api).await;
+    for after in [
+        Some(api::SleepAfter::Millis(100)),
+        Some(api::SleepAfter::EndOfTrack),
+        None,
+    ] {
+        api.player_command(PlayerCommand::SetSleepTimer { after })
+            .await
+            .unwrap();
+    }
+    api.player_command(PlayerCommand::Next).await.unwrap();
+    wait_committed(api).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let state = api.player_state().await.unwrap();
+    assert_eq!(state.phase, ApiPhase::Playing);
+    assert_eq!(state.sleep, None);
+}
+
+#[tokio::test]
+async fn sleep_timer_follows_an_external_track_once() {
+    let harness = harness(|_| {});
+    let stub = Arc::new(StubExternal::default());
+    harness.api.session.attach_external(stub.clone());
+    let report = |title| {
+        harness.api.session.report_external(crate::ExternalReport {
+            track: Some(external_track(title)),
+            playing: true,
+            ..Default::default()
+        })
+    };
+    report("one");
+    harness
+        .api
+        .player_command(PlayerCommand::SetSleepTimer {
+            after: Some(api::SleepAfter::EndOfTrack),
+        })
+        .await
+        .unwrap();
+    report("one");
+    report("two");
+    report("three");
+    wait_state(&harness.api, "external pause", |s| {
+        s.sleep.is_none() && !transport_calls(&stub).is_empty()
+    })
+    .await;
+    assert_eq!(transport_calls(&stub), ["pause"]);
+}
+
+#[tokio::test]
+async fn sleep_timer_stops_before_gapless_advance() {
+    for before_play in [true, false] {
+        let harness = harness(|s| s.playback.crossfade_seconds = 0);
+        let api = &harness.api;
+        let arm = || {
+            api.player_command(PlayerCommand::SetSleepTimer {
+                after: Some(api::SleepAfter::EndOfTrack),
+            })
+        };
+        if before_play {
+            arm().await.unwrap();
+        }
+        api.set_queue(replace(&["short-track", "next"]))
+            .await
+            .unwrap();
+        wait_state(api, "first track", |s| s.phase == ApiPhase::Playing).await;
+        if !before_play {
+            arm().await.unwrap();
+        }
+        assert_eq!(
+            api.player_state().await.unwrap().sleep,
+            Some(api::SleepTimer::EndOfTrack)
+        );
+        let state = drive_until(&harness, "sleep at track end", |s| s.sleep.is_none()).await;
+        assert_eq!(state.phase, ApiPhase::Ended);
+        assert_eq!(state.queue.index, Some(0));
+        assert_eq!(state.intent, Intent::Stopped);
+    }
+}
+
+#[tokio::test]
 async fn end_of_queue_pauses_the_live_engine_session() {
     let harness = harness(|_| {});
     harness

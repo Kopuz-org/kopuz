@@ -85,6 +85,14 @@ impl Session {
             | EngineEvent::Ended { token }
                 if token == self.intent.token() || self.waiting_from(token) =>
             {
+                if matches!(self.sleep, Some(super::Sleep::EndOfTrack(_))) {
+                    self.sleep = None;
+                    self.set_intent(PlaybackIntent::Stopped);
+                    self.phase = ApiPhase::Ended;
+                    self.pause(state_tx);
+                    self.publish(state_tx, false);
+                    return;
+                }
                 if let Some(pending) = self.pending_transition.as_ref().filter(|pending| {
                     pending.from_token == token && pending.stage == TransitionStage::Loading
                 }) {
@@ -216,6 +224,7 @@ impl Session {
     /// Nothing is in the way of arming the next track.
     fn can_arm_transition(&self) -> bool {
         self.phase == ApiPhase::Playing
+            && !matches!(self.sleep, Some(super::Sleep::EndOfTrack(_)))
             && !self.intent.is_loading()
             && self.pending_transition.is_none()
             && !self.current_track_is_radio()

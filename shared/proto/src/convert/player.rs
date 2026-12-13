@@ -143,6 +143,14 @@ pub fn player_state_to_proto(value: &api::PlayerState) -> PlayerState {
         }),
         error: value.error.as_ref().map(error_body_to_proto),
         output_latency_ms: value.output_latency_ms,
+        sleep: value.sleep.map(|timer| SleepTimer {
+            kind: Some(match timer {
+                api::SleepTimer::At { at_ms, duration_ms } => {
+                    sleep_timer::Kind::Deadline(sleep_timer::Deadline { at_ms, duration_ms })
+                }
+                api::SleepTimer::EndOfTrack => sleep_timer::Kind::EndOfTrack(Unit {}),
+            }),
+        }),
         speed: value.speed,
     }
 }
@@ -175,6 +183,16 @@ pub fn player_state_from_proto(value: &PlayerState) -> api::PlayerState {
             }),
         error: value.error.as_ref().map(error_body_from_proto),
         output_latency_ms: value.output_latency_ms,
+        sleep: value
+            .sleep
+            .as_ref()
+            .and_then(|timer| match timer.kind.as_ref()? {
+                sleep_timer::Kind::Deadline(d) => Some(api::SleepTimer::At {
+                    at_ms: d.at_ms,
+                    duration_ms: d.duration_ms,
+                }),
+                sleep_timer::Kind::EndOfTrack(_) => Some(api::SleepTimer::EndOfTrack),
+            }),
         speed: value.speed,
     }
 }
@@ -186,9 +204,19 @@ mod tests {
 
     #[test]
     fn player_state_round_trips() {
-        let state = sample_state();
-        let back = player_state_from_proto(&player_state_to_proto(&state));
-        assert_eq!(state, back);
+        let mut state = sample_state();
+        for sleep in [
+            None,
+            Some(api::SleepTimer::At {
+                at_ms: 250_000,
+                duration_ms: 120_000,
+            }),
+            Some(api::SleepTimer::EndOfTrack),
+        ] {
+            state.sleep = sleep;
+            let back = player_state_from_proto(&player_state_to_proto(&state));
+            assert_eq!(state, back);
+        }
     }
 
     #[test]
