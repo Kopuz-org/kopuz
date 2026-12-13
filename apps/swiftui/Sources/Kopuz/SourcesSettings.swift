@@ -304,6 +304,14 @@ private struct PasswordSignIn: View {
     @State private var error: String?
     @State private var busy = false
 
+    private let offer: SourceOffer?
+    @State private var initialized = false
+
+    init(source: Source, offer: SourceOffer? = nil) {
+        self.source = source
+        self.offer = offer
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Sign in to \(source.name)")
@@ -330,6 +338,13 @@ private struct PasswordSignIn: View {
         }
         .padding(20)
         .frame(width: 360)
+        .onAppear {
+            guard !initialized, let offer else { return }
+            initialized = true
+            username = offer.username
+            password = offer.password
+            if !username.isEmpty, !password.isEmpty { submit() }
+        }
     }
 
     private func submit() {
@@ -341,7 +356,11 @@ private struct PasswordSignIn: View {
         }
         Task {
             do {
-                guard let api = daemon.api else { return }
+                guard let api = daemon.api else {
+                    busy = false
+                    error = fluent("daemon_unreachable")
+                    return
+                }
                 _ = try await api.loginSource(request)
                 await daemon.loadSources()
                 dismiss()
@@ -372,7 +391,18 @@ struct AddSourceSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    @State private var passwordSource: Source?
+    @State private var linkedOffer: SourceOffer?
+
     var body: some View {
+        if let passwordSource {
+            PasswordSignIn(source: passwordSource, offer: linkedOffer)
+        } else {
+            setup
+        }
+    }
+
+    private var setup: some View {
         VStack(spacing: 0) {
             if let service {
                 form(service)
@@ -397,7 +427,8 @@ struct AddSourceSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if service != nil {
-                    Button(signIn == .browser && browserAvailable ? "Add and Sign In" : "Add") { submit() }
+                    let willSignIn = (signIn == .browser && browserAvailable) || (signIn == .password && linkedOffer != nil)
+                    Button(willSignIn ? "Add and Sign In" : "Add") { submit() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(busy || (touched && !problems.isEmpty))
                 }
@@ -414,6 +445,7 @@ struct AddSourceSheet: View {
                         return
                     }
                     choose(selected)
+                    linkedOffer = offer
                     name = offer.values["name"] ?? ""
                     answers = offer.answers(for: selected.fields)
                 }
@@ -526,6 +558,7 @@ struct AddSourceSheet: View {
 
     private func choose(_ service: Kopuz_V1_ServiceInfo) {
         self.service = service
+        linkedOffer = nil
         answers = FormAnswers(service.fields)
         name = ""
         problems = []
@@ -538,7 +571,6 @@ struct AddSourceSheet: View {
         busy = true
         error = nil
         let draft = draft
-        let signIn = browserAvailable ? signIn : .none
         Task {
             defer { busy = false }
             guard let api = daemon.api else { return }
@@ -549,13 +581,17 @@ struct AddSourceSheet: View {
                     return
                 }
                 let source = try await api.upsertSource(draft)
-                if signIn == .browser {
+                if check.signIn == .browser, browserAvailable {
                     _ = try? await api.authenticateSource(.with { $0.id = source.id })
                 }
                 await daemon.loadSources()
-                if daemon.activeSource == nil { daemon.selectSource(source.id) }
+                if offer == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }
                 added(source.id)
-                dismiss()
+                if check.signIn == .password, linkedOffer != nil {
+                    passwordSource = source
+                } else {
+                    dismiss()
+                }
             } catch {
                 self.error = Daemon.describe(error)
             }

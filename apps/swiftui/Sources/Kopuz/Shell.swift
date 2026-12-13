@@ -125,6 +125,7 @@ final class Shell {
 
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
+    var focusSearch = false
     var query = "" {
         didSet {
             let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty

@@ -21,11 +21,17 @@ enum DeepLink: Equatable {
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
         switch (host, path.count) {
         case ("open", 1) where path[0] == "settings": self = .settings(nil)
-        case ("open", 2) where path[0] == "settings": self = .settings(path[1])
+        case ("open", 2) where path[0] == "settings":
+            let aliases = ["audio": "sound", "connectivity": "advanced", "library": "general", "hub": "account"]
+            let tab = aliases[path[1]] ?? path[1]
+            guard ["general", "appearance", "playback", "sound", "lyrics", "sources", "account",
+                   "integrations", "plugins", "shortcuts", "advanced"].contains(tab) else { return nil }
+            self = .settings(tab)
+        case ("open", 1) where path[0] == "search": self = .search("")
         case ("open", 1):
             let pages: [String: Destination] = [
                 "home": .home, "library": .library, "discover": .discover, "radio": .radio,
-                "favorites": .favorites, "activity": .stats, "downloads": .downloads,
+                "favorites": .favorites, "activity": .stats, "downloads": .downloads, "downloader": .downloads,
                 "albums": .albums, "artists": .artists, "playlists": .playlists,
             ]
             guard let page = pages[path[0]] else { return nil }
@@ -46,17 +52,20 @@ enum DeepLink: Equatable {
             default: return nil
             }
         case ("queue", 2) where path[0] == "track": self = .queue(path[1])
-        case ("j", _): self = .listen(url.absoluteString)
+        case ("j", 1): self = .listen(url.absoluteString)
         case ("jam", 1):
             let code = path[0]
             guard (4...16).contains(code.count), code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
             self = .jam(code.uppercased())
         case ("add-source", 1):
             var values: [String: String] = [:]
-            for item in parts.queryItems ?? [] where !["username", "password"].contains(item.name) {
+            for item in parts.queryItems ?? [] {
                 values[item.name] = item.value
             }
-            self = .addSource(SourceOffer(service: path[0], values: values))
+            self = .addSource(SourceOffer(
+                service: path[0], username: values.removeValue(forKey: "username") ?? "",
+                password: values.removeValue(forKey: "password") ?? "", values: values
+            ))
         default: return nil
         }
     }
@@ -65,6 +74,8 @@ enum DeepLink: Equatable {
 struct SourceOffer: Equatable, Identifiable {
     var id: String { service }
     let service: String
+    let username: String
+    let password: String
     let values: [String: String]
 
     func answers(for fields: [FieldSpec]) -> FormAnswers {
@@ -82,6 +93,7 @@ struct SourceOffer: Equatable, Identifiable {
 
 struct LinkHandler: ViewModifier {
     @Environment(\.openSettings) private var openSettings
+    @State private var invalidLink = false
     @State private var pending: [DeepLink] = []
     @State private var offer: SourceOffer?
     private var daemon: Daemon { .shared }
@@ -89,9 +101,11 @@ struct LinkHandler: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { url in
-                if let link = DeepLink(url) { pending.append(link) }
+                guard let link = DeepLink(url) else { invalidLink = true; return }
+                pending.append(link)
                 drain()
             }
+            .alert("This link can’t be opened", isPresented: $invalidLink) {}
             .onChange(of: daemon.connected) { drain() }
             .sheet(item: $offer) { offer in
                 AddSourceSheet(offer: offer) { id in daemon.selectSource(id) }
@@ -106,14 +120,12 @@ struct LinkHandler: ViewModifier {
             case .page(let destination): shell.select(destination)
             case .detail(let route): shell.open(route)
             case .settings(let tab):
-                if let tab, ["general", "appearance", "playback", "sound", "lyrics", "sources", "account", "integrations",
-                             "plugins", "shortcuts", "advanced"].contains(tab) {
-                    UserDefaults.standard.set(tab, forKey: "settings.tab")
-                }
+                if let tab { UserDefaults.standard.set(tab, forKey: "settings.tab") }
                 openSettings()
             case .search(let text):
                 shell.fullPlayer = false
                 shell.query = text
+                if text.isEmpty { shell.focusSearch.toggle() }
                 shell.path = []
             case .play(let context): daemon.play(context)
             case .queue(let key):
