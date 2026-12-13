@@ -1779,7 +1779,10 @@ impl api::HubApi for LocalApi {
         &self,
         code: String,
     ) -> Result<api::HubAccountKeyStatus, ApiError> {
-        self.hub()?.import_account_key(code).await
+        match &self.hub_sync {
+            Some(sync) => sync.import_account_key(code).await,
+            None => self.hub()?.import_account_key(code).await,
+        }
     }
 
     async fn hub_export_account_key(&self) -> Result<String, ApiError> {
