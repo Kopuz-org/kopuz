@@ -1003,8 +1003,9 @@ impl SourceService {
     }
 
     async fn save_soloist_key(&self, id: &str, key: &str) -> Result<(), ApiError> {
+        let key = key.trim();
         self.db
-            .set_integration_credential(&format!("spotify/soloist/{id}"), key.trim())
+            .set_integration_credential(&format!("spotify/soloist/{id}"), key)
             .await
             .map_err(|_| ApiError::internal("Could not save the Soloist key"))?;
         if key.is_empty() {

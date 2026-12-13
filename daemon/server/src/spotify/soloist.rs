@@ -106,6 +106,12 @@ impl Launcher {
         }
         if self.child.is_none() {
             tokio::fs::create_dir_all(&data).await.map_err(|_| SETUP)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    tokio::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).await;
+            }
             let executable = super::install::executable().await?;
             let mut setup = Command::new(&executable)
                 .args(["setup-api-key", "--data-dir"])
@@ -126,6 +132,7 @@ impl Launcher {
                     "Soloist did not accept your API key. Check the key and update Soloist if needed.",
                 );
             }
+            let _ = tokio::fs::remove_file(data.join("ws.port")).await;
             let child = Command::new(executable)
                 .args([
                     "--device-name",
@@ -146,27 +153,39 @@ impl Launcher {
                 .map_err(|_| SETUP)?;
             self.child = Some((identity, child));
         }
-        let (_, child) = self.child.as_mut().ok_or(SETUP)?;
         let started = Instant::now();
-        loop {
+        let result = loop {
             if started.elapsed() > Duration::from_secs(10) {
-                return Err(SETUP);
+                break Err(SETUP);
             }
-            if let Some(status) = child.try_wait().map_err(|_| SETUP)? {
-                return Err(if status.code() == Some(10) {
-                    "Spotify Soloist expired. Install the latest version."
-                } else {
-                    "Spotify Soloist could not start. Check your Soloist API key and installation."
-                });
+            let Some((_, child)) = self.child.as_mut() else {
+                break Err(SETUP);
+            };
+            match child.try_wait() {
+                Err(_) => break Err(SETUP),
+                Ok(Some(status)) => {
+                    break Err(if status.code() == Some(10) {
+                        "Spotify Soloist expired. Install the latest version."
+                    } else {
+                        "Spotify Soloist could not start. Check your Soloist API key and installation."
+                    });
+                }
+                Ok(None) => {}
             }
             if let Ok(port) = tokio::fs::read_to_string(data.join("ws.port")).await
                 && let Ok(port) = port.trim().parse::<u16>()
                 && let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await
             {
-                return handshake(stream).await.map(Some);
+                break handshake(stream).await.map(Some);
             }
             sleep(Duration::from_millis(100)).await;
+        };
+        if result.is_err()
+            && let Some((_, mut child)) = self.child.take()
+        {
+            let _ = child.kill().await;
         }
+        result
     }
 }
 
