@@ -41,6 +41,25 @@ TestCase {
         Api.waiting = []
     }
 
+    function test_sleep_timer_follows_the_daemon() {
+        Store.setSleep(15)
+        Store.setSleep(-1)
+        Store.setSleep(0)
+        const calls = Api.waiting.filter(call => call.name === "SetSleepTimer")
+        compare(calls.length, 3)
+        compare(calls[0].request.afterMs, 900000)
+        verify(!!calls[1].request.endOfTrack)
+        compare(Object.keys(calls[2].request).length, 0)
+        Store.show({ intent: {}, nowMs: 2000, sleep: { deadline: { atMs: 602000, durationMs: 900000 } } })
+        compare(Store.sleepMinutes, 15)
+        compare(Store.sleepAt + Store.clockOffset, 602000)
+        Store.show({ intent: {}, sleep: { endOfTrack: {} }, row: { key: "a" } })
+        verify(Store.sleepEndOfTrack)
+        Store.show({ intent: {}, row: { key: "b" } })
+        verify(!Store.sleepArmed)
+        verify(!Api.waiting.some(call => call.name === "Pause"))
+    }
+
     function test_material_ignores_kopuz_appearance() {
         const saved = { theme: "gruvbox-dark-soft", customBackgroundPath: "/cover.png", reduceAnimations: true }
         const material = Object.assign({}, saved, { uiStyle: "UI_STYLE_MATERIAL3" })

@@ -111,6 +111,11 @@ SettingsPane {
             setting: "autoplayRadio"
         }
         SettingSwitch {
+            title: Api.t("skip_sponsors")
+            subtitle: Api.t("skip_sponsors_hint")
+            setting: "skipSponsors"
+        }
+        SettingSwitch {
             visible: !!Store.capabilities.explicitFlags
             title: qsTr("Skip explicit songs")
             setting: "skipExplicit"
