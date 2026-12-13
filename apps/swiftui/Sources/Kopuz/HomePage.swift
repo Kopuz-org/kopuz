@@ -1,8 +1,6 @@
 import KopuzProto
 import SwiftUI
 
-/// The current app's Home: the newest recent album as the hero, then Jump Back In, Recently
-/// Added, Recently Played and the playlists.
 struct HomePage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -12,23 +10,45 @@ struct HomePage: View {
     @State private var forYou: [Track] = []
 
     struct Feed {
-        var playingKey: String?
         var recents: [Track] = []
         var jumpBackIn: [Album] = []
         var added: [Album] = []
 
-        func showsContinueCard(for track: Track) -> Bool {
-            track.key == playingKey && (track.albumID.isEmpty || track.albumID != jumpBackIn.first?.id)
+        // Recent plays can arrive well after a skip, or never include a stream.
+        func banner(for track: Track?) -> Banner? {
+            guard let track else { return jumpBackIn.first.map(Banner.album) }
+            let album = track.albumID.isEmpty ? nil : jumpBackIn.first { $0.id == track.albumID }
+            return .song(track, albumArt: album?.hasArtwork == true ? album?.artwork : nil)
+        }
+    }
+
+    enum Banner {
+        case song(Track, albumArt: Kopuz_V1_ArtworkRef?)
+        case album(Album)
+
+        var artwork: Kopuz_V1_ArtworkRef? {
+            switch self {
+            case .song(let track, let albumArt): track.hasArtwork ? track.artwork : albumArt
+            case .album(let album): album.hasArtwork ? album.artwork : nil
+            }
+        }
+
+        var albumID: String {
+            switch self {
+            case .song(let track, _): track.albumID
+            case .album(let album): album.id
+            }
         }
     }
 
     var body: some View {
+        let track = daemon.track
         ScrollView {
             Loadable(
-                value: feed,
+                value: feed ?? (track == nil ? nil : Feed()),
                 error: error,
                 isEmpty: { feed in
-                    feed.recents.isEmpty && feed.jumpBackIn.isEmpty && feed.added.isEmpty
+                    track == nil && feed.recents.isEmpty && feed.jumpBackIn.isEmpty && feed.added.isEmpty
                         && daemon.playlists.isEmpty && daemon.capabilities.pages.isEmpty
                 },
                 empty: ("Nothing Here Yet", "music.note.house"),
@@ -37,15 +57,14 @@ struct HomePage: View {
                 VStack(alignment: .leading, spacing: 34) {
                     PageHeader("Home")
                         .padding(.bottom, -18)
-                    if let track = daemon.track, feed.showsContinueCard(for: track) {
-                        ContinueCard(track: track)
+                    let banner = feed.banner(for: track)
+                    if let banner {
+                        Hero(banner: banner)
                     }
-                    if let hero = feed.jumpBackIn.first {
-                        Hero(album: hero)
-                    }
-                    if feed.jumpBackIn.count > 1 {
+                    let albums = feed.jumpBackIn.filter { $0.id != banner?.albumID }
+                    if !albums.isEmpty {
                         Shelf(title: "Jump Back In") {
-                            ForEach(feed.jumpBackIn.dropFirst(), id: \.id) { album in
+                            ForEach(albums, id: \.id) { album in
                                 albumTile(album)
                             }
                         }
@@ -127,7 +146,6 @@ struct HomePage: View {
 
     private func load() async {
         guard let api = daemon.api else { return }
-        let playingKey = daemon.track?.key
         do {
             async let recents = api.getRecentTracks(.with { $0.limit = 60 })
             async let added = api.getRecentlyAddedAlbums(.with { $0.limit = 20 })
@@ -145,7 +163,6 @@ struct HomePage: View {
             let recentAdditions = try await added.albums
             guard !Task.isCancelled else { return }
             feed = Feed(
-                playingKey: playingKey,
                 recents: tracks,
                 jumpBackIn: order.compactMap { byID[$0] },
                 added: recentAdditions
@@ -164,24 +181,22 @@ struct HomePage: View {
     }
 }
 
-/// The newest recent album: its cover sharp on the left over a blurred wash of itself, so a
-/// thumbnail-sized cover never has to be stretched across the page.
 private struct Hero: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    let album: Album
+    let banner: HomePage.Banner
     /// Starts at zero so the first pass lays out without the cover: a split view pushed wide by
     /// a too-wide first pass does not give the width back.
     @State private var width: CGFloat = 0
 
     var body: some View {
-        let ref = album.hasArtwork ? album.artwork : nil
+        let ref = banner.artwork
         HStack(alignment: .bottom, spacing: 28) {
             // The cover gives way on a narrow column (the inspector open on a small window), so
             // the hero never holds the page wider than the window. 640 fits the tallest cover
             // beside the buttons.
             if width >= 640 {
-                Artwork(ref: ref, symbol: "square.stack", retainWhileLoading: true)
+                Artwork(ref: ref, symbol: "square.stack")
                     .cover(radius: 10)
                     .shadow(color: .black.opacity(0.3), radius: 16, y: 8)
             }
@@ -193,7 +208,7 @@ private struct Hero: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            Artwork(ref: ref, symbol: "square.stack", retainWhileLoading: true)
+            Artwork(ref: ref, symbol: "square.stack")
                 .scaleEffect(1.4)
                 .blur(radius: 50, opaque: true)
                 .saturation(1.3)
@@ -208,39 +223,80 @@ private struct Hero: View {
         }
         .clipShape(.rect(cornerRadius: 16, style: .continuous))
         .contentShape(.rect)
-        .onTapGesture { shell.open(.album(id: album.id, title: album.title)) }
+        .onTapGesture(perform: open)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { shell.open(.album(id: album.id, title: album.title)) }
+        .accessibilityAction { open() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, 28)
     }
 
+    private func open() {
+        switch banner {
+        case .song(let track, _):
+            if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
+        case .album(let album):
+            shell.open(.album(id: album.id, title: album.title))
+        }
+    }
+
     private var info: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Jump Back In")
-                .font(.caption.weight(.semibold))
-                .textCase(.uppercase)
-                .foregroundStyle(.white.opacity(0.7))
-            Text(album.title)
-                .font(.system(size: 34, weight: .bold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-            Text(album.artist)
-                .font(.title3)
-                .foregroundStyle(.white.opacity(0.8))
-                .lineLimit(1)
+            switch banner {
+            case .song(let track, _):
+                let left = max(0, Int(daemon.queueLength) - Int(daemon.queueIndex ?? 0) - 1)
+                let artist = left > 0 ? "\(track.artist) · \(fluent("home_queue_left", ["count": String(left)]))" : track.artist
+                details(fluent(daemon.playing ? "now_playing" : "home_continue"), track.title, artist)
+            case .album(let album):
+                details("Jump Back In", album.title, album.artist)
+            }
             ViewThatFits(in: .horizontal) {
                 buttons
                 buttons.labelStyle(.iconOnly)
             }
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
             .padding(.top, 14)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder
+    private func details(_ heading: String, _ title: String, _ artist: String) -> some View {
+        Text(heading)
+            .font(.caption.weight(.semibold))
+            .textCase(.uppercase)
+            .foregroundStyle(.white.opacity(0.7))
+        Text(title)
+            .font(.system(size: 34, weight: .bold))
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+        Text(artist)
+            .font(.title3)
+            .foregroundStyle(.white.opacity(0.8))
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
     private var buttons: some View {
+        switch banner {
+        case .song:
+            HStack(spacing: 10) {
+                Button { daemon.toggle() } label: {
+                    PlayLabel(state: daemon.playing ? .playing : .paused)
+                }
+                .glassButton(prominent: true)
+                Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
+                    .glassButton(prominent: daemon.shuffle)
+                    .accessibilityValue(daemon.shuffle ? "On" : "Off")
+            }
+        case .album(let album):
+            albumButtons(album)
+        }
+    }
+
+    private func albumButtons(_ album: Album) -> some View {
         let target = PlayTarget.album(album.id)
         let state = Playback.shared.state(of: target)
         let shuffling = Playback.shared.state(of: target, shuffle: true) == .loading
@@ -265,8 +321,6 @@ private struct Hero: View {
             .foregroundStyle(.primary)
             .help("Shuffle")
         }
-        .controlSize(.large)
-        .buttonBorderShape(.capsule)
     }
 }
 
@@ -288,52 +342,6 @@ private struct RecentlyPlayed: View {
                 }
             }
             .padding(.horizontal, 18)
-        }
-    }
-}
-
-/// The queue the player is in, with the one button that picks it up: the song, how much is left
-/// after it, and play or pause. The card itself opens the song's album, or its artist without one.
-private struct ContinueCard: View {
-    private var daemon: Daemon { .shared }
-    private var shell: Shell { .shared }
-    let track: Track
-    @State private var left = 0
-
-    var body: some View {
-        HStack(spacing: 16) {
-            Artwork(ref: track.hasArtwork ? track.artwork : nil)
-                .cover(72, radius: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(fluent("home_continue"))
-                    .font(.caption.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
-                Text(track.title)
-                    .font(.title3.bold())
-                    .lineLimit(1)
-                Text(left > 0 ? "\(track.artist) · \(fluent("home_queue_left", ["count": String(left)]))" : track.artist)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Button {
-                daemon.toggle()
-            } label: {
-                PlayLabel(state: daemon.playing ? .playing : .paused)
-            }
-            .buttonStyle(ActionButtonStyle(prominent: true))
-        }
-        .padding(14)
-        .glassCard(radius: 14)
-        .contentShape(.rect(cornerRadius: 14))
-        .onTapGesture {
-            if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
-        }
-        .padding(.horizontal, 28)
-        .task(id: "\(daemon.queueRevision)-\(daemon.queueIndex.map(String.init) ?? "")") {
-            guard let window = try? await daemon.api?.getQueue(.with { $0.limit = 1 }) else { return }
-            left = max(0, Int(window.total) - Int(daemon.queueIndex ?? 0) - 1)
         }
     }
 }

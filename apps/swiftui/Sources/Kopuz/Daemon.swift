@@ -39,6 +39,7 @@ final class Daemon {
     private(set) var shuffle = false
     private(set) var loop: Kopuz_V1_LoopMode = .none
     private(set) var queueIndex: UInt32?
+    private(set) var queueLength: UInt32 = 0
     private(set) var favorites: Set<String> = []
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
@@ -194,6 +195,7 @@ final class Daemon {
             if change.rev > queueRevision {
                 queueRevision = change.rev
                 queueIndex = change.hasIndex ? change.index : nil
+                queueLength = change.length
             }
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
@@ -290,6 +292,7 @@ final class Daemon {
         if state.queue.loop != loop { loop = state.queue.loop }
         let index = state.queue.hasIndex ? state.queue.index : nil
         if index != queueIndex { queueIndex = index }
+        if state.queue.length != queueLength { queueLength = state.queue.length }
         if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
     }
 
