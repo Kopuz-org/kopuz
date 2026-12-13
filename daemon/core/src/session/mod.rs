@@ -2120,6 +2120,9 @@ impl Session {
         let Some(external) = self.external.as_mut() else {
             return;
         };
+        if !external.player.accepts_report(report.route) {
+            return;
+        }
         external.device = report.device;
         // The tab reports only what its SDK knows (no album id, sometimes no art); when it is the track kopuz queued, show the library's row.
         let reported = report.track.map(|track| match self.model.current_track() {

@@ -50,7 +50,7 @@ pub(super) async fn executable() -> Result<PathBuf, &'static str> {
         std::env::split_paths(&paths)
             .filter(|p| p.is_absolute())
             .map(|p| p.join(name))
-            .find(|p| p.is_file())
+            .find(|p| is_executable(p))
     }) {
         return Ok(path);
     }
@@ -70,6 +70,21 @@ pub(super) async fn executable() -> Result<PathBuf, &'static str> {
         download(file, hash, &path).await?;
     }
     Ok(path)
+}
+
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 async fn download(file: &str, hash: &str, path: &Path) -> Result<(), &'static str> {

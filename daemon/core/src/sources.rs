@@ -664,7 +664,15 @@ impl SourceService {
                         .settings
                         .iter_mut()
                         .find(|f| f.key == crate::services::SOLOIST_KEY)
-                        && self.soloist_key(id).await?.is_some()
+                        && self
+                            .soloist_key(id)
+                            .await
+                            .map_err(|error| {
+                                tracing::warn!(%error, source = id, "could not check saved Soloist key");
+                            })
+                            .ok()
+                            .flatten()
+                            .is_some()
                     {
                         field.placeholder = Some(api::schema::Text::key("secret_saved"));
                     }
@@ -1039,6 +1047,16 @@ impl SourceService {
             .filter(|secret| !secret.is_empty())
             .map(str::to_string);
         let current = self.snapshot().await;
+        let creating = current.find_saved_server(&id).is_none();
+        // Complete Soloist cleanup before changing the saved service so a failed
+        // cleanup remains detectable and retryable on the next save.
+        if service != config::MusicService::Spotify
+            && current
+                .find_saved_server(&id)
+                .is_some_and(|old| old.service == config::MusicService::Spotify)
+        {
+            self.save_soloist_key(&id, "").await?;
+        }
         // Changing where the active server points invalidates whatever is
         // loaded from it, so playback stops rather than carrying on against
         // the old backend.
@@ -1089,17 +1107,20 @@ impl SourceService {
             }
         })
         .await?;
-        if service == config::MusicService::Spotify {
-            if let Some(key) = api::schema::value_of(&draft.secrets, crate::services::SOLOIST_KEY)
-                && !key.trim().is_empty()
-            {
-                self.save_soloist_key(&id, key).await?;
-            }
-        } else if current
-            .find_saved_server(&id)
-            .is_some_and(|old| old.service == config::MusicService::Spotify)
+        if service == config::MusicService::Spotify
+            && let Some(key) = api::schema::value_of(&draft.secrets, crate::services::SOLOIST_KEY)
+            && !key.trim().is_empty()
+            && let Err(error) = self.save_soloist_key(&id, key).await
         {
-            self.save_soloist_key(&id, "").await?;
+            if creating {
+                let rollback_id = id.clone();
+                let _ = self
+                    .mutate(move |sources| {
+                        sources.remove_saved_server(&rollback_id);
+                    })
+                    .await;
+            }
+            return Err(error);
         }
         if backend_changed {
             self.session.reset_playback().await?;
@@ -1202,6 +1223,11 @@ impl SourceService {
             .find(|server| server.id == id)
             .map(|server| server.service);
         let was_active = current.active.server_id() == Some(id);
+        // Complete Soloist credential and profile cleanup before removing the
+        // source row so a cleanup failure stays retryable.
+        if service == Some(config::MusicService::Spotify) {
+            self.save_soloist_key(id, "").await?;
+        }
         let id_owned = id.to_string();
         self.mutate(move |sources| {
             let selected = sources.active.server_id() == Some(id_owned.as_str());
@@ -1217,9 +1243,6 @@ impl SourceService {
             self.session.invalidate(Table::Servers);
         }
 
-        if service == Some(config::MusicService::Spotify) {
-            self.save_soloist_key(id, "").await?;
-        }
         #[cfg(not(target_os = "android"))]
         match service {
             Some(config::MusicService::YtMusic) => {

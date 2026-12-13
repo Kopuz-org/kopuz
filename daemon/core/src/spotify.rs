@@ -49,9 +49,11 @@ pub struct SpotifySink {
 #[derive(Default)]
 struct State {
     local: Option<Soloist>,
+    local_identity: Option<(String, Option<String>)>,
     generation: u64,
     volume: Option<f32>,
     pairing: Option<u64>,
+    last_track: Option<(Track, Option<String>)>,
     host: Option<SpotifyHost>,
     starting: bool,
     /// The tab has had its play gesture; before that the SDK refuses to start.
@@ -159,20 +161,30 @@ impl SpotifySink {
             self.with_state(|state| {
                 state.generation += 1;
                 state.local = None;
+                state.local_identity = None;
                 state.pending_uri = None;
                 state.chosen = true;
                 state.selected = device_id;
             });
             self.restart_poll(true);
         } else {
-            if let Some(local) = self.local(&mut launcher).await? {
-                local.activate().await.map_err(ApiError::internal)?;
-            } else if let Some(target) = self.with_state(|state| state.device.clone()) {
-                let playing = self.session.state().phase == api::Phase::Playing;
-                server::spotify::api::transfer_playback(&self.require_access()?, &target, playing)
+            #[cfg(not(target_os = "android"))]
+            {
+                if let Some(local) = self.local(&mut launcher, None).await? {
+                    local.activate().await.map_err(ApiError::internal)?;
+                } else if let Some(target) = self.with_state(|state| state.device.clone()) {
+                    let playing = self.session.state().phase == api::Phase::Playing;
+                    server::spotify::api::transfer_playback(
+                        &self.require_access()?,
+                        &target,
+                        playing,
+                    )
                     .await
                     .map_err(crate::sources::source_error)?;
+                }
             }
+            #[cfg(target_os = "android")]
+            let _ = &mut launcher;
             self.with_state(|state| {
                 state.chosen = true;
                 state.selected = None;
@@ -254,6 +266,7 @@ impl SpotifySink {
                 completed,
                 device: state.device_id.clone(),
                 cover_url: state.track.as_ref().and_then(|track| track.cover.clone()),
+                route: None,
             });
             if completed {
                 was_playing = false;
@@ -266,7 +279,11 @@ impl SpotifySink {
         }
     }
 
-    async fn local(&self, launcher: &mut Launcher) -> Result<Option<Soloist>, ApiError> {
+    async fn local(
+        &self,
+        launcher: &mut Launcher,
+        attempt: Option<u64>,
+    ) -> Result<Option<Soloist>, ApiError> {
         if !cfg!(target_os = "android")
             && self
                 .session
@@ -278,14 +295,12 @@ impl SpotifySink {
         {
             if let Some(local) = self.with_state(|state| {
                 state.generation += 1;
+                state.local_identity = None;
                 state.local.take()
             }) {
                 let _ = local.pause().await;
             }
             return Ok(None);
-        }
-        if let Some(local) = self.with_state(|state| state.local.clone()) {
-            return Ok(Some(local));
         }
         let sink = self
             .arc()
@@ -296,22 +311,65 @@ impl SpotifySink {
             .server_id()
             .ok_or_else(|| ApiError::invalid_input("Select a Spotify source first"))?;
         let key = self.sources.soloist_key(id).await?;
-        let Some((local, updates)) = launcher
-            .connect(id, key)
-            .await
-            .map_err(ApiError::internal)?
-        else {
+        let identity = (id.to_string(), key.clone());
+        let cached = self.with_state(|state| {
+            if state.local_identity.as_ref() == Some(&identity) {
+                return Ok(state.local.clone());
+            }
+            if state.local.is_some() {
+                state.generation += 1;
+                state.local_identity = None;
+                return Err(state.local.take());
+            }
+            Ok(None)
+        });
+        match cached {
+            Ok(Some(local)) => return Ok(Some(local)),
+            Ok(None) => {}
+            Err(Some(stale)) => {
+                let _ = stale.pause().await;
+            }
+            Err(None) => {}
+        }
+        let has_key = key.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+            || std::env::var("SOLOIST_API_KEY")
+                .ok()
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+        let connected = match launcher.connect(id, key).await {
+            Ok(connected) => connected,
+            Err(error) if !has_key => {
+                tracing::debug!(
+                    error,
+                    "opportunistic Soloist probe failed; using browser fallback"
+                );
+                None
+            }
+            Err(error) => return Err(ApiError::internal(error)),
+        };
+        let Some((local, updates)) = connected else {
             return Ok(None);
         };
-        let generation = self.with_state(|state| {
+        let published = self.with_state(|state| {
+            if attempt.is_some_and(|expected| state.generation != expected) {
+                return None;
+            }
             state.generation += 1;
             state.pending_uri = None;
+            state.commanded = None;
+            state.playing_key = None;
             if let Some(host) = &state.host {
                 host.pause();
             }
             state.local = Some(local.clone());
-            state.generation
+            state.local_identity = Some(identity);
+            Some(state.generation)
         });
+        let Some(generation) = published else {
+            let _ = local.pause().await;
+            return Ok(None);
+        };
         tokio::spawn(sink.pump_local(updates, generation));
         Ok(Some(local))
     }
@@ -361,6 +419,7 @@ impl SpotifySink {
                         device: None,
                         cover_url: update.track.cover.clone(),
                         track: Some(update.track),
+                        route: Some(generation),
                     });
                 }
                 Ok(Some(_)) => {}
@@ -377,6 +436,7 @@ impl SpotifySink {
         self.with_state(|state| {
             if state.generation == generation {
                 state.local = None;
+                state.local_identity = None;
                 self.notice(error.to_owned());
                 self.session.detach_external();
             }
@@ -506,6 +566,7 @@ impl SpotifySink {
                         completed: ended,
                         device: self.with_state(|state| state.device.clone()),
                         cover_url: None,
+                        route: None,
                     });
                 }
                 HostEvent::Error { kind, message } => self.host_error(&kind, message).await,
@@ -752,19 +813,23 @@ impl ExternalPlayer for SpotifySink {
 
         let mut launcher = self.launcher.lock().await;
         let uri = format!("spotify:track:{key}");
-        self.with_state(|state| state.chosen = true);
+        let attempt = self.with_state(|state| {
+            state.chosen = true;
+            state.last_track = Some((track.clone(), artwork.clone()));
+            state.generation
+        });
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
             self.start_uri(device, uri).await;
             return Ok(());
         }
         #[cfg(target_os = "android")]
         {
-            let _ = (&mut launcher, artwork);
+            let _ = (&mut launcher, artwork, attempt);
             self.play_on_phone(uri).await;
         }
         #[cfg(not(target_os = "android"))]
         {
-            match self.local(&mut launcher).await {
+            match self.local(&mut launcher, Some(attempt)).await {
                 Ok(Some(local)) => {
                     if let Some(volume) = self.with_state(|state| state.volume) {
                         local.set_volume(volume).await.map_err(ApiError::internal)?;
@@ -776,7 +841,11 @@ impl ExternalPlayer for SpotifySink {
                     self.session.detach_external();
                     return Err(error);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if self.with_state(|state| state.generation != attempt) {
+                        return Ok(());
+                    }
+                }
             }
             if self.with_state(|state| {
                 state.playing_key.as_deref() == Some(key.as_str()) && state.activated
@@ -813,10 +882,32 @@ impl ExternalPlayer for SpotifySink {
                 .await
                 .map_err(ApiError::internal);
         }
+        if !cfg!(target_os = "android")
+            && self
+                .session
+                .settings_watch()
+                .borrow()
+                .spotify
+                .spotify_browser
+                .is_some()
+            && let Some(local) = self.with_state(|state| {
+                state.local.as_ref()?;
+                state.generation += 1;
+                state.local_identity = None;
+                state.local.take()
+            })
+        {
+            let _ = local.pause().await;
+            if let Some((track, artwork)) = self.with_state(|state| state.last_track.clone()) {
+                return self.load(&track, artwork).await;
+            }
+        }
         if let Some(local) = self.with_state(|state| state.local.clone()) {
             local.resume().await.map_err(ApiError::internal)?;
         } else if let Some(host) = self.with_state(|state| state.host.clone()) {
             host.resume();
+        } else if let Some((track, artwork)) = self.with_state(|state| state.last_track.clone()) {
+            return self.load(&track, artwork).await;
         }
         Ok(())
     }
@@ -869,18 +960,31 @@ impl ExternalPlayer for SpotifySink {
     }
 
     async fn stop(&self) -> Result<(), ApiError> {
-        let _guard = self.launcher.lock().await;
         let local = self.with_state(|state| {
             state.pending_uri = None;
             state.commanded = None;
             state.playing_key = None;
             state.generation += 1;
+            state.local_identity = None;
+            if state.pairing.take().is_some() {
+                self.pairing_notice("spotify_pairing_done");
+            }
+            self.session.detach_external();
             state.local.take()
         });
         if let Some(local) = local {
             return local.pause().await.map_err(ApiError::internal);
         }
         self.pause().await
+    }
+
+    fn accepts_report(&self, route: Option<u64>) -> bool {
+        match route {
+            Some(generation) => {
+                self.with_state(|state| state.generation == generation && state.selected.is_none())
+            }
+            None => true,
+        }
     }
 }
 

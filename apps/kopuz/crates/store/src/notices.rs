@@ -118,6 +118,9 @@ pub struct Record {
 /// The toast channel and the history behind the bell: anything can push, the chrome renders.
 pub struct Notices {
     history: Vec<Record>,
+    /// Active kinded toast ids, kept separately from `history` so clearing the
+    /// notification centre does not prevent a later `retract` from closing the toast.
+    active_kinds: Vec<(SharedString, SharedString)>,
     unseen: usize,
     _subscriptions: Vec<Subscription>,
 }
@@ -166,6 +169,7 @@ impl Notices {
         });
         Self {
             history: Vec::new(),
+            active_kinds: Vec::new(),
             unseen: 0,
             _subscriptions: vec![attached, subscription],
         }
@@ -177,14 +181,22 @@ impl Notices {
             .into_iter()
             .partition(|record| record.kind.as_deref() == Some(kind));
         self.history = kept;
-        if gone.is_empty() {
+        let mut ids: Vec<SharedString> = gone.into_iter().map(|record| record.id).collect();
+        let (tracked, remaining): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active_kinds)
+            .into_iter()
+            .partition(|(entry_kind, _)| entry_kind.as_ref() == kind);
+        self.active_kinds = remaining;
+        for (_, id) in tracked {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
             return;
         }
         self.unseen = self.unseen.min(self.history.len());
         crate::notify(cx);
-        cx.emit(Retracted(
-            gone.into_iter().map(|record| record.id).collect(),
-        ));
+        cx.emit(Retracted(ids));
     }
 
     pub fn history(&self) -> &[Record] {
@@ -227,6 +239,14 @@ impl Notices {
 
     fn record(&mut self, notice: &Notice, cx: &mut Context<Self>) {
         let id = notice.id();
+        if let Some(kind) = notice.kind.clone()
+            && !self
+                .active_kinds
+                .iter()
+                .any(|(k, existing)| k == &kind && existing == &id)
+        {
+            self.active_kinds.push((kind, id.clone()));
+        }
         let repeats = match self.history.iter().position(|record| record.id == id) {
             Some(index) => self.history.remove(index).repeats + 1,
             None => 1,

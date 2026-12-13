@@ -104,6 +104,7 @@ impl Launcher {
             let _ = child.kill().await;
             self.child = None;
         }
+        let mut spawned = None;
         if self.child.is_none() {
             tokio::fs::create_dir_all(&data).await.map_err(|_| SETUP)?;
             #[cfg(unix)]
@@ -151,14 +152,18 @@ impl Launcher {
                 .kill_on_drop(true)
                 .spawn()
                 .map_err(|_| SETUP)?;
-            self.child = Some((identity, child));
+            spawned = Some((identity, child));
         }
-        let started = Instant::now();
+        let deadline = Instant::now() + Duration::from_secs(10);
         let result = loop {
-            if started.elapsed() > Duration::from_secs(10) {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 break Err(SETUP);
-            }
-            let Some((_, child)) = self.child.as_mut() else {
+            };
+            let child = if let Some((_, child)) = spawned.as_mut() {
+                child
+            } else if let Some((_, child)) = self.child.as_mut() {
+                child
+            } else {
                 break Err(SETUP);
             };
             match child.try_wait() {
@@ -174,18 +179,33 @@ impl Launcher {
             }
             if let Ok(port) = tokio::fs::read_to_string(data.join("ws.port")).await
                 && let Ok(port) = port.trim().parse::<u16>()
-                && let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await
+                && let Ok(Ok(stream)) =
+                    timeout(remaining, TcpStream::connect(("127.0.0.1", port))).await
             {
-                break handshake(stream).await.map(Some);
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    break Err(SETUP);
+                };
+                break timeout(remaining, handshake(stream))
+                    .await
+                    .map_err(|_| SETUP)?
+                    .map(Some);
             }
-            sleep(Duration::from_millis(100)).await;
+            sleep(Duration::from_millis(100).min(remaining)).await;
         };
-        if result.is_err()
-            && let Some((_, mut child)) = self.child.take()
-        {
-            let _ = child.kill().await;
+        match result {
+            Ok(connected) => {
+                if let Some(started) = spawned {
+                    self.child = Some(started);
+                }
+                Ok(connected)
+            }
+            Err(error) => {
+                if let Some((_, mut child)) = spawned.or_else(|| self.child.take()) {
+                    let _ = child.kill().await;
+                }
+                Err(error)
+            }
         }
-        result
     }
 }
 
@@ -256,20 +276,25 @@ impl Soloist {
 }
 
 impl Updates {
-    async fn send(&mut self, mut command: Value) -> Result<(), &'static str> {
+    async fn send_frame(socket: &mut Socket, mut command: Value) -> Result<(), &'static str> {
         command["type"] = json!("command");
         timeout(
             Duration::from_secs(5),
-            self.socket.send(Message::text(command.to_string())),
+            socket.send(Message::text(command.to_string())),
         )
         .await
         .map_err(|_| CLOSED)?
         .map_err(|_| CLOSED)
     }
 
+    async fn send(&mut self, command: Value) -> Result<(), &'static str> {
+        Self::send_frame(&mut self.socket, command).await
+    }
+
     pub async fn wait_for_pairing(&mut self) -> Result<bool, &'static str> {
         let deadline = sleep(Duration::from_secs(180));
         tokio::pin!(deadline);
+        let mut selected = None;
         let mut pending = None;
         let mut volume = None;
         while !self.paired {
@@ -280,7 +305,15 @@ impl Updates {
                     let Some(command) = command else { return Ok(false); };
                     match command["command"].as_str() {
                         Some("set_volume") => volume = Some(command),
-                        Some("play" | "activate") => pending = Some(command),
+                        Some("play") => {
+                            if command["uri"].is_string() {
+                                selected = Some(command.clone());
+                                pending = Some(command);
+                            } else {
+                                pending = selected.clone().or(Some(command));
+                            }
+                        }
+                        Some("activate") => pending = Some(command),
                         Some("pause") => pending = None,
                         _ => {}
                     }
@@ -296,8 +329,56 @@ impl Updates {
                 }
             }
         }
+        loop {
+            match self.commands.try_recv() {
+                Ok(command) => match command["command"].as_str() {
+                    Some("set_volume") => volume = Some(command),
+                    Some("play") => {
+                        if command["uri"].is_string() {
+                            selected = Some(command.clone());
+                            pending = Some(command);
+                        } else {
+                            pending = selected.clone().or(Some(command));
+                        }
+                    }
+                    Some("activate") => pending = Some(command),
+                    Some("pause") => pending = None,
+                    _ => {}
+                },
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => return Ok(false),
+            }
+        }
         if let Some(command) = volume {
-            self.send(command).await?;
+            let mut send = std::pin::pin!(Self::send_frame(&mut self.socket, command));
+            loop {
+                tokio::select! {
+                    biased;
+                    next = self.commands.recv() => {
+                        let Some(command) = next else { return Ok(false); };
+                        match command["command"].as_str() {
+                            Some("play") => {
+                                if command["uri"].is_string() {
+                                    selected = Some(command.clone());
+                                    pending = Some(command);
+                                } else {
+                                    pending = selected.clone().or(Some(command));
+                                }
+                            }
+                            Some("activate") => pending = Some(command),
+                            Some("pause") => pending = None,
+                            _ => {}
+                        }
+                    }
+                    result = &mut send => {
+                        result?;
+                        break;
+                    }
+                }
+            }
+        }
+        if self.commands.is_closed() {
+            return Ok(false);
         }
         if let Some(command) = pending {
             self.dispatch(command).await?;
