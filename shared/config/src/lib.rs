@@ -910,6 +910,9 @@ pub struct Playback {
     pub skip_explicit: bool,
     #[serde(default)]
     #[garde(skip)]
+    pub skip_sponsors: bool,
+    #[serde(default)]
+    #[garde(skip)]
     pub pause_watch_history: bool,
 }
 
@@ -930,6 +933,7 @@ impl Default for Playback {
             stream_quality: StreamQuality::High,
             autoplay_radio: false,
             skip_explicit: false,
+            skip_sponsors: false,
             pause_watch_history: false,
         }
     }

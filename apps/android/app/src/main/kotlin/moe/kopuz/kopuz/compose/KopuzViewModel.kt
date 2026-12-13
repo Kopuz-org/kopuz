@@ -71,7 +71,6 @@ data class LibraryState(
 )
 
 class KopuzViewModel(app: Application) : AndroidViewModel(app) {
-    val sponsorBlock = PhoneOption(app, "skip_sponsors")
     val hideGenerated = PhoneOption(app, "hide_generated")
     val clipRevision = androidx.compose.runtime.mutableIntStateOf(0)
     val motionArtwork = PhoneOption(app, "motion_artwork")
@@ -140,7 +139,6 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
             }
             daemon = started.getOrNull() ?: return@launch
             launch { followEvents() }
-            launch { followSponsors() }
             refresh()
         }
     }
