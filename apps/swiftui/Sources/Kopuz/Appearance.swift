@@ -84,6 +84,14 @@ enum ThemeColors {
             ? wal : matugen
     }
 
+    static func artworkAccent(_ samples: [Color], scheme: ColorScheme) -> Color? {
+        let colors = samples.compactMap { NSColor($0).usingColorSpace(.sRGB) }
+        guard let vivid = colors.max(by: { $0.saturationComponent * $0.brightnessComponent < $1.saturationComponent * $1.brightnessComponent }),
+              vivid.saturationComponent > 0.08 else { return nil }
+        return Color(hue: vivid.hueComponent, saturation: min(vivid.saturationComponent, scheme == .dark ? 0.66 : 0.94),
+                     brightness: scheme == .dark ? 0.96 : 0.55)
+    }
+
     static func scheme(_ color: Color) -> ColorScheme {
         guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .dark }
         func linear(_ value: CGFloat) -> CGFloat {
@@ -114,11 +122,13 @@ struct AppLanguage: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var playerAccent: Color? = nil
+    @Entry var artworkAccent: Color? = nil
 }
 
 struct AppAppearance: ViewModifier {
     @State private var live: ThemeColors.Variables = [:]
-    @State private var coverAccent: Color?
+    @State private var samples: [Color] = []
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
@@ -127,19 +137,21 @@ struct AppAppearance: ViewModifier {
         let art = track?.hasArtwork == true ? track?.artwork : nil
         let path = config.theme == "live" ? config.liveThemePath : nil
         let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
+        let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
         let accent = config.theme == "album-art" ? coverAccent :
             (config.theme == "live" ? live["accent"] : ThemeColors.vars(for: config)["accent"]).flatMap(Color.init(hex:))
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
             .background(bg ?? Color.clear)
+            .tint(coverAccent)
+            .environment(\.artworkAccent, coverAccent)
             .environment(\.playerAccent, (bg != nil || art != nil) && contrast != .increased ? accent : nil)
             .task(id: art) {
-                coverAccent = nil
-                if let art, let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api),
-                   !Task.isCancelled {
-                    coverAccent = CoverWash.sample(image)?.max { saturation($0) < saturation($1) }
-                }
+                guard let art else { samples = []; return }
+                let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
+                guard !Task.isCancelled else { return }
+                samples = image.flatMap { CoverWash.sample($0) } ?? []
             }
             .task(id: path) {
                 live = [:]
@@ -156,9 +168,19 @@ struct AppAppearance: ViewModifier {
                 }
             }
     }
+}
 
-    private func saturation(_ color: Color) -> CGFloat {
-        NSColor(color).usingColorSpace(.sRGB)?.saturationComponent ?? 0
+struct ArtworkBackground: View {
+    @Environment(\.artworkAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let color = accent ?? .clear
+        LinearGradient(colors: [color.opacity(0.23), color.opacity(0.04)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .animation(reduceMotion || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.5), value: accent)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

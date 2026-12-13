@@ -207,7 +207,6 @@ private struct Hero: View {
                 }
         }
         .clipShape(.rect(cornerRadius: 16, style: .continuous))
-        .environment(\.colorScheme, .dark)
         .contentShape(.rect)
         .onTapGesture { shell.open(.album(id: album.id, title: album.title)) }
         .accessibilityElement(children: .contain)
@@ -252,8 +251,6 @@ private struct Hero: View {
                 PlayLabel(state: state)
             }
             .glassButton(prominent: true)
-            .tint(.white)
-            .foregroundStyle(.black)
             .help(state.help)
             Button {
                 Playback.shared.play(target, shuffle: true)
@@ -265,6 +262,7 @@ private struct Hero: View {
                 }
             }
             .glassButton()
+            .foregroundStyle(.primary)
             .help("Shuffle")
         }
         .controlSize(.large)

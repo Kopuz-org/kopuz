@@ -370,10 +370,9 @@ private struct CoverGlyph<Glyph: View>: View {
     var body: some View {
         glyph
             .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .frame(width: 30, height: 30)
             .glassCircle()
-            .environment(\.colorScheme, .dark)
             .contentShape(.circle)
     }
 }
@@ -597,6 +596,7 @@ private struct ActionButtonBody: View {
     @Environment(\.playerAccent) private var accent
 
     private var labelColor: Color {
+        if #available(macOS 26.0, *) { return accent ?? .accentColor }
         guard let accent else { return .white }
         return ThemeColors.scheme(accent) == .light ? .black : .white
     }
@@ -639,8 +639,7 @@ private struct ActionButtonBacking: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            let glass = prominent ? Glass.regular.tint(accent ?? .accentColor) : .regular
-            content.glassEffect(glass.interactive(), in: .capsule)
+            content.glassEffect(.regular.interactive(), in: .capsule)
         } else if prominent {
             content.background(accent ?? Color.accentColor, in: .capsule)
         } else {
