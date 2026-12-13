@@ -14,10 +14,18 @@ final class Pins {
     struct Pin: Codable, Hashable, Identifiable {
         enum Kind: String, Codable { case album, artist, playlist, folder }
         var kind: Kind
-        var id: String
+        var rawID: String
         var name: String
 
-        var identity: String { "\(kind.rawValue)|\(id)" }
+        enum CodingKeys: String, CodingKey { case kind, rawID = "id", name }
+
+        init(kind: Kind, id: String, name: String) {
+            self.kind = kind
+            rawID = id
+            self.name = name
+        }
+
+        var id: String { "\(kind.rawValue)|\(rawID)" }
         var symbol: String {
             switch kind {
             case .album: "square.stack"
@@ -37,7 +45,7 @@ final class Pins {
     private var daemon: Daemon { .shared }
 
     func isPinned(_ kind: Pin.Kind, _ id: String) -> Bool {
-        pins.contains { $0.kind == kind && $0.id == id }
+        pins.contains { $0.kind == kind && $0.rawID == id }
     }
 
     func load() async {
@@ -50,8 +58,8 @@ final class Pins {
     /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
     func toggle(_ pin: Pin) {
         let before = pins
-        if isPinned(pin.kind, pin.id) {
-            pins.removeAll { $0.kind == pin.kind && $0.id == pin.id }
+        if isPinned(pin.kind, pin.rawID) {
+            pins.removeAll { $0.id == pin.id }
         } else {
             pins.append(pin)
         }
@@ -61,12 +69,12 @@ final class Pins {
                 return
             }
             var stored = Self.pins(in: panel)
-            if before.contains(where: { $0.kind == pin.kind && $0.id == pin.id }) {
-                stored.removeAll { $0.kind == pin.kind && $0.id == pin.id }
-            } else if !stored.contains(where: { $0.kind == pin.kind && $0.id == pin.id }) {
+            if before.contains(where: { $0.id == pin.id }) {
+                stored.removeAll { $0.id == pin.id }
+            } else if !stored.contains(where: { $0.id == pin.id }) {
                 stored.append(pin)
             }
-            panel["pins"] = stored.map { ["kind": $0.kind.rawValue, "id": $0.id, "name": $0.name] }
+            panel["pins"] = stored.map { ["kind": $0.kind.rawValue, "id": $0.rawID, "name": $0.name] }
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
                   let json = String(data: data, encoding: .utf8) else {
                 pins = before
@@ -112,7 +120,7 @@ struct PinItem: View {
     let pin: Pins.Pin
 
     var body: some View {
-        let pinned = Pins.shared.isPinned(pin.kind, pin.id)
+        let pinned = Pins.shared.isPinned(pin.kind, pin.rawID)
         Button(pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") {
             Pins.shared.toggle(pin)
         }
@@ -150,9 +158,9 @@ struct PinnedSection: View {
         switch pin.kind {
         case .playlist:
             label
-                .tag(Destination.playlist(pin.id))
+                .tag(Destination.playlist(pin.rawID))
                 .contextMenu {
-                    if let playlist = daemon.playlists.first(where: { $0.id == pin.id }) {
+                    if let playlist = daemon.playlists.first(where: { $0.id == pin.rawID }) {
                         PlaylistActions(playlist: playlist)
                     } else {
                         PinItem(pin: pin)
@@ -160,17 +168,17 @@ struct PinnedSection: View {
                 }
         case .album:
             label
-                .onTapGesture { shell.open(.album(id: pin.id, title: pin.name)) }
-                .contextMenu { AlbumMenu(id: pin.id, title: pin.name) }
+                .onTapGesture { shell.open(.album(id: pin.rawID, title: pin.name)) }
+                .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
             label
-                .onTapGesture { shell.open(.artist(key: pin.id, name: pin.name)) }
-                .contextMenu { ArtistMenu(key: pin.id, name: pin.name) }
+                .onTapGesture { shell.open(.artist(key: pin.rawID, name: pin.name)) }
+                .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
             label
-                .onTapGesture { shell.section = .playlists }
+                .onTapGesture { shell.open(.playlistFolder(pin.rawID)) }
                 .contextMenu {
-                    if let folder = daemon.folders.first(where: { $0.id == pin.id }) {
+                    if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)
                     } else {
                         PinItem(pin: pin)
@@ -181,9 +189,9 @@ struct PinnedSection: View {
 
     private func artwork(_ pin: Pins.Pin) -> Kopuz_V1_ArtworkRef? {
         switch pin.kind {
-        case .album: .with { $0.target.album = pin.id }
-        case .artist: .with { $0.target.artistKey = pin.id }
-        case .playlist: daemon.playlists.first { $0.id == pin.id }.flatMap { $0.hasArtwork ? $0.artwork : nil }
+        case .album: .with { $0.target.album = pin.rawID }
+        case .artist: .with { $0.target.artistKey = pin.rawID }
+        case .playlist: daemon.playlists.first { $0.id == pin.rawID }.flatMap { $0.hasArtwork ? $0.artwork : nil }
         case .folder: nil
         }
     }

@@ -12,6 +12,7 @@ enum PlayTarget: Hashable {
     /// Songs the daemon gets as a plain list, so it names no container: a page's songs, a
     /// source's own album or playlist. Named by the page that plays them.
     case songs(String)
+    case library(Kopuz_V1_TrackFilter)
 
     static func catalog(_ kind: Kopuz_V1_CatalogItemKind, _ id: String) -> Self {
         .songs("catalog\u{1F}\(kind.rawValue)\u{1F}\(id)")
@@ -60,6 +61,9 @@ final class Playback {
             return false
         case .track(let key):
             return !key.isEmpty && daemon.track?.key == key
+        case .library(let filter):
+            if case .filter(let active)? = context { return active == filter }
+            return false
         case .songs:
             guard context == nil, let list, list.target == target, let key = daemon.track?.key else { return false }
             return list.keys.contains(key)
@@ -99,6 +103,7 @@ final class Playback {
         case .playlist(let id): context = .playlist(id)
         case .artist(let key): context = .artist(key)
         case .genre(let name): context = .genre(name)
+        case .library(let filter): context = .with { $0.filter = filter }
         case .station, .track, .songs: return
         }
         play(target, context, shuffle: shuffle)
@@ -106,7 +111,9 @@ final class Playback {
 
     func play(_ target: PlayTarget, _ context: Kopuz_V1_QueueContext, at index: Int? = nil, shuffle: Bool = false) {
         run(target, shuffle: shuffle) { [daemon] in
-            await daemon.start(context, at: index, shuffle: shuffle ? true : nil) ? [] : nil
+            guard await daemon.start(context, at: index, shuffle: shuffle ? true : nil) else { return nil }
+            if case .tracks(let tracks) = context.kind { return tracks.keys }
+            return []
         }
     }
 

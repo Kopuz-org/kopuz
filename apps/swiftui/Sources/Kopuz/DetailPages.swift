@@ -249,7 +249,17 @@ struct AlbumPage: View {
     @State private var tracks: [Track]?
     @State private var error: String?
 
+    @State private var catalog = false
+
     var body: some View {
+        if catalog {
+            CatalogDetailPage(kind: .album, id: id, title: title)
+        } else {
+            libraryAlbum
+        }
+    }
+
+    private var libraryAlbum: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 DetailHeader(
@@ -297,7 +307,12 @@ struct AlbumPage: View {
         .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
             guard let api = daemon.api else { return }
             do {
-                async let info = api.getAlbum(.with { $0.id = id })
+                let answer = try await api.getAlbum(.with { $0.id = id })
+                guard !Task.isCancelled else { return }
+                if daemon.network.offlineMode == .off, !answer.hasAlbum || daemon.capabilities.albums == .remote {
+                    catalog = true
+                    return
+                }
                 let loaded = try await readAll { page in
                     let answer = try await api.getAlbumTracks(.with {
                         $0.id = id
@@ -305,7 +320,7 @@ struct AlbumPage: View {
                     })
                     return (answer.items, answer.total)
                 }
-                let answer = try await info
+                guard !Task.isCancelled else { return }
                 album = answer.hasAlbum ? answer.album : nil
                 tracks = loaded
                 error = nil
@@ -647,7 +662,9 @@ struct PlaylistActions: View {
             Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
         }
         PinItem(pin: .init(kind: .playlist, id: playlist.id, name: playlist.name))
-        ArtworkActions(target: .with { $0.playlist = playlist.id }, removable: playlist.hasArtwork)
+        if editable {
+            ArtworkActions(target: .with { $0.playlist = playlist.id }, removable: playlist.hasArtwork)
+        }
         if let tracks, capabilities.downloads, !tracks.isEmpty {
             Divider()
             DownloadItems(tracks: tracks, title: "Download Playlist")
@@ -664,7 +681,7 @@ struct PlaylistActions: View {
                     ))
                 }
                 if !daemon.folders.isEmpty { Divider() }
-                Button("New Folder…", systemImage: "folder.badge.plus", action: newFolder)
+                Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder(moving: playlist) }
             }
         }
         if holder != nil {
@@ -710,35 +727,6 @@ struct PlaylistActions: View {
         }
     }
 
-    private func newFolder() {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "New Folder")
-        alert.informativeText = String(localized: "\u{201C}\(playlist.name)\u{201D} moves into it.")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.placeholderString = String(localized: "Folder Name")
-        alert.accessoryView = field
-        alert.addButton(withTitle: String(localized: "Create"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        createFolder(named: field.stringValue.trimmingCharacters(in: .whitespaces))
-    }
-
-    private func createFolder(named name: String) {
-        guard !name.isEmpty else { return }
-        let id = playlist.id
-        Task {
-            _ = await daemon.perform { api in
-                let folder = try await api.createPlaylistFolder(.with { $0.name = name })
-                return try await api.movePlaylist(.with {
-                    $0.playlistID = id
-                    $0.folderID = folder.id
-                })
-            }
-            await daemon.loadPlaylists()
-        }
-    }
-
     /// An `.m3u8` of the playlist: a local song by its path, any other as a comment with its key.
     private func exportM3U() {
         let panel = NSSavePanel()
@@ -768,6 +756,33 @@ struct PlaylistActions: View {
             } catch {
                 daemon.raise(Notice(level: .error, text: error.localizedDescription))
             }
+        }
+    }
+}
+
+extension Daemon {
+    func newFolder(moving playlist: Playlist? = nil) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "New Folder")
+        if let playlist { alert.informativeText = String(localized: "“\(playlist.name)” moves into it.") }
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = String(localized: "Folder Name")
+        alert.accessoryView = field
+        alert.addButton(withTitle: String(localized: "Create"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        Task {
+            guard let folder = await perform({ try await $0.createPlaylistFolder(.with { $0.name = name }) }) else { return }
+            if let playlist {
+                _ = await perform { try await $0.movePlaylist(.with {
+                    $0.playlistID = playlist.id
+                    $0.folderID = folder.id
+                }) }
+            }
+            await loadPlaylists()
         }
     }
 }

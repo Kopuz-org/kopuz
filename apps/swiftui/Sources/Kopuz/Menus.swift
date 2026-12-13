@@ -157,6 +157,7 @@ struct TrackMenu: View {
         let key = track.key
         Task {
             if await daemon.perform({ try await $0.dontRecommend(.with { $0.key = key }) }) != nil {
+                if daemon.track?.key == key { daemon.next() }
                 daemon.raise(Notice(level: .info, text: String(localized: "You'll hear less like this")))
             }
         }
