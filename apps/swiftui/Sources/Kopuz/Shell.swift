@@ -47,6 +47,7 @@ enum Route: Hashable {
     case album(id: String, title: String)
     case artist(key: String, name: String)
     case playlist(String)
+    case playlistFolder(String)
     case genre(String)
     /// A source's own album, playlist, artist or page, which only it can list.
     case catalog(kind: Kopuz_V1_CatalogItemKind, id: String, title: String)

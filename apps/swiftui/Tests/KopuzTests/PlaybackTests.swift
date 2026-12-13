@@ -302,3 +302,12 @@ import SwiftUI
     #expect(offer.username == "a+b")
     #expect(offer.password == "p&q")
 }
+
+@Test func pinsUseKindForIdentityAndKeepTheStoredID() throws {
+    let album = Pins.Pin(kind: .album, id: "1", name: "A")
+    let folder = Pins.Pin(kind: .folder, id: "1", name: "F")
+    #expect(album.id != folder.id)
+    let data = try JSONEncoder().encode(folder)
+    let values = try JSONDecoder().decode([String: String].self, from: data)
+    #expect(values == ["kind": "folder", "id": "1", "name": "F"])
+}

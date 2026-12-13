@@ -22,6 +22,7 @@ struct ContentView: View {
                             case .album(let id, let title): AlbumPage(id: id, title: title)
                             case .artist(let key, let name): ArtistPage(key: key, name: name)
                             case .playlist(let id): PlaylistPage(id: id)
+                            case .playlistFolder(let id): PlaylistsPage(folderID: id)
                             case .genre(let name): GenrePage(genre: name)
                             case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
                             }
@@ -157,18 +158,17 @@ struct Sidebar: View {
                 let filed = Set(daemon.folders.flatMap(\.playlistIds))
                 ForEach(daemon.folders, id: \.id) { folder in
                     let members = daemon.playlists.filter { folder.playlistIds.contains($0.id) }
-                    if !members.isEmpty {
-                        DisclosureGroup {
-                            ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
-                        } label: {
-                            Label {
-                                Text(folder.name)
-                            } icon: {
-                                SidebarIcon(symbol: "folder")
-                            }
-                            .lineLimit(1)
-                            .contextMenu { FolderMenu(folder: folder) }
+                    DisclosureGroup {
+                        ForEach(members, id: \.id) { PlaylistRow(playlist: $0) }
+                    } label: {
+                        Label {
+                            Text(folder.name)
+                        } icon: {
+                            SidebarIcon(symbol: "folder")
                         }
+                        .lineLimit(1)
+                        .onTapGesture { shell.open(.playlistFolder(folder.id)) }
+                        .contextMenu { FolderMenu(folder: folder) }
                     }
                 }
                 ForEach(daemon.playlists.filter { !filed.contains($0.id) }, id: \.id) { playlist in
@@ -178,6 +178,12 @@ struct Sidebar: View {
                 HStack {
                     Text("Playlists")
                     Spacer()
+                    if daemon.capabilities.folders {
+                        Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("New Folder")
+                    }
                     if daemon.capabilities.playlists != .none {
                         Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
                             .labelStyle(.iconOnly)
