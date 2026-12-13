@@ -4,6 +4,7 @@ import SwiftUI
 /// The playing song filling the window: large artwork over its own colors, transport under it,
 /// and the lyrics or queue beside it.
 struct NowPlayingView: View {
+    var separateWindow = false
     private var daemon: Daemon { .shared }
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -51,7 +52,7 @@ struct NowPlayingView: View {
                 .accessibilityHidden(true)
         }
         .overlay(alignment: .topTrailing) {
-            NowPlayingControls(side: $shell.nowPlayingSide)
+            NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
                 .padding(.top, 14)
                 .padding(.trailing, 16)
         }
@@ -186,6 +187,8 @@ private struct PlayerColumn: View {
                     .background(.white.opacity(0.14), in: .circle)
                 Menu {
                     TrackMenu(track: track, play: nil)
+                    Divider()
+                    PlaybackOptions()
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 13, weight: .bold))
@@ -211,6 +214,8 @@ private struct PlayerColumn: View {
 private struct NowPlayingControls: View {
     private var shell: Shell { .shared }
     @Binding var side: Pane?
+    let separateWindow: Bool
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         Group {
@@ -263,7 +268,10 @@ private struct NowPlayingControls: View {
     }
 
     private var close: some View {
-        Button("Close", systemImage: "chevron.down") { shell.fullPlayer = false }
+        Button("Close", systemImage: separateWindow ? "xmark" : "chevron.down") {
+            if separateWindow { dismissWindow(id: "presentation") }
+            else { shell.fullPlayer = false }
+        }
             .buttonStyle(GlyphButton(size: 40))
             .keyboardShortcut(.cancelAction)
             .help("Close Now Playing")

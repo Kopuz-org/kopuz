@@ -314,7 +314,12 @@ struct PlaylistsPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PageHeader("Playlists")
+                PageHeader(title: "Playlists") {
+                    if daemon.capabilities.playlists != .none {
+                        Button("New Playlist…", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                        Button("Import Playlist…", systemImage: "square.and.arrow.down") { shell.importingPlaylist = true }
+                    }
+                }
                 GridStrip(count: daemon.playlists.isEmpty ? nil : counted(daemon.playlists.count, "playlist")) { EmptyView() }
                 Loadable(value: daemon.playlists, error: nil, isEmpty: \.isEmpty, empty: ("No Playlists", "music.note.list")) { playlists in
                     LazyVGrid(columns: AlbumsPage.columns, spacing: 24) {

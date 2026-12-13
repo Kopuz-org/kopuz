@@ -103,6 +103,8 @@ private struct NowPlaying: View {
         .contentShape(.rect)
         .contextMenu {
             if let track { TrackMenu(track: track, play: nil) }
+            Divider()
+            PlaybackOptions()
         }
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
@@ -145,6 +147,7 @@ private struct BarCover: View {
             .animation(.easeOut(duration: 0.12), value: hovering)
             .help(open ? "Open Full Player" : "Not Playing")
             .accessibilityElement()
+            .accessibilityHidden(!open)
             .accessibilityLabel("Open full player")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if open { Shell.shared.fullPlayer = true } }
@@ -172,7 +175,7 @@ private struct Clock: View {
     }
 }
 
-private struct SeekLine: View {
+struct SeekLine: View {
     private var daemon: Daemon { .shared }
     @Binding var scrub: Double?
     let expanded: Bool
@@ -197,7 +200,7 @@ private struct SeekLine: View {
     }
 }
 
-private struct Transport: View {
+struct Transport: View {
     private var daemon: Daemon { .shared }
     let modes: Bool
 
@@ -207,6 +210,7 @@ private struct Transport: View {
                 Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
                     .buttonStyle(BarButton(size: 28, lit: daemon.shuffle))
                     .font(.system(size: 12, weight: .semibold))
+                    .accessibilityValue(daemon.shuffle ? "On" : "Off")
                     .help("Shuffle")
                     .padding(.trailing, 2)
             }
@@ -230,6 +234,7 @@ private struct Transport: View {
                     .buttonStyle(BarButton(size: 28, lit: daemon.loop == .queue || daemon.loop == .track))
                     .font(.system(size: 12, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
+                    .accessibilityValue(daemon.loop == .track ? "One Song" : daemon.loop == .queue ? "All Songs" : "Off")
                     .help("Repeat")
                     .padding(.leading, 2)
             }
@@ -277,6 +282,7 @@ private struct Extras: View {
     private func paneButton(_ pane: Pane) -> some View {
         Button(pane.title, systemImage: pane.symbol) { shell.show(pane) }
             .buttonStyle(BarButton(size: 28, lit: shell.inspector && shell.pane == pane))
+            .accessibilityAddTraits(shell.inspector && shell.pane == pane ? .isSelected : [])
             .help(pane.title)
     }
 

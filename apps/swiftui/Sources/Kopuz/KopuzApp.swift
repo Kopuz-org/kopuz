@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.keepForText(event) || Self.playPause(on: event) ? nil : event
         }
         ScrollActivity.start()
+        // All player windows share one subscription, including when the library is closed.
+        Task { await Daemon.shared.run() }
     }
 
     /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
@@ -32,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard event.keyCode == 49,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
               let window = event.window, window.attachedSheet == nil,
+              window.sheetParent == nil, !event.isARepeat,
+              !(window.firstResponder is NSControl), !NSApp.isFullKeyboardAccessEnabled,
               !(window.firstResponder is NSText),
               Daemon.shared.track != nil else { return false }
         Daemon.shared.toggle()
@@ -41,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct KopuzApp: App {
+    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -48,9 +53,9 @@ struct KopuzApp: App {
     var body: some Scene {
         Window("Kopuz", id: "main") {
             ContentView()
+                .modifier(LinkHandler())
                 .frame(minWidth: 900, minHeight: 560)
                 .frame(idealWidth: 1280, idealHeight: 800)
-                .task { await daemon.run() }
         }
         .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unified)
@@ -67,6 +72,7 @@ struct KopuzApp: App {
                 Button(daemon.shuffle ? "Turn Off Shuffle" : "Shuffle") { daemon.toggleShuffle() }
                     .keyboardShortcut(.shuffle)
                 item(.loop)
+                PlaybackOptions()
                 if daemon.track != nil {
                     Divider()
                     item(.currentSong)
@@ -95,22 +101,31 @@ struct KopuzApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Playlist…") { Command.newPlaylist.run() }
                     .keyboardShortcut(.newPlaylist)
+                    .disabled(daemon.capabilities.playlists == .none)
+                Button("Import Playlist…") { shell.importingPlaylist = true }
+                    .disabled(daemon.capabilities.playlists == .none)
             }
             CommandGroup(after: .sidebar) {
                 Button("Command Palette…") { Command.palette.run() }
                     .keyboardShortcut(.palette)
                 Divider()
                 item(.nowPlaying)
+                Button("Mini Player") { openWindow(id: "mini") }
+                Button("Now Playing in Separate Window") { openWindow(id: "presentation") }
                 Divider()
                 item(.queue)
                 item(.lyrics)
                 Divider()
+                item(.back).disabled(shell.path.isEmpty || shell.fullPlayer)
+                item(.forward).disabled(!shell.canGoForward || shell.fullPlayer)
                 item(.home)
                 item(.library)
                 item(.discover)
                 item(.radio)
             }
         }
+
+        PlayerWindows()
 
         Settings {
             SettingsView()

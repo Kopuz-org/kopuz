@@ -106,9 +106,23 @@ final class Shell {
     var path: [Route] {
         get { searching ? searchPath : browsePath }
         set {
+            if newValue == path { return }
+            if path.starts(with: newValue) {
+                forward.append(contentsOf: path.dropFirst(newValue.count).reversed())
+            } else {
+                forward.removeAll()
+            }
             if searching { searchPath = newValue } else { browsePath = newValue }
         }
     }
+    private var forward: [Route] = []
+    var canGoForward: Bool { !forward.isEmpty }
+
+    func goForward() {
+        guard let route = forward.popLast() else { return }
+        if searching { searchPath.append(route) } else { browsePath.append(route) }
+    }
+
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
     var query = "" {
@@ -116,6 +130,7 @@ final class Shell {
             let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
             if searching != self.searching {
                 searchPath = []
+                forward.removeAll()
                 self.searching = searching
             }
         }
@@ -133,6 +148,8 @@ final class Shell {
     var nowPlayingSide: Pane? = Shell.storedSide() {
         didSet { UserDefaults.standard.set(nowPlayingSide?.rawValue ?? "none", forKey: "shell.nowPlayingSide") }
     }
+    var quickControls = false
+    var importingPlaylist = false
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.
     var fullPlayer = false
@@ -169,10 +186,12 @@ final class Shell {
     /// A click on a sidebar row, also on the one already selected: always lands on that
     /// destination's root, leaving search and any pushed page.
     func select(_ destination: Destination) {
+        fullPlayer = false
         if section == destination { toRoot() } else { section = destination }
     }
 
     private func toRoot() {
+        forward.removeAll()
         browsePath = []
         searchPath = []
         query = ""

@@ -94,7 +94,7 @@ struct KeyCombo: Hashable {
 enum Command: String, CaseIterable, Identifiable {
     case next, previous, seekForward, seekBack, shuffle, loop, mute, volumeUp, volumeDown
     case currentSong, palette, nowPlaying, queue, lyrics, newPlaylist
-    case home, library, discover, radio
+    case home, library, discover, radio, back, forward
 
     var id: Self { self }
 
@@ -115,6 +115,8 @@ enum Command: String, CaseIterable, Identifiable {
         case .queue: "Show Up Next"
         case .lyrics: "Show Lyrics"
         case .newPlaylist: "New Playlist"
+        case .back: "Back"
+        case .forward: "Forward"
         case .home: "Go to Home"
         case .library: "Go to Songs"
         case .discover: "Go to Discover"
@@ -139,6 +141,8 @@ enum Command: String, CaseIterable, Identifiable {
         case .queue: KeyCombo("u", option: true)
         case .lyrics: KeyCombo("l", option: true)
         case .newPlaylist: KeyCombo("n")
+        case .back: KeyCombo("[")
+        case .forward: KeyCombo("]")
         case .home: KeyCombo("1")
         case .library: KeyCombo("2")
         case .discover: KeyCombo("3")
@@ -166,12 +170,14 @@ enum Command: String, CaseIterable, Identifiable {
         case .queue: shell.show(.queue)
         case .lyrics: shell.show(.lyrics)
         case .newPlaylist: shell.prompt = .newPlaylist([])
-        case .home: shell.section = .home
-        case .library: shell.section = .library
+        case .back: if !shell.path.isEmpty { shell.path.removeLast() }
+        case .forward: shell.goForward()
+        case .home: shell.select(.home)
+        case .library: shell.select(.library)
         case .discover:
             let capabilities = daemon.capabilities
-            if capabilities.discover || !capabilities.pages.isEmpty { shell.section = .discover }
-        case .radio: shell.section = .radio
+            if capabilities.discover || !capabilities.pages.isEmpty { shell.select(.discover) }
+        case .radio: shell.select(.radio)
         }
     }
 }

@@ -50,11 +50,13 @@ struct ContentView: View {
             InspectorPane()
                 .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
         }
+        .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .clearToolbar()
         .overlayScrollers()
         .overlay {
             if shell.fullPlayer {
                 NowPlayingView()
+                    .accessibilityHidden(Palette.shared.isOpen)
                     .ignoresSafeArea()
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
@@ -77,6 +79,15 @@ struct ContentView: View {
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
+        .sheet(isPresented: $shell.quickControls) {
+            VStack {
+                Form { IntegrationControls(quick: true) }.formStyle(.grouped)
+                Button("Done") { shell.quickControls = false }.keyboardShortcut(.defaultAction)
+            }
+            .frame(width: 420, height: 340)
+            .padding()
+        }
+        .sheet(isPresented: $shell.importingPlaylist) { PlaylistImportSheet() }
         .sheet(item: $shell.prompt) { prompt in
             PlaylistNamePrompt(prompt: prompt)
         }
@@ -285,7 +296,7 @@ private struct SidebarStatus: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let job = daemon.jobs.values.first {
+            if let job = daemon.runningJobs.first {
                 JobProgressView(job: job)
                     .controlSize(.small)
                     .font(.caption)
