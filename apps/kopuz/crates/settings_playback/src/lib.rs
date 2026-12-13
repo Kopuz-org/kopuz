@@ -434,6 +434,19 @@ impl PlaybackSettings {
                 .bind("autoplay_radio", cx)
                 .shown(cx),
             )
+            .children(
+                toggle_row(
+                    "skip_sponsors",
+                    t("skip_sponsors"),
+                    config.playback.skip_sponsors,
+                    ConfigModel::writer(|on| {
+                        SettingsEdit::Playback(PlaybackEdit::SkipSponsors(on))
+                    }),
+                )
+                .bind("skip_sponsors", cx)
+                .description(t("skip_sponsors_hint"))
+                .shown(cx),
+            )
             .when(caps.explicit_flags, |section| {
                 section.children(
                     toggle_row(
