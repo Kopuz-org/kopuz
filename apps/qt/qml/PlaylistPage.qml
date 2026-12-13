@@ -1,0 +1,163 @@
+import QtQuick
+import QtQuick.Layouts
+
+ScrollPage {
+    id: page
+    topPadding: 0
+    property string playlistId
+    property string title
+    property var tracks: []
+    property var positions: []
+    property bool loaded: false
+    property string failure: ""
+    readonly property int unavailable: playlist ? Math.max(0, (playlist.trackKeys || []).length - tracks.length) : 0
+
+    readonly property var playlist: Store.playlists.find(item => item.id === playlistId) || null
+    readonly property bool editable: Store.capabilities.playlists === "PLAYLIST_CAPABILITY_ADD_REMOVE" || Store.capabilities.playlists === "PLAYLIST_CAPABILITY_REORDER"
+    readonly property bool reorderable: Store.capabilities.playlists === "PLAYLIST_CAPABILITY_REORDER"
+
+    function move(from, to) {
+        Api.call("ReorderPlaylist", { id: playlistId, from: positions[from], to: positions[to] })
+    }
+
+    function nudge(by) {
+        const picked = column.selection.tracks()[0]
+        const at = page.tracks.indexOf(picked)
+        if (at >= 0 && at + by >= 0 && at + by < page.tracks.length)
+            page.move(at, at + by)
+    }
+    Shortcut { sequence: "Alt+Up"; enabled: page.reorderable && column.selection.count === 1; onActivated: page.nudge(-1) }
+    Shortcut { sequence: "Alt+Down"; enabled: page.reorderable && column.selection.count === 1; onActivated: page.nudge(1) }
+    readonly property real totalMs: tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0)
+
+    onPlaylistChanged: load()
+    Connections {
+        target: Store
+        function onPlaylistsLoadedChanged() { page.load() }
+    }
+    Component.onCompleted: load()
+
+    function load() {
+        failure = ""
+        const keys = playlist ? playlist.trackKeys || [] : []
+        if (keys.length === 0) {
+            tracks = []
+            positions = []
+            loaded = !!playlist || Store.playlistsLoaded
+            return
+        }
+        Api.call("GetTracksByKeys", { keys: keys }, reply => {
+            const byKey = {}
+            for (const track of reply.items || [])
+                byKey[track.key] = track
+            const shown = []
+            const at = []
+            keys.forEach((key, index) => {
+                if (byKey[key]) {
+                    shown.push(byKey[key])
+                    at.push(index)
+                }
+            })
+            page.tracks = shown
+            page.positions = at
+            page.loaded = true
+        }, error => {
+            page.failure = error.message || qsTr("Something went wrong")
+            page.loaded = true
+        })
+    }
+
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: 120
+        visible: page.loaded && (page.failure !== "" || !page.playlist)
+        error: page.failure !== ""
+        icon: "playlist"
+        title: page.failure !== "" ? qsTr("Couldn't load this playlist") : Api.t("playlist_not_found")
+        detail: page.failure !== "" ? page.failure : qsTr("It may have been deleted here or on the source.")
+        actionLabel: page.failure !== "" ? qsTr("Try Again") : qsTr("Go Back")
+        onAction: page.failure !== "" ? page.load() : Nav.back()
+    }
+
+    Hero {
+        visible: !page.loaded || (page.failure === "" && !!page.playlist)
+        artwork: page.playlist && page.playlist.artwork ? page.playlist.artwork : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
+        icon: "playlist"
+        kicker: Api.t("pinned_playlist")
+        title: page.playlist ? page.playlist.name : page.title
+        detail: [page.tracks.length > 0 ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
+            .filter(part => !!part).join("  ·  ")
+
+        TextButton {
+            text: Api.t("play")
+            icon: "play"
+            disabled: page.tracks.length === 0
+            onClicked: Store.play({ playlist: { id: page.playlistId } })
+        }
+        TextButton {
+            text: Api.t("shuffle")
+            icon: "shuffle"
+            kind: "tonal"
+            disabled: page.tracks.length === 0
+            onClicked: Store.play({ playlist: { id: page.playlistId } }, null, true)
+        }
+        TextButton {
+            visible: !!Store.capabilities.playlistRadio
+            text: Api.t("radio_station_col")
+            icon: "radio"
+            kind: "outlined"
+            onClicked: Store.play({ playlistRadio: { id: page.playlistId } })
+        }
+        IconButton {
+            id: more
+            visible: !!page.playlist
+            icon: "more"
+            tip: qsTr("More")
+            onClicked: Nav.menu(Nav.headerMenu(Nav.playlistMenu(page.playlist)), more, 0, more.height + 4)
+        }
+    }
+
+    TrackColumn {
+        id: column
+        tracks: page.tracks
+        context: page.tracks.length === (page.playlist ? (page.playlist.trackKeys || []).length : 0) ? { "playlist": { "id": page.playlistId } } : null
+        extraMenu: page.editable ? (track, index) => {
+            const entries = []
+            if (page.reorderable && index > 0)
+                entries.push({ label: qsTr("Move Up"), icon: "arrow_up", action: () => page.move(index, index - 1) })
+            if (page.reorderable && index < page.tracks.length - 1)
+                entries.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => page.move(index, index + 1) })
+            entries.push({
+                label: Api.t("remove_from_playlist"), icon: "remove",
+                action: () => Api.call("RemovePlaylistTrack", { id: page.playlistId, index: page.positions[index] })
+            })
+            return entries
+        } : null
+    }
+
+    Loading {
+        Layout.alignment: Qt.AlignHCenter
+        visible: !page.loaded
+    }
+
+    AppText {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.spacing.extraLarge
+        Layout.rightMargin: Theme.spacing.extraLarge
+        visible: page.loaded && page.failure === "" && page.unavailable > 0 && page.tracks.length > 0
+        text: Api.plural(qsTr("%1 more song isn't in your library yet. It shows up once the library has synced."),
+            qsTr("%1 more songs aren't in your library yet. They show up once the library has synced."), page.unavailable)
+        color: Theme.m3onSurfaceVariant
+        font.pixelSize: Theme.font.normal
+        wrapMode: Text.Wrap
+    }
+
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: 24
+        visible: page.loaded && page.failure === "" && !!page.playlist && page.tracks.length === 0
+        icon: "playlist"
+        title: page.unavailable > 0 ? qsTr("These songs aren't in your library yet") : Api.t("playlist_empty")
+        detail: page.unavailable > 0 ? qsTr("They show up once the library has synced.") : page.editable ? qsTr("Add songs to it from anywhere in the library.") : ""
+    }
+}

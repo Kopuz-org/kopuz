@@ -1,0 +1,330 @@
+import QtQuick
+import QtQuick.Layouts
+
+SettingsPane {
+    id: pane
+    readonly property var sides: [
+        { value: "left", label: Api.t("interface_sheet_side_left") },
+        { value: "right", label: Api.t("interface_sheet_side_right") }
+    ]
+    readonly property var sizes: [
+        { value: "small", label: Api.t("interface_player_cover_small") },
+        { value: "medium", label: Api.t("interface_player_cover_medium") },
+        { value: "large", label: Api.t("interface_player_cover_large") }
+    ]
+
+    component Group: SettingsCard {
+        id: group
+        objectName: "interfaceGroup." + title
+        property var extraKeys: []
+        resettable: true
+        onReset: {
+            const changes = {}
+            const keys = Array.from(rows).filter(row => row && row.visible && row.preference).map(row => row.preference)
+            for (const key of keys.concat(extraKeys))
+                changes[key] = UiPrefs.defaults[key]
+            UiPrefs.save(changes)
+        }
+    }
+
+    component OrderRows: Repeater {
+        id: order
+        required property string orderKey
+        required property string hiddenKey
+        delegate: SettingRow {
+            required property int index
+            required property var modelData
+            title: modelData.label
+            IconButton {
+                icon: "arrow_up"
+                tip: Api.t("move_up")
+                disabled: index === 0
+                onClicked: UiPrefs.move(order.orderKey, order.model, index, index - 1)
+            }
+            IconButton {
+                icon: "arrow_down"
+                tip: Api.t("move_down")
+                disabled: index === order.count - 1
+                onClicked: UiPrefs.move(order.orderKey, order.model, index, index + 1)
+            }
+            Switch {
+                checked: !UiPrefs.values[order.hiddenKey].includes(modelData.id)
+                onToggled: value => UiPrefs.show(order.hiddenKey, modelData.id, value)
+            }
+        }
+    }
+
+    Group {
+        title: Api.t("interface_general")
+        extraKeys: Theme.material ? [] : ["font"]
+        SettingChoice {
+            title: Api.t("interface_motion")
+            subtitle: disabled ? Api.t("interface_motion_overridden") : ""
+            disabled: !!Store.config.reduceAnimations
+            preference: "motion"
+            options: [
+                { value: "full", label: Api.t("interface_motion_full") },
+                { value: "reduced", label: Api.t("interface_motion_reduced") },
+                { value: "off", label: Api.t("interface_motion_off") }
+            ]
+        }
+        SettingChoice {
+            visible: Theme.material
+            title: Api.t("interface_accent")
+            preference: "accent"
+            options: [
+                { value: "on", label: Api.t("interface_accent_on") },
+                { value: "sheet", label: Api.t("interface_accent_sheet") },
+                { value: "off", label: Api.t("interface_accent_off") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("interface_ambient")
+            preference: "ambient"
+            options: [
+                { value: "glow", label: Api.t("interface_ambient_glow") },
+                { value: "full", label: Api.t("interface_ambient_full") },
+                { value: "off", label: Api.t("interface_ambient_off") }
+            ]
+        }
+        SettingSlider {
+            title: Api.t("interface_scale")
+            preference: "scale"
+            from: 80
+            to: 140
+            step: 5
+            format: value => value + "%"
+        }
+        SettingChoice {
+            title: Api.t("interface_page_width")
+            preference: "pageWidth"
+            options: [
+                { value: "standard", label: Api.t("interface_page_width_standard") },
+                { value: "wide", label: Api.t("interface_page_width_wide") },
+                { value: "full", label: Api.t("interface_page_width_full") }
+            ]
+        }
+        SettingRow {
+            visible: !Theme.material
+            title: Api.t("interface_font")
+            TextInputField {
+                Layout.preferredWidth: 200
+                placeholder: Api.t("interface_font_placeholder")
+                text: UiPrefs.values.font
+                onCommitted: value => UiPrefs.set("font", value.trim())
+            }
+        }
+        SettingSwitch { title: Api.t("interface_similar_artists"); preference: "similarArtists" }
+        SettingSwitch { title: Api.t("show_source_toggle"); setting: "showSourceToggle"; fallback: true }
+        SettingSwitch { title: Api.t("show_row_images"); setting: "showRowImages"; fallback: true }
+        SettingChoice {
+            visible: !Theme.material
+            title: Api.t("settings_layout")
+            setting: "settingsLayout"
+            options: [
+                { value: "SETTINGS_LAYOUT_CD", label: Api.t("settings_layout_sidebar") },
+                { value: "SETTINGS_LAYOUT_TOP_BAR", label: Api.t("settings_layout_topbar") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("titlebar_mode")
+            setting: "titlebarMode"
+            options: [
+                { value: "TITLEBAR_MODE_CUSTOM", label: Api.t("titlebar_custom") },
+                { value: "TITLEBAR_MODE_SYSTEM", label: Api.t("titlebar_system") },
+                { value: "TITLEBAR_MODE_OFF", label: Api.t("titlebar_off") }
+            ]
+        }
+    }
+
+    Group {
+        title: Api.t("keyboard_shortcuts")
+        extraKeys: ["shortcuts"]
+        SettingRow {
+            title: Api.t("shortcuts_editor_hint")
+            TextButton {
+                text: qsTr("Edit")
+                kind: "tonal"
+                onClicked: Nav.shortcutsRequested()
+            }
+        }
+    }
+
+    Group {
+        title: Api.t("interface_nav")
+        extraKeys: ["navOrder", "hiddenNav"]
+        SettingChoice {
+            title: Api.t("interface_nav_start")
+            preference: "start"
+            options: Nav.destinations.map(item => ({ value: item.id, label: item.label }))
+        }
+        OrderRows { model: Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
+    }
+
+    Group {
+        title: Api.t("interface_panel")
+        SettingSwitch { title: Api.t("interface_panel_shown"); preference: "panel" }
+        SettingChoice { visible: !Theme.material; title: Api.t("interface_panel_side"); preference: "panelSide"; options: pane.sides }
+        SettingSlider {
+            title: Api.t("interface_panel_width")
+            preference: "panelWidth"
+            from: 200
+            to: 400
+            step: 4
+        }
+        SettingSwitch { title: Api.t("interface_panel_show_pins"); preference: "pins" }
+        SettingSwitch { title: Api.t("interface_panel_show_playlists"); preference: "playlists" }
+        SettingSwitch { title: Api.t("interface_panel_playlist_covers"); preference: "playlistCovers" }
+    }
+
+    Group {
+        title: Api.t("interface_player")
+        SettingChoice {
+            title: Api.t("player_bar_position")
+            setting: "playerBarPosition"
+            options: [
+                { value: "PLAYER_BAR_POSITION_TOP", label: Api.t("position_top") },
+                { value: "PLAYER_BAR_POSITION_BOTTOM", label: Api.t("position_bottom") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("interface_player_size")
+            preference: "playerSize"
+            options: [pane.sizes[0], { value: "normal", label: Api.t("ui_normal") }, pane.sizes[2]]
+        }
+        SettingChoice { title: Api.t("interface_player_cover"); preference: "playerCover"; options: pane.sizes }
+        SettingSwitch { title: Api.t("interface_player_shuffle"); preference: "shuffle" }
+        SettingSwitch { title: Api.t("interface_player_repeat"); preference: "repeat" }
+        SettingSwitch { title: Api.t("interface_player_volume"); preference: "volume" }
+        SettingSwitch { title: Api.t("interface_player_queue"); preference: "queue" }
+        SettingSwitch { title: Api.t("interface_player_lyrics"); preference: "lyrics" }
+        SettingSwitch { title: Api.t("interface_player_favorite"); preference: "favorite" }
+        SettingSwitch { title: Api.t("interface_player_quality"); preference: "quality" }
+        SettingSwitch { title: Api.t("interface_player_mini_frameless"); preference: "miniFrameless" }
+        SettingSwitch { title: Api.t("interface_player_mini_hides_main"); preference: "miniHidesMain" }
+        SettingSwitch { title: Api.t("interface_player_tray_lyrics"); preference: "trayLyrics" }
+    }
+
+    Group {
+        title: Api.t("interface_sheet")
+        SettingSwitch { title: Api.t("fullscreen_use_player_bar"); setting: "fullscreenUsePlayerBar" }
+        SettingChoice {
+            title: Api.t("interface_sheet_tab")
+            preference: "sheetTab"
+            options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
+        }
+        SettingChoice { title: Api.t("interface_sheet_side"); preference: "sheetSide"; options: pane.sides }
+        SettingChoice { title: Api.t("interface_queue_side"); preference: "queueSide"; options: pane.sides }
+        SettingSlider {
+            title: qsTr("Queue and lyrics width")
+            preference: "queueWidth"
+            from: 300
+            to: 600
+            step: 10
+        }
+        SettingChoice {
+            title: Api.t("interface_queue_style")
+            preference: "queueStyle"
+            options: [
+                { value: "sections", label: Api.t("interface_queue_style_sections") },
+                { value: "classic", label: Api.t("interface_queue_style_classic") }
+            ]
+        }
+        SettingSlider {
+            title: Api.t("interface_lyrics_size")
+            preference: "lyricsSize"
+            from: 60
+            to: 180
+            step: 5
+            format: value => value + "%"
+        }
+        SettingChoice {
+            title: Api.t("interface_sheet_backdrop")
+            preference: "backdrop"
+            options: [
+                { value: "artwork", label: Api.t("interface_sheet_backdrop_artwork") },
+                { value: "palette", label: Api.t("interface_sheet_backdrop_palette") },
+                { value: "solid", label: Api.t("interface_sheet_backdrop_solid") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("interface_player_cover")
+            preference: "heroSize"
+            options: [{ value: "auto", label: Api.t("replay_gain_mode_auto") }].concat(pane.sizes, [
+                { value: "xl", label: Api.t("interface_player_cover_extra_large") }
+            ])
+        }
+    }
+
+    Group {
+        title: Api.t("interface_library")
+        SettingChoice {
+            title: Api.t("library_density")
+            preference: "density"
+            options: [
+                { value: "comfortable", label: Api.t("library_density_comfortable") },
+                { value: "compact", label: Api.t("library_density_compact") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("library_default_view")
+            preference: "view"
+            options: [{ value: "grid", label: Api.t("view_grid") }, { value: "table", label: Api.t("view_list") }]
+        }
+        SettingChoice { title: Api.t("library_tile_size"); preference: "tileSize"; options: pane.sizes }
+    }
+
+    Group {
+        title: Api.t("home")
+        extraKeys: ["homeOrder", "hiddenHome"]
+        OrderRows { model: UiPrefs.home; orderKey: "homeOrder"; hiddenKey: "hiddenHome" }
+    }
+
+    Group {
+        title: Api.t("interface_palette")
+        extraKeys: ["recentActions"]
+        SettingSwitch { title: Api.t("palette_history"); preference: "history" }
+        SettingSlider {
+            title: Api.t("palette_recents")
+            disabled: !UiPrefs.values.history
+            preference: "recents"
+            from: 1
+            to: 20
+        }
+        SettingSwitch { title: Api.t("palette_current_track_first"); preference: "currentTrackFirst" }
+    }
+
+    Group {
+        title: Api.t("interface_notifications")
+        extraKeys: ["mutedJobs"]
+        SettingSwitch { title: Api.t("interface_notifications_errors"); preference: "errors" }
+        SettingChoice {
+            title: Api.t("interface_notifications_track")
+            preference: "trackToast"
+            options: [
+                { value: "off", label: Api.t("disabled") },
+                { value: "app", label: Api.t("interface_notifications_track_in_app") },
+                { value: "desktop", label: Api.t("interface_notifications_track_desktop") }
+            ]
+        }
+        SettingRow {
+            title: qsTr("Recent notifications")
+            TextButton {
+                kind: "tonal"
+                text: qsTr("View")
+                disabled: Store.notices.length === 0
+                onClicked: Nav.prompt({ title: qsTr("Recent notifications"),
+                    text: Store.notices.map(entry => new Date(entry.at).toLocaleTimeString() + "  " + entry.text).join("\n\n") })
+            }
+        }
+        Repeater {
+            model: UiPrefs.jobKinds
+            delegate: SettingSwitch {
+                required property var modelData
+                title: modelData.label
+                value: !UiPrefs.values.mutedJobs.includes(modelData.id)
+                onToggled: value => UiPrefs.show("mutedJobs", modelData.id, value)
+            }
+        }
+    }
+}
