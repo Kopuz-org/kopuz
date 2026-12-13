@@ -4,23 +4,18 @@ import Testing
 import SwiftUI
 @testable import Kopuz
 
-@Test @MainActor func sleepTimerFollowsSongChanges() {
-    var pauses = 0
-    let timer = SleepTimer { pauses += 1 }
-    timer.set(.endOfTrack, track: nil)
-    timer.update(track: "one")
-    timer.update(track: "one")
-    #expect(pauses == 0)
-    timer.update(track: "two")
-    timer.update(track: nil)
-    #expect(pauses == 1)
-    #expect(timer.choice == nil)
-    timer.set(.minutes(5), track: "two")
-    #expect(timer.deadline != nil)
-    timer.set(nil, track: nil)
-    #expect(timer.deadline == nil)
-    timer.update(track: "three")
-    #expect(pauses == 1)
+@Test func sleepTimerReflectsTheDaemonClockAndOriginalChoice() {
+    var state = Kopuz_V1_PlayerState()
+    #expect(SleepTimer(state).choice == nil)
+    state.sleep.endOfTrack = .init()
+    #expect(SleepTimer(state).choice == .endOfTrack)
+    state.nowMs = 285_000
+    state.sleep.deadline = .with { $0.atMs = 300_000; $0.durationMs = 300_000 }
+    let timer = SleepTimer(state)
+    #expect(timer.choice == .minutes(5))
+    #expect(abs((timer.deadline?.timeIntervalSinceNow ?? 0) - 15) < 1)
+    state.clearSleep()
+    #expect(SleepTimer(state).deadline == nil)
 }
 
 @Test func playlistInputsPreserveRelativePathsAndUnicode() {

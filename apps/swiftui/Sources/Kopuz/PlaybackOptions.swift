@@ -1,45 +1,27 @@
 import SwiftUI
+import KopuzProto
 
 enum SleepAfter: Hashable {
     case minutes(Int)
     case endOfTrack
 }
 
-@MainActor
-@Observable
-final class SleepTimer {
-    private(set) var choice: SleepAfter?
-    private(set) var deadline: Date?
-    private var track: String?
-    private var timer: Task<Void, Never>?
-    private let pause: () -> Void
+struct SleepTimer {
+    let choice: SleepAfter?
+    let deadline: Date?
 
-    init(pause: @escaping () -> Void) { self.pause = pause }
-
-    func set(_ choice: SleepAfter?, track: String?) {
-        timer?.cancel()
-        timer = nil
-        deadline = nil
-        self.choice = choice
-        self.track = track
-        guard case .minutes(let minutes) = choice else { return }
-        let seconds = minutes * 60
-        deadline = Date.now.addingTimeInterval(Double(seconds))
-        timer = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            self?.fire()
+    init(_ state: Kopuz_V1_PlayerState) {
+        switch state.sleep.kind {
+        case .deadline(let timer):
+            choice = .minutes(Int(timer.durationMs / 60_000))
+            deadline = Date.now.addingTimeInterval((Double(timer.atMs) - Double(state.nowMs)) / 1000)
+        case .endOfTrack:
+            choice = .endOfTrack
+            deadline = nil
+        case nil:
+            choice = nil
+            deadline = nil
         }
-    }
-
-    func update(track: String?) {
-        guard choice == .endOfTrack else { return }
-        if self.track == nil { self.track = track }
-        else if self.track != track { fire() }
-    }
-
-    private func fire() {
-        set(nil, track: nil)
-        pause()
     }
 }
 
@@ -71,7 +53,7 @@ struct PlaybackOptions: View {
                 Divider()
             }
             Picker("Sleep Timer", selection: Binding(
-                get: { timer.choice }, set: { timer.set($0, track: daemon.track?.key) }
+                get: { timer.choice }, set: daemon.setSleepTimer
             )) {
                 Text("Off").tag(nil as SleepAfter?)
                 ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
