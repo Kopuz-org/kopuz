@@ -349,7 +349,7 @@ impl Updates {
                 Err(mpsc::error::TryRecvError::Disconnected) => return Ok(false),
             }
         }
-        if let Some(command) = volume {
+        while let Some(command) = volume.take() {
             let mut send = std::pin::pin!(Self::send_frame(&mut self.socket, command));
             loop {
                 tokio::select! {
@@ -357,6 +357,7 @@ impl Updates {
                     next = self.commands.recv() => {
                         let Some(command) = next else { return Ok(false); };
                         match command["command"].as_str() {
+                            Some("set_volume") => volume = Some(command),
                             Some("play") => {
                                 if command["uri"].is_string() {
                                     selected = Some(command.clone());

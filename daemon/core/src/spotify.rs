@@ -51,6 +51,9 @@ struct State {
     local: Option<Soloist>,
     local_identity: Option<(String, Option<String>)>,
     generation: u64,
+    /// Incremented only on explicit Stop / remote takeover, never on route
+    /// retirement inside `local()` (key rotation or Browser-only override).
+    cancel: u64,
     volume: Option<f32>,
     pairing: Option<u64>,
     last_track: Option<(Track, Option<String>)>,
@@ -111,6 +114,12 @@ impl SpotifySink {
         }
     }
 
+    fn detach(&self) {
+        if let Some(sink) = self.arc() {
+            self.session.detach_external_if(sink);
+        }
+    }
+
     /// The account's access token, when Spotify is the active server.
     fn access(&self) -> Option<String> {
         access_of(&self.session.sources())
@@ -160,6 +169,7 @@ impl SpotifySink {
                 .map_err(crate::sources::source_error)?;
             self.with_state(|state| {
                 state.generation += 1;
+                state.cancel += 1;
                 state.local = None;
                 state.local_identity = None;
                 state.pending_uri = None;
@@ -282,7 +292,7 @@ impl SpotifySink {
     async fn local(
         &self,
         launcher: &mut Launcher,
-        attempt: Option<u64>,
+        cancel: Option<u64>,
     ) -> Result<Option<Soloist>, ApiError> {
         if !cfg!(target_os = "android")
             && self
@@ -352,7 +362,7 @@ impl SpotifySink {
             return Ok(None);
         };
         let published = self.with_state(|state| {
-            if attempt.is_some_and(|expected| state.generation != expected) {
+            if cancel.is_some_and(|expected| state.cancel != expected) {
                 return None;
             }
             state.generation += 1;
@@ -438,7 +448,7 @@ impl SpotifySink {
                 state.local = None;
                 state.local_identity = None;
                 self.notice(error.to_owned());
-                self.session.detach_external();
+                self.detach();
             }
         });
     }
@@ -813,10 +823,10 @@ impl ExternalPlayer for SpotifySink {
 
         let mut launcher = self.launcher.lock().await;
         let uri = format!("spotify:track:{key}");
-        let attempt = self.with_state(|state| {
+        let cancel = self.with_state(|state| {
             state.chosen = true;
             state.last_track = Some((track.clone(), artwork.clone()));
-            state.generation
+            state.cancel
         });
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
             self.start_uri(device, uri).await;
@@ -824,25 +834,31 @@ impl ExternalPlayer for SpotifySink {
         }
         #[cfg(target_os = "android")]
         {
-            let _ = (&mut launcher, artwork, attempt);
+            let _ = (&mut launcher, artwork, cancel);
             self.play_on_phone(uri).await;
         }
         #[cfg(not(target_os = "android"))]
         {
-            match self.local(&mut launcher, Some(attempt)).await {
+            match self.local(&mut launcher, Some(cancel)).await {
                 Ok(Some(local)) => {
+                    if self.with_state(|state| state.cancel != cancel) {
+                        return Ok(());
+                    }
                     if let Some(volume) = self.with_state(|state| state.volume) {
                         local.set_volume(volume).await.map_err(ApiError::internal)?;
                     }
                     return local.play(&uri).await.map_err(ApiError::internal);
                 }
                 Err(error) => {
+                    if self.with_state(|state| state.cancel != cancel) {
+                        return Ok(());
+                    }
                     self.notice(error.message.clone());
-                    self.session.detach_external();
+                    self.detach();
                     return Err(error);
                 }
                 Ok(None) => {
-                    if self.with_state(|state| state.generation != attempt) {
+                    if self.with_state(|state| state.cancel != cancel) {
                         return Ok(());
                     }
                 }
@@ -965,11 +981,12 @@ impl ExternalPlayer for SpotifySink {
             state.commanded = None;
             state.playing_key = None;
             state.generation += 1;
+            state.cancel += 1;
             state.local_identity = None;
             if state.pairing.take().is_some() {
                 self.pairing_notice("spotify_pairing_done");
             }
-            self.session.detach_external();
+            self.detach();
             state.local.take()
         });
         if let Some(local) = local {

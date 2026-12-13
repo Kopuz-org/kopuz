@@ -68,10 +68,11 @@ pub trait ExternalPlayer: Send + Sync {
     /// Give up playback: the queue moved to something the engine plays.
     async fn stop(&self) -> Result<(), ApiError>;
 
-    /// Whether `report` belongs to the player's current route; stale reports
-    /// queued before a route switch or stop are dropped at the session boundary.
-    fn accepts_report(&self, _route: Option<u64>) -> bool {
-        true
+    /// Whether `report` belongs to the player's current route; untagged reports
+    /// are accepted by default, while tagged reports must be claimed by their
+    /// originating attachment so a replacement cannot apply stale reports.
+    fn accepts_report(&self, route: Option<u64>) -> bool {
+        route.is_none()
     }
 }
 

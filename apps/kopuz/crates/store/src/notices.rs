@@ -118,8 +118,7 @@ pub struct Record {
 /// The toast channel and the history behind the bell: anything can push, the chrome renders.
 pub struct Notices {
     history: Vec<Record>,
-    /// Active kinded toast ids, kept separately from `history` so clearing the
-    /// notification centre does not prevent a later `retract` from closing the toast.
+    /// Active kinded toast ids kept off `history` so `clear()` does not prevent a later `retract`.
     active_kinds: Vec<(SharedString, SharedString)>,
     unseen: usize,
     _subscriptions: Vec<Subscription>,
@@ -240,6 +239,7 @@ impl Notices {
     fn record(&mut self, notice: &Notice, cx: &mut Context<Self>) {
         let id = notice.id();
         if let Some(kind) = notice.kind.clone()
+            && matches!(kind.as_ref(), DAEMON_GONE | "spotify_pairing")
             && !self
                 .active_kinds
                 .iter()

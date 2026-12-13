@@ -295,6 +295,7 @@ enum SessionCmd {
     /// once at boot and consulted on every load.
     SetExternalSink(crate::external::SharedExternalPlayer),
     DetachExternal,
+    DetachExternalIf(crate::external::SharedExternalPlayer),
     ExternalReport(Box<crate::external::ExternalReport>),
     ExternalArtworkFetched(String),
     SetStationRegistry(Arc<radio::registry::StationRegistry>),
@@ -560,6 +561,10 @@ impl SessionHandle {
 
     pub fn detach_external(&self) {
         let _ = self.cmd_tx.send(SessionCmd::DetachExternal);
+    }
+
+    pub fn detach_external_if(&self, player: crate::external::SharedExternalPlayer) {
+        let _ = self.cmd_tx.send(SessionCmd::DetachExternalIf(player));
     }
 
     /// Offer the integration that plays what the engine cannot. Consulted
@@ -1040,6 +1045,19 @@ impl Session {
             SessionCmd::SetExternalSink(player) => self.sink = Some(player),
             SessionCmd::DetachExternal => {
                 if self.external.take().is_some() {
+                    self.stop_playback();
+                    self.last_recent_key = None;
+                    self.push_external_now_playing();
+                    self.publish(state_tx, false);
+                }
+            }
+            SessionCmd::DetachExternalIf(player) => {
+                if self
+                    .external
+                    .as_ref()
+                    .is_some_and(|attached| Arc::ptr_eq(&attached.player, &player))
+                {
+                    self.external = None;
                     self.stop_playback();
                     self.last_recent_key = None;
                     self.push_external_now_playing();

@@ -53,6 +53,8 @@ pub struct SourceService {
     checker: network::Checker,
     rechecking: AtomicBool,
     removable: tokio::sync::Mutex<HashMap<String, config::MusicServer>>,
+    /// Serializes Soloist key/profile writes with source deletion.
+    soloist_keys: tokio::sync::Mutex<()>,
 }
 
 struct HeldSources {
@@ -434,6 +436,7 @@ impl SourceService {
             checker: network::Checker::default(),
             rechecking: AtomicBool::new(false),
             removable: tokio::sync::Mutex::new(HashMap::new()),
+            soloist_keys: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1012,15 +1015,15 @@ impl SourceService {
 
     async fn save_soloist_key(&self, id: &str, key: &str) -> Result<(), ApiError> {
         let key = key.trim();
-        self.db
-            .set_integration_credential(&format!("spotify/soloist/{id}"), key)
-            .await
-            .map_err(|_| ApiError::internal("Could not save the Soloist key"))?;
         if key.is_empty() {
             server::spotify::soloist::delete_profile(id)
                 .await
                 .map_err(|_| ApiError::internal("Could not remove the Soloist profile"))?;
         }
+        self.db
+            .set_integration_credential(&format!("spotify/soloist/{id}"), key)
+            .await
+            .map_err(|_| ApiError::internal("Could not save the Soloist key"))?;
         Ok(())
     }
 
@@ -1116,7 +1119,11 @@ impl SourceService {
                 let rollback_id = id.clone();
                 let _ = self
                     .mutate(move |sources| {
+                        let selected = sources.active.server_id() == Some(rollback_id.as_str());
                         sources.remove_saved_server(&rollback_id);
+                        if selected {
+                            sources.clear_active();
+                        }
                     })
                     .await;
             }
@@ -1173,6 +1180,15 @@ impl SourceService {
             && let Some(key) = api::schema::value_of(&values, crate::services::SOLOIST_KEY)
             && !key.trim().is_empty()
         {
+            let _lock = self.soloist_keys.lock().await;
+            if !self
+                .snapshot()
+                .await
+                .find_saved_server(id)
+                .is_some_and(|server| server.service == config::MusicService::Spotify)
+            {
+                return Err(ApiError::not_found("no such server"));
+            }
             self.save_soloist_key(id, key).await?;
         }
         if !config_keys.is_empty() {
@@ -1216,6 +1232,7 @@ impl SourceService {
     }
 
     async fn delete_server(&self, id: &str) -> Result<(), ApiError> {
+        let _soloist_lock = self.soloist_keys.lock().await;
         let current = self.snapshot().await;
         let service = current
             .servers
@@ -1237,6 +1254,7 @@ impl SourceService {
             }
         })
         .await?;
+        drop(_soloist_lock);
         if was_active {
             self.finish_source_change();
         } else {
