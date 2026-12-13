@@ -3,7 +3,11 @@ pluginManagement {
         google()
         maven("https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
-        gradlePluginPortal()
+    }
+    resolutionStrategy.eachPlugin {
+        if (requested.id.id == "com.google.protobuf" && requested.version != null) {
+            useModule("com.google.protobuf:protobuf-gradle-plugin:${requested.version}")
+        }
     }
 }
 
