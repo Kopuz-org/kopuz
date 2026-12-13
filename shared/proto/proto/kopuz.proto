@@ -2017,6 +2017,19 @@ message RecapEntry {
   optional ArtworkRef artwork = 6;
 }
 
+message RecapPoint {
+  string label = 1;
+  uint64 plays = 2;
+  uint64 listened_ms = 3;
+}
+
+message RecapSourceShare {
+  string source = 1;
+  string source_name = 2;
+  uint64 plays = 3;
+  uint64 listened_ms = 4;
+}
+
 message ListeningRecap {
   RecapPeriod period = 1;
   uint64 listened_ms = 2;
@@ -2029,6 +2042,11 @@ message ListeningRecap {
   repeated RecapEntry top_albums = 9;
   optional RecapPeak peak = 10;
   uint32 longest_streak_days = 11;
+  uint32 active_days = 12;
+  repeated uint64 by_hour = 13;
+  repeated uint64 by_weekday = 14;
+  repeated RecapPoint timeline = 15;
+  repeated RecapSourceShare by_source = 16;
 }
 
 message Lyrics {

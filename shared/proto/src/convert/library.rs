@@ -413,6 +413,28 @@ pub fn listening_recap_to_proto(value: &api::ListeningRecap) -> ListeningRecap {
         top_albums: entries(&value.top_albums),
         peak: value.peak.as_ref().map(recap_peak_to_proto),
         longest_streak_days: value.longest_streak_days,
+        active_days: value.active_days,
+        by_hour: value.by_hour.clone(),
+        by_weekday: value.by_weekday.clone(),
+        timeline: value
+            .timeline
+            .iter()
+            .map(|p| RecapPoint {
+                label: p.label.clone(),
+                plays: p.plays,
+                listened_ms: p.listened_ms,
+            })
+            .collect(),
+        by_source: value
+            .by_source
+            .iter()
+            .map(|s| RecapSourceShare {
+                source: s.source.clone(),
+                source_name: s.source_name.clone(),
+                plays: s.plays,
+                listened_ms: s.listened_ms,
+            })
+            .collect(),
     }
 }
 
@@ -430,6 +452,28 @@ pub fn listening_recap_from_proto(value: &ListeningRecap) -> api::ListeningRecap
         top_albums: entries(&value.top_albums),
         peak: value.peak.as_ref().map(recap_peak_from_proto),
         longest_streak_days: value.longest_streak_days,
+        active_days: value.active_days,
+        by_hour: value.by_hour.clone(),
+        by_weekday: value.by_weekday.clone(),
+        timeline: value
+            .timeline
+            .iter()
+            .map(|p| api::RecapPoint {
+                label: p.label.clone(),
+                plays: p.plays,
+                listened_ms: p.listened_ms,
+            })
+            .collect(),
+        by_source: value
+            .by_source
+            .iter()
+            .map(|s| api::RecapSourceShare {
+                source: s.source.clone(),
+                source_name: s.source_name.clone(),
+                plays: s.plays,
+                listened_ms: s.listened_ms,
+            })
+            .collect(),
     }
 }
 
@@ -1161,6 +1205,20 @@ mod tests {
                 plays: 17,
             }),
             longest_streak_days: 4,
+            active_days: 5,
+            by_hour: vec![0; 24],
+            by_weekday: vec![1, 2, 3, 4, 5, 6, 7],
+            timeline: vec![api::RecapPoint {
+                label: "2026-03-09".into(),
+                plays: 17,
+                listened_ms: 3_400_000,
+            }],
+            by_source: vec![api::RecapSourceShare {
+                source: "local".into(),
+                source_name: "Local".into(),
+                plays: 40,
+                listened_ms: 9_000_000,
+            }],
         };
         assert_eq!(
             listening_recap_from_proto(&listening_recap_to_proto(&recap)),

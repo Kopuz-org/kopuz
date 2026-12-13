@@ -322,6 +322,23 @@ pub struct RecapPeak {
     pub plays: u64,
 }
 
+/// One time bucket in the Recap activity timeline.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecapPoint {
+    pub label: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+/// Per-source share inside a unified Recap.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecapSourceShare {
+    pub source: String,
+    pub source_name: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
 /// The active source's listens over one [`RecapPeriod`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListeningRecap {
@@ -338,6 +355,16 @@ pub struct ListeningRecap {
     pub peak: Option<RecapPeak>,
     /// Calendar days in a row with a listen, inside the period.
     pub longest_streak_days: u32,
+    /// Distinct calendar days with at least one listen inside the period.
+    pub active_days: u32,
+    /// Plays per hour of day (24 entries, 00..=23).
+    pub by_hour: Vec<u64>,
+    /// Plays per weekday (7 entries, Monday=0..=Sunday=6).
+    pub by_weekday: Vec<u64>,
+    /// Chronological activity buckets (hour / day / month) inside the period.
+    pub timeline: Vec<RecapPoint>,
+    /// Plays and listening time grouped by source, descending by plays.
+    pub by_source: Vec<RecapSourceShare>,
 }
 
 /// One chronological entry in the Activity page's listening log.

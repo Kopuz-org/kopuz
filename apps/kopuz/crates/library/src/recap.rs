@@ -7,11 +7,11 @@ use components::{
     Cover, EmptyState, Loading, RankedList, Segment, Segmented, TileRow, icons, style,
 };
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, relative,
 };
 use store::{Link, Query, Route};
 
@@ -321,26 +321,49 @@ impl Recap {
     }
 
     fn summary(&self, recap: &ListeningRecap, cx: &mut Context<Self>) -> AnyElement {
-        let minutes = (recap.listened_ms / 60_000).to_string();
-        let (peak_label, peak_value) = recap.peak.as_ref().map(peak_text).unwrap_or_default();
+        let time_label = format_listened_time(recap.listened_ms);
+        let (peak_label, peak_value) = recap
+            .peak
+            .as_ref()
+            .map(|p| {
+                let (lbl, val) = peak_text(p);
+                let with_plays = SharedString::from(format!("{val} ({})", p.plays));
+                (lbl, with_plays)
+            })
+            .unwrap_or_default();
         let streak = t_with(
             "recap_streak_days",
             &[("count", recap.longest_streak_days.into())],
         );
+        let avg_per_day = if recap.active_days > 0 {
+            format!("{:.1}", recap.plays as f64 / f64::from(recap.active_days))
+        } else {
+            "0".to_string()
+        };
         let highlights = [
             (
                 t("recap_minutes_listened"),
                 icons::CLOCK,
-                SharedString::from(minutes),
+                SharedString::from(time_label),
             ),
-            (t("plays"), icons::PLAY, recap.plays.to_string().into()),
+            (
+                t("plays"),
+                icons::PLAY,
+                SharedString::from(format_count(recap.plays)),
+            ),
             (peak_label, icons::HISTORY, peak_value),
             (t("recap_streak"), icons::FLAME, streak),
         ];
         let counts = [
-            (t("tracks"), icons::MUSIC, recap.tracks),
-            (t("artists"), icons::MIC, recap.artists),
-            (t("albums"), icons::DISC, recap.albums),
+            (t("tracks"), icons::MUSIC, format_count(recap.tracks)),
+            (t("artists"), icons::MIC, format_count(recap.artists)),
+            (t("albums"), icons::DISC, format_count(recap.albums)),
+            (
+                t("recap_active_days"),
+                icons::ACTIVITY,
+                format_count(u64::from(recap.active_days)),
+            ),
+            (t("recap_avg_per_day"), icons::FLAME, avg_per_day),
         ];
         v_flex()
             .w_full()
@@ -356,10 +379,307 @@ impl Recap {
                 h_flex().w_full().gap_3().children(
                     counts
                         .into_iter()
-                        .map(|(label, icon, value)| stat_card(label, icon, value.to_string(), cx)),
+                        .map(|(label, icon, value)| stat_card(label, icon, value, cx)),
                 ),
             )
             .into_any_element()
+    }
+
+    fn timeline_card(&self, recap: &ListeningRecap, cx: &App) -> Option<AnyElement> {
+        if recap.timeline.len() < 2 {
+            return None;
+        }
+        let max_plays = recap
+            .timeline
+            .iter()
+            .map(|p| p.plays)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let peak_point = recap.timeline.iter().max_by_key(|p| p.plays);
+        let first_lbl = recap
+            .timeline
+            .first()
+            .map(|p| p.label.clone())
+            .unwrap_or_default();
+        let last_lbl = recap
+            .timeline
+            .last()
+            .map(|p| p.label.clone())
+            .unwrap_or_default();
+        let accent = cx.theme().primary;
+        let peak_badge = peak_point.map(|p| format!("{} · {} {}", p.label, p.plays, t("plays")));
+
+        let bars = h_flex()
+            .w_full()
+            .h(px(88.))
+            .items_end()
+            .gap(px(2.))
+            .children(recap.timeline.iter().map(|point| {
+                let share = point.plays as f32 / max_plays as f32;
+                let is_peak = point.plays == max_plays && max_plays > 0;
+                div()
+                    .flex_1()
+                    .min_w(px(2.))
+                    .h(px((88. * share).max(3.)))
+                    .rounded_t(px(3.))
+                    .bg(if is_peak {
+                        accent
+                    } else {
+                        accent.opacity(0.55)
+                    })
+            }));
+
+        Some(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .p_4()
+                .rounded(style::radius_xl())
+                .border_1()
+                .border_color(style::white(style::BORDER_SOFT, cx))
+                .bg(style::white(style::RAISED, cx))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t("recap_timeline")),
+                        )
+                        .children(peak_badge.map(|badge| {
+                            div()
+                                .text_xs()
+                                .text_color(style::slate_400(cx))
+                                .child(badge)
+                        })),
+                )
+                .child(bars)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(style::slate_500(cx))
+                        .child(first_lbl)
+                        .child(last_lbl),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn rhythm_cards(&self, recap: &ListeningRecap, cx: &App) -> Option<AnyElement> {
+        if recap.by_hour.len() != 24 || recap.by_weekday.len() != 7 {
+            return None;
+        }
+        let accent = cx.theme().primary;
+
+        let max_hour = recap.by_hour.iter().copied().max().unwrap_or(1).max(1);
+        let peak_hour = recap
+            .by_hour
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, p)| *p)
+            .map(|(h, p)| format!("{h:02}:00 · {p}"))
+            .unwrap_or_default();
+        let hour_card = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .p_4()
+            .rounded(style::radius_xl())
+            .border_1()
+            .border_color(style::white(style::BORDER_SOFT, cx))
+            .bg(style::white(style::RAISED, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("recap_by_hour")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(style::slate_400(cx))
+                            .child(peak_hour),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(64.))
+                    .items_end()
+                    .gap(px(3.))
+                    .children(recap.by_hour.iter().map(|&plays| {
+                        let share = plays as f32 / max_hour as f32;
+                        let color = if plays == 0 {
+                            style::white(style::HOVER, cx)
+                        } else if plays == max_hour {
+                            accent
+                        } else {
+                            accent.opacity(0.55)
+                        };
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px((64. * share).max(2.)))
+                            .rounded_t(px(2.))
+                            .bg(color)
+                    })),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(style::slate_500(cx))
+                    .child("00:00")
+                    .child("06:00")
+                    .child("12:00")
+                    .child("18:00")
+                    .child("23:00"),
+            );
+
+        let day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+        let max_day = recap.by_weekday.iter().copied().max().unwrap_or(1).max(1);
+        let peak_day = recap
+            .by_weekday
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, p)| *p)
+            .map(|(i, p)| format!("{} · {p}", day_names[i]))
+            .unwrap_or_default();
+        let weekday_card = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_3()
+            .p_4()
+            .rounded(style::radius_xl())
+            .border_1()
+            .border_color(style::white(style::BORDER_SOFT, cx))
+            .bg(style::white(style::RAISED, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("recap_by_weekday")),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(style::slate_400(cx))
+                            .child(peak_day),
+                    ),
+            )
+            .child(h_flex().w_full().h(px(64.)).items_end().gap_2().children(
+                recap.by_weekday.iter().map(|&plays| {
+                    let share = plays as f32 / max_day as f32;
+                    let color = if plays == 0 {
+                        style::white(style::HOVER, cx)
+                    } else if plays == max_day {
+                        accent
+                    } else {
+                        accent.opacity(0.55)
+                    };
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px((64. * share).max(2.)))
+                        .rounded_t(px(3.))
+                        .bg(color)
+                }),
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(style::slate_500(cx))
+                    .children(
+                        day_names
+                            .into_iter()
+                            .map(|name| div().flex_1().text_center().child(name)),
+                    ),
+            );
+
+        Some(
+            h_flex()
+                .w_full()
+                .gap_4()
+                .child(hour_card)
+                .child(weekday_card)
+                .into_any_element(),
+        )
+    }
+
+    fn sources_card(&self, recap: &ListeningRecap, cx: &App) -> Option<AnyElement> {
+        if recap.by_source.len() < 2 {
+            return None;
+        }
+        let total = recap.plays.max(1);
+        let accent = cx.theme().primary;
+        Some(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .p_4()
+                .rounded(style::radius_xl())
+                .border_1()
+                .border_color(style::white(style::BORDER_SOFT, cx))
+                .bg(style::white(style::RAISED, cx))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(t("recap_by_source")),
+                )
+                .children(recap.by_source.iter().map(|src| {
+                    let pct = ((src.plays * 100) / total).min(100);
+                    let frac = (src.plays as f32 / total as f32).clamp(0.02, 1.0);
+                    let detail = format!(
+                        "{} · {} · {pct}%",
+                        t_with("home_plays", &[("count", src.plays.into())]),
+                        format_short_duration(src.listened_ms),
+                    );
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(src.source_name.clone()),
+                                )
+                                .child(div().text_color(style::slate_400(cx)).child(detail)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(6.))
+                                .rounded_full()
+                                .bg(style::white(style::HOVER, cx))
+                                .child(div().w(relative(frac)).h_full().rounded_full().bg(accent)),
+                        )
+                }))
+                .into_any_element(),
+        )
     }
 
     fn history_log(&self, entries: &[ListenLogEntry], cx: &mut Context<Self>) -> AnyElement {
@@ -455,6 +775,9 @@ impl Recap {
             .w_full()
             .gap_6()
             .child(self.summary(recap, cx))
+            .children(self.timeline_card(recap, cx))
+            .children(self.rhythm_cards(recap, cx))
+            .children(self.sources_card(recap, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -469,6 +792,36 @@ impl Recap {
                     .child(ranking("recap_top_albums", Kind::Album, &recap.top_albums)),
             )
             .into_any_element()
+    }
+}
+
+fn format_count(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn format_listened_time(ms: u64) -> String {
+    let mins = ms / 60_000;
+    if mins >= 120 {
+        format!("{:.1}h ({}m)", mins as f64 / 60.0, format_count(mins))
+    } else {
+        format!("{}m", format_count(mins))
+    }
+}
+
+fn format_short_duration(ms: u64) -> String {
+    let mins = ms / 60_000;
+    if mins >= 60 {
+        format!("{:.1}h", mins as f64 / 60.0)
+    } else {
+        format!("{mins}m")
     }
 }
 
@@ -502,12 +855,21 @@ fn row(kind: Kind, entry: &RecapEntry) -> TileRow {
         .key
         .clone()
         .unwrap_or_else(|| format!("{}\u{1f}{}", entry.title, entry.subtitle));
+    let detail = if entry.listened_ms >= 60_000 {
+        SharedString::from(format!(
+            "{} · {}",
+            t_with("home_plays", &[("count", entry.plays.into())]),
+            format_short_duration(entry.listened_ms),
+        ))
+    } else {
+        t_with("home_plays", &[("count", entry.plays.into())])
+    };
     let row = TileRow::new(format!("{prefix}:{identity}"), entry.title.clone())
         .subtitle(entry.subtitle.clone())
         .artwork(entry.artwork.as_ref())
         .placeholder(placeholder)
         .round(matches!(kind, Kind::Artist))
-        .detail(t_with("home_plays", &[("count", entry.plays.into())]));
+        .detail(detail);
     let route = match (kind, entry.key.clone()) {
         (Kind::Album, Some(id)) => Some(Route::Album(id.into())),
         (Kind::Artist, Some(key)) => Some(Route::Artist(key)),

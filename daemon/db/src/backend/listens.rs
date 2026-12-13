@@ -4,7 +4,8 @@ use config::Source;
 use sqlx::SqlitePool;
 
 use crate::{
-    DbError, Listen, ListenRow, ListeningRecap, RecapBucket, RecapEntry, RecapPeak, RecapWindow,
+    DbError, Listen, ListenRow, ListeningRecap, RecapBucket, RecapEntry, RecapPeak, RecapPoint,
+    RecapSourceShare, RecapWindow,
 };
 
 const DAY: i64 = 86_400;
@@ -326,6 +327,83 @@ pub async fn recap(
         .fetch_all(pool)
         .await?;
 
+    let hour_sql = format!(
+        "SELECT CAST(strftime('%H', played_at + utc_offset, 'unixepoch') AS INTEGER) AS hr, \
+                COUNT(*) AS plays \
+           FROM listens WHERE {IN_WINDOW} GROUP BY hr"
+    );
+    let hour_rows: Vec<(i64, i64)> = span.bind(sqlx::query_as(&hour_sql)).fetch_all(pool).await?;
+    let mut by_hour = vec![0u64; 24];
+    for (hr, plays) in hour_rows {
+        if let Ok(idx) = usize::try_from(hr)
+            && idx < 24
+        {
+            by_hour[idx] = count(plays);
+        }
+    }
+
+    let weekday_sql = format!(
+        "SELECT CAST(strftime('%w', played_at + utc_offset, 'unixepoch') AS INTEGER) AS dow, \
+                COUNT(*) AS plays \
+           FROM listens WHERE {IN_WINDOW} GROUP BY dow"
+    );
+    let weekday_rows: Vec<(i64, i64)> = span
+        .bind(sqlx::query_as(&weekday_sql))
+        .fetch_all(pool)
+        .await?;
+    // SQLite `%w` is 0=Sunday..6=Saturday; map to Monday=0..Sunday=6.
+    let mut by_weekday = vec![0u64; 7];
+    for (dow, plays) in weekday_rows {
+        if let Ok(d) = usize::try_from(dow)
+            && d < 7
+        {
+            let idx = (d + 6) % 7;
+            by_weekday[idx] = count(plays);
+        }
+    }
+
+    let timeline_label = match window.bucket {
+        RecapBucket::Hour => "strftime('%H:00', local, 'unixepoch')",
+        RecapBucket::Day => "strftime('%Y-%m-%d', local, 'unixepoch')",
+        RecapBucket::Month => "strftime('%Y-%m', local, 'unixepoch')",
+    };
+    let timeline_sql = format!(
+        "SELECT {timeline_label} AS lbl, COUNT(*) AS plays, COALESCE(SUM(duration_ms), 0) AS ms \
+           FROM (SELECT played_at + utc_offset AS local, duration_ms FROM listens \
+                  WHERE {IN_WINDOW}) \
+          GROUP BY lbl ORDER BY lbl ASC"
+    );
+    let timeline_rows: Vec<(String, i64, i64)> = span
+        .bind(sqlx::query_as(&timeline_sql))
+        .fetch_all(pool)
+        .await?;
+    let timeline: Vec<RecapPoint> = timeline_rows
+        .into_iter()
+        .map(|(label, plays, ms)| RecapPoint {
+            label,
+            plays: count(plays),
+            listened_ms: count(ms),
+        })
+        .collect();
+
+    let source_sql = format!(
+        "SELECT source, COUNT(*) AS plays, COALESCE(SUM(duration_ms), 0) AS ms \
+           FROM listens WHERE {IN_WINDOW} \
+          GROUP BY source ORDER BY plays DESC, ms DESC, source ASC"
+    );
+    let source_rows: Vec<(String, i64, i64)> = span
+        .bind(sqlx::query_as(&source_sql))
+        .fetch_all(pool)
+        .await?;
+    let by_source: Vec<RecapSourceShare> = source_rows
+        .into_iter()
+        .map(|(source, plays, ms)| RecapSourceShare {
+            source,
+            plays: count(plays),
+            listened_ms: count(ms),
+        })
+        .collect();
+
     Ok(ListeningRecap {
         listened_ms: count(listened_ms),
         plays: count(plays),
@@ -343,6 +421,11 @@ pub async fn recap(
             plays: count(plays),
         }),
         longest_streak_days: longest_streak(&days),
+        active_days: u32::try_from(days.len()).unwrap_or(u32::MAX),
+        by_hour,
+        by_weekday,
+        timeline,
+        by_source,
     })
 }
 

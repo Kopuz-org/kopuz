@@ -11,7 +11,7 @@ use config::Source;
 
 use super::{LibraryService, db_error};
 
-const TOP: u32 = 5;
+const TOP: u32 = 10;
 const DAY: i64 = 86_400;
 const REMOTE_LISTEN_TTL: Duration = Duration::from_secs(300);
 const REMOTE_LISTEN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -281,6 +281,33 @@ impl LibraryService {
             top_artists.push(wire_entry(entry, artwork));
         }
 
+        let labels = self.source_labels().await;
+        let by_source = recap
+            .by_source
+            .into_iter()
+            .map(|s| {
+                let source_name = labels
+                    .get(&s.source)
+                    .cloned()
+                    .unwrap_or_else(|| s.source.clone());
+                api::RecapSourceShare {
+                    source: s.source,
+                    source_name,
+                    plays: s.plays,
+                    listened_ms: s.listened_ms,
+                }
+            })
+            .collect();
+        let timeline = recap
+            .timeline
+            .into_iter()
+            .map(|p| api::RecapPoint {
+                label: p.label,
+                plays: p.plays,
+                listened_ms: p.listened_ms,
+            })
+            .collect();
+
         Ok(ListeningRecap {
             period,
             listened_ms: recap.listened_ms,
@@ -300,6 +327,11 @@ impl LibraryService {
                 plays: peak.plays,
             }),
             longest_streak_days: recap.longest_streak_days,
+            active_days: recap.active_days,
+            by_hour: recap.by_hour,
+            by_weekday: recap.by_weekday,
+            timeline,
+            by_source,
         })
     }
 

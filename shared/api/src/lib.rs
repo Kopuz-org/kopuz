@@ -55,9 +55,10 @@ pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
     ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListenLogEntry,
     ListeningRecap, ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked,
-    RankedTrack, RecapEntry, RecapPeak, RecapPeriod, RecapUnit, SearchRequest, SearchResults,
-    SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter, TrackInfo,
-    TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets, total_duration_secs,
+    RankedTrack, RecapEntry, RecapPeak, RecapPeriod, RecapPoint, RecapSourceShare, RecapUnit,
+    SearchRequest, SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart,
+    TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    total_duration_secs,
 };
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{

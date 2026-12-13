@@ -570,15 +570,65 @@ fun ActivityScreen(viewModel: KopuzViewModel, padding: PaddingValues, nav: Navig
 
         item {
             val minutes = current.listenedMs / 60_000
+            val timeStr = if (minutes >= 120) "%.1fh".format(minutes / 60.0) else "${minutes}m"
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Counter(t("recap_minutes_listened"), minutes.toString(), Modifier.weight(1f))
+                Counter(t("recap_minutes_listened"), timeStr, Modifier.weight(1f))
                 Counter(t("plays"), current.plays.toString(), Modifier.weight(1f))
             }
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Counter(t("recap_streak"), t("recap_streak_days", "count" to current.longestStreakDays), Modifier.weight(1f))
+                Counter(t("recap_active_days"), current.activeDays.toString(), Modifier.weight(1f))
+            }
+        }
+        item {
+            val avg = if (current.activeDays > 0) "%.1f".format(current.plays.toDouble() / current.activeDays) else "0"
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Counter(t("tracks"), current.tracks.toString(), Modifier.weight(1f))
+                Counter(t("artists"), current.artists.toString(), Modifier.weight(1f))
+                Counter(t("recap_avg_per_day"), avg, Modifier.weight(1f))
+            }
+        }
+        if (current.byHourList.size == 24) {
+            item {
+                RecapBarCard(
+                    title = t("recap_by_hour"),
+                    values = current.byHourList,
+                    axisLabels = listOf("00:00", "06:00", "12:00", "18:00", "23:00"),
+                )
+            }
+        }
+        if (current.byWeekdayList.size == 7) {
+            item {
+                RecapBarCard(
+                    title = t("recap_by_weekday"),
+                    values = current.byWeekdayList,
+                    axisLabels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+                )
+            }
+        }
+        if (current.bySourceList.size > 1) {
+            item {
+                val total = current.plays.coerceAtLeast(1L)
+                androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(t("recap_by_source"), style = MaterialTheme.typography.titleSmall)
+                        current.bySourceList.forEach { src ->
+                            val pct = ((src.plays * 100) / total).coerceAtMost(100)
+                            val mins = src.listenedMs / 60_000
+                            val dur = if (mins >= 60) "%.1fh".format(mins / 60.0) else "${mins}m"
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(src.sourceName, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${t("home_plays", "count" to src.plays)} · $dur · $pct%",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         recapRanking(t("recap_top_tracks"), current.topTracksList)
@@ -587,15 +637,58 @@ fun ActivityScreen(viewModel: KopuzViewModel, padding: PaddingValues, nav: Navig
     }
 }
 
+@Composable
+private fun RecapBarCard(title: String, values: List<Long>, axisLabels: List<String>) {
+    val max = (values.maxOrNull() ?: 1L).coerceAtLeast(1L)
+    androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Row(
+                Modifier.fillMaxWidth().height(56.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                values.forEach { v ->
+                    val frac = (v.toFloat() / max.toFloat()).coerceAtLeast(0.05f)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height((56f * frac).dp)
+                            .clip(MaterialTheme.shapes.extraSmall)
+                            .background(
+                                if (v == 0L) MaterialTheme.colorScheme.surfaceVariant
+                                else if (v == max) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            ),
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                axisLabels.forEach { lbl ->
+                    Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
 private fun androidx.compose.foundation.lazy.LazyListScope.recapRanking(title: String, list: List<K.RecapEntry>) {
     if (list.isEmpty()) return
     item { SectionTitle(title) }
     itemsIndexed(list, key = { i, it -> "$title-$i-${it.title}" }) { index, entry ->
+        val mins = entry.listenedMs / 60_000
+        val detail = if (mins >= 60) {
+            "${t("home_plays", "count" to entry.plays)} · %.1fh".format(mins / 60.0)
+        } else if (mins > 0) {
+            "${t("home_plays", "count" to entry.plays)} · ${mins}m"
+        } else {
+            t("home_plays", "count" to entry.plays)
+        }
         ListItem(
             overlineContent = { Text("#${index + 1}") },
             headlineContent = { Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = entry.subtitle.takeIf { it.isNotBlank() }?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-            trailingContent = { Text(t("home_plays", "count" to entry.plays)) },
+            trailingContent = { Text(detail) },
         )
     }
 }
