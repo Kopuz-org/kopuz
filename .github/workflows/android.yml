@@ -1,0 +1,72 @@
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - apps/android/**
+      - apps/common/i18n/**
+      - apps/kopuz/crates/theme/src/palettes.rs
+      - daemon/**
+      - shared/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - scripts/release-version.sh
+      - .github/workflows/android.yml
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [standard, fdroid]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/android/core
+          key: ${{ matrix.flavor }}
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "ndk;26.3.11579264" >/dev/null
+          echo "sdk.dir=$ANDROID_HOME" > apps/android/local.properties
+      - name: Set the Android version
+        id: version
+        run: |
+          if [[ "${{ matrix.flavor }}" == standard ]]; then
+            base=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "kopuz-kopuzd") | .version')
+            export GITHUB_REF_TYPE=tag GITHUB_REF_NAME="v${base}-nightly.$(date -u +%Y%m%d).2"
+          fi
+          bash scripts/release-version.sh
+      - name: Test and package Android
+        working-directory: apps/android
+        run: |
+          flavor=${{ matrix.flavor }}
+          ./gradlew --no-daemon ":app:test${flavor^}DebugUnitTest" ":app:assemble${flavor^}Release"
+      - name: Verify APK and version metadata
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          FLAVOR: ${{ matrix.flavor }}
+        run: |
+          bash apps/android/scripts/version-info.sh "$VERSION" "$FLAVOR"
+          apk="apps/android/app/build/outputs/apk/$FLAVOR/release/app-$FLAVOR-release"
+          if [[ "$FLAVOR" == fdroid ]]; then
+            apk+=-unsigned
+          fi
+          unzip -Z1 "$apk.apk" | grep -Fx 'lib/arm64-v8a/libkopuz_compose.so'

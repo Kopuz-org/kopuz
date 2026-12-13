@@ -822,7 +822,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "sdk.dir=$ANDROID_HOME" > apps/android/local.properties
-          (cd apps/android && ./gradlew --no-daemon :app:assembleRelease)
+          (cd apps/android && ./gradlew --no-daemon :app:assembleStandardRelease)
 
           # Without the project key (forks, pull requests) Gradle signs with its debug key;
           # the name says so, so such a build is never mistaken for a release.
@@ -830,7 +830,7 @@ jobs:
           [[ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]] || suffix="-debug"
           mkdir -p target/android
           bash apps/android/scripts/version-info.sh "$VERSION" > target/android/android-version.txt
-          cp apps/android/app/build/outputs/apk/release/app-release.apk \
+          cp apps/android/app/build/outputs/apk/standard/release/app-standard-release.apk \
             "target/android/kopuz-${VERSION}-arm64-v8a${suffix}.apk"
 
       - name: Create Android checksum

@@ -98,12 +98,14 @@ private fun LyricPanel(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(t("lyrics"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (lines.isNotEmpty()) {
-                IconButton(onClick = {
-                    if (translate || translated != null) translate = !translate else prompt = true
-                }) {
-                    if (translate && translated == null) LoadingIndicator(Modifier.size(24.dp))
-                    else Icon(Icons.Rounded.Translate, t("lyric_translate"),
-                        tint = if (translate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                if (translationAvailable) {
+                    IconButton(onClick = {
+                        if (translate || translated != null) translate = !translate else prompt = true
+                    }) {
+                        if (translate && translated == null) LoadingIndicator(Modifier.size(24.dp))
+                        else Icon(Icons.Rounded.Translate, t("lyric_translate"),
+                            tint = if (translate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                    }
                 }
                 IconButton(onClick = {
                     share = lines.getOrNull(active)?.text?.takeIf { it.isNotBlank() } ?: lines.firstOrNull { it.text.isNotBlank() }?.text

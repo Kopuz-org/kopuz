@@ -7,7 +7,6 @@ plugins {
 }
 
 val repo = rootProject.layout.projectDirectory.dir("../..")
-val rustJniLibs = layout.buildDirectory.dir("rust/jniLibs")
 val i18nAssets = layout.buildDirectory.dir("generated/i18n/assets")
 val paletteKotlin = layout.buildDirectory.dir("generated/palettes/kotlin")
 
@@ -52,16 +51,24 @@ android {
                 storeFile = file(keystore)
                 storePassword = System.getenv("KOPUZ_ANDROID_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KOPUZ_ANDROID_KEY_ALIAS")
-                keyPassword = System.getenv("KOPUZ_ANDROID_KEY_PASSWORD") ?: System.getenv("KOPUZ_ANDROID_KEYSTORE_PASSWORD")
+                keyPassword = System.getenv("KOPUZ_ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: System.getenv("KOPUZ_ANDROID_KEYSTORE_PASSWORD")
             }
         }
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled = false
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") {
+            dimension = "distribution"
             signingConfig = signingConfigs.findByName("kopuz") ?: signingConfigs.getByName("debug")
         }
+        create("fdroid") {
+            dimension = "distribution"
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
     }
 
     buildFeatures {
@@ -73,7 +80,6 @@ android {
         getByName("main") {
             kotlin.srcDir(repo.dir("daemon/player/android-src/java").asFile)
             kotlin.srcDir(paletteKotlin.get().asFile)
-            jniLibs.srcDir(rustJniLibs.get().asFile)
             assets.srcDir(i18nAssets.get().asFile)
         }
     }
@@ -137,13 +143,21 @@ val generatePalettes by tasks.registering {
 }
 
 /** The daemon core, cross-compiled by cargo outside Gradle's toolchain. */
-val buildRustCore by tasks.registering(Exec::class) {
-    commandLine(rootProject.file("scripts/build-core.sh").absolutePath, rustJniLibs.get().asFile.absolutePath)
-    outputs.dir(rustJniLibs)
-    outputs.upToDateWhen { false }
+for (flavor in listOf("standard", "fdroid")) {
+    val jni = layout.buildDirectory.dir("rust/$flavor/jniLibs")
+    val core = tasks.register<Exec>("build${flavor.replaceFirstChar { it.uppercase() }}RustCore") {
+        environment("KOPUZ_FDROID", if (flavor == "fdroid") "1" else "0")
+        commandLine(rootProject.file("scripts/build-core.sh").absolutePath, jni.get().asFile.absolutePath)
+        outputs.dir(jni)
+        outputs.upToDateWhen { false }
+    }
+    android.sourceSets.getByName(flavor).jniLibs.srcDir(jni.get().asFile)
+    androidComponents.onVariants(androidComponents.selector().withFlavor("distribution" to flavor)) {
+        it.lifecycleTasks.registerPreBuild(core)
+    }
 }
 
-tasks.named("preBuild") { dependsOn(copyTranslations, generatePalettes, buildRustCore) }
+tasks.named("preBuild") { dependsOn(copyTranslations, generatePalettes) }
 
 dependencies {
     val bom = platform(libs.compose.bom)
@@ -151,10 +165,10 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.material.kolor)
     implementation(libs.reorderable)
-    implementation(libs.translate)
     implementation(libs.exoplayer)
-    implementation(libs.language.id)
-    implementation(libs.tasks)
+    "standardImplementation"(libs.translate)
+    "standardImplementation"(libs.language.id)
+    "standardImplementation"(libs.tasks)
     testImplementation(libs.junit)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.ui)
