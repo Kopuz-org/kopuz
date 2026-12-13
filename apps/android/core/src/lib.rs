@@ -3,6 +3,7 @@
 
 #![cfg(target_os = "android")]
 
+mod botguard;
 mod js;
 
 use std::path::PathBuf;
@@ -52,6 +53,11 @@ fn start(env: &mut JNIEnv, context: &JObject) -> Result<PathBuf, String> {
     bind_context(env, context)?;
     if let Err(error) = js::install(env) {
         log::warn!("kopuz core: no JavaScript sandbox, YouTube falls back to unciphered streams: {error}");
+    }
+    if let Err(error) = botguard::install(env) {
+        log::warn!(
+            "kopuz core: no BotGuard WebView, free YouTube streams stop at the first range: {error}"
+        );
     }
     let dir = prepare_environment()?;
     init_tls();
