@@ -53,6 +53,7 @@ struct KopuzApp: App {
     var body: some Scene {
         Window("Kopuz", id: "main") {
             ContentView()
+                .modifier(WindowLayout())
                 .modifier(AppAppearance())
                 .modifier(LinkHandler())
                 .frame(minWidth: 900, minHeight: 560)

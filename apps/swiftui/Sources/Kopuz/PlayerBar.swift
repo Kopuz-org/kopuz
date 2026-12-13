@@ -427,6 +427,7 @@ extension View {
     /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
         playerBarClearance()
+            .modifier(FullScreenToolbar())
             .background { ArtworkBackground() }
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
@@ -509,6 +510,35 @@ extension View {
             glassEffect(.regular.interactive(), in: .rect(cornerRadius: radius, style: .continuous))
         } else {
             background(.quaternary.opacity(0.6), in: .rect(cornerRadius: radius, style: .continuous))
+        }
+    }
+}
+
+/// Full-screen AppKit can put an opaque toolbar above the scroll view. Keep the
+/// native controls and draw the glass only inside the toolbar's own safe area.
+private struct FullScreenToolbar: ViewModifier {
+    @Environment(\.windowIsFullScreen) private var fullScreen
+    @State private var top: CGFloat = 0
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            let extend = fullScreen && top > 0
+            content
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    if extend {
+                        Color.clear
+                            .frame(height: top)
+                            .glassEffect(.regular, in: .rect)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .ignoresSafeArea(.container, edges: extend ? .top : [])
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
+                .toolbarBackgroundVisibility(extend ? .hidden : .automatic, for: .windowToolbar)
+        } else {
+            content
         }
     }
 }

@@ -132,7 +132,7 @@ struct SearchPage: View {
         }
         let artists = artists(results)
         if !artists.isEmpty, filter == nil {
-            Shelf(title: "Artists") {
+            Shelf(title: "Artists", tileWidth: 150) {
                 ForEach(artists, id: \.key) { artist in
                     Tile(
                         title: artist.name,

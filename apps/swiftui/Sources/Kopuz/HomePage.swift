@@ -4,6 +4,7 @@ import SwiftUI
 struct HomePage: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @Environment(\.windowIsFullScreen) private var fullScreen
     @State private var feed: Feed?
     @State private var error: String?
     @State private var topGenre: String?
@@ -54,9 +55,10 @@ struct HomePage: View {
                 empty: ("Nothing Here Yet", "music.note.house"),
                 emptyDescription: "Albums you add and songs you play show up here."
             ) { feed in
-                VStack(alignment: .leading, spacing: 34) {
+                let spacing: CGFloat = fullScreen ? 28 : 34
+                VStack(alignment: .leading, spacing: spacing) {
                     PageHeader("Home")
-                        .padding(.bottom, -18)
+                        .padding(.bottom, 16 - spacing)
                     let banner = feed.banner(for: track)
                     if let banner {
                         Hero(banner: banner)
@@ -124,7 +126,8 @@ struct HomePage: View {
                         }
                     }
                 }
-                .padding(.bottom, 24)
+                .padding(.top, fullScreen ? 12 : 0)
+                .padding(.bottom, fullScreen ? 28 : 24)
             }
         }
         .navigationTitle("Home")

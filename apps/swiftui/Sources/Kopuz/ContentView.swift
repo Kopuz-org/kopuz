@@ -45,6 +45,7 @@ struct ContentView: View {
         }
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
+        .windowToolbarFullScreenVisibility(shell.fullPlayer ? .onHover : .visible)
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
@@ -57,11 +58,11 @@ struct ContentView: View {
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .clearToolbar()
         .overlayScrollers()
+        .allowsHitTesting(!shell.fullPlayer)
         .overlay {
             if shell.fullPlayer {
                 NowPlayingView()
                     .accessibilityHidden(Palette.shared.isOpen)
-                    .ignoresSafeArea()
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
         }
@@ -575,9 +576,7 @@ private struct Welcome: View {
 }
 
 extension View {
-    /// Content runs under the window toolbar behind a soft scroll edge, its controls on their own
-    /// glass. The toolbar background stays the system's: hiding it also takes away the header
-    /// surface macOS 27 draws over the content.
+    /// Keep the same soft scroll edge under both the native and full-screen toolbar surfaces.
     @ViewBuilder
     func clearToolbar() -> some View {
         if #available(macOS 26.0, *) {

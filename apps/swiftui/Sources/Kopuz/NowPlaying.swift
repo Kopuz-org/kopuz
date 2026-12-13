@@ -6,6 +6,7 @@ import SwiftUI
 struct NowPlayingView: View {
     var separateWindow = false
     private var daemon: Daemon { .shared }
+    @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     /// How Now Playing opens and closes, and how what sits beside the artwork comes and goes, so
@@ -51,15 +52,20 @@ struct NowPlayingView: View {
             .padding(.bottom, Metrics.bottom)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .background {
-            CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
-                .accessibilityHidden(true)
-        }
         .overlay {
             NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
                 .padding(.horizontal, 16)
                 .padding(.vertical, Metrics.controlInset)
         }
+        // The full-screen title bar slides over the content when the pointer reaches the top.
+        .padding(.top, fullScreen ? 52 : 0)
+        .background {
+            CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .ignoresSafeArea(edges: fullScreen ? [] : .all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
 

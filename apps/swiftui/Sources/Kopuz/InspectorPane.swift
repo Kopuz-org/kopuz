@@ -3,6 +3,7 @@ import SwiftUI
 
 struct InspectorPane: View {
     private var shell: Shell { .shared }
+    @Environment(\.windowIsFullScreen) private var fullScreen
 
     var body: some View {
         @Bindable var shell = shell
@@ -19,6 +20,7 @@ struct InspectorPane: View {
             .glassPanel(radius: 12)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .padding(.top, fullScreen ? 16 : 0)
             Group {
                 switch shell.pane {
                 case .queue: QueuePane()
