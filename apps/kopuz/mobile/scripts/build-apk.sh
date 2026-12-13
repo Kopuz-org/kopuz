@@ -33,12 +33,14 @@ SPIKE_DIR=$(dirname -- "$SCRIPT_DIR")
 
 profile=release
 package_only=0
+fdroid=0
 app=spike
 while [ $# -gt 0 ]; do
     case $1 in
         --release) profile=release ;;
         --debug) profile=debug ;;
         --package-only) package_only=1 ;;
+        --fdroid) fdroid=1 ;;
         --app) shift; app=${1:-} ;;
         --app=*) app=${1#--app=} ;;
         -h | --help) sed -n '2,25p' "$0"; exit 0 ;;
@@ -66,6 +68,16 @@ esac
 BUILD="$SPIKE_DIR/build"
 SO="${SPIKE_SO:-$SPIKE_DIR/target/$RUST_TARGET/$profile/$LIB}"
 APK="$BUILD/$NAME.apk"
+if [ "$fdroid" = 1 ]; then
+    if [ "$app:$profile:$package_only" != kopuz:release:0 ] || [ -n "${SPIKE_SO:-}" ]; then
+        echo "build-apk.sh: --fdroid requires a full Kopuz release build" >&2
+        exit 2
+    fi
+    : "${KOTLIN_STDLIB:?set KOTLIN_STDLIB to the bundled kotlin-stdlib.jar}"
+    [ -s "$KOTLIN_STDLIB" ] && command -v kotlinc >/dev/null || exit 1
+    export KOPUZ_FDROID=1 CARGO_NET_OFFLINE=true
+    APK="$BUILD/$NAME-fdroid.apk"
+fi
 STAGE="$BUILD/apk-stage-$NAME"
 UNSIGNED="$BUILD/$NAME.unsigned.apk"
 ALIGNED="$BUILD/$NAME.aligned.apk"
@@ -78,7 +90,9 @@ mkdir -p "$BUILD"
 if [ "$package_only" = 0 ]; then
     echo "== cargo build -p $CRATE --target $RUST_TARGET ($profile)"
     cd "$SPIKE_DIR"
-    if [ "$profile" = release ]; then
+    if [ "$fdroid" = 1 ]; then
+        cargo build -p "$CRATE" --target "$RUST_TARGET" --lib --release --frozen
+    elif [ "$profile" = release ]; then
         cargo build -p "$CRATE" --target "$RUST_TARGET" --lib --release
     else
         cargo build -p "$CRATE" --target "$RUST_TARGET" --lib
@@ -141,6 +155,7 @@ if [ "$app" = kopuz ]; then
             code=$(version_code "$version") || { echo "build-apk.sh: $version has no android versionCode" >&2; exit 1; }
             ;;
     esac
+    printf 'versionName=%s\nversionCode=%s\n' "$version" "$code" >"$BUILD/android-version.txt"
     echo "== version $version ($code)"
 fi
 
@@ -177,7 +192,7 @@ if [ -d "$ANDROID_DIR/java" ]; then
             | grep -v -e sources -e javadoc | sort -V | head -n 1)
         [ -n "$stdlib" ] || { echo "build-apk.sh: no kotlin-stdlib (set KOTLIN_STDLIB)" >&2; exit 1; }
     fi
-    find "$ANDROID_DIR/java" "$JAVA_OUT/gen" -name '*.java' >"$JAVA_OUT/sources.txt"
+    find "$ANDROID_DIR/java" "$JAVA_OUT/gen" -name '*.java' | LC_ALL=C sort >"$JAVA_OUT/sources.txt"
     # Kotlin first, reading the Java sources: each side calls into the other.
     if [ -f "$ANDROID_DIR/kotlin-sources.txt" ]; then
         # Each listed file is this repo's, or else kopuz's (the daemon's half of the media session).
@@ -194,7 +209,7 @@ if [ -d "$ANDROID_DIR/java" ]; then
             -d "$JAVA_OUT/classes" @"$JAVA_OUT/kotlin-sources.txt"
     fi
     javac --release 11 -nowarn -cp "$PLATFORM_JAR:$JAVA_OUT/classes:$stdlib" -d "$JAVA_OUT/classes" @"$JAVA_OUT/sources.txt"
-    find "$JAVA_OUT/classes" -name '*.class' >"$JAVA_OUT/classes.txt"
+    find "$JAVA_OUT/classes" -name '*.class' | LC_ALL=C sort >"$JAVA_OUT/classes.txt"
     "$BUILD_TOOLS/d8" --release --min-api "$ANDROID_API" --lib "$PLATFORM_JAR" --output "$STAGE" \
         @"$JAVA_OUT/classes.txt" "$stdlib"
 fi
@@ -205,9 +220,20 @@ if [ "$app" = kopuz ]; then
 fi
 
 # Stored (-0), so zipalign can page-align the .so and the loader can map it from the APK.
+if [ "$fdroid" = 1 ]; then
+    export TZ=UTC
+    touch -t 198001010000 "$STAGE/lib" "$STAGE/lib/arm64-v8a" "$STAGE/lib/arm64-v8a/$LIB" "$STAGE"/classes*.dex
+fi
 (cd "$STAGE" && zip -q -0 -X -r "$UNSIGNED" lib $(ls classes*.dex 2>/dev/null))
 "$ZIPALIGN" -f -P 16 4 "$UNSIGNED" "$ALIGNED"
 "$ZIPALIGN" -c -P 16 4 "$ALIGNED"
+
+if [ "$fdroid" = 1 ]; then
+    mv "$ALIGNED" "$APK"
+    rm -rf "$STAGE" "$UNSIGNED"
+    "$AAPT2" dump badging "$APK"
+    exit 0
+fi
 
 if [ "$app" = kopuz ] && [ -n "${KOPUZ_ANDROID_KEYSTORE:-}" ]; then
     echo "== release key $KOPUZ_ANDROID_KEYSTORE"

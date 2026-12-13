@@ -1,0 +1,1 @@
+Play music from your device, Jellyfin or a Subsonic server
