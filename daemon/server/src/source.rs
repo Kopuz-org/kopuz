@@ -661,10 +661,20 @@ pub trait MediaSource: Send + Sync {
         }
         let sid = self.source().as_str();
         self.db().set_favorite(sid, key.as_ref(), on).await?;
-        self.db()
-            .clear_favorite_dirty(sid, key.as_ref())
-            .await
-            .map_err(SourceError::from)
+        self.db().clear_favorite_dirty(sid, key.as_ref()).await?;
+        if let Some(playlist) = self.favorites_playlist() {
+            let entries: Vec<reader::PlaylistEntry> = self
+                .db()
+                .favorites(sid)
+                .await?
+                .into_iter()
+                .map(reader::PlaylistEntry::of)
+                .collect();
+            self.db()
+                .set_playlist_tracks(self.source(), playlist, &entries)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Report a track as now-playing to the remote's scrobble endpoint. Default
