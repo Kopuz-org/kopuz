@@ -33,7 +33,7 @@ Popup {
     }
 
     background: Rectangle {
-        radius: 28
+        radius: Theme.corner(28)
         color: Theme.surfaceContainerHigh
     }
 

@@ -25,6 +25,11 @@ ApplicationWindow {
     font.family: Theme.interfaceFont
 
     Tray { id: tray; window: window }
+    HyprlandIntegration { window: window }
+    Loader {
+        active: Hyprland.available && UiPrefs.values.hyprLyrics && !!Store.track
+        sourceComponent: LyricsOverlay {}
+    }
     onClosing: close => {
         if (tray.visible) {
             close.accepted = false
@@ -271,7 +276,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.topMargin: Theme.material ? 10 : 0
-                    radius: Theme.material ? 24 : 0
+                    radius: Theme.corner(Theme.material ? 24 : 0)
                     color: Theme.backdrop ? "transparent" : Theme.surface
                     clip: true
 

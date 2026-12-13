@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Kopuz"
-cp qml/*.qml tests/Daemon.qml "$work/Kopuz/"
+cp qml/*.qml tests/Daemon.qml tests/Hyprland.qml "$work/Kopuz/"
 {
     echo 'module Kopuz'
     for file in "$work"/Kopuz/*.qml; do

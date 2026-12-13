@@ -1,4 +1,5 @@
 import QtQuick
+import Kopuz
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as Controls
 
@@ -18,7 +19,7 @@ Item {
         { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
         { id: "plugins", icon: "extension", label: Api.t("plugins"), page: "SettingsPlugins.qml" },
         { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
-    ]
+    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: "Hyprland", page: "SettingsHyprland.qml" }] : [])
 
     readonly property bool compact: width < 820 || (!Theme.material && Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR")
     readonly property var current: categories.find(item => item.id === category) || categories[0]
