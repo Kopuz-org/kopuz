@@ -44,7 +44,9 @@ MouseArea {
         const pixels = horizontal ? px : py
         const angle = horizontal ? ax : ay
         const now = horizontal ? flick.contentX : flick.contentY
-        if (pixels !== 0) {
+        // Wayland gives a mouse wheel a few pixels per notch too; only a touchpad scrolls in phases.
+        const touchpad = event.phase !== Qt.NoScrollPhase
+        if (pixels !== 0 && (touchpad || angle === 0)) {
             glide.stop()
             const next = clamp(now - pixels)
             if (horizontal)
