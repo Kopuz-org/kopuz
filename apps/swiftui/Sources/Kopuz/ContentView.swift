@@ -81,7 +81,7 @@ struct ContentView: View {
         .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
         .sheet(isPresented: $shell.quickControls) {
             VStack {
-                Form { IntegrationControls(quick: true) }.formStyle(.grouped)
+                GroupedSettingsForm { IntegrationControls(quick: true) }
                 Button("Done") { shell.quickControls = false }.keyboardShortcut(.defaultAction)
             }
             .frame(width: 420, height: 340)
