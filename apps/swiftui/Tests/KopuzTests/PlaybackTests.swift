@@ -232,17 +232,45 @@ import SwiftUI
     #expect(VideoIndex(bytes, total: 4069) == nil)
 }
 
-@Test @MainActor func homeWaitsForTheMatchingFeedBeforeShowingContinue() {
-    let track = Track.with {
-        $0.key = "new"
-        $0.albumID = "album"
+@Test @MainActor func homeBannerFollowsPlaybackWithoutWaitingForHistory() throws {
+    let old = Album.with {
+        $0.id = "old"
+        $0.artwork.target.album = $0.id
     }
-    var feed = HomePage.Feed(playingKey: "old")
-    #expect(!feed.showsContinueCard(for: track))
-    feed.playingKey = track.key
-    #expect(feed.showsContinueCard(for: track))
-    feed.jumpBackIn = [.with { $0.id = track.albumID }]
-    #expect(!feed.showsContinueCard(for: track))
+    let feed = HomePage.Feed(jumpBackIn: [old])
+    var track = Track.with {
+        $0.key = "new"
+        $0.albumID = "new-album"
+        $0.artwork.target.track = $0.key
+    }
+    #expect(feed.banner(for: nil)?.artwork == old.artwork)
+    #expect(feed.banner(for: track)?.artwork == track.artwork)
+    #expect(HomePage.Feed().banner(for: track)?.artwork == track.artwork)
+    track.key = "next"
+    track.artwork.target.track = track.key
+    let banner = try #require(feed.banner(for: track))
+    #expect(banner.artwork == track.artwork)
+    #expect(banner.albumID == track.albumID)
+    guard case .song(let row, _) = banner else {
+        Issue.record("The current song should take precedence over listening history")
+        return
+    }
+    #expect(row.key == "next")
+    #expect(HomePage.Feed().banner(for: nil) == nil)
+}
+
+@Test @MainActor func homeBannerNeverSubstitutesUnrelatedAlbumArtwork() {
+    let album = Album.with {
+        $0.id = "matching"
+        $0.artwork.target.album = $0.id
+    }
+    let feed = HomePage.Feed(jumpBackIn: [.with { $0.id = "other" }, album])
+    var track = Track.with { $0.key = "stream" }
+    #expect(feed.banner(for: track)?.artwork == nil)
+    track.albumID = album.id
+    #expect(feed.banner(for: track)?.artwork == album.artwork)
+    track.artwork.target.track = track.key
+    #expect(feed.banner(for: track)?.artwork == track.artwork)
 }
 
 @Test @MainActor func lyricScrollFitsBetweenRapidLines() {

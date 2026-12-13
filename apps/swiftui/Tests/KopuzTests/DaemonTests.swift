@@ -86,6 +86,7 @@ func localLibraryRoundTrip() async throws {
     try await eventually { player.track?.key == track.key }
     let queue = try await api.getQueueSnapshot(.init())
     #expect(queue.matches(.playlist(result.id), tracks: [track]))
+    #expect(Int(player.queueLength) == queue.items.count)
     player.setSpeed(1.25)
     try await eventually { player.speed == 1.25 }
     player.toggleMute()
