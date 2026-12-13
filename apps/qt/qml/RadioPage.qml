@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
 Item {
@@ -81,6 +82,7 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: grid }
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
             delegate: Item {
                 id: cell
                 required property var modelData

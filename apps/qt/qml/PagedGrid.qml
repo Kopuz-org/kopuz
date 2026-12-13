@@ -35,7 +35,7 @@ GridView {
     property Wheel wheel: Wheel { flick: grid }
     reuseItems: true
     cacheBuffer: 800
-    ScrollBar.vertical: ScrollBar {}
+    ScrollBar.vertical: ThemedScrollBar {}
 
     activeFocusOnTab: true
     keyNavigationEnabled: true

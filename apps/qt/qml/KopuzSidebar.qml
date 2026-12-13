@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -50,6 +51,7 @@ Rectangle {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         property Wheel wheel: Wheel { flick: scroller }
+        Controls.ScrollBar.vertical: ThemedScrollBar {}
 
         ColumnLayout {
             id: column

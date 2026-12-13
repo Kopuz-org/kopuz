@@ -151,7 +151,7 @@ Item {
             bottomMargin: 24
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ThemedScrollBar {}
 
             Rectangle {
                 parent: list.contentItem
