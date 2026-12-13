@@ -305,6 +305,7 @@ private struct TrailingEdge: Shape {
 /// A borderless symbol button for the bar: secondary until hovered or pressed, the accent when
 /// it is on, with the hover highlight the system gives toolbar items.
 private struct BarButton: ButtonStyle {
+    @Environment(\.themeColors) private var colors
     var size: CGFloat
     var lit = false
     var primary = false
@@ -316,13 +317,13 @@ private struct BarButton: ButtonStyle {
         let motion: Animation? = Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
             ? nil : .snappy(duration: 0.15)
         configuration.label
-            .foregroundStyle(lit ? AnyShapeStyle(.tint) : primary || hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .foregroundStyle(lit ? AnyShapeStyle(colors["accent-soft"] ?? .accentColor) : primary || hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             .frame(width: size, height: size)
             .background {
                 Circle()
                     .fill(lit
-                        ? AnyShapeStyle(.tint.opacity(configuration.isPressed ? 0.26 : hovering && enabled ? 0.2 : 0.15))
-                        : AnyShapeStyle(.primary.opacity(configuration.isPressed ? 0.13 : hovering && enabled ? 0.07 : 0)))
+                        ? AnyShapeStyle(colors["accent-deep"] ?? Color.accentColor.opacity(0.15))
+                        : AnyShapeStyle((colors["highlight-dark"] ?? Color.primary).opacity(configuration.isPressed ? 0.25 : hovering && enabled ? 0.12 : 0)))
             }
             .contentShape(.circle)
             .scaleEffect(configuration.isPressed && motion != nil ? 0.9 : 1)
@@ -367,6 +368,7 @@ struct Scrubber: View {
     var change: (Double) -> Void
     var commit: (Double) -> Void
     @State private var hovering = false
+    @Environment(\.themeColors) private var colors
     @State private var dragging = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
@@ -383,7 +385,7 @@ struct Scrubber: View {
                     )
                 } else {
                     Capsule()
-                        .fill(.primary.opacity(active ? 0.95 : 0.75))
+                        .fill((colors["accent-alt"] ?? Color.primary).opacity(active ? 0.95 : 0.75))
                         .frame(width: width * min(max(value, 0), 1))
                 }
             }

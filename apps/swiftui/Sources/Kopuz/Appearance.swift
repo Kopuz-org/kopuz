@@ -40,10 +40,9 @@ enum ThemeColors {
         (id, Dictionary(uniqueKeysWithValues: zip(keys, colors.split(separator: " ").map { "#" + $0 })))
     }
 
-    // The shared default follows macOS. Pure black is available through AMOLED.
     static func background(for config: Kopuz_V1_Config, live: Variables) -> String? {
         switch config.theme {
-        case "", "default", "system", "album-art": return nil
+        case "", "system", "album-art": return nil
         case "live": return live["bg"]
         default:
             return config.customThemes[config.theme]?.vars["bg"]
@@ -73,6 +72,13 @@ enum ThemeColors {
         let vars = raw.filter { keys.contains($0.key) && Color(hex: $0.value) != nil }
         guard !vars.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         return vars
+    }
+
+    static func readLive(path: String, since last: Date?) async -> (Date, Variables)? {
+        let url = liveURL(path)
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              modified != last, let vars = try? parse(Data(contentsOf: url)) else { return nil }
+        return (modified, vars)
     }
 
     static func liveURL(_ path: String) -> URL {
@@ -116,11 +122,12 @@ struct AppLanguage: ViewModifier {
         let locale = saved.isEmpty || saved == "auto" ? Locale.autoupdatingCurrent : Locale(identifier: code)
         content
             .environment(\.locale, locale)
-            .environment(\.layoutDirection, ["ar", "he"].contains(code) ? .rightToLeft : .leftToRight)
+            .environment(\.layoutDirection, fluent("is_rtl") == "true" ? .rightToLeft : .leftToRight)
     }
 }
 
 extension EnvironmentValues {
+    @Entry var themeColors: [String: Color] = [:]
     @Entry var playerAccent: Color? = nil
     @Entry var artworkAccent: Color? = nil
 }
@@ -138,15 +145,15 @@ struct AppAppearance: ViewModifier {
         let path = config.theme == "live" ? config.liveThemePath : nil
         let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
-        let accent = bg != nil && contrast != .increased
-            ? (config.theme == "live" ? live["accent"] : ThemeColors.vars(for: config)["accent"]).flatMap(Color.init(hex:))
-            : nil
+        let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
+        let colors = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
             .background(bg ?? Color.clear)
             .environment(\.artworkAccent, coverAccent)
-            .environment(\.playerAccent, accent)
+            .environment(\.themeColors, colors)
+            .environment(\.playerAccent, colors["accent"])
             .task(id: art) {
                 guard let art else { samples = []; return }
                 let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
@@ -158,9 +165,8 @@ struct AppAppearance: ViewModifier {
                 guard let path else { return }
                 var last: Date?
                 while !Task.isCancelled {
-                    let url = ThemeColors.liveURL(path)
-                    let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                    if date != last, let vars = try? ThemeColors.parse(Data(contentsOf: url)) {
+                    if let (date, vars) = await ThemeColors.readLive(path: path, since: last) {
+                        guard !Task.isCancelled else { return }
                         live = vars
                         last = date
                     }
@@ -202,6 +208,8 @@ struct AppearanceSettings: View {
                         Text(Strings.languages[code] ?? code).tag(code)
                     }
                 }.setting(.language)
+                Text("This macOS preview is in English. The selected language applies to shared labels and messages.")
+                    .foregroundStyle(.secondary)
             }
             Section("Theme") {
                 Picker("Colors", selection: prefs.binding(\.theme) { .theme($0) }) {

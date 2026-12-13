@@ -96,6 +96,7 @@ struct TrackRow: View {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
+    @Environment(\.themeColors) private var colors
     private var current: Bool { inPlayingList && daemon.track?.key == track.key }
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
@@ -107,18 +108,18 @@ struct TrackRow: View {
                 .frame(width: Self.leadingWidth, height: Self.leadingWidth)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
-                    .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                    .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
                     .lineLimit(1)
                 Text(track.artist)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsAlbum {
                 Text(track.album)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -130,7 +131,7 @@ struct TrackRow: View {
             .frame(minWidth: 22, minHeight: 22)
             Text(track.durationText)
                 .font(.callout.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(colors["text-muted"] ?? .secondary)
                 .frame(minWidth: 40, alignment: .trailing)
             // Built only under the pointer: a Menu is an AppKit popup button holding the whole
             // TrackMenu, and making one for every row that scrolls in stalls the scroll.
@@ -141,7 +142,7 @@ struct TrackRow: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(colors["text-muted"] ?? .secondary)
                             .frame(width: 22, height: 22)
                             .contentShape(.rect)
                     }
@@ -158,12 +159,12 @@ struct TrackRow: View {
         .padding(.vertical, 6)
         .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+                .fill(hovering ? colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
         }
         .overlay(alignment: .bottom) {
             if separator && !hovering {
                 Rectangle()
-                    .fill(.separator)
+                    .fill(colors["surface"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.separator))
                     .frame(height: 0.5)
                     .padding(.leading, 10 + Self.leadingWidth + 12)
                     .padding(.trailing, 10)
@@ -241,6 +242,7 @@ struct TrackRow: View {
 /// cell that observes the daemon on its own crashes SwiftUI's table coordinator when the table
 /// is torn down during an update (AGGraphGetAttributeSubgraph precondition).
 struct FavoriteButton: View {
+    @Environment(\.themeColors) private var colors
     private var daemon: Daemon { .shared }
     let key: String
     let favorite: Bool
@@ -250,7 +252,7 @@ struct FavoriteButton: View {
             daemon.setFavorite(key, !favorite)
         } label: {
             Image(systemName: favorite ? "heart.fill" : "heart")
-                .foregroundStyle(favorite ? AnyShapeStyle(.pink) : AnyShapeStyle(.secondary))
+                .foregroundStyle(favorite ? AnyShapeStyle(colors["highlight"] ?? .pink) : AnyShapeStyle(.secondary))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: 22, minHeight: 22)
                 .contentShape(.rect)
@@ -298,6 +300,8 @@ struct Tile: View {
         .help(title)
     }
 
+    @Environment(\.themeColors) private var colors
+
     private var card: some View {
         VStack(alignment: round ? .center : .leading, spacing: 2) {
             Artwork(ref: artwork, symbol: symbol)
@@ -307,12 +311,12 @@ struct Tile: View {
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
-                .foregroundStyle(.primary)
+                .foregroundStyle(colors["text"] ?? .primary)
                 .lineLimit(1)
             if !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colors["text-muted"] ?? .secondary)
                     .lineLimit(1)
             }
         }

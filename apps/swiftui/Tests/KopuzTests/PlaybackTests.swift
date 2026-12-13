@@ -165,6 +165,12 @@ import SwiftUI
     #expect(Strings.language(for: "el-GR") == "gr")
     #expect(Strings.language(for: "vi") == "vi-VN")
     #expect(Strings.language(for: "C") == nil)
+    #expect(Strings.language(for: "zh-Hans") == "zh-CN")
+    Strings.useLanguage("ru")
+    #expect(fluent("playlist_track_count", ["count": "22"]) == "22 трека")
+    #expect(fluent("playlist_track_count", ["count": "11"]) == "11 треков")
+    Strings.useLanguage("ar")
+    #expect(fluent("is_rtl") == "true")
     Strings.useLanguage("tr")
     #expect(fluent("home") == "Ana Sayfa")
     Strings.useLanguage("en")
@@ -183,12 +189,14 @@ import SwiftUI
     #expect(throws: CocoaError.self) { try ThemeColors.parse(Data("{}".utf8)) }
 }
 
-@Test func defaultWindowFollowsMacAppearance() {
+@Test func systemFollowsMacAppearanceAndDefaultUsesTheKopuzPalette() {
     var config = Kopuz_V1_Config()
-    for id in ["", "default", "system", "album-art", "unknown", "live"] {
+    for id in ["", "system", "album-art", "unknown", "live"] {
         config.theme = id
         #expect(ThemeColors.background(for: config, live: [:]) == nil)
     }
+    config.theme = "default"
+    #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "amoled"
     #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "live"
@@ -261,4 +269,19 @@ import SwiftUI
     let light = try #require(ThemeColors.artworkAccent([.gray, warm], scheme: .light))
     #expect(ThemeColors.hex(dark) != ThemeColors.hex(light))
     #expect(ThemeColors.hex(dark) != ThemeColors.hex(try #require(ThemeColors.artworkAccent([.blue], scheme: .dark))))
+}
+
+@Test func attributesAndCardinalCategories() {
+    let catalog = Strings.parse("""
+        greeting = Hello
+            .tooltip = A hint
+                with more detail
+        next = Next
+        """)
+    #expect(catalog == ["greeting": "Hello", "next": "Next"])
+    #expect([0, 1, 2, 3, 11, 100].map { Strings.cardinal($0, language: "ar") }
+            == ["zero", "one", "two", "few", "many", "other"])
+    #expect(Strings.cardinal(21, language: "pl") == "many")
+    #expect(Strings.cardinal(21, language: "uk") == "one")
+    #expect(Strings.cardinal(1, language: "zh-CN") == "other")
 }
