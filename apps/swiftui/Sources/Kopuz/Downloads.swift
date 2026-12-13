@@ -73,7 +73,7 @@ struct DownloadsPage: View {
                     .help("Downloader options")
             }
         }
-        .sheet(isPresented: $options) { DownloaderOptionsSheet() }
+        .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }
         .task(id: daemon.connected) { await loadFormats() }
         .task(id: "\(daemon.jobs.count)-\(daemon.generation(.tracks))") { await load() }
     }
@@ -269,8 +269,10 @@ struct DownloadsPage: View {
     }
 }
 
-/// The downloader's own settings, as the daemon describes them.
-private struct DownloaderOptionsSheet: View {
+struct ServiceOptionsSheet: View {
+    enum Kind { case downloader, artwork }
+    let kind: Kind
+    @State private var error: String?
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var fields: [FieldSpec] = []
@@ -280,6 +282,7 @@ private struct DownloaderOptionsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
+                if let error { Text(error).foregroundStyle(.red) }
                 SchemaFields(fields: fields, answers: $answers)
             }
             .formStyle(.grouped)
@@ -296,9 +299,14 @@ private struct DownloaderOptionsSheet: View {
         }
         .frame(width: 480)
         .task {
-            guard let answer = await daemon.perform({ try await $0.getDownloaderSettings(.init()) }) else { return }
-            fields = answer.fields
-            answers = FormAnswers(answer.fields)
+            guard let api = daemon.api else { return }
+            do {
+                switch kind {
+                case .artwork: fields = try await api.getArtworkSettings(.init()).fields
+                case .downloader: fields = try await api.getDownloaderSettings(.init()).fields
+                }
+                answers = FormAnswers(fields)
+            } catch { self.error = Daemon.describe(error) }
         }
     }
 
@@ -306,10 +314,15 @@ private struct DownloaderOptionsSheet: View {
         saving = true
         let values = answers.fieldValues(fields, secrets: false) + answers.fieldValues(fields, secrets: true)
         Task {
-            if await daemon.perform({ try await $0.setDownloaderSettings(.with { $0.values = values }) }) != nil {
+            defer { saving = false }
+            guard let api = daemon.api else { return }
+            do {
+                switch kind {
+                case .artwork: _ = try await api.setArtworkSettings(.with { $0.values = values })
+                case .downloader: _ = try await api.setDownloaderSettings(.with { $0.values = values })
+                }
                 dismiss()
-            }
-            saving = false
+            } catch { self.error = Daemon.describe(error) }
         }
     }
 }

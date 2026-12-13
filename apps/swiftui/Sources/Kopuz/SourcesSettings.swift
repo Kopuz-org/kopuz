@@ -188,6 +188,9 @@ private struct SourceDetail: View {
                     Button("Use This Source") { daemon.selectSource(source.id) }
                 }
             }
+            if source.capabilities.storageQuota || source.capabilities.uploads {
+                SourceStorage(source: source)
+            }
             if !source.settings.isEmpty {
                 SchemaFields(fields: source.settings, answers: $answers)
                 Section {
@@ -331,6 +334,7 @@ private struct PasswordSignIn: View {
 struct AddSourceSheet: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
+    var offer: SourceOffer? = nil
     var added: (String) -> Void
     @State private var services: [Kopuz_V1_ServiceInfo] = []
     @State private var service: Kopuz_V1_ServiceInfo?
@@ -379,6 +383,15 @@ struct AddSourceSheet: View {
         .task {
             if let list = await daemon.perform({ try await $0.getServices(.init()) }) {
                 services = list.services
+                if let offer {
+                    guard let selected = services.first(where: { $0.id == offer.service }) else {
+                        error = String(localized: "This music service is unavailable.")
+                        return
+                    }
+                    choose(selected)
+                    name = offer.values["name"] ?? ""
+                    answers = offer.answers(for: selected.fields)
+                }
             }
         }
     }
@@ -535,6 +548,7 @@ struct IntegrationsSettings: View {
             } header: {
                 Text("Discord")
             }
+            IntegrationControls()
             ForEach(integrations, id: \.id) { integration in
                 IntegrationSection(integration: integration) { await load() }
             }

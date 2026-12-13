@@ -146,6 +146,7 @@ struct LockNote: View {
 }
 
 private struct GeneralSettings: View {
+    @State private var artwork = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
 
@@ -159,6 +160,8 @@ private struct GeneralSettings: View {
             Section {
                 Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
                     .setting(.autoFetchCovers)
+                Button("Artwork Settings…") { artwork = true }
+                    .sheet(isPresented: $artwork) { ServiceOptionsSheet(kind: .artwork) }
                 if daemon.capabilities.sync {
                     Picker("Sync with the server", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
                         Text("Never").tag(UInt32(0))
@@ -184,7 +187,7 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Library")
             } footer: {
-                if let job = daemon.jobs.values.first {
+                ForEach(daemon.runningJobs, id: \.id) { job in
                     JobProgressView(job: job)
                 }
             }
@@ -279,8 +282,22 @@ struct JobProgressView: View {
     let job: Kopuz_V1_JobProgress
 
     var body: some View {
+        let daemon = Daemon.shared
+        let stopping = daemon.stoppingJobs.contains(job.id)
+        HStack {
+            progress
+            Button("Cancel", systemImage: "xmark.circle.fill") { daemon.cancelJob(job.id) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel \(job.kind.title)")
+                .help(stopping ? "Stopping…" : "Cancel")
+                .disabled(stopping)
+        }
+    }
+
+    @ViewBuilder private var progress: some View {
         if job.hasTotal, job.total > 0 {
-            ProgressView(value: Double(job.current), total: Double(job.total)) {
+            ProgressView(value: Double(min(job.current, job.total)), total: Double(job.total)) {
                 Text(job.kind.title)
             } currentValueLabel: {
                 Text(job.hasMessage ? job.message : "\(job.current) of \(job.total)")
@@ -595,6 +612,7 @@ private struct DecibelSlider: View {
     let range: ClosedRange<Float>
     let edit: (Float) -> Kopuz_V1_ConfigEdit.OneOf_Edit
     @State private var dragging: Float?
+    @State private var preview: Task<Void, Never>?
 
     var body: some View {
         let shown = dragging ?? value
@@ -602,10 +620,21 @@ private struct DecibelSlider: View {
             HStack {
                 Slider(value: Binding(get: { shown }, set: { dragging = ($0 * 2).rounded() / 2 }), in: range) { editing in
                     guard !editing, let final = dragging else { return }
+                    preview?.cancel()
                     Preferences.shared.edit(edit(final)) { _ in }
                     dragging = nil
                 }
                 .frame(width: 200)
+                .accessibilityLabel(title)
+                .accessibilityValue(decibels(shown))
+                .onChange(of: dragging) { _, value in
+                    preview?.cancel()
+                    guard let value, case .replayGain(let gain) = edit(value) else { return }
+                    preview = Task {
+                        do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                        _ = try? await Daemon.shared.api?.previewReplayGain(gain)
+                    }
+                }
                 Text(decibels(shown))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

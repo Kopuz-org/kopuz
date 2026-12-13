@@ -301,6 +301,9 @@ struct AlbumMenu: View {
             Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.albumRadio(id)) }
         }
         PinItem(pin: .init(kind: .album, id: id, name: title))
+        if capabilities.editTags {
+            ArtworkActions(target: .with { $0.album = id }, removable: true)
+        }
         if capabilities.playlists != .none {
             Divider()
             AddToPlaylistMenu { await songs() }
@@ -377,6 +380,12 @@ struct ArtistMenu: View {
             Button("Start Mix", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(remote.mixRadio)) }
         }
         PinItem(pin: .init(kind: .artist, id: key, name: name ?? key))
+        if capabilities.editTags {
+            ArtworkActions(target: .with { $0.artistKey = key })
+        }
+        Button("Refresh Artist Artwork", systemImage: "arrow.clockwise") {
+            Task { _ = await daemon.perform { [key] in try await $0.refreshArtistArtwork(.with { $0.keys = [key] }) } }
+        }
         if let tracks, capabilities.downloads {
             Divider()
             DownloadItems(tracks: tracks, title: "Download All")

@@ -294,7 +294,7 @@ struct AlbumPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(album?.title ?? title)
-        .task(id: "\(id)-\(daemon.generation(.tracks))") {
+        .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
             guard let api = daemon.api else { return }
             do {
                 async let info = api.getAlbum(.with { $0.id = id })
@@ -437,7 +437,7 @@ struct ArtistPage: View {
                 $0.id = key
             })
         }
-        .task(id: "\(key)-\(daemon.generation(.tracks))") {
+        .task(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))") {
             guard let api = daemon.api else { return }
             do {
                 async let detail = api.getArtist(.with { $0.key = key })
@@ -522,10 +522,6 @@ struct PlaylistPage: View {
     private func remove(at row: Int) {
         guard positions.indices.contains(row) else { return }
         let index = positions[row]
-        tracks?.remove(at: row)
-        positions = positions.enumerated().compactMap { offset, position in
-            offset == row ? nil : (position > index ? position - 1 : position)
-        }
         Task {
             _ = await daemon.perform { [id] in try await $0.removePlaylistTrack(.with {
                 $0.id = id
@@ -538,7 +534,6 @@ struct PlaylistPage: View {
     private func move(from row: Int, to target: Int) {
         guard positions.indices.contains(row), positions.indices.contains(target) else { return }
         let from = positions[row], to = positions[target]
-        tracks?.swapAt(row, target)
         Task {
             _ = await daemon.perform { [id] in try await $0.reorderPlaylist(.with {
                 $0.id = id
@@ -599,10 +594,15 @@ struct PlaylistPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(playlist?.name ?? "")
-        .task(id: playlist?.trackKeys) {
+        .task(id: daemon.capabilities.sync ? id : nil) {
+            guard daemon.capabilities.sync else { return }
+            _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
+        }
+        .task(id: playlist) {
             guard let api = daemon.api, let playlist else { return }
             do {
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
+                guard !Task.isCancelled else { return }
                 let byKey = Dictionary(resolved.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
                 let found = playlist.trackKeys.enumerated().compactMap { position, key in
                     byKey[key].map { (position, $0) }
@@ -646,6 +646,7 @@ struct PlaylistActions: View {
             Button("Start Station", systemImage: "dot.radiowaves.left.and.right") { daemon.play(.playlistRadio(playlist.id)) }
         }
         PinItem(pin: .init(kind: .playlist, id: playlist.id, name: playlist.name))
+        ArtworkActions(target: .with { $0.playlist = playlist.id }, removable: playlist.hasArtwork)
         if let tracks, capabilities.downloads, !tracks.isEmpty {
             Divider()
             DownloadItems(tracks: tracks, title: "Download Playlist")

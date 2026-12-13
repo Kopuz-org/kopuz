@@ -23,6 +23,15 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <string>Kopuz</string>
   <key>CFBundleIdentifier</key>
   <string>moe.kopuz.swiftui</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>moe.kopuz.swiftui</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>kopuz</string></array>
+    </dict>
+  </array>
   <key>CFBundleName</key>
   <string>Kopuz</string>
   <key>CFBundleDisplayName</key>

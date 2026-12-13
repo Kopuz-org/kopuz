@@ -26,6 +26,21 @@ newer.
 From the nix dev shell, run it with a clean environment so Swift does not pick up nix's compiler
 flags, for example `env -i HOME=$HOME PATH=/usr/bin:/bin:/opt/homebrew/bin ./bundle.sh`.
 
+## Tests
+
+Run the Swift tests from this directory. To include the local playback test, build
+the daemon and pass its path to the test runner.
+
+```sh
+(cd ../.. && SQLX_OFFLINE=true cargo build -p kopuz-kopuzd)
+KOPUZ_TEST_DAEMON="$PWD/../../target/debug/kopuzd" swift test --build-system native --scratch-path .build-native
+```
+
+The playback test starts an offline daemon with a temporary database, music folder
+and socket. It scans a silent WAV, imports a playlist with a relative path, changes
+favorites and checks playback through the event stream. Without `KOPUZ_TEST_DAEMON`
+only the unit tests run.
+
 ## Layout
 
 ```
@@ -106,6 +121,21 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 - Where the source has them: a Folders page, switching between its accounts, playing on its
   external devices, star ratings, likes and dislikes, Don't Recommend, Remove from History,
   artist stations, and an artist's biography and similar artists.
+
+## macOS controls
+
+- The View menu opens a floating Mini Player and a separate Now Playing window.
+  Back and Forward navigate the current stack with Command-[ and Command-].
+- The Controls menu offers playback speed, a sleep timer and quick controls
+  from running integrations. Stop a running job in the sidebar or General settings.
+- Import an M3U, M3U8 or CSV file or a public playlist link from File → Import Playlist.
+  Server playlists refresh when opened. The album, artist and playlist menus
+  offer artwork changes where supported.
+- Sources that accept uploads offer file selection and album destinations in
+  Settings → Sources. Sources that report storage show available space there.
+- The bundle opens [Kopuz links](../../docs/protocol.md) for navigation, search,
+  playback, the queue, Jam and source setup. Source links only prefill nonsecret
+  service options and the display name. Sign in through the app after adding the source.
 
 ## i18n
 

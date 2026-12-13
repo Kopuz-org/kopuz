@@ -63,7 +63,12 @@ final class Daemon {
     var activeSource: Source? { sources.first(where: \.active) }
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
     /// Seconds of the song per second of playback.
-    var speed: Double { state.speed > 0 ? Double(state.speed) : 1 }
+    private(set) var speed: Double = 1
+    @ObservationIgnored lazy var sleepTimer = SleepTimer { [weak self] in
+        self?.send { try await $0.pause(.init()) }
+    }
+    private(set) var stoppingJobs: Set<String> = []
+    var runningJobs: [Kopuz_V1_JobProgress] { jobs.values.sorted { $0.id < $1.id } }
     var duration: TimeInterval {
         guard let track, track.hasDurationMs else { return 0 }
         return Double(track.durationMs) / 1000
@@ -75,7 +80,6 @@ final class Daemon {
     func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
         var ms = Double(anchor.ms)
         if anchor.playing {
-            let speed = state.speed > 0 ? Double(state.speed) : 1
             ms += max(0, uptime * 1000 + clockOffset - Double(anchor.atMs)) * speed
         }
         let seconds = ms / 1000
@@ -95,12 +99,12 @@ final class Daemon {
         return caches.appendingPathComponent("kopuz").appendingPathComponent(Contract.socketName).path
     }
 
-    /// Connect, and keep reconnecting for as long as the window lives.
-    func run() async {
+    /// Keep one connection for all windows for the lifetime of the app.
+    func run(socket: String = Daemon.socketPath, launchIfNeeded: Bool = true) async {
         let transport: HTTP2ClientTransport.Posix
         do {
             transport = try HTTP2ClientTransport.Posix(
-                target: .unixDomainSocket(path: Self.socketPath, authority: "localhost"),
+                target: .unixDomainSocket(path: socket, authority: "localhost"),
                 transportSecurity: .plaintext
             )
         } catch {
@@ -111,14 +115,14 @@ final class Daemon {
         api = KopuzClient(wrapping: client)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { try? await client.runConnections() }
-            group.addTask { await self.follow() }
+            group.addTask { await self.follow(launchIfNeeded: launchIfNeeded) }
             await group.next()
             client.beginGracefulShutdown()
             group.cancelAll()
         }
     }
 
-    private func follow() async {
+    private func follow(launchIfNeeded: Bool) async {
         var starts = 0
         while !Task.isCancelled {
             guard let api else { return }
@@ -127,7 +131,7 @@ final class Daemon {
                 connected = true
                 status = ""
                 starts = 0
-                await reloadEverything()
+                // Subscribe begins with Resync, after the daemon has registered the listener.
                 try await api.subscribe(.init()) { response in
                     for try await envelope in response.messages {
                         await self.handle(envelope.event)
@@ -138,7 +142,7 @@ final class Daemon {
             } catch {
                 connected = false
                 status = String(describing: error)
-                if starts < 3 {
+                if launchIfNeeded, starts < 3 {
                     starts += 1
                     Self.startDaemon()
                 }
@@ -176,6 +180,7 @@ final class Daemon {
             jobs[progress.id] = progress
         case .jobFinished(let finished):
             jobs[finished.id] = nil
+            stoppingJobs.remove(finished.id)
             if !finished.ok, !finished.automatic {
                 let failed = fluent("job_failed", ["job": finished.kind.title])
                 raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.message)" : failed))
@@ -197,6 +202,10 @@ final class Daemon {
             if let state = try? await api?.getPlayerState(.init()) {
                 show(state)
             }
+            if let snapshot = try? await api?.getJobs(.init()) {
+                jobs = Self.runningJobs(in: snapshot)
+                stoppingJobs.formIntersection(jobs.keys)
+            }
             await reloadEverything()
             await Pins.shared.load()
         default:
@@ -206,11 +215,14 @@ final class Daemon {
 
     private func show(_ state: Kopuz_V1_PlayerState) {
         self.state = state
+        let speed = state.speed > 0 ? Double(state.speed) : 1
+        if speed != self.speed { self.speed = speed }
         clockOffset = Double(state.nowMs) - ProcessInfo.processInfo.systemUptime * 1000
         let anchor = state.hasPosition ? state.position : .init()
         if anchor != self.anchor { self.anchor = anchor }
         let track = state.hasRow ? state.row : nil
         if track != self.track { self.track = track }
+        sleepTimer.update(track: track?.key)
         var loading = false
         if case .loading = state.intent.kind { loading = true }
         let playing = loading || state.phase == .playing
@@ -339,6 +351,10 @@ final class Daemon {
         seek(to: min(max(0, position() + seconds), duration))
     }
 
+    func setSpeed(_ speed: Double) {
+        send { try await $0.setSpeed(.with { $0.speed = Float(speed) }) }
+    }
+
     func setVolume(_ volume: Float) {
         self.volume = volume
         muted = false
@@ -436,9 +452,9 @@ final class Daemon {
     }
 
     func selectSource(_ id: String) {
-        guard let api else { return }
         Task {
-            _ = try? await api.selectSource(.with { $0.id = id })
+            guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return }
+            Shell.shared.select(.home)
             await reloadEverything()
         }
     }
@@ -454,6 +470,31 @@ final class Daemon {
         Task {
             for index in Set(indexes).sorted(by: >) {
                 _ = try? await api.editQueue(.with { $0.remove = .with { $0.index = index } })
+            }
+        }
+    }
+
+    static func runningJobs(in snapshot: Kopuz_V1_JobList) -> [String: Kopuz_V1_JobProgress] {
+        var result: [String: Kopuz_V1_JobProgress] = [:]
+        for job in snapshot.jobs where job.state == .running {
+            result[job.id] = .with {
+                $0.id = job.id
+                $0.kind = job.kind
+                $0.phase = job.phase
+                $0.automatic = job.automatic
+                if job.hasCurrent { $0.current = job.current }
+                if job.hasTotal { $0.total = job.total }
+                if job.hasMessage { $0.message = job.message }
+            }
+        }
+        return result
+    }
+
+    func cancelJob(_ id: String) {
+        guard jobs[id] != nil, stoppingJobs.insert(id).inserted else { return }
+        Task {
+            if await perform({ try await $0.cancelJob(.with { $0.id = id }) }) == nil {
+                stoppingJobs.remove(id)
             }
         }
     }
