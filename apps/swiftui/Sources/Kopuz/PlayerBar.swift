@@ -421,6 +421,7 @@ extension View {
     /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
         playerBarClearance()
+            .background { ArtworkBackground() }
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
             .clipShape(TrailingEdge())
@@ -434,7 +435,7 @@ extension View {
     @ViewBuilder
     func glassCapsule() -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: .capsule)
+            glassEffect(in: .capsule)
         } else {
             background(.bar, in: .capsule)
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
@@ -458,7 +459,7 @@ extension View {
     @ViewBuilder
     func glassPanel(radius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+            glassEffect(in: .rect(cornerRadius: radius, style: .continuous))
         } else {
             background(.bar, in: .rect(cornerRadius: radius, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)

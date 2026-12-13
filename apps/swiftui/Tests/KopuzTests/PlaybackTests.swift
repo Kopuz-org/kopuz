@@ -1,6 +1,7 @@
 import Foundation
 import KopuzProto
 import Testing
+import SwiftUI
 @testable import Kopuz
 
 @Test @MainActor func sleepTimerFollowsSongChanges() {
@@ -251,4 +252,13 @@ import Testing
     #expect(MusicVideo.fittedSize(CGSize(width: 1920, height: 1080), in: bounds) == CGSize(width: 480, height: 270))
     #expect(MusicVideo.fittedSize(CGSize(width: 1080, height: 1920), in: bounds) == CGSize(width: 270, height: 480))
     #expect(MusicVideo.fittedSize(bounds, in: bounds) == bounds)
+}
+
+@Test func artworkAccentAdaptsToTheWindowAppearance() throws {
+    #expect(ThemeColors.artworkAccent([.white, .black], scheme: .dark) == nil)
+    let warm = Color(red: 1, green: 0.2, blue: 0.1)
+    let dark = try #require(ThemeColors.artworkAccent([.gray, warm], scheme: .dark))
+    let light = try #require(ThemeColors.artworkAccent([.gray, warm], scheme: .light))
+    #expect(ThemeColors.hex(dark) != ThemeColors.hex(light))
+    #expect(ThemeColors.hex(dark) != ThemeColors.hex(try #require(ThemeColors.artworkAccent([.blue], scheme: .dark))))
 }

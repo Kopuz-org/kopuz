@@ -40,6 +40,7 @@ struct NowPlayingView: View {
                     }
                     // Switching between lyrics and the queue crossfades in place; showing or
                     // hiding the column slides it with the artwork's resize.
+                    .environment(\.colorScheme, .dark)
                     .animation(.easeInOut(duration: 0.2), value: side)
                     .frame(width: metrics.column, height: metrics.height)
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
@@ -50,8 +51,6 @@ struct NowPlayingView: View {
             .padding(.bottom, Metrics.bottom)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
         .background {
             CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
                 .accessibilityHidden(true)
@@ -147,9 +146,11 @@ private struct PlayerColumn: View {
                 .frame(height: 48)
                 .padding(.bottom, 16)
             LargeSeekBar()
+                .environment(\.colorScheme, .dark)
                 .frame(height: 32)
                 .padding(.bottom, 12)
             LargeTransport()
+                .environment(\.colorScheme, .dark)
                 .frame(height: 64)
         }
         .frame(width: width)
@@ -185,6 +186,7 @@ private struct PlayerColumn: View {
                     }
                 }
             }
+            .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track {
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
@@ -239,7 +241,7 @@ private struct NowPlayingControls: View {
                     }
                     .help("Open Mini Player")
                 }
-                .buttonStyle(GlyphButton(size: 32))
+                .buttonStyle(GlyphButton(size: 32, onGlass: true))
                 .padding(2)
                 .glassCapsule()
                 Spacer()
@@ -263,7 +265,7 @@ private struct NowPlayingControls: View {
             HStack(spacing: 2) {
                 ForEach(panes) { pane in
                     toggle(pane)
-                        .buttonStyle(GlyphButton(size: 32, lit: side == pane ? .soft : nil))
+                        .buttonStyle(GlyphButton(size: 32, onGlass: true, lit: side == pane ? .soft : nil))
                 }
             }
             .padding(2)
@@ -272,8 +274,7 @@ private struct NowPlayingControls: View {
         }
         .labelStyle(.iconOnly)
         .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .foregroundStyle(.primary)
         .task(id: daemon.connected) {
             guard daemon.connected else { return }
             devices = (try? await daemon.api?.getOutputDevices(.init()).devices) ?? []
@@ -329,6 +330,7 @@ private struct GlyphButton: ButtonStyle {
     enum Lit { case soft, strong }
 
     var size: CGFloat
+    var onGlass = false
     var lit: Lit?
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
@@ -336,10 +338,10 @@ private struct GlyphButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .labelStyle(.iconOnly)
-            .foregroundStyle(lit == .strong ? AnyShapeStyle(.black.opacity(0.78)) : AnyShapeStyle(.white))
+            .foregroundStyle(onGlass ? AnyShapeStyle(.primary) : AnyShapeStyle(lit == .strong ? Color.black.opacity(0.78) : Color.white))
             .frame(width: size, height: size)
             .background {
-                Circle().fill(.white.opacity(fill(pressed: configuration.isPressed)))
+                Circle().fill((onGlass ? Color.primary : Color.white).opacity(fill(pressed: configuration.isPressed)))
             }
             .contentShape(.circle)
             .scaleEffect(configuration.isPressed ? 0.9 : 1)
@@ -452,7 +454,7 @@ private struct VolumeRow: View {
                 .accessibilityHidden(true)
         }
         .font(.system(size: 12))
-        .foregroundStyle(.white.opacity(0.9))
+        .foregroundStyle(.primary.opacity(0.9))
     }
 }
 
