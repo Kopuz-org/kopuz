@@ -48,8 +48,11 @@ jobs:
           version: "6.8.*"
           cache: true
 
+      # A runner image can already hold this toolchain without the host std, and install then only adds the listed components.
       - name: Install the toolchain
-        run: rustup toolchain install
+        run: |
+          rustup toolchain install
+          rustup component add rust-std
 
       - uses: Swatinem/rust-cache@v2
         with:
