@@ -1,0 +1,799 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import QtCore
+import QtQuick.Effects
+import Kopuz
+
+ApplicationWindow {
+    id: window
+    width: 1280
+    height: 820
+    minimumWidth: 760
+    minimumHeight: 560
+    visible: true
+    color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
+    title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
+
+    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && visibility !== Window.FullScreen
+    readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
+    readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
+    readonly property real uiScale: Math.min(width / 760, UiPrefs.values.scale / 100)
+    readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
+    flags: Qt.Window | (customTitle || Store.config.titlebarMode === "TITLEBAR_MODE_OFF" ? Qt.FramelessWindowHint : 0)
+    font.family: Theme.interfaceFont
+
+    Tray { id: tray; window: window }
+    onClosing: close => {
+        if (tray.visible) {
+            close.accepted = false
+            window.hide()
+        }
+    }
+
+    readonly property var sectionPages: ({
+        home: "HomePage.qml",
+        discover: "DiscoverPage.qml",
+        search: "SearchPage.qml",
+        library: "LibraryPage.qml",
+        radio: "RadioPage.qml",
+        stats: "StatsPage.qml",
+        downloads: "DownloadsPage.qml",
+        settings: "SettingsPage.qml"
+    })
+
+    function showSection() {
+        stack.clear(StackView.Immediate)
+        if (Nav.section.startsWith("page:") && Nav.sourcePage)
+            stack.push(Qt.resolvedUrl("CatalogPage.qml"), { kind: "CATALOG_ITEM_PAGE", itemId: Nav.sourcePage.id, title: Nav.sourcePage.title }, StackView.Immediate)
+        else
+            stack.push(Qt.resolvedUrl(sectionPages[Nav.section] || "HomePage.qml"), {}, StackView.Immediate)
+        for (const entry of Nav.trail)
+            stack.push(Qt.resolvedUrl(entry.page + ".qml"), entry.properties, StackView.Immediate)
+        arrive.restart()
+    }
+
+    Connections {
+        target: Nav
+        function onSectionChanged() { window.showSection() }
+        function onPushRequested(page, properties) { stack.push(Qt.resolvedUrl(page + ".qml"), properties) }
+        function onBackRequested() { if (stack.depth > 1) stack.pop() }
+        function onReplaceRequested(page, properties) { stack.replace(Qt.resolvedUrl(page + ".qml"), properties, StackView.Immediate) }
+        function onCopyRequested(text) {
+            clipboard.text = text
+            clipboard.selectAll()
+            clipboard.copy()
+            clipboard.text = ""
+        }
+        function onMenuRequested(entries, point) {
+            menu.entries = entries
+            menu.x = Math.min(point.x, window.width - menu.width - 8)
+            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : 42), 16), window.height - 16)
+            const below = window.height - point.y - 8
+            menu.y = below >= tall ? point.y : Math.max(8, Math.min(point.y - tall, window.height - tall - 8))
+            menu.open()
+        }
+    }
+
+    property string opening: ""
+    Connections {
+        target: Store
+        enabled: window.opening.length > 0
+        function onTrackChanged() {
+            if (!Store.track)
+                return
+            if (window.opening === "artist")
+                Nav.openArtistOf(Store.track)
+            else
+                Nav.openAlbum(Store.track.albumId, Store.track.album)
+            window.opening = ""
+        }
+    }
+
+    Component.onCompleted: {
+        if (Daemon.link)
+            Api.call("OpenListenLink", { link: Daemon.link })
+        const before = Nav.section
+        for (const part of Daemon.page.split(",").filter(part => !!part)) {
+            if (part === "nowplaying")
+                Nav.nowPlaying = true
+            else if (part.startsWith("style:"))
+                Theme.forced = part.slice(6)
+            else if (part.startsWith("nav:")) {
+                Nav.position = part.slice(4)
+                window.navPinned = true
+            }
+            else if (part === "nosetup")
+                window.setupSkipped = true
+            else if (part === "setup") {
+                window.setupSkipped = true
+                window.setupOpen = true
+            } else if (part.startsWith("setup:")) {
+                window.setupSkipped = true
+                window.setupOpen = true
+                window.setupStep = Number(part.slice(6))
+            }
+            else if (part === "queue" || part === "lyrics" || part === "panels")
+                Nav.pane = part
+            else if (sectionPages[part])
+                Nav.section = part
+            else if (part === "artist" || part === "album")
+                window.opening = part
+            else if (part.startsWith("library:")) {
+                Nav.libraryTab = part.slice(8)
+                Nav.section = "library"
+            } else if (part.startsWith("shot:"))
+                shot.path = part.slice(5)
+            else if (part.startsWith("palette"))
+                Qt.callLater(() => Nav.paletteRequested(part.slice(8)))
+            else if (part === "shortcuts")
+                Qt.callLater(() => Nav.shortcutsRequested())
+            else if (part === "mini")
+                Qt.callLater(() => Nav.mini = true)
+            else if (part === "fullscreen")
+                Qt.callLater(() => Nav.fullScreenRequested())
+            else if (part.startsWith("settings:")) {
+                Nav.settings = part.slice(9)
+                Nav.section = "settings"
+            }
+        }
+        if (Nav.section === before)
+            showSection()
+        checkSetup()
+    }
+
+    readonly property bool typing: activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit
+
+    Instantiator {
+        model: Commands.list
+        delegate: Shortcut {
+            required property var modelData
+            sequences: modelData.keys
+            context: Qt.ApplicationShortcut
+            enabled: !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing && !window.popupOpen) && !commandPalette.opened
+            onActivated: Commands.run(modelData.id)
+        }
+    }
+    readonly property bool popupOpen: menu.opened || prompt.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: !shortcutsSheet.recording && !commandPalette.opened
+        onActivated: {
+            if (Nav.nowPlaying)
+                Nav.nowPlaying = false
+            else if (window.visibility === Window.FullScreen)
+                window.showNormal()
+            else if (Nav.selectionCount > 0)
+                Nav.clearSelection()
+            else if (Nav.pane)
+                Nav.pane = ""
+        }
+    }
+
+    MouseHistory {
+        z: 11
+        enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
+    }
+
+    function toggleMaximized() {
+        if (visibility === Window.Maximized)
+            showNormal()
+        else
+            showMaximized()
+    }
+
+    Backdrop { anchors.fill: parent }
+
+    GridLayout {
+        id: frame
+        width: parent.width / window.uiScale
+        height: parent.height / window.uiScale
+        transformOrigin: Item.TopLeft
+        scale: window.uiScale
+        rowSpacing: 0
+        columnSpacing: 0
+        columns: 1
+
+        RowLayout {
+            visible: window.customTitle
+            Layout.fillWidth: true
+            Layout.row: 0
+            Layout.column: 0
+            spacing: 2
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 34
+                AppText {
+                    anchors.centerIn: parent
+                    width: parent.width - 32
+                    text: window.title
+                    elide: Text.ElideRight
+                    font.pixelSize: Theme.font.smaller
+                    color: Theme.m3onSurfaceVariant
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onPressed: window.startSystemMove()
+                    onDoubleClicked: window.toggleMaximized()
+                }
+            }
+            IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
+            IconButton { icon: "open_full"; size: 32; tip: qsTr("Maximize"); onClicked: window.toggleMaximized() }
+            IconButton { icon: "close"; size: 32; tip: qsTr("Close"); onClicked: window.close() }
+        }
+
+        TopBar {
+            Layout.fillWidth: true
+            Layout.row: 1
+            Layout.column: 0
+            visible: !Theme.material
+        }
+        MaterialTopBar {
+            Layout.fillWidth: true
+            Layout.row: 2
+            Layout.column: 0
+            visible: Theme.material && Store.materialTopBar
+        }
+
+        RowLayout {
+            id: contentArea
+            Layout.row: window.topPlayer ? 4 : 3
+            Layout.column: 0
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
+            layoutDirection: !Theme.material && UiPrefs.values.panelSide === "right" ? Qt.RightToLeft : Qt.LeftToRight
+            spacing: 0
+
+            NavRail {
+                id: rail
+                Layout.fillHeight: true
+                Layout.maximumWidth: Math.max(200, frame.width - (Nav.pane ? 680 : 520))
+                visible: Theme.material
+            }
+            KopuzSidebar {
+                Layout.fillHeight: true
+                visible: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
+            }
+
+            RowLayout {
+                id: workspace
+                Layout.leftMargin: Theme.material ? 10 : 0
+                Layout.rightMargin: Theme.material ? 10 : 0
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                layoutDirection: UiPrefs.values.queueSide === "left" ? Qt.RightToLeft : Qt.LeftToRight
+                spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.topMargin: Theme.material ? 10 : 0
+                    radius: Theme.material ? 24 : 0
+                    color: Theme.backdrop ? "transparent" : Theme.surface
+                    clip: true
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: parent.radius
+                        visible: UiPrefs.values.ambient !== "off"
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Theme.alpha(Theme.primary, 0.16) }
+                            GradientStop { position: 1; color: Theme.alpha(Theme.primary, UiPrefs.values.ambient === "glow" ? 0 : 0.08) }
+                        }
+                    }
+                    PaneCorners { radius: parent.radius }
+
+                    StackView {
+                        id: stack
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.min(parent.width, UiPrefs.pageLimit)
+                        onDepthChanged: Nav.depth = depth
+
+                        pushEnter: Transition {
+                            ParallelAnimation {
+                                NumberAnimation { property: "x"; from: 60; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+                            }
+                        }
+                        pushExit: Transition {
+                            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
+                        }
+                        popEnter: Transition {
+                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
+                        }
+                        popExit: Transition {
+                            ParallelAnimation {
+                                NumberAnimation { property: "x"; from: 0; to: 60; duration: Theme.anim.small; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedAccel }
+                                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
+                            }
+                        }
+                    }
+
+                    ParallelAnimation {
+                        id: arrive
+                        NumberAnimation { target: stack; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard }
+                        NumberAnimation { target: stack; property: "anchors.topMargin"; from: 18; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                    }
+
+                    StatusBanner {
+                        anchors.top: parent.top
+                        anchors.topMargin: 12
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        z: 3
+                    }
+
+                    IconButton {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: 14
+                        z: 2
+                        visible: stack.depth > 1 && Theme.material && !Store.materialTopBar
+                        icon: "back"
+                        kind: "tonal"
+                        tip: Api.t("go_back")
+                        onClicked: Nav.back()
+                    }
+                }
+
+                Binding {
+                    target: Nav
+                    property: "canPair"
+                    value: Theme.material && workspace.width >= 1180
+                }
+
+                SidePane {
+                    kind: Nav.pane === "panels" ? "panels" : "queue"
+                    available: workspace.width
+                    otherWidth: lyricsSide.width
+                }
+                SidePane {
+                    id: lyricsSide
+                    kind: "lyrics"
+                    available: workspace.width
+                    otherWidth: 0
+                }
+            }
+        }
+
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: window.playerHeight
+            Layout.column: 0
+            Layout.row: window.topPlayer ? 3 : 4
+            source: Theme.material ? "PlayerBar.qml" : "KopuzPlayerBar.qml"
+        }
+    }
+
+    Loader {
+        id: full
+        anchors.fill: parent
+        anchors.topMargin: Store.config.fullscreenUsePlayerBar && window.topPlayer ? (frame.height - contentArea.height) * window.uiScale : 0
+        anchors.bottomMargin: Store.config.fullscreenUsePlayerBar ? window.bottomInset : 0
+        z: 10
+        active: Nav.nowPlaying || opacity > 0
+        opacity: Nav.nowPlaying ? 1 : 0
+        y: Nav.nowPlaying ? 0 : 60
+        Behavior on y { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel } }
+        sourceComponent: NowPlaying {}
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+    }
+
+    property bool setupOpen: false
+    property int setupStep: 0
+    property bool setupSkipped: false
+    property bool navPinned: false
+    property bool setupChecked: false
+    Connections {
+        target: Store
+        function onConnectedChanged() { window.checkSetup() }
+    }
+    Connections {
+        target: Nav
+        function onSetupRequested() {
+            window.setupStep = 0
+            window.setupOpen = true
+        }
+    }
+    function adoptGpuiNav() {
+        Api.call("GetFrontendPrefs", { frontend: "gpui" }, reply => {
+            const nav = (reply.prefs || []).find(pref => pref.key === "nav")
+            if (!nav)
+                return
+            try {
+                if (JSON.parse(nav.value).position === "left")
+                    Nav.position = "left"
+            } catch (ignored) {
+            }
+        }, () => {})
+    }
+
+    property bool geometryRestored: false
+    property var normalGeometry: null
+    function restoreGeometry(pref) {
+        geometryRestored = true
+        if (!pref || shot.path)
+            return
+        let saved
+        try {
+            saved = JSON.parse(pref.value)
+        } catch (ignored) {
+            return
+        }
+        const screenWidth = Screen.desktopAvailableWidth || 1920
+        const screenHeight = Screen.desktopAvailableHeight || 1080
+        if (saved.width > 0 && saved.height > 0) {
+            width = Math.max(minimumWidth, Math.min(saved.width, screenWidth))
+            height = Math.max(minimumHeight, Math.min(saved.height, screenHeight))
+        }
+        if (saved.x !== undefined && saved.y !== undefined && saved.x < screenWidth - 80 && saved.y < screenHeight - 80) {
+            x = Math.max(0, saved.x)
+            y = Math.max(0, saved.y)
+        }
+        if (saved.maximized)
+            showMaximized()
+    }
+    function noteGeometry() {
+        if (!geometryRestored)
+            return
+        if (visibility === Window.Windowed)
+            normalGeometry = { x: x, y: y, width: width, height: height }
+        if (visibility === Window.Windowed || visibility === Window.Maximized)
+            geometrySave.restart()
+    }
+    onWidthChanged: noteGeometry()
+    onHeightChanged: noteGeometry()
+    onXChanged: noteGeometry()
+    onYChanged: noteGeometry()
+    onVisibilityChanged: noteGeometry()
+    Timer {
+        id: geometrySave
+        interval: 800
+        onTriggered: {
+            const value = Object.assign({}, window.normalGeometry || { width: window.width, height: window.height }, { maximized: window.visibility === Window.Maximized })
+            Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "window", value: JSON.stringify(value) }] }, () => {}, () => {})
+        }
+    }
+
+    function checkSetup() {
+        if (setupChecked || !Store.connected)
+            return
+        setupChecked = true
+        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+            const prefs = reply.prefs || []
+            const start = prefs.find(pref => pref.key === "ui.start")
+            if (!Daemon.page && !Daemon.link && start && Nav.section === "home") {
+                try {
+                    const id = JSON.parse(start.value)
+                    if (id !== "home" && Nav.destinations.some(item => item.id === id))
+                        Nav.destination(id)
+                } catch (ignored) {}
+            }
+            const done = prefs.some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
+            if (!done && !window.setupSkipped)
+                window.setupOpen = true
+            window.restoreGeometry(prefs.find(pref => pref.key === "window"))
+            const sort = prefs.find(pref => pref.key === "library_sort")
+            if (sort) {
+                try {
+                    Nav.librarySort = Object.assign({}, Nav.librarySort, JSON.parse(sort.value))
+                } catch (ignored) {}
+            }
+            const position = prefs.find(pref => pref.key === "nav_position")
+            if (window.navPinned)
+                return
+            if (position)
+                Nav.position = position.value === "left" ? "left" : "top"
+            else
+                window.adoptGpuiNav()
+        }, () => window.setupChecked = false)
+    }
+    Loader {
+        anchors.fill: parent
+        z: 30
+        active: window.setupOpen
+        sourceComponent: Setup {
+            step: window.setupStep
+            onFinished: window.setupOpen = false
+        }
+    }
+
+    Timer {
+        id: shot
+        property string path: ""
+        interval: 7000
+        running: path.length > 0
+        onTriggered: {
+            const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : frame
+            target.grabToImage(result => {
+                result.saveToFile(shot.path)
+                Overlay.overlay.grabToImage(top => {
+                    top.saveToFile(shot.path.replace(/\.png$/, "-overlay.png"))
+                    Qt.quit()
+                })
+            })
+        }
+    }
+
+    Palette { id: commandPalette }
+    ShortcutsSheet { id: shortcutsSheet }
+    UploadDialog { id: uploader }
+    PlaylistDetailsDialog { id: playlistDetails }
+    Shortcut {
+        sequence: StandardKey.SelectAll
+        enabled: !shortcutsSheet.recording && !window.typing && !!Nav.listFocus
+        onActivated: Nav.listFocus.all()
+    }
+
+    Connections {
+        target: Nav
+        function onPaletteRequested(query) { commandPalette.show(query) }
+        function onShortcutsRequested() { shortcutsSheet.open() }
+        function onUploadRequested() { uploader.start() }
+        function onDetailsRequested(playlist) { playlistDetails.start(playlist) }
+        function onFullScreenRequested() {
+            if (window.visibility === Window.FullScreen)
+                window.showNormal()
+            else
+                window.showFullScreen()
+        }
+        function onSectionReset() { window.showSection() }
+        function onBatchEditRequested(tracks) { editor.editAll(tracks) }
+        function onFileRequested(spec) {
+            filePicker.spec = spec
+            filePicker.title = spec.title || ""
+            filePicker.nameFilters = spec.nameFilters || []
+            filePicker.fileMode = spec.save ? FileDialog.SaveFile : FileDialog.OpenFile
+            filePicker.currentFolder = StandardPaths.writableLocation(StandardPaths.MusicLocation)
+            if (spec.name)
+                filePicker.selectedFile = filePicker.currentFolder + "/" + spec.name
+            filePicker.open()
+        }
+        function onMiniChanged() {
+            if (Nav.mini) {
+                miniLoader.active = true
+                if (UiPrefs.values.miniHidesMain)
+                    window.hide()
+            } else {
+                window.show()
+                window.raise()
+                window.requestActivate()
+                miniLoader.active = false
+            }
+        }
+    }
+
+    FileDialog {
+        id: filePicker
+        property var spec: ({})
+        onAccepted: {
+            const path = Api.localPath(selectedFile)
+            if (spec.done)
+                spec.done(path)
+        }
+    }
+
+    Loader {
+        id: miniLoader
+        active: false
+        sourceComponent: MiniPlayer {
+            visible: true
+            onExpand: Nav.mini = false
+        }
+    }
+
+    JobsTray {
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 16
+        anchors.bottomMargin: window.bottomInset + 16
+        z: 15
+        visible: !Nav.nowPlaying && !Nav.mini
+    }
+
+    SelectionBar {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: window.bottomInset + 16
+        z: 15
+    }
+
+    Toast {
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Nav.nowPlaying ? (Store.config.fullscreenUsePlayerBar ? window.bottomInset : 0) + 24 : window.bottomInset + 16 + (Nav.selectionCount > 0 ? 56 + 12 : 0)
+        Behavior on anchors.bottomMargin { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+        anchors.horizontalCenter: parent.horizontalCenter
+        z: 20
+    }
+
+    Menu {
+        id: menu
+        parent: Overlay.overlay
+    }
+
+    TextEdit {
+        id: clipboard
+        visible: false
+    }
+
+    Connections {
+        target: Nav
+        function onPromptRequested(spec) {
+            prompt.spec = spec
+            promptField.text = spec.value || ""
+            prompt.open()
+            if (spec.input)
+                promptField.forceActiveFocus()
+        }
+        function onEditRequested(track) { editor.edit(track) }
+        function onFolderRequested(done) {
+            folderPicker.done = done
+            folderPicker.open()
+        }
+    }
+
+    Dialog {
+        id: prompt
+        property var spec: ({})
+        icon: spec.icon || ""
+        title: spec.title || ""
+        function accept() {
+            if (spec.input && promptField.text.trim().length === 0)
+                return
+            const done = spec.done
+            const answer = promptField.text.trim()
+            prompt.close()
+            if (done)
+                done(answer)
+        }
+        AppText {
+            Layout.fillWidth: true
+            visible: !!prompt.spec.text
+            text: prompt.spec.text || ""
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.larger
+            wrapMode: Text.Wrap
+        }
+        TextInputField {
+            id: promptField
+            Layout.fillWidth: true
+            visible: !!prompt.spec.input
+            placeholder: prompt.spec.placeholder || ""
+            onCommitted: prompt.accept()
+        }
+        actions: [
+            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
+            TextButton {
+                text: prompt.spec.confirm || qsTr("OK")
+                disabled: !!prompt.spec.input && promptField.text.trim().length === 0
+                onClicked: prompt.accept()
+            }
+        ]
+    }
+
+    EditInfoDialog {
+        id: editor
+    }
+
+    FolderDialog {
+        id: folderPicker
+        property var done: null
+        onAccepted: {
+            const path = Api.localPath(selectedFolder)
+            if (done)
+                done(path)
+        }
+    }
+
+    Connections {
+        target: Plugins
+        function onAskRequested(action, target) {
+            ask.action = action
+            ask.target = target
+            answer.text = ""
+            ask.open()
+        }
+    }
+
+    Dialog {
+        id: ask
+        property var action: null
+        property var target: null
+        icon: "extension"
+        title: ask.action ? ask.action.label : ""
+        TextInputField {
+            id: answer
+            Layout.fillWidth: true
+            placeholder: ask.action && ask.action.ask ? ask.action.ask : ""
+            onCommitted: send.clicked()
+        }
+        actions: [
+            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: ask.close() },
+            TextButton {
+                id: send
+                text: qsTr("Run")
+                disabled: answer.text.length === 0
+                onClicked: {
+                    if (answer.text.length === 0)
+                        return
+                    ask.close()
+                    Plugins.run(ask.action, ask.target, answer.text)
+                }
+            }
+        ]
+    }
+
+    Rectangle {
+        id: offline
+        anchors.fill: parent
+        z: 30
+        color: Theme.surface
+        opacity: Store.connected ? 0 : 1
+        visible: opacity > 0
+        property bool stalled: false
+        property bool wasConnected: false
+        property bool copied: false
+        readonly property string reason: Daemon.base ? Daemon.status : Daemon.status || qsTr("Kopuz couldn't open its local endpoint.")
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }
+        Connections {
+            target: Store
+            function onConnectedChanged() {
+                offline.stalled = false
+                offline.copied = false
+                if (Store.connected)
+                    offline.wasConnected = true
+                else
+                    stall.restart()
+            }
+        }
+        Component.onCompleted: if (!Store.connected) stall.start()
+        Timer {
+            id: stall
+            interval: 8000
+            onTriggered: offline.stalled = !Store.connected
+        }
+        MouseArea { anchors.fill: parent; hoverEnabled: true }
+        ColumnLayout {
+            anchors.centerIn: parent
+            width: Math.min(460, parent.width - 48)
+            spacing: 18
+            Loading {
+                Layout.alignment: Qt.AlignHCenter
+                size: 64
+                visible: !offline.stalled
+            }
+            AppText {
+                Layout.fillWidth: true
+                visible: !offline.stalled
+                horizontalAlignment: Text.AlignHCenter
+                text: offline.wasConnected ? qsTr("Reconnecting to Kopuz…") : Daemon.status || qsTr("Starting Kopuz")
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.larger
+                wrapMode: Text.Wrap
+            }
+            EmptyState {
+                Layout.alignment: Qt.AlignHCenter
+                visible: offline.stalled
+                error: true
+                title: qsTr("Kopuz can't reach its background service")
+                detail: (offline.reason ? offline.reason + "\n\n" : "") + qsTr("It keeps trying on its own. If this lasts, quit any other Kopuz that is running, or start kopuzd yourself to see why it stops.")
+                actionLabel: offline.copied ? qsTr("Copied") : qsTr("Copy Details")
+                onAction: {
+                    Nav.copy([
+                        "Kopuz for Qt",
+                        "platform: " + Qt.platform.os,
+                        "endpoint: " + (Daemon.base ? "open" : "closed"),
+                        "was connected: " + offline.wasConnected,
+                        "status: " + (Daemon.status || "(none)"),
+                        "at: " + new Date().toISOString()
+                    ].join("\n"))
+                    offline.copied = true
+                }
+            }
+        }
+    }
+}

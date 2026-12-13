@@ -1,0 +1,173 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+Popup {
+    id: menu
+    property var entries: []
+    property int current: -1
+    onEntriesChanged: current = -1
+    onOpened: scroller.forceActiveFocus()
+
+    function step(by) {
+        if (entries.length === 0)
+            return
+        let next = current
+        for (let tries = 0; tries < entries.length; tries++) {
+            next = (next + by + entries.length) % entries.length
+            if (!entries[next].divider)
+                break
+        }
+        current = next
+    }
+
+    function run(index) {
+        const option = entries[index]
+        if (!option || option.divider)
+            return
+        const action = option.action
+        menu.close()
+        if (action)
+            Qt.callLater(action)
+    }
+
+    width: 248
+    padding: 8
+    modal: false
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    transformOrigin: Popup.TopLeft
+
+    enter: Transition {
+        NumberAnimation { property: "scale"; from: 0.85; to: 1; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.effects }
+    }
+    exit: Transition {
+        NumberAnimation { property: "scale"; to: 0.92; duration: Theme.anim.small; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standardAccel }
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.anim.small }
+    }
+
+    background: Rectangle {
+        radius: Theme.rounding.normal
+        color: Theme.surfaceContainer
+        border.width: 1
+        border.color: Theme.alpha(Theme.outlineVariant, 0.6)
+    }
+
+    property real maxHeight: Overlay.overlay ? Overlay.overlay.height - 2 * margins : 600
+    margins: 8
+    height: Math.min(implicitHeight, maxHeight)
+
+    contentItem: Flickable {
+        id: scroller
+        implicitHeight: column.implicitHeight
+        contentHeight: column.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentHeight > height
+        property Wheel wheel: Wheel { flick: scroller }
+        focus: true
+        Accessible.role: Accessible.PopupMenu
+        Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Right].indexOf(event.key) >= 0
+        Keys.onDownPressed: menu.step(1)
+        Keys.onUpPressed: menu.step(-1)
+        Keys.onTabPressed: menu.step(1)
+        Keys.onBacktabPressed: menu.step(-1)
+        Keys.onReturnPressed: menu.run(menu.current)
+        Keys.onEnterPressed: menu.run(menu.current)
+        Keys.onSpacePressed: menu.run(menu.current)
+        Keys.onRightPressed: if (menu.current >= 0 && menu.entries[menu.current].submenu) menu.run(menu.current)
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Home) {
+                menu.current = -1
+                menu.step(1)
+                event.accepted = true
+            } else if (event.key === Qt.Key_End) {
+                menu.current = 0
+                menu.step(-1)
+                event.accepted = true
+            }
+        }
+
+        ColumnLayout {
+            id: column
+            width: scroller.width
+            spacing: 0
+
+            Repeater {
+                model: menu.entries
+                delegate: Loader {
+                    required property var modelData
+                    required property int index
+                    property int position: index
+                    Layout.fillWidth: true
+                    sourceComponent: modelData.divider ? divider : entry
+                    property var option: modelData
+                }
+            }
+        }
+    }
+
+    Component {
+        id: divider
+        Item {
+            implicitHeight: 9
+            Rectangle {
+                anchors.centerIn: parent
+                width: parent.width - 8
+                height: 1
+                color: Theme.outlineVariant
+            }
+        }
+    }
+
+    Component {
+        id: entry
+        Item {
+            implicitHeight: 42
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.rounding.small
+                color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
+                StateLayer {
+                    focusable: false
+                    radius: parent.radius
+                    label: option.label || ""
+                    role: Accessible.MenuItem
+                    onActivated: menu.run(position)
+                }
+            }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 12
+                Icon {
+                    visible: !!option.icon
+                    name: option.icon || ""
+                    size: 20
+                    color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurfaceVariant
+                }
+                AppText {
+                    Layout.fillWidth: true
+                    text: option.label || ""
+                    color: option.checked ? Theme.m3onSecondaryContainer : option.destructive ? Theme.error : Theme.m3onSurface
+                    font.pixelSize: Theme.font.normal
+                    elide: Text.ElideRight
+                }
+                Icon {
+                    visible: !!option.submenu
+                    name: "chevron_right"
+                    size: 18
+                    color: Theme.m3onSurfaceVariant
+                }
+                Icon {
+                    visible: !!option.checked
+                    name: "check"
+                    size: 18
+                    color: Theme.m3onSecondaryContainer
+                }
+            }
+        }
+    }
+}

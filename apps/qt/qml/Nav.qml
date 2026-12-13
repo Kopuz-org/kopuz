@@ -1,0 +1,776 @@
+pragma Singleton
+import QtQuick
+import Kopuz
+
+QtObject {
+    id: nav
+    property string section: "home"
+    property string query: ""
+    property string pane: ""
+    property bool canPair: false
+    property bool paired: false
+    onPaneChanged: if (!pane || pane === "panels") paired = false
+
+    function paneOpen(name) {
+        return pane === name || (paired && canPair && (name === "queue" || name === "lyrics"))
+    }
+    property string settings: "general"
+    property string libraryTab: "songs"
+    property var librarySort: ({ songs: { sort: "TRACK_SORT_TITLE", reverse: false }, albums: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false }, artists: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } })
+    function setLibrarySort(tab, value) {
+        const next = Object.assign({}, librarySort)
+        next[tab] = value
+        librarySort = next
+        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "library_sort", value: JSON.stringify(next) }] }, () => {}, () => {})
+    }
+    property bool nowPlaying: false
+    property string position: "top"
+    property bool sidebarHidden: false
+    readonly property var destinations: UiPrefs.ordered([
+        { id: "home", icon: "home", label: Api.t("home") },
+        { id: "discover", icon: "sparkle", label: Api.t("discover") },
+        { id: "search", icon: "search", label: Api.t("search") },
+        { id: "library", icon: "library", label: Api.t("library") },
+        { id: "radio", icon: "radio", label: Api.t("radio") },
+        { id: "stats", icon: "stats", label: qsTr("Listening") },
+        { id: "downloads", icon: "download", label: Api.t("downloads") },
+        { id: "playlists", icon: "playlist", label: Api.t("playlists") },
+        { id: "favorites", icon: "favorite", label: Api.t("favorites") }
+    ], UiPrefs.values.navOrder)
+    readonly property var visibleDestinations: destinations.filter(item =>
+        !UiPrefs.values.hiddenNav.includes(item.id) && (item.id !== "discover" || Store.capabilities.discover))
+
+    function destination(id) {
+        if (id === "favorites" || id === "playlists") {
+            libraryTab = id
+            go("library")
+        } else {
+            go(id)
+        }
+    }
+
+
+    function setPosition(value) {
+        position = value
+        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "nav_position", value: value }] }, () => {}, () => {})
+    }
+
+    property int depth: 1
+    readonly property bool canGoBack: depth > 1 || previousSections.length > 0
+    signal focusSearchRequested
+    signal setupRequested
+    property var sourcePage: null
+
+    signal pushRequested(string page, var properties)
+    signal backRequested
+    signal menuRequested(var entries, point point)
+    signal copyRequested(string text)
+    signal promptRequested(var spec)
+    signal editRequested(var track)
+    signal folderRequested(var done)
+
+    property point menuPoint: Qt.point(0, 0)
+
+    function submenu(entries) {
+        menuRequested(entries, menuPoint)
+    }
+
+    function prompt(spec) {
+        promptRequested(spec)
+    }
+
+    function newPlaylist(tracks) {
+        prompt({
+            title: qsTr("New playlist"),
+            icon: "playlist_add",
+            placeholder: Api.t("source_name"),
+            confirm: Api.t("create"),
+            input: true,
+            done: name => Api.call("CreatePlaylist", { name: name, keys: (tracks || []).map(track => track.key) }, reply => {
+                Store.raise(qsTr("Created %1").arg(name))
+                if (reply.id)
+                    nav.open("PlaylistPage", { playlistId: reply.id, title: name })
+            })
+        })
+    }
+
+    function addToPlaylist(tracks) {
+        const entries = [{ label: qsTr("New playlist…"), icon: "add", action: () => nav.newPlaylist(tracks) }]
+        if (Store.playlists.length > 0)
+            entries.push({ divider: true })
+        for (const playlist of Store.playlists)
+            entries.push({ label: playlist.name, icon: "playlist", action: () => Api.call("AddPlaylistTracks", { id: playlist.id, keys: tracks.map(track => track.key) }, () => Store.raise(qsTr("Added to %1").arg(playlist.name))) })
+        submenu(entries)
+    }
+
+    function rate(track) {
+        const entries = []
+        for (let stars = 0; stars <= 5; stars++) {
+            const count = stars
+            entries.push({ label: count === 0 ? Api.t("library_group_none") : "★".repeat(count) + "☆".repeat(5 - count), action: () => Api.call("SetStarRating", { key: track.key, stars: count }) })
+        }
+        submenu(entries)
+    }
+
+    function download(tracks) {
+        Api.call("StartDownloads", { keys: tracks.map(track => track.key) }, () => Store.raise(tracks.length === 1 ? qsTr("Downloading %1").arg(tracks[0].title) : qsTr("Downloading %1 songs").arg(tracks.length)))
+    }
+
+    function ripAudio(tracks) {
+        folderRequested(folder => Api.call("RipAudio", { keys: tracks.map(track => track.key), outputDir: folder }))
+    }
+
+    function copyLink(track) {
+        Api.call("GetTrackWebUrl", { key: track.key }, reply => nav.copy(reply.url || track.artist + " - " + track.title, qsTr("Copied")))
+    }
+
+    function rowTarget(item) {
+        if (!item)
+            return null
+        if (item.open !== undefined || item.play !== undefined)
+            return item
+        for (const child of item.children)
+            if (child.open !== undefined || child.play !== undefined)
+                return child
+        return null
+    }
+
+    function activateRow(item, modifiers) {
+        const target = rowTarget(item)
+        if (!target)
+            return
+        if (target.track && (modifiers & Qt.ShiftModifier))
+            Store.enqueue([target.track], true)
+        else if (target.track && (modifiers & Qt.ControlModifier))
+            Store.enqueue([target.track], false)
+        else if (target.open !== undefined)
+            target.open()
+        else
+            target.play()
+    }
+
+    function rowMenu(item) {
+        const target = rowTarget(item)
+        if (target && target.menu !== undefined)
+            target.menu(target.width / 2, Math.min(target.height, 48) / 2)
+    }
+
+    function noticesMenu() {
+        Store.unreadNotices = 0
+        if (Store.notices.length === 0)
+            return [{ label: Api.t("notifications_empty"), icon: "notifications" }]
+        const entries = Store.notices.slice(0, 20).map(notice => ({
+            label: Qt.formatTime(new Date(notice.at), "hh:mm") + "  " + notice.text,
+            icon: notice.level === "NOTICE_LEVEL_ERROR" ? "error" : "info",
+            action: () => nav.copy(notice.text, qsTr("Copied"))
+        }))
+        entries.push({ divider: true }, { label: qsTr("Clear All"), icon: "clear_all", action: () => Store.notices = [] })
+        return entries
+    }
+
+    function headerMenu(entries) {
+        return entries.filter(entry => !entry.hero).filter((entry, index, all) => !(entry.divider && (index === 0 || index === all.length - 1 || all[index - 1].divider)))
+    }
+
+    function playlistMenu(playlist) {
+        const context = { playlist: { id: playlist.id } }
+        const entries = [
+            { label: Api.t("play"), icon: "play", hero: true, action: () => Store.play(context) },
+            { label: Api.t("shuffle"), icon: "shuffle", hero: true, action: () => Store.play(context, null, true) },
+            { label: Api.t("play_next"), icon: "queue", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_PLAY_NEXT", context: context }) },
+            { label: Api.t("add_to_queue"), icon: "playlist", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context: context }) }
+        ]
+        if (Store.capabilities.playlistRadio)
+            entries.push({ label: qsTr("Start Station"), icon: "radio", hero: true, action: () => Store.play({ playlistRadio: { id: playlist.id } }) })
+        entries.push({ divider: true }, { label: Store.isPinned("playlist", playlist.id) ? qsTr("Unpin from Sidebar") : qsTr("Pin to Sidebar"), icon: "star", action: () => Store.togglePin({ kind: "playlist", id: playlist.id, title: playlist.name }) })
+        if (Store.canEditPlaylists)
+            entries.push({ label: qsTr("Change Cover…"), icon: "edit", action: () => nav.pickArtwork({ playlist: playlist.id }) })
+        if ((playlist.trackKeys || []).length > 0)
+            entries.push({ label: qsTr("Export as M3U…"), icon: "save", action: () => nav.exportPlaylist(playlist) })
+        if (Store.capabilities.sync)
+            entries.push({ label: Api.t("refresh"), icon: "refresh", action: () => Api.call("RefreshPlaylist", { id: playlist.id }, () => Store.raise(qsTr("Refreshing %1").arg(playlist.name))) })
+        if (Store.canEditPlaylists) {
+            const folder = nav.folderOf(playlist.id)
+            const moves = Store.playlistFolders.filter(item => !folder || item.id !== folder.id)
+                .map(item => ({ label: item.name, icon: "folder", action: () => Api.call("MovePlaylist", { playlistId: playlist.id, folderId: item.id }) }))
+            moves.push({ label: qsTr("New Folder…"), icon: "add", action: () => nav.newPlaylistFolder(playlist) })
+            entries.push({ label: Api.t("move_to_folder"), icon: "folder", submenu: true, action: () => nav.submenu(moves) })
+            if (folder)
+                entries.push({ label: qsTr("Remove from %1").arg(folder.name), icon: "remove", action: () => Api.call("MovePlaylist", { playlistId: playlist.id }) })
+            entries.push({ divider: true })
+            if (Store.capabilities.playlistDetails)
+                entries.push({ label: qsTr("Edit Details…"), icon: "edit", action: () => nav.detailsRequested(playlist) })
+            else entries.push({ label: qsTr("Rename…"), icon: "edit", action: () => nav.prompt({
+                title: qsTr("Rename playlist"),
+                icon: "edit",
+                value: playlist.name,
+                placeholder: Api.t("source_name"),
+                confirm: qsTr("Rename"),
+                input: true,
+                done: name => Api.call("RenamePlaylist", { id: playlist.id, name: name })
+            }) })
+            entries.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, action: () => nav.prompt({
+                title: qsTr("Delete %1?").arg(playlist.name),
+                icon: "delete",
+                text: qsTr("The playlist goes; its songs stay in your library."),
+                confirm: Api.t("delete"),
+                destructive: true,
+                done: () => Api.call("DeletePlaylist", { id: playlist.id })
+            }) })
+        }
+        return entries
+    }
+
+    function copy(text, notice) {
+        copyRequested(text)
+        if (notice)
+            Store.raise(notice)
+    }
+
+    function menu(entries, item, x, y) {
+        menuPoint = item.mapToItem(null, x, y)
+        menuRequested(entries, menuPoint)
+    }
+
+    function catalogEntries(actions) {
+        const refs = Store.marked(actions || {})
+        const entries = []
+        const caps = Store.capabilities
+        if (caps.rate && refs.rateRef && !(caps.save && refs.rateRef === refs.saveRef)) {
+            const liked = refs.rating === "RATING_LIKE"
+            const disliked = refs.rating === "RATING_DISLIKE"
+            entries.push({ label: liked ? qsTr("Remove Like") : Api.t("catalog_like"), icon: liked ? "favorite" : "favorite_border", action: () => Store.rateItem(refs.rateRef, liked ? "RATING_NONE" : "RATING_LIKE") })
+            entries.push({ label: disliked ? qsTr("Remove Dislike") : Api.t("catalog_dislike"), icon: "remove", action: () => Store.rateItem(refs.rateRef, disliked ? "RATING_NONE" : "RATING_DISLIKE") })
+        }
+        if (caps.save && refs.saveRef)
+            entries.push({ label: refs.saved ? Api.t("remove_from_library") : qsTr("Save to Library"), icon: refs.saved ? "check" : "add", action: () => Store.saveItem(refs.saveRef, !refs.saved) })
+        if (caps.follow && refs.followRef)
+            entries.push({ label: refs.followed ? Api.t("catalog_unfollow") : Api.t("catalog_follow"), icon: "person", action: () => Store.followArtist(refs.followRef, !refs.followed) })
+        if (caps.removeFromHistory && refs.historyToken)
+            entries.push({ label: qsTr("Remove from History"), icon: "history", action: () => Api.call("RemoveFromHistory", { token: refs.historyToken }, () => {
+                Store.raise(qsTr("Removed from history"))
+                Store.bump(["TABLE_RECENTS"])
+            }) })
+        return entries
+    }
+
+    function catalogMenu(item) {
+        if (item.track && (item.kind === "CATALOG_ITEM_TRACK" || item.kind === "CATALOG_ITEM_EPISODE" || item.kind === "CATALOG_ITEM_VIDEO"))
+            return trackMenu(item.track, null, item.actions)
+        const entries = [{ label: Api.t("palette_hint_open"), icon: "open_full", action: () => nav.openItem(item) }]
+        const own = catalogEntries(item.actions)
+        if (own.length > 0)
+            entries.push({ divider: true }, ...own)
+        if (item.webUrl)
+            entries.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => nav.copy(item.webUrl, qsTr("Copied")) })
+        return entries
+    }
+
+    function trackMenu(track, play, actions) {
+        const entries = [
+            { label: Api.t("play"), icon: "play", action: play || (() => Store.playTracks([track], 0)) },
+            { label: Api.t("play_next"), icon: "queue", action: () => Store.enqueue([track], true) },
+            { label: Api.t("add_to_queue"), icon: "playlist", action: () => Store.enqueue([track], false) }
+        ]
+        if (Store.capabilities.trackRadio)
+            entries.push({ label: qsTr("Start Station"), icon: "radio", action: () => Store.play({ trackRadio: { key: track.key } }) })
+        if (Store.capabilities.sonicPath) {
+            if (Store.sonicFrom && Store.sonicFrom.key !== track.key)
+                entries.push({ label: qsTr("Sonic Path from %1 to Here").arg(Store.sonicFrom.title), icon: "graphic_eq", action: () => {
+                    Store.play({ sonicPath: { from: Store.sonicFrom.key, to: track.key } }, 0)
+                    Store.sonicFrom = null
+                } })
+            entries.push({ label: qsTr("Start Sonic Path Here"), icon: "graphic_eq", action: () => {
+                Store.sonicFrom = { key: track.key, title: track.title }
+                Store.raise(qsTr("Now pick the song to end on"))
+            } })
+        }
+        entries.push({ divider: true })
+        const favorite = Store.isFavorite(track.key)
+        entries.push({ label: favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites"), icon: favorite ? "favorite" : "favorite_border", action: () => Store.setFavorite(track.key, !favorite) })
+        entries.push(...catalogEntries(actions || track.actions))
+        if (Store.capabilities.ratings)
+            entries.push({ label: Api.t("library_column_rating"), icon: "star", submenu: true, action: () => nav.rate(track) })
+        if (Store.canEditPlaylists)
+            entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist([track]) })
+        if (Store.capabilities.dontRecommend)
+            entries.push({ label: Api.t("dont_recommend"), icon: "remove", action: () => Api.call("DontRecommend", { key: track.key }, () => Store.raise(qsTr("You'll hear less like this"))) })
+        entries.push({ divider: true })
+        if (track.albumId)
+            entries.push({ label: qsTr("Go to Album"), icon: "album", action: () => nav.openAlbum(track.albumId, track.album) })
+        if ((track.credits || []).some(credit => credit.key))
+            entries.push({ label: qsTr("Go to Artist"), icon: "person", action: () => nav.openArtistOf(track) })
+        const more = []
+        more.push({ label: Store.capabilities.editTags ? qsTr("Edit Info…") : qsTr("Song Info"), icon: Store.capabilities.editTags ? "edit" : "info", action: () => nav.editRequested(track) })
+        if (Store.capabilities.downloads) {
+            if (track.offline)
+                more.push({ label: Api.t("remove_download"), icon: "delete", action: () => Api.call("RemoveDownload", { key: track.key }) })
+            else
+                more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.download([track]) })
+        }
+        if (Store.capabilities.ripAudio)
+            more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.ripAudio([track]) })
+        if (Hub.room)
+            more.push({ label: qsTr("Add to Jam"), icon: "group", action: () => Hub.enqueue([track.key]) })
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: !!Store.capabilities.deleteFromDisk, action: () => nav.deleteTracks([track]) })
+        entries.push({ divider: true }, ...more)
+        entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: [track.key] }))
+        entries.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => nav.copyLink(track) })
+        return entries
+    }
+
+    function albumMenu(album) {
+        const context = { album: { id: album.id } }
+        const entries = [
+            { label: Api.t("play"), icon: "play", action: () => Store.play(context) },
+            { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play(context, null, true) },
+            { label: Api.t("play_next"), icon: "queue", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_PLAY_NEXT", context: context }) },
+            { label: Api.t("add_to_queue"), icon: "playlist", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context: context }) }
+        ]
+        if (Store.capabilities.albumRadio)
+            entries.push({ label: qsTr("Start Station"), icon: "radio", action: () => Store.play({ albumRadio: { id: album.id } }) })
+        if (Store.canEditPlaylists)
+            entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.albumTracks(album, tracks => nav.addToPlaylist(tracks)) })
+        entries.push({ label: Store.isPinned("album", album.id) ? qsTr("Unpin from Sidebar") : qsTr("Pin to Sidebar"), icon: "star", action: () => Store.togglePin({ kind: "album", id: album.id, title: album.title, subtitle: album.artist }) })
+        if (album.artistKey)
+            entries.push({ divider: true }, { label: qsTr("Go to Artist"), icon: "person", action: () => nav.openArtist(album.artistKey, album.artist) })
+        const more = []
+        if (Store.capabilities.downloads) {
+            more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.albumTracks(album, tracks => nav.download(tracks)) })
+            more.push({ label: Api.t("remove_download"), icon: "remove", action: () => nav.albumTracks(album, tracks => tracks.filter(track => track.offline).forEach(track => Api.call("RemoveDownload", { key: track.key }))) })
+        }
+        if (Store.capabilities.ripAudio)
+            more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.albumTracks(album, tracks => nav.ripAudio(tracks)) })
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Edit Info…"), icon: "edit", action: () => nav.albumTracks(album, tracks => nav.batchEditRequested(tracks)) })
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Change Cover…"), icon: "edit", action: () => nav.pickArtwork({ album: album.id }) }, { label: qsTr("Remove Cover"), icon: "remove", action: () => nav.removeArtwork({ album: album.id }) })
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: !!Store.capabilities.deleteFromDisk, action: () => nav.deleteAlbum(album) })
+        if (more.length > 0)
+            entries.push({ divider: true }, ...more)
+        entries.push(...Plugins.menuEntries("ACTION_PLACE_ALBUM", { album: album.id }))
+        entries.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => Api.call("GetAlbumWebUrl", { id: album.id }, reply => {
+            if (reply.url)
+                nav.copy(reply.url, qsTr("Copied"))
+            else
+                Store.raise(Api.t("share_no_album_page"))
+        }) })
+        return entries
+    }
+
+    property var previousSections: []
+    property var trail: []
+    property var ahead: []
+    readonly property bool canGoForward: ahead.length > 0
+
+    property bool mini: false
+
+    property var selection: null
+    readonly property int selectionCount: selection ? selection.count : 0
+
+    property var listFocus: null
+
+    function take(owner) {
+        if (selection && selection !== owner)
+            selection.clear()
+        selection = owner
+    }
+
+    function clearSelection() {
+        if (selection)
+            selection.clear()
+    }
+
+    signal paletteRequested(string query)
+    signal shortcutsRequested
+    signal fullScreenRequested
+    signal fileRequested(var spec)
+    signal batchEditRequested(var tracks)
+    signal uploadRequested
+    signal detailsRequested(var playlist)
+
+    function forward() {
+        if (ahead.length === 0)
+            return
+        const next = ahead[0]
+        ahead = ahead.slice(1)
+        if (next.section) {
+            rememberSection()
+            restoreSection(next)
+            return
+        }
+        trail = trail.concat([next])
+        nowPlaying = false
+        pushRequested(next.page, next.properties)
+    }
+
+    readonly property var speeds: [0.5, 0.75, 1, 1.25, 1.5, 2]
+    function speedMenu() {
+        return speeds.map(speed => ({ label: speed + "×", checked: Math.abs(Store.speed - speed) < 0.01, action: () => Store.setSpeed(speed) }))
+    }
+
+    function sleepMenu() {
+        const entries = [{ label: Api.t("crossfade_off"), checked: !Store.sleepArmed, action: () => Store.setSleep(0) }]
+        for (const minutes of [5, 15, 30, 45, 60])
+            entries.push({ label: Api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes), checked: Store.sleepMinutes === minutes, action: () => Store.setSleep(minutes) })
+        entries.push({ label: qsTr("End of song"), checked: Store.sleepEndOfTrack, action: () => Store.setSleep(-1) })
+        return entries
+    }
+
+    function playbackMenu() {
+        const left = Store.sleepArmed && !Store.sleepEndOfTrack ? Math.max(1, Math.ceil((Store.sleepAt - Date.now()) / 60000)) : 0
+        return [
+            { label: qsTr("Speed: %1×").arg(Store.speed), icon: "timer", submenu: true, action: () => nav.submenu(nav.speedMenu()) },
+            { label: Store.sleepEndOfTrack ? qsTr("Sleep after this song") : left > 0 ? qsTr("Sleep in %1 min").arg(left) : qsTr("Sleep Timer"), icon: "timer", submenu: true, action: () => nav.submenu(nav.sleepMenu()) },
+            { label: qsTr("Mini Player"), icon: "unfold", action: () => nav.mini = true }
+        ]
+    }
+
+    function createMenu() {
+        const entries = [
+            { label: qsTr("New Playlist…"), icon: "playlist_add", action: () => nav.newPlaylist([]) },
+            { label: qsTr("New Folder…"), icon: "folder", action: () => nav.newPlaylistFolder() },
+            { label: qsTr("Import Playlist…"), icon: "open_new", submenu: true, action: () => nav.importPlaylist() }
+        ]
+        if (Store.capabilities.uploads)
+            entries.push({ label: qsTr("Upload Music…"), icon: "open_new", action: () => nav.uploadRequested() })
+        return entries
+    }
+
+    function newPlaylistFolder(playlist) {
+        prompt({
+            title: qsTr("New folder"),
+            icon: "folder",
+            placeholder: Api.t("source_name"),
+            confirm: Api.t("create"),
+            input: true,
+            done: name => Api.call("CreatePlaylistFolder", { name: name }, reply => {
+                if (playlist && reply.id)
+                    Api.call("MovePlaylist", { playlistId: playlist.id, folderId: reply.id })
+            })
+        })
+    }
+
+    function folderOf(playlistId) {
+        return Store.playlistFolders.find(folder => (folder.playlistIds || []).indexOf(playlistId) >= 0) || null
+    }
+
+    function folderMenu(folder) {
+        return [
+            { label: qsTr("Rename…"), icon: "edit", action: () => nav.prompt({
+                title: qsTr("Rename folder"), icon: "edit", value: folder.name, placeholder: Api.t("source_name"), confirm: qsTr("Rename"), input: true,
+                done: name => Api.call("RenamePlaylistFolder", { id: folder.id, name: name })
+            }) },
+            { label: qsTr("Delete…"), icon: "delete", destructive: true, action: () => nav.prompt({
+                title: qsTr("Delete %1?").arg(folder.name), icon: "delete", text: qsTr("The folder goes; its playlists stay."), confirm: Api.t("delete"), destructive: true,
+                done: () => Api.call("DeletePlaylistFolder", { id: folder.id })
+            }) }
+        ]
+    }
+
+    function announceImport(reply) {
+        const missing = (reply.missing || []).length
+        Store.raise(missing === 0 ? qsTr("Imported %1 songs").arg(reply.matched || 0) : qsTr("Imported %1 songs, %2 not found").arg(reply.matched || 0).arg(missing))
+        if (Store.capabilities.sync)
+            Store.startJob("JOB_KIND_PLAYLIST_SYNC")
+        if (reply.id)
+            Store.loadPlaylists()
+    }
+
+    function importPlaylist() {
+        const entries = [{ label: qsTr("From a File (M3U or CSV)…"), icon: "folder", action: () => fileRequested({
+            title: qsTr("Import playlist"), nameFilters: [qsTr("Playlists (*.m3u *.m3u8 *.csv)"), qsTr("All files (*)")],
+            done: path => {
+                const text = Daemon.readText(path)
+                if (!text) {
+                    Store.raise(qsTr("Couldn't read %1").arg(path), "NOTICE_LEVEL_ERROR")
+                    return
+                }
+                const file = path.split("/").pop()
+                const name = file.replace(/\.[^.]*$/, "") || qsTr("Imported playlist")
+                if (/\.csv$/i.test(file))
+                    Api.call("ImportExternalPlaylist", { csv: { name: name, text: text } }, nav.announceImport)
+                else
+                    Api.call("ImportPlaylist", { name: name, m3u: text, baseDir: path.slice(0, path.length - file.length - 1) }, nav.announceImport)
+            }
+        }) }, { label: qsTr("From a Link…"), icon: "link", action: () => nav.prompt({
+            title: qsTr("Import a playlist link"), icon: "link", text: qsTr("A public Spotify playlist or album link."), placeholder: "https://", confirm: Api.t("import"), input: true,
+            done: link => Api.call("ImportExternalPlaylist", { link: link }, nav.announceImport)
+        }) }]
+        submenu(entries)
+    }
+
+    function exportPlaylist(playlist) {
+        const name = (playlist.name || "playlist").replace(/[\/\\:*?"<>|]/g, "_").trim() || "playlist"
+        fileRequested({
+            save: true, title: qsTr("Export playlist"), name: name + ".m3u8", nameFilters: [qsTr("Playlists (*.m3u8 *.m3u)")],
+            done: path => Api.call("GetTracksByKeys", { keys: playlist.trackKeys || [] }, reply => {
+                let text = "#EXTM3U\n"
+                for (const track of reply.items || []) {
+                    const seconds = track.durationMs ? Math.floor(track.durationMs / 1000) : -1
+                    text += "#EXTINF:" + seconds + "," + track.artist + " - " + track.title + "\n"
+                    text += (track.key.startsWith("/") ? track.key : "# " + track.key) + "\n"
+                }
+                const error = Daemon.writeText(path, text)
+                Store.raise(error ? error : qsTr("Exported %1 songs").arg((reply.items || []).length), error ? "NOTICE_LEVEL_ERROR" : "NOTICE_LEVEL_INFO")
+            })
+        })
+    }
+
+    function downloadUrl() {
+        prompt({
+            title: qsTr("Download from a link"), icon: "download", placeholder: "https://", confirm: Api.t("downloader_download"), input: true,
+            done: url => Api.call("GetDownloadFormats", {}, reply => {
+                const format = reply.defaultFormat || ((reply.options || [])[0] || {}).value || ""
+                Api.call("DownloadUrl", { url: url, format: format }, () => Store.raise(qsTr("Download started")))
+            })
+        })
+    }
+
+    function deleteTracks(tracks) {
+        const one = tracks.length === 1
+        const ask = disk => prompt({
+            title: one ? qsTr("Delete %1?").arg(tracks[0].title) : qsTr("Delete %1 songs?").arg(tracks.length),
+            icon: "delete",
+            text: disk ? qsTr("The files are removed from your disk. This can't be undone.") : qsTr("They leave the library; the files stay where they are."),
+            confirm: Api.t("delete"),
+            destructive: true,
+            done: () => Api.call("DeleteTracks", { keys: tracks.map(track => track.key), fromDisk: disk }, () => Store.raise(one ? qsTr("Deleted %1").arg(tracks[0].title) : qsTr("Deleted %1 songs").arg(tracks.length)))
+        })
+        if (!Store.capabilities.deleteFromDisk) {
+            ask(false)
+            return
+        }
+        submenu([
+            { label: qsTr("Remove from Library…"), icon: "remove", action: () => ask(false) },
+            { label: qsTr("Delete from Disk…"), icon: "delete", destructive: true, action: () => ask(true) }
+        ])
+    }
+
+    function deleteAlbum(album) {
+        const ask = disk => prompt({
+            title: qsTr("Delete %1?").arg(album.title || qsTr("this album")),
+            icon: "delete",
+            text: disk ? qsTr("The album's files are removed from your disk. This can't be undone.") : qsTr("It leaves the library; the files stay where they are."),
+            confirm: Api.t("delete"),
+            destructive: true,
+            done: () => Api.call("DeleteAlbum", { id: album.id, fromDisk: disk }, () => {
+                Store.raise(qsTr("Deleted %1").arg(album.title || ""))
+                nav.back()
+            })
+        })
+        if (!Store.capabilities.deleteFromDisk) {
+            ask(false)
+            return
+        }
+        submenu([
+            { label: qsTr("Remove from Library…"), icon: "remove", action: () => ask(false) },
+            { label: qsTr("Delete from Disk…"), icon: "delete", destructive: true, action: () => ask(true) }
+        ])
+    }
+
+    function albumTracks(album, done) {
+        Api.all("GetAlbumTracks", { id: album.id }, reply => ({ items: reply.items || [], total: reply.total || 0 }), done)
+    }
+
+    function tracksMenu(tracks, clear) {
+        const keys = tracks.map(track => track.key)
+        const done = () => { if (clear) clear() }
+        const entries = [
+            { label: qsTr("Play %1 Songs").arg(tracks.length), icon: "play", action: () => { Store.playTracks(tracks, 0); done() } },
+            { label: Api.t("shuffle"), icon: "shuffle", action: () => { Store.playTracks(tracks, Math.floor(Math.random() * tracks.length), true); done() } },
+            { label: Api.t("play_next"), icon: "queue", action: () => { Store.enqueue(tracks, true); done() } },
+            { label: Api.t("add_to_queue"), icon: "playlist", action: () => { Store.enqueue(tracks, false); done() } },
+            { divider: true },
+            { label: Api.t("add_to_favorites"), icon: "favorite", action: () => { keys.forEach(key => Store.setFavorite(key, true)); done() } },
+            { label: Api.t("remove_from_favorites"), icon: "favorite_border", action: () => { keys.forEach(key => Store.setFavorite(key, false)); done() } }
+        ]
+        if (Store.canEditPlaylists)
+            entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist(tracks) })
+        if (Store.capabilities.ratings)
+            entries.push({ label: Api.t("library_column_rating"), icon: "star", submenu: true, action: () => nav.rateAll(tracks) })
+        const more = []
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Edit Info…"), icon: "edit", action: () => nav.batchEditRequested(tracks) })
+        if (Store.capabilities.downloads)
+            more.push({ label: Api.t("downloader_download"), icon: "download", action: () => { nav.download(tracks); done() } })
+        if (Store.capabilities.ripAudio)
+            more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.ripAudio(tracks) })
+        if (Hub.room)
+            more.push({ label: qsTr("Add to Jam"), icon: "group", action: () => Hub.enqueue(keys) })
+        if (Store.capabilities.editTags)
+            more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: Store.capabilities.deleteFromDisk, action: () => nav.deleteTracks(tracks) })
+        if (more.length > 0)
+            entries.push({ divider: true }, ...more)
+        entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: keys }))
+        return entries
+    }
+
+    function rateAll(tracks) {
+        const entries = []
+        for (let stars = 0; stars <= 5; stars++) {
+            const count = stars
+            entries.push({ label: count === 0 ? Api.t("library_group_none") : "★".repeat(count) + "☆".repeat(5 - count), action: () => tracks.forEach(track => Api.call("SetStarRating", { key: track.key, stars: count })) })
+        }
+        submenu(entries)
+    }
+
+    function artistMenu(artist) {
+        const key = artist.key || artist.id
+        const context = { artistKey: key }
+        const entries = [
+            { label: Api.t("play"), icon: "play", hero: true, action: () => Store.play(context) },
+            { label: Api.t("shuffle"), icon: "shuffle", hero: true, action: () => Store.play(context, null, true) },
+            { label: Api.t("play_next"), icon: "queue", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_PLAY_NEXT", context: context }) },
+            { label: Api.t("add_to_queue"), icon: "playlist", action: () => Api.call("SetQueue", { mode: "QUEUE_MODE_APPEND", context: context }) }
+        ]
+        if (Store.capabilities.artistRadio)
+            entries.push({ label: qsTr("Start Station"), icon: "radio", hero: true, action: () => Store.play({ artistRadio: { key: key } }) })
+        entries.push({ label: Store.isPinned("artist", key) ? qsTr("Unpin from Sidebar") : qsTr("Pin to Sidebar"), icon: "star", action: () => Store.togglePin({ kind: "artist", id: key, title: artist.name || "" }) })
+        if (Store.capabilities.follow)
+            entries.push({ divider: true }, { label: Api.t("catalog_follow"), icon: "person", action: () => Api.call("Follow", { artistRef: key, follow: true }, () => Store.raise(qsTr("Following %1").arg(artist.name || ""))) },
+                { label: Api.t("catalog_unfollow"), icon: "remove", action: () => Api.call("Follow", { artistRef: key, follow: false }, () => Store.raise(qsTr("Unfollowed %1").arg(artist.name || ""))) })
+        entries.push({ divider: true }, { label: qsTr("Change Picture…"), icon: "edit", action: () => nav.pickArtwork({ artistKey: key }) }, { label: qsTr("Find a Picture"), icon: "refresh", action: () => Api.call("RefreshArtistArtwork", { keys: [key] }, () => Store.raise(qsTr("Looking for a picture"))) }, { label: qsTr("Remove Picture"), icon: "remove", action: () => nav.removeArtwork({ artistKey: key }) })
+        entries.push(...Plugins.menuEntries("ACTION_PLACE_ARTIST", { artist: key }))
+        return entries
+    }
+
+    function pickArtwork(target) {
+        fileRequested({
+            title: qsTr("Pick an image"), nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp)")],
+            done: path => {
+                const bytes = Daemon.readBase64(path)
+                if (!bytes) {
+                    Store.raise(qsTr("Couldn't read %1").arg(path), "NOTICE_LEVEL_ERROR")
+                    return
+                }
+                const ext = (path.split(".").pop() || "").toLowerCase()
+                const type = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"
+                Api.call("UploadArtwork", { target: target, contentType: type, bytes: bytes }, () => Store.raise(qsTr("Picture changed")))
+            }
+        })
+    }
+
+    function removeArtwork(target) {
+        Api.call("RemoveArtwork", target, () => Store.raise(qsTr("Picture removed")))
+    }
+
+    function goPage(id, title) {
+        go("page:" + id, { id: id, title: title })
+    }
+
+    // Keep route data only. Main rebuilds the stack when crossing a section boundary.
+    function currentSection() {
+        return { section, sourcePage, query, libraryTab, settings, trail }
+    }
+
+    function rememberSection() {
+        previousSections = previousSections.slice(-29).concat([currentSection()])
+    }
+
+    function restoreSection(entry) {
+        sourcePage = entry.sourcePage
+        query = entry.query
+        if (entry.section === "library")
+            libraryTab = entry.libraryTab
+        if (entry.section === "settings")
+            settings = entry.settings
+        trail = entry.trail
+        if (section === entry.section)
+            sectionReset()
+        else
+            section = entry.section
+    }
+
+    function go(name, page = null) {
+        if (name !== section || trail.length)
+            rememberSection()
+        sourcePage = page
+        nowPlaying = false
+        if (name !== "search")
+            query = ""
+        trail = []
+        ahead = []
+        if (section === name)
+            sectionReset()
+        section = name
+    }
+
+    signal sectionReset
+
+    function open(page, properties) {
+        nowPlaying = false
+        trail = trail.concat([{ page: page, properties: properties || {} }])
+        ahead = []
+        pushRequested(page, properties || {})
+    }
+
+    signal replaceRequested(string page, var properties)
+    function replace(page, properties) {
+        const entry = { page: page, properties: properties || {} }
+        trail = trail.length > 0 ? trail.slice(0, -1).concat([entry]) : [entry]
+        replaceRequested(page, properties || {})
+    }
+
+    function back() {
+        if (depth <= 1) {
+            if (previousSections.length) {
+                ahead = [currentSection()].concat(ahead)
+                const previous = previousSections[previousSections.length - 1]
+                previousSections = previousSections.slice(0, -1)
+                restoreSection(previous)
+            }
+            return
+        }
+        if (trail.length > 0) {
+            ahead = [trail[trail.length - 1]].concat(ahead)
+            trail = trail.slice(0, -1)
+        }
+        backRequested()
+    }
+
+    signal sheetRequested(string name)
+    function togglePane(name) {
+        if (nowPlaying && (name === "lyrics" || name === "queue")) {
+            sheetRequested(name)
+            return
+        }
+        if (paneOpen(name)) {
+            const keepOther = paired && canPair
+            paired = false
+            pane = keepOther ? (name === "lyrics" ? "queue" : "lyrics") : ""
+            return
+        }
+        paired = canPair && (pane === "queue" || pane === "lyrics") && name !== "panels"
+        pane = name
+    }
+
+    function openAlbum(id, title) {
+        if (id)
+            open("AlbumPage", { albumId: id, title: title || "" })
+    }
+
+    function openArtist(key, name) {
+        if (key)
+            open("ArtistPage", { artistKey: key, name: name || "" })
+    }
+
+    function openArtistOf(track) {
+        const credit = (track && track.credits || []).find(credit => credit.key)
+        if (credit)
+            openArtist(credit.key, credit.name)
+        else if (track && track.artist) {
+            go("search")
+            query = track.artist
+        }
+    }
+
+    function openItem(item) {
+        if (item.track && (item.kind === "CATALOG_ITEM_TRACK" || item.kind === "CATALOG_ITEM_EPISODE" || item.kind === "CATALOG_ITEM_VIDEO"))
+            Store.playTracks([item.track], 0)
+        else
+            open("CatalogPage", { kind: item.kind, itemId: item.id, title: item.title })
+    }
+}

@@ -1,0 +1,135 @@
+pragma Singleton
+import QtQuick
+import Kopuz
+
+QtObject {
+    id: commands
+
+    readonly property var list: defaults.map(command => {
+        const keys = UiPrefs.values.shortcuts[command.id]
+        return Array.isArray(keys) ? Object.assign({}, command, { keys: keys }) : command
+    })
+    readonly property var defaults: [
+        { id: "player.toggle", group: Api.t("playback_extras"), label: qsTr("Play or Pause"), icon: "play", keys: ["Space"], typing: false, when: () => !!Store.track, run: () => Store.toggle() },
+        { id: "player.next", group: Api.t("playback_extras"), label: qsTr("Next Song"), icon: "next", keys: ["Ctrl+Right", "Media Next"], run: () => Store.next() },
+        { id: "player.previous", group: Api.t("playback_extras"), label: qsTr("Previous Song"), icon: "previous", keys: ["Ctrl+Left", "Media Previous"], run: () => Store.previous() },
+        { id: "player.seek_forward", group: Api.t("playback_extras"), label: qsTr("Skip Forward 10 Seconds"), icon: "chevron_right", keys: ["Right"], typing: false, when: () => !!Store.track, run: () => Store.seek(Store.positionMs() + 10000) },
+        { id: "player.seek_backward", group: Api.t("playback_extras"), label: qsTr("Skip Back 10 Seconds"), icon: "back", keys: ["Left"], typing: false, when: () => !!Store.track, run: () => Store.seek(Store.positionMs() - 10000) },
+        { id: "player.volume_up", group: Api.t("playback_extras"), label: Api.t("volume_up"), icon: "volume", keys: ["Ctrl+Up"], run: () => Store.setVolume(Store.volume + 0.05) },
+        { id: "player.volume_down", group: Api.t("playback_extras"), label: Api.t("volume_down"), icon: "volume_low", keys: ["Ctrl+Down"], run: () => Store.setVolume(Store.volume - 0.05) },
+        { id: "player.mute", group: Api.t("playback_extras"), label: Api.t("toggle_mute"), icon: "volume_off", keys: ["M"], typing: false, run: () => Store.toggleMute() },
+        { id: "player.shuffle", group: Api.t("playback_extras"), label: Api.t("shuffle"), icon: "shuffle", keys: ["Ctrl+S"], run: () => Store.toggleShuffle() },
+        { id: "player.repeat", group: Api.t("playback_extras"), label: qsTr("Repeat"), icon: "repeat", keys: ["Ctrl+R"], run: () => Store.cycleLoop() },
+        { id: "player.stop", group: Api.t("playback_extras"), label: Api.t("stop"), icon: "pause", keys: ["Media Stop"], when: () => !!Store.track, run: () => Api.call("Stop", {}) },
+        { id: "player.favorite", group: Api.t("playback_extras"), label: qsTr("Favorite the Playing Song"), icon: "favorite", keys: ["Ctrl+D"], when: () => !!Store.track, run: () => Store.setFavorite(Store.track.key, !Store.isFavorite(Store.track.key)) },
+        { id: "player.speed", group: Api.t("playback_extras"), label: qsTr("Playback Speed"), icon: "timer", keys: [], when: () => !!Store.track, palette: true, run: () => Nav.submenu(Nav.speedMenu()) },
+        { id: "player.sleep", group: Api.t("playback_extras"), label: qsTr("Sleep Timer"), icon: "timer", keys: [], palette: true, run: () => Nav.submenu(Nav.sleepMenu()) },
+        { id: "player.radio", group: Api.t("playback_extras"), label: qsTr("Start Station from the Playing Song"), icon: "radio", keys: [], when: () => !!Store.track && !!Store.capabilities.trackRadio, run: () => Store.play({ trackRadio: { key: Store.track.key } }) },
+        { id: "queue.shuffle", group: Api.t("shortcuts_queue"), label: qsTr("Shuffle Up Next"), icon: "shuffle", keys: [], when: () => Store.queueLength > 1, run: () => Store.shuffleUpcoming() },
+        { id: "queue.mix", group: Api.t("shortcuts_queue"), label: qsTr("Mix from the Queue"), icon: "radio", keys: [], when: () => Store.queueLength > 0 && !!Store.capabilities.mixRadio, run: () => Store.mixQueue() },
+        { id: "queue.clear", group: Api.t("shortcuts_queue"), label: qsTr("Clear Up Next"), icon: "clear_all", keys: [], when: () => Store.queueLength > 1, run: () => Store.clearUpcoming() },
+
+        { id: "view.queue", group: Api.t("view"), label: qsTr("Show Queue"), icon: "queue", keys: ["Q"], typing: false, run: () => Nav.togglePane("queue") },
+        { id: "view.lyrics", group: Api.t("view"), label: qsTr("Show Lyrics"), icon: "lyrics", keys: ["L"], typing: false, run: () => Nav.togglePane("lyrics") },
+        { id: "view.fullscreen", group: Api.t("view"), label: qsTr("Now Playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },
+        { id: "view.mini_player", group: Api.t("view"), label: qsTr("Mini Player"), icon: "unfold", keys: ["Ctrl+M"], run: () => Nav.mini = !Nav.mini },
+        { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: ["F11"], run: () => Nav.fullScreenRequested() },
+
+        { id: "app.palette", group: qsTr("Go"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], palette: false, run: () => Nav.paletteRequested("") },
+        { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], run: () => Theme.material ? Nav.go("search") : Nav.focusSearchRequested() },
+        { id: "nav.back", group: qsTr("Go"), label: Api.t("go_back"), icon: "back", keys: ["Alt+Left", "Back"], when: () => Nav.canGoBack || Nav.nowPlaying, run: () => Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() },
+        { id: "nav.forward", group: qsTr("Go"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
+        { id: "nav.home", group: qsTr("Go"), label: Api.t("home"), icon: "home", keys: ["Ctrl+1"], run: () => Nav.go("home") },
+        { id: "nav.library", group: qsTr("Go"), label: Api.t("library"), icon: "library", keys: ["Ctrl+2"], run: () => Nav.go("library") },
+        { id: "nav.discover", group: qsTr("Go"), label: Api.t("discover"), icon: "explore", keys: ["Ctrl+3"], when: () => !!Store.capabilities.discover, run: () => Nav.go("discover") },
+        { id: "nav.radio", group: qsTr("Go"), label: Api.t("radio"), icon: "radio", keys: ["Ctrl+4"], run: () => Nav.go("radio") },
+        { id: "nav.stats", group: qsTr("Go"), label: qsTr("Listening Stats"), icon: "stats", keys: ["Ctrl+5"], run: () => Nav.go("stats") },
+        { id: "nav.downloads", group: qsTr("Go"), label: Api.t("downloads"), icon: "download", keys: ["Ctrl+6"], run: () => Nav.go("downloads") },
+        { id: "app.settings", group: qsTr("Go"), label: Api.t("settings"), icon: "settings", keys: ["Ctrl+,"], run: () => Nav.go("settings") },
+        { id: "app.notifications", group: qsTr("Go"), label: Api.t("notifications"), icon: "notifications", keys: [], run: () => Nav.submenu(Nav.noticesMenu()) },
+        { id: "app.shortcuts", group: qsTr("Go"), label: Api.t("keyboard_shortcuts"), icon: "key", keys: ["?", "F1"], typing: false, run: () => Nav.shortcutsRequested() },
+
+        { id: "library.scan", group: Api.t("library"), label: qsTr("Scan Library"), icon: "refresh", keys: ["Ctrl+Shift+R"], when: () => !!Store.capabilities.scanFolders, run: () => Store.startJob("JOB_KIND_SCAN") },
+        { id: "library.sync", group: Api.t("library"), label: qsTr("Sync with the Server"), icon: "sync", keys: [], when: () => !!Store.capabilities.sync, run: () => Store.startJob("JOB_KIND_LIBRARY_SYNC") },
+        { id: "playlist.new", group: Api.t("library"), label: qsTr("New Playlist…"), icon: "playlist_add", keys: ["Ctrl+N"], when: () => Store.canEditPlaylists, run: () => Nav.newPlaylist([]) },
+        { id: "playlist.new_folder", group: Api.t("library"), label: qsTr("New Playlist Folder…"), icon: "folder", keys: [], when: () => Store.canEditPlaylists, run: () => Nav.newPlaylistFolder() },
+        { id: "playlist.import", group: Api.t("library"), label: qsTr("Import Playlist…"), icon: "open_new", keys: [], when: () => Store.canEditPlaylists, run: () => Nav.importPlaylist() },
+        { id: "library.upload", group: Api.t("library"), label: qsTr("Upload Music…"), icon: "open_new", keys: [], when: () => !!Store.capabilities.uploads, run: () => Nav.uploadRequested() },
+        { id: "go.open_link", group: qsTr("Go"), label: qsTr("Open a Kopuz Link…"), icon: "link", keys: [], run: () => Nav.prompt({ title: qsTr("Open a Kopuz link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },
+        { id: "downloads.add_url", group: Api.t("library"), label: qsTr("Download from a Link…"), icon: "download", keys: [], run: () => Nav.downloadUrl() },
+        { id: "network.offline", group: Api.t("library"), label: qsTr("Toggle Offline Mode"), icon: "wifi_off", keys: [], run: () => Api.call("SetOffline", { offline: !Store.network.offline }, reply => Store.network = reply) },
+        { id: "source.switch", group: Api.t("library"), label: qsTr("Switch Source…"), icon: "cloud", keys: [], when: () => Store.sources.length > 1, run: () => Nav.submenu(Store.sources.map(source => ({ label: source.name || source.id, icon: "cloud", checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
+        { id: "app.setup", group: Api.t("library"), label: qsTr("Run Setup Again"), icon: "build", keys: [], run: () => Nav.setupRequested() }
+    ]
+
+    function bindShortcut(id, sequence) {
+        const next = Object.assign({}, UiPrefs.values.shortcuts)
+        for (const command of list) {
+            if (command.keys.includes(sequence))
+                next[command.id] = command.keys.filter(key => key !== sequence)
+        }
+        const original = defaults.find(command => command.id === id)
+        next[id] = [sequence].concat(original.keys.filter(key => key.startsWith("Media") && key !== sequence))
+        UiPrefs.set("shortcuts", next)
+    }
+
+    function owner(sequence, except) {
+        return list.find(command => command.id !== except && command.keys.includes(sequence)) || null
+    }
+
+    function reset(id) {
+        const next = id ? Object.assign({}, UiPrefs.values.shortcuts) : {}
+        if (id)
+            delete next[id]
+        UiPrefs.set("shortcuts", next)
+    }
+
+    readonly property var keyNames: ({
+        [Qt.Key_Left]: "Left", [Qt.Key_Right]: "Right", [Qt.Key_Up]: "Up", [Qt.Key_Down]: "Down",
+        [Qt.Key_Space]: "Space", [Qt.Key_Return]: "Return", [Qt.Key_Enter]: "Enter", [Qt.Key_Tab]: "Tab",
+        [Qt.Key_Backspace]: "Backspace", [Qt.Key_Delete]: "Delete", [Qt.Key_Insert]: "Insert",
+        [Qt.Key_Home]: "Home", [Qt.Key_End]: "End", [Qt.Key_PageUp]: "PgUp", [Qt.Key_PageDown]: "PgDown",
+        [Qt.Key_Comma]: ",", [Qt.Key_Period]: ".", [Qt.Key_Slash]: "/", [Qt.Key_Minus]: "-", [Qt.Key_Equal]: "=",
+        [Qt.Key_Plus]: "+", [Qt.Key_Semicolon]: ";", [Qt.Key_BracketLeft]: "[", [Qt.Key_BracketRight]: "]",
+        [Qt.Key_Question]: "?", [Qt.Key_Backslash]: "\\", [Qt.Key_Apostrophe]: "'", [Qt.Key_QuoteLeft]: "`",
+        [Qt.Key_MediaPlay]: "Media Play", [Qt.Key_MediaNext]: "Media Next", [Qt.Key_MediaPrevious]: "Media Previous",
+        [Qt.Key_MediaStop]: "Media Stop", [Qt.Key_MediaTogglePlayPause]: "Media Play"
+    })
+
+    function sequenceOf(event) {
+        const modifierKeys = [Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr]
+        if (modifierKeys.indexOf(event.key) >= 0)
+            return ""
+        let name = keyNames[event.key]
+        if (!name && event.key >= Qt.Key_F1 && event.key <= Qt.Key_F24)
+            name = "F" + (event.key - Qt.Key_F1 + 1)
+        if (!name && ((event.key >= Qt.Key_A && event.key <= Qt.Key_Z) || (event.key >= Qt.Key_0 && event.key <= Qt.Key_9)))
+            name = String.fromCharCode(event.key)
+        if (!name)
+            return ""
+        let prefix = ""
+        if (event.modifiers & Qt.ControlModifier) prefix += "Ctrl+"
+        if (event.modifiers & Qt.AltModifier) prefix += "Alt+"
+        if (event.modifiers & Qt.MetaModifier) prefix += "Meta+"
+        if ((event.modifiers & Qt.ShiftModifier) && name.length > 1 || (event.modifiers & Qt.ShiftModifier) && /[A-Z0-9]/.test(name)) prefix += "Shift+"
+        return prefix + name
+    }
+
+    function applies(command) {
+        return !command.when || command.when()
+    }
+
+    function get(id) {
+        return list.find(command => command.id === id) || null
+    }
+
+    function run(id) {
+        const command = get(id)
+        if (command && applies(command))
+            command.run()
+    }
+
+    function keyLabel(sequence) {
+        return sequence.replace("Ctrl+", Qt.platform.os === "osx" ? "⌘" : "Ctrl+").replace("Right", "→").replace("Left", "←").replace("Up", "↑").replace("Down", "↓")
+    }
+}
