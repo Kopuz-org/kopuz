@@ -181,9 +181,9 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
 
 ## Installation
 
-
-[Desktop releases](https://github.com/Kopuz-org/kopuz/releases) include the GPUI app,
-its daemon `kopuzd` and the command-line client `kopuzctl`. Android uses Jetpack Compose.
+[Desktop releases](https://github.com/Kopuz-org/kopuz/releases) include the GPUI
+app, its daemon `kopuzd` and the command-line client `kopuzctl`. Android uses
+Jetpack Compose.
 
 Every way to install Kopuz is in the
 [wiki](https://github.com/Kopuz-org/kopuz/wiki):
