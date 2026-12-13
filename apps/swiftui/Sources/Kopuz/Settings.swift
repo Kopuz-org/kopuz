@@ -233,7 +233,7 @@ private struct GeneralSettings: View {
                             Button("Sync Now") { daemon.startJob(.librarySync) }
                         }
                     }
-                    .disabled(!daemon.jobs.isEmpty)
+                    .disabled(daemon.jobs.values.contains { $0.kind == .scan || $0.kind == .librarySync })
                 }
             } header: {
                 Text("Library")

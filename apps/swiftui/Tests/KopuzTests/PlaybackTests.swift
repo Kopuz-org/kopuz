@@ -285,3 +285,20 @@ import SwiftUI
     #expect(Strings.cardinal(21, language: "uk") == "one")
     #expect(Strings.cardinal(1, language: "zh-CN") == "other")
 }
+
+@Test func linksRouteAliasesAndKeepSignInSeparateFromTheSourceDraft() throws {
+    func parse(_ value: String) throws -> DeepLink? { DeepLink(try #require(URL(string: "kopuz://" + value))) }
+    #expect(try parse("open/downloader") == .page(.downloads))
+    #expect(try parse("open/search") == .search(""))
+    for (alias, tab) in ["audio": "sound", "library": "general", "hub": "account", "connectivity": "advanced"] {
+        #expect(try parse("open/settings/" + alias) == .settings(tab))
+    }
+    #expect(try parse("open/settings/bogus") == nil)
+    guard case .addSource(let offer) = try parse("add-source/test?username=a%2Bb&password=p%26q&name=Demo") else {
+        Issue.record("Missing source offer")
+        return
+    }
+    #expect(offer.values == ["name": "Demo"])
+    #expect(offer.username == "a+b")
+    #expect(offer.password == "p&q")
+}

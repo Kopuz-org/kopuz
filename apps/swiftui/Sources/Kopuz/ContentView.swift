@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
@@ -44,6 +45,8 @@ struct ContentView: View {
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
         .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
+        .searchFocused($searchFocused)
+        .onChange(of: shell.focusSearch) { searchFocused = true }
         .searchSuggestions { SearchSuggestionList() }
         .task(id: shell.query) { await shell.loadSuggestions() }
         .inspector(isPresented: $shell.inspector) {
@@ -310,7 +313,14 @@ private struct SidebarStatus: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
             }
-            if daemon.network.offlineMode != .off || daemon.network.internetDown {
+            if !daemon.network.internetDown, daemon.network.hasLeftSource,
+               let source = daemon.sources.first(where: { $0.id == daemon.network.leftSource && !$0.active }) {
+                Button("Return to \(source.name)", systemImage: "wifi") { daemon.selectSource(source.id) }
+                    .buttonStyle(FooterRowStyle())
+            } else if !daemon.network.internetDown, daemon.network.offlineMode == .automatic {
+                Button("Go Back Online", systemImage: "wifi") { daemon.setOffline(false) }
+                    .buttonStyle(FooterRowStyle())
+            } else if daemon.network.offlineMode != .off || daemon.network.internetDown {
                 Button {
                     daemon.setOffline(false)
                 } label: {

@@ -28,7 +28,6 @@ struct HubControls: View {
             Toggle(fluent("hub_remote_control_enabled"),
                    isOn: preferences.binding(\.hubPublicRemoteControlEnabled) { .hubPublicRemoteControlEnabled($0) })
                 .setting(.hubPublicRemoteControlEnabled)
-                .disabled(!config.hasHubPublicRemoteControlEnabled)
         } else {
             Toggle(fluent("hub_remote_control_enabled"),
                    isOn: preferences.binding(\.hubRemoteControlEnabled) { .hubRemoteControlEnabled($0) })
