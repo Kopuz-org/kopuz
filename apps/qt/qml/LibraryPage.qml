@@ -321,6 +321,7 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: grid }
+            ScrollBar.vertical: ThemedScrollBar {}
             activeFocusOnTab: true
             highlight: FocusHighlight { view: grid }
             Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Left || event.key === Qt.Key_Right) && event.modifiers === Qt.NoModifier

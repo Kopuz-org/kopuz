@@ -273,7 +273,7 @@ Popup {
             model: box.rows
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ThemedScrollBar {}
 
             delegate: Loader {
                 required property var modelData

@@ -16,15 +16,7 @@ Flickable {
     clip: true
     property Wheel wheel: Wheel { flick: page }
 
-    ScrollBar.vertical: ScrollBar {
-        id: bar
-        policy: ScrollBar.AsNeeded
-        contentItem: Rectangle {
-            implicitWidth: 6
-            radius: 3
-            color: Theme.alpha(Theme.m3onSurfaceVariant, bar.pressed ? 0.5 : 0.3)
-        }
-    }
+    ScrollBar.vertical: ThemedScrollBar {}
 
     ColumnLayout {
         id: column

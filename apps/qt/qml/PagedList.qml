@@ -29,7 +29,7 @@ ListView {
     property Wheel wheel: Wheel { flick: list }
     reuseItems: true
     cacheBuffer: 600
-    ScrollBar.vertical: ScrollBar {}
+    ScrollBar.vertical: ThemedScrollBar {}
 
     activeFocusOnTab: true
     keyNavigationEnabled: true

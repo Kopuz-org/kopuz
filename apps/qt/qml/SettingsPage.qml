@@ -142,7 +142,7 @@ Item {
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
-            Controls.ScrollBar.vertical: Controls.ScrollBar {}
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
 
             AppText {
                 visible: list.count === 0

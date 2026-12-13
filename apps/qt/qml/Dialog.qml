@@ -59,6 +59,7 @@ Popup {
         Flickable {
             id: scroller
             property Wheel wheel: Wheel { flick: scroller }
+            ScrollBar.vertical: ThemedScrollBar {}
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight
