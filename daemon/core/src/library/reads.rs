@@ -1,17 +1,19 @@
 //! Library reads beyond the track list: albums, artists, genres, recents and
 //! search.
 //!
-//! Every one of these was a `ReadDb` call in the app's query hooks. They page
-//! in the daemon so a frontend never holds the whole library, and they answer
-//! with wire rows, so cover paths and local filesystem paths stay here.
+//! They page in the daemon so a frontend never holds the whole library, and
+//! they answer with wire rows, so cover paths and local filesystem paths stay
+//! here.
 
 use api::{
-    AlbumInfo, AlbumPage, AlbumQuery, ApiError, ArtistInfo, ArtistPage, ArtistQuery, Page,
-    SearchResults, TrackPage,
+    AlbumInfo, AlbumPage, AlbumQuery, ApiError, ArtistInfo, ArtistPage, ArtistQuery, LetterOffset,
+    Page, SearchResults, TrackPage,
 };
 use reader::Album;
 
 use super::{LibraryService, album_query, artist_query, db_error, db_page, offline_filter};
+
+const SIMILAR_LIMIT: usize = 15;
 
 /// Paging a fully materialized list. The database returns whole collections
 /// for these (they are small next to the track table), so the window is
@@ -152,6 +154,30 @@ impl LibraryService {
         })
     }
 
+    pub async fn album_letters(&self, query: AlbumQuery) -> Result<Vec<LetterOffset>, ApiError> {
+        let Some(offline) = offline_filter(query.offline, self.offline_reads()) else {
+            return Ok(Vec::new());
+        };
+        let query = album_query(self.query_source(), query, offline);
+        if query.sort.first().map(|sort| sort.field) != Some(config::AlbumSortField::Title) {
+            return Ok(Vec::new());
+        }
+        let titles = self.db.album_sort_titles(&query).await.map_err(db_error)?;
+        Ok(api::letter_offsets(titles.iter().map(String::as_str)))
+    }
+
+    pub async fn artist_letters(&self, query: ArtistQuery) -> Result<Vec<LetterOffset>, ApiError> {
+        let Some(offline) = offline_filter(query.offline, self.offline_reads()) else {
+            return Ok(Vec::new());
+        };
+        let query = artist_query(self.query_source(), query, offline);
+        if query.sort.first().map(|sort| sort.field) != Some(config::ArtistSortField::Name) {
+            return Ok(Vec::new());
+        }
+        let names = self.db.artist_sort_names(&query).await.map_err(db_error)?;
+        Ok(api::letter_offsets(names.iter().map(String::as_str)))
+    }
+
     pub async fn albums_recently_added(&self, page: Page) -> Result<AlbumPage, ApiError> {
         if self.offline_reads() {
             let newest = AlbumQuery {
@@ -231,6 +257,26 @@ impl LibraryService {
     /// The library row a key names in the source being read.
     pub(crate) async fn artist_row(&self, artist: &str) -> Result<db::ArtistRow, ApiError> {
         crate::artist_row::require(&self.db, &self.query_source(), artist).await
+    }
+
+    pub async fn similar_artists(&self, name: &str) -> Result<Vec<api::SimilarArtist>, ApiError> {
+        let names = server::musicbrainz::similar_artists(name, SIMILAR_LIMIT)
+            .await
+            .map_err(|error| ApiError::new(api::ErrorCode::SourceUnreachable, error))?;
+        let keys = self
+            .db
+            .artist_keys_by_name(&self.query_source())
+            .await
+            .map_err(db_error)?;
+        Ok(names
+            .into_iter()
+            .map(|name| api::SimilarArtist {
+                key: keys
+                    .get(&utils::artist::normalize_artist_key(&name))
+                    .cloned(),
+                name,
+            })
+            .collect())
     }
 
     /// One artist's header; its albums list through `albums` by artist key.

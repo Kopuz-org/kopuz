@@ -89,7 +89,7 @@ async fn start_rest_metadata(
         .get(&stream_id)
         .cloned()
         .unwrap_or_else(|| def.url.replace("{stream_id}", &stream_id));
-    let mut interval = time::interval(Duration::from_secs(def.poll_interval_secs));
+    let mut interval = time::interval(Duration::from_secs(def.poll_interval_secs.max(1)));
     let mut last_title = String::new();
 
     loop {

@@ -72,15 +72,17 @@ pub(crate) async fn run(client: &YouTubeMusicClient) -> Vec<Check> {
     ));
 
     // The minter boots on its first request, so asking is the test.
-    checks.push(if cfg!(target_os = "android") {
-        Check::skipped(CheckStep::PlaybackToken, "no token minter on Android")
-    } else {
-        Check::of(
-            CheckStep::PlaybackToken,
-            bounded(botguard::mint_content_pot(PROBE_VIDEO)).await,
-            |_| "minted".to_string(),
-        )
-    });
+    checks.push(
+        if cfg!(target_os = "android") && !botguard::is_available() {
+            Check::skipped(CheckStep::PlaybackToken, "no WebView to mint tokens in")
+        } else {
+            Check::of(
+                CheckStep::PlaybackToken,
+                bounded(botguard::mint_content_pot(PROBE_VIDEO)).await,
+                |_| "minted".to_string(),
+            )
+        },
+    );
 
     checks
 }

@@ -89,7 +89,10 @@ pub(super) async fn fetch_jellyfin_lyrics(
     let client = utils::http::client();
     let resp = client
         .get(&url)
-        .header("X-Emby-Token", token)
+        .header(
+            "Authorization",
+            crate::jellyfin::authorization_header("kopuz", Some(token)),
+        )
         .timeout(SERVER_LYRICS_TIMEOUT)
         .send()
         .await
@@ -157,17 +160,17 @@ pub(super) async fn fetch_subsonic_lyrics(
 ) -> Option<Lyrics> {
     let base_url = server_url.trim_end_matches('/');
     let client = utils::http::client();
-    let salt = "kopuzlyrics";
-    let token = format!("{:x}", md5::compute(format!("{}{}", password, salt)));
+    let salt = crate::subsonic::random_salt();
+    let token = format!("{:x}", md5::compute(format!("{password}{salt}")));
 
     if let Some(lyrics) =
-        subsonic_get_by_id(&client, base_url, username, &token, salt, song_id, reach).await
+        subsonic_get_by_id(&client, base_url, username, &token, &salt, song_id, reach).await
     {
         return Some(lyrics);
     }
 
     subsonic_get_by_title(
-        &client, base_url, username, &token, salt, artist, title, reach,
+        &client, base_url, username, &token, &salt, artist, title, reach,
     )
     .await
 }

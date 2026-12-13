@@ -23,6 +23,8 @@ finish-args:
   - --filesystem=xdg-music
   - --filesystem=xdg-download:ro
   - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
+  - --filesystem=xdg-run/app/dev.vencord.Vesktop:create
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.freedesktop.secrets
   - --talk-name=org.kde.StatusNotifierWatcher
@@ -38,7 +40,7 @@ modules:
     build-commands:
       - install -Dm755 -t ${FLATPAK_DEST}/bin usr/bin/kopuz-nightly usr/bin/kopuzd-nightly usr/bin/kopuzctl-nightly
       - install -Dm644 -t ${FLATPAK_DEST}/share/applications usr/share/applications/${FLATPAK_ID}.desktop
-      - install -Dm644 -t ${FLATPAK_DEST}/share/icons/hicolor/256x256/apps usr/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 -t ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps usr/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
       - install -Dm644 -t ${FLATPAK_DEST}/share/metainfo usr/share/metainfo/${FLATPAK_ID}.metainfo.xml
       - mkdir -p ${FLATPAK_DEST}/plugins
     sources:

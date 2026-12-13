@@ -1,15 +1,19 @@
 //! Build a kopuz plugin: implement [`Source`] and export it with
-//! [`export_source!`], then build for `wasm32-wasip2`. The crate builds
-//! natively too, so a plugin's own logic can be unit tested.
+//! [`export_source!`], or implement [`integration::Integration`] and export it
+//! with [`export_integration!`], then build for `wasm32-wasip2`. The crate
+//! builds natively too, so a plugin's own logic can be unit tested.
 
+pub mod browser;
 pub mod cover;
 pub mod http;
+pub mod integration;
 pub mod log;
+pub mod tcp;
 
 #[doc(hidden)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: "../../plugin-host/wit",
+        path: "wit",
         world: "source-plugin",
         pub_export_macro: true,
         export_macro_name: "__export_source_plugin",
@@ -19,12 +23,48 @@ pub mod bindings {
 }
 
 pub use bindings::kopuz::plugin::types::{
-    Album, ArtistCredit, ArtistListing, AuthOutcome, AuthSession, Check, CheckOutcome, CheckStep,
-    Connection, LibrarySnapshot, PlaylistEntry, PlaylistMeta, RemotePlayQueue, ReplayGain,
-    SearchResults, SourceError, StorageQuota, StreamInfo, StreamQuality, Track, TrackPage,
+    Album, ArtistCredit, ArtistInfo, ArtistListing, AuthOutcome, AuthSession, Check, CheckOutcome,
+    CheckStep, Connection, LibrarySnapshot, MixBasis, MixSeed, PlaylistEntry, PlaylistMeta,
+    RadioStation, RemotePlayQueue, ReplayGain, SearchResults, SourceError, StorageQuota,
+    StreamInfo, StreamQuality, Track, TrackPage, UploadAlbum, UploadFile, UploadTargets,
 };
 
 pub type Result<T, E = SourceError> = std::result::Result<T, E>;
+
+/// Tell the host a lossless track's bits per sample, which [`Track`] has no
+/// field for. Call it while building the tracks a call returns; 0 is ignored.
+pub fn report_bit_depth(item_id: &str, bits: u8) {
+    #[cfg(target_arch = "wasm32")]
+    if bits > 0 {
+        bindings::kopuz::plugin::details::bit_depth(item_id, bits);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (item_id, bits);
+}
+
+/// Tell the host a track's tempo in beats per minute, which [`Track`] has no
+/// field for. Call it while building the tracks a call returns, with the value
+/// the service's metadata states; 0 or less is ignored.
+pub fn report_bpm(item_id: &str, bpm: f32) {
+    #[cfg(target_arch = "wasm32")]
+    if bpm > 0.0 {
+        bindings::kopuz::plugin::details::bpm(item_id, bpm);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (item_id, bpm);
+}
+
+/// Tell the host the stream at `url` is AES-128-CTR encrypted, with a
+/// big-endian counter starting at `iv`, and that its first `skip` decrypted
+/// bytes are not audio. Call it from
+/// [`resolve_stream`](Source::resolve_stream) for the URL it returns; the host
+/// then decrypts as it reads, and never downloads or caches such a stream.
+pub fn report_stream_key(url: &str, key: &[u8; 16], iv: &[u8; 16], skip: u32) {
+    #[cfg(target_arch = "wasm32")]
+    bindings::kopuz::plugin::decryption::aes_ctr(url, key, iv, skip);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (url, key, iv, skip);
+}
 
 impl SourceError {
     /// Plain text for a person; the generated `Display` is the debug form.
@@ -133,13 +173,20 @@ impl Default for Track {
             credits: Vec::new(),
             replay_gain: ReplayGain::default(),
             explicit: false,
+            play_count: None,
+            last_played: None,
+            rating: None,
         }
     }
 }
 
 impl TrackPage {
     pub fn last(tracks: Vec<Track>) -> Self {
-        TrackPage { tracks, next: None }
+        TrackPage {
+            tracks,
+            next: None,
+            basis: None,
+        }
     }
 }
 
@@ -168,6 +215,8 @@ impl Check {
 /// stream has the host's own default; the host never asks for one whose
 /// capability the manifest leaves off.
 pub trait Source: Sized + 'static {
+    /// For `sign-in = "browser"` both are empty, and [`browser::sign_in`]
+    /// answers.
     fn login(connection: Connection, username: &str, password: &str) -> Result<AuthSession> {
         let _ = (connection, username, password);
         Err(SourceError::unsupported("username and password sign-in"))
@@ -308,9 +357,29 @@ pub trait Source: Sized + 'static {
 
     /// `content` is the plugin's to keep, so a request body can be built in
     /// place: a large upload held twice would not fit in the sandbox.
-    fn upload_track(&self, filename: &str, content: Vec<u8>) -> Result<()> {
-        let _ = (filename, content);
+    /// `album` is the id of one of [`Self::upload_targets`]' albums; `None`
+    /// leaves the album to the file's own tags.
+    fn upload_track(&self, filename: &str, content: Vec<u8>, album: Option<&str>) -> Result<()> {
+        let _ = (filename, content, album);
         Err(SourceError::unsupported("music uploads"))
+    }
+
+    /// Several files as one new album. The files are the plugin's to keep.
+    fn upload_album(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        files: Vec<UploadFile>,
+    ) -> Result<()> {
+        let _ = (title, artist, files);
+        Err(SourceError::unsupported("album uploads"))
+    }
+
+    fn upload_targets(&self) -> Result<UploadTargets> {
+        Ok(UploadTargets {
+            albums: Vec::new(),
+            new_albums: false,
+        })
     }
 
     fn storage_quota(&self) -> Result<StorageQuota> {
@@ -330,6 +399,31 @@ pub trait Source: Sized + 'static {
     fn more_radio(&self, cursor: &str) -> Result<TrackPage> {
         let _ = cursor;
         Err(SourceError::unsupported("radio continuation"))
+    }
+
+    fn start_mix(&self, seed: MixSeed, refs: &[String]) -> Result<TrackPage> {
+        let _ = (seed, refs);
+        Err(SourceError::unsupported("mixes"))
+    }
+
+    fn sonic_path(&self, from_id: &str, to_id: &str, count: u32) -> Result<TrackPage> {
+        let _ = (from_id, to_id, count);
+        Err(SourceError::unsupported("sonic path"))
+    }
+
+    fn fetch_artist_info(&self, artist_id: &str) -> Result<Option<ArtistInfo>> {
+        let _ = artist_id;
+        Err(SourceError::unsupported("artist info"))
+    }
+
+    fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>> {
+        Err(SourceError::unsupported("radio stations"))
+    }
+
+    /// 1 to 5 stars, or 0 to clear.
+    fn set_rating(&self, item_id: &str, stars: u8) -> Result<()> {
+        let _ = (item_id, stars);
+        Err(SourceError::unsupported("ratings"))
     }
 
     fn save_play_queue(
@@ -520,8 +614,20 @@ macro_rules! export_source {
                 &self,
                 filename: ::std::string::String,
                 content: ::std::vec::Vec<u8>,
+                album: ::std::option::Option<::std::string::String>,
             ) -> $crate::Result<()> {
-                $crate::Source::upload_track(&self.0, &filename, content)
+                $crate::Source::upload_track(&self.0, &filename, content, album.as_deref())
+            }
+            fn upload_album(
+                &self,
+                title: ::std::string::String,
+                artist: ::std::option::Option<::std::string::String>,
+                files: ::std::vec::Vec<$crate::UploadFile>,
+            ) -> $crate::Result<()> {
+                $crate::Source::upload_album(&self.0, &title, artist.as_deref(), files)
+            }
+            fn upload_targets(&self) -> $crate::Result<$crate::UploadTargets> {
+                $crate::Source::upload_targets(&self.0)
             }
             fn storage_quota(&self) -> $crate::Result<$crate::StorageQuota> {
                 $crate::Source::storage_quota(&self.0)
@@ -537,6 +643,33 @@ macro_rules! export_source {
             }
             fn more_radio(&self, cursor: ::std::string::String) -> $crate::Result<$crate::TrackPage> {
                 $crate::Source::more_radio(&self.0, &cursor)
+            }
+            fn set_rating(&self, item_id: ::std::string::String, stars: u8) -> $crate::Result<()> {
+                $crate::Source::set_rating(&self.0, &item_id, stars)
+            }
+            fn start_mix(
+                &self,
+                seed: $crate::MixSeed,
+                refs: ::std::vec::Vec<::std::string::String>,
+            ) -> $crate::Result<$crate::TrackPage> {
+                $crate::Source::start_mix(&self.0, seed, &refs)
+            }
+            fn sonic_path(
+                &self,
+                from_id: ::std::string::String,
+                to_id: ::std::string::String,
+                count: u32,
+            ) -> $crate::Result<$crate::TrackPage> {
+                $crate::Source::sonic_path(&self.0, &from_id, &to_id, count)
+            }
+            fn fetch_artist_info(
+                &self,
+                artist_id: ::std::string::String,
+            ) -> $crate::Result<::std::option::Option<$crate::ArtistInfo>> {
+                $crate::Source::fetch_artist_info(&self.0, &artist_id)
+            }
+            fn fetch_radio_stations(&self) -> $crate::Result<::std::vec::Vec<$crate::RadioStation>> {
+                $crate::Source::fetch_radio_stations(&self.0)
             }
             fn save_play_queue(
                 &self,

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use config::Browser;
 
-use super::profiles::{gecko_expiry_secs, now_unix};
+use super::profiles::gecko_expiry_secs;
 use super::store::{Cookie, host_matches_domain};
 
 pub(crate) async fn read_cookies(
@@ -111,7 +111,7 @@ async fn read_store(db: PathBuf, domain: &str) -> Result<Vec<Cookie>, String> {
     .await
     .map_err(|e| format!("query moz_cookies: {e}"))?;
 
-    let now = now_unix();
+    let now = utils::unix_now();
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -166,13 +166,13 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_asked_for_domain_comes_back() {
-        let later = (now_unix() + 3600) * 1000;
+        let later = (utils::unix_now() + 3600) * 1000;
         let profile = profile_with_cookies(&[
             (".youtube.com", "SAPISID", "yes", 0, ""),
             ("music.youtube.com", "SID", "also", later, ""),
             ("notyoutube.com", "SAPISID", "no", 0, ""),
             ("soundcloud.com", "oauth_token", "no", 0, ""),
-            (".youtube.com", "HSID", "no", now_unix() - 60, ""),
+            (".youtube.com", "HSID", "no", utils::unix_now() - 60, ""),
             (
                 ".youtube.com",
                 "SSID",

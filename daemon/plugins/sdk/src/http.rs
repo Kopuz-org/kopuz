@@ -171,21 +171,63 @@ impl RequestBuilder {
     }
 
     pub fn send(self) -> Result<Response, Error> {
-        let url = self.url?;
-        let response = wit::send(&wit::Request {
+        let response = wit::send(&self.wire()?)?;
+        Ok(response.into())
+    }
+
+    /// Sends in the background, for a call too short to wait: the host keeps
+    /// the answer until [`Pending::collect`] takes it, in this or a later call.
+    pub fn start(self) -> Result<Pending, Error> {
+        let id = wit::start(&self.wire()?)?;
+        Ok(Pending { id })
+    }
+
+    fn wire(self) -> Result<wit::Request, Error> {
+        Ok(wit::Request {
             method: self.method,
-            url: url.into(),
+            url: self.url?.into(),
             headers: self.headers,
             body: self.body,
             timeout_ms: self
                 .timeout
                 .map(|timeout| timeout.as_millis().min(u32::MAX as u128) as u32),
-        })?;
-        Ok(Response {
+        })
+    }
+}
+
+/// A request sent with [`RequestBuilder::start`]. Dropping it stops the
+/// request and frees its place among the eight a plugin may have.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "dropping it stops the request"]
+pub struct Pending {
+    id: u64,
+}
+
+impl Pending {
+    /// The answer once it is in, or the request back while it runs.
+    pub fn collect(self) -> Result<Result<Response, Error>, Pending> {
+        let Some(answer) = wit::collect(self.id) else {
+            return Err(self);
+        };
+        // The host forgot it with the answer; nothing is left to discard.
+        std::mem::forget(self);
+        Ok(answer.map(Response::from).map_err(Error::from))
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        wit::discard(self.id);
+    }
+}
+
+impl From<wit::Response> for Response {
+    fn from(response: wit::Response) -> Self {
+        Self {
             status: response.status,
             headers: response.headers,
             body: response.body,
-        })
+        }
     }
 }
 

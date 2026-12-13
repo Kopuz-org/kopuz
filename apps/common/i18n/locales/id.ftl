@@ -4,6 +4,7 @@ is_rtl = false
 settings = Pengaturan
 settings_layout = Navigasi pengaturan
 settings_layout_cd = CD
+settings_layout_sidebar = Sidebar
 settings_layout_topbar = Bilah atas
 theme_editor = Penyunting Tema
 appearance = Penampilan
@@ -43,8 +44,6 @@ no_subfolders = Tidak ada subfolder
 loading_folders = Memuat folder…
 folder_browse_failed = Tidak dapat menampilkan folder: { $error }
 add_source = Tambah Sumber
-connect_to_lastfm = Hubungkan ke Last.fm
-lastfm_connected = Last.fm Terhubung
 connect_to_librefm = Hubungkan ke Libre.fm
 librefm_connected = Libre.fm Terhubung
 server_details = Detail Peladen
@@ -117,6 +116,7 @@ auto_check_updates = Otomatis Memeriksa Pembaruan
 minimize_to_tray = Minimalkan ke baki sistem
 show_source_toggle = Tampilkan Tombol Sumber
 show_row_images = Tampilkan gambar baris
+show_quality_column = Show audio quality
 titlebar_mode = Bilah Judul
 titlebar_custom = Kustom (app-drawn)
 titlebar_system = Dekorasi Sistem
@@ -200,6 +200,7 @@ remove_from_cache = Hapus dari Tembolok
 create = Buat
 save = Simpan
 minimize = Minimalkan
+restore_window = Restore window
 maximize = Maksimalkan
 close = Tutup
 mini_player = Pemutar mini
@@ -233,6 +234,12 @@ loading_lyrics = Memuat lirik...
 lyrics_not_found = Lirik tidak ditemukan
 instrumental_break = Instrumental
 no_previous_songs = Tidak ada lagu sebelumnya
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count = { $count } trek
 playlist_folder_count = { $count } daftar putar
 playlists_synced_count = { $count } daftar putar tersinkron
@@ -248,6 +255,7 @@ playlist_name_input = Nama Daftar Putar
 browser_sign_in_needs_host = Masuk lewat browser memerlukan akses ke host. Jalankan perintah di bawah lalu mulai ulang kopuz.
 browser_playback_needs_host = Pemutaran berjalan di browser pada host, yang belum dapat dijangkau oleh Flatpak ini. Jalankan perintah di bawah lalu mulai ulang kopuz.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = Peladen Media
 saved_servers = Peladen yang Tersimpan
@@ -277,10 +285,6 @@ search_placeholder = Cari untuk artis, album atau trek...
 quick_search_placeholder = Ketik untuk mencari, Enter untuk memutar…
 no_results_found = Tidak ada hasil yang ditemukan untuk "{ $query }"
 listenbrainz_token_placeholder = Masukkan token ListenBrainz anda
-lastfm_api_key_placeholder = Masukkan Last.fm API Key anda
-lastfm_api_key_label = API key
-lastfm_api_secret_placeholder = Masukkan Last.fm API Secret anda
-lastfm_api_secret_label = API secret
 
 # Empty States
 album_not_found = Album tidak ditemukan
@@ -288,6 +292,7 @@ artist_not_found = Artist not found
 artist_load_failed = Couldn't load this artist: { $error }
 playlist_not_found = Daftar putar tidak ditemukan
 no_playlists_found = Tidak ada daftar putar ditemukan
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = Tidak ada daftar putar. Tambahkan lagu dari pustaka anda!
 add_music_to_get_started = Tambahkan musik untuk memulai
 
@@ -297,6 +302,8 @@ time = Waktu
 genre = Genre
 plays = Pemutaran
 track_count = { $count } trek
+album_count = { $count } album
+artist_count = { $count } artis
 songs = lagu
 min = min
 
@@ -333,8 +340,10 @@ no_songs_here = Tidak ada lagu disini.
 syncing_with_server = Menyinkronkan dengan peladen...
 yt_syncing_progress = Menyinkronkan — { $count } trek yang telah dimuat sejauh ini
 yt_synced_total = { $count } sukai trek yang disinkronkan
+refreshing_everything = Reading everything again
 refresh = Segarkan
 discover = Discover
+discover_more_failed = Couldn't load more results
 discover_more_loading = Muat lainnya…
 discover_failed = Tidak dapat memuat Discover: { $error }
 discover_show_all = Tampilkan semua
@@ -397,7 +406,12 @@ music = Musik
 made_for_you = Dibuat Untuk Anda
 recently_added = Baru saja Ditambahkan
 customize_home = Kustomisasikan Beranda
+customize_sidebar = Kustomisasikan bilah sisi…
+artist_about = Tentang
+interface_sidebar = Bilah sisi
 done_editing = Selesai
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = Reset
 hide_section = Sembunyikan
 show_section = Tampilkan
@@ -431,7 +445,6 @@ repeat_track = Ulangi: Trek
 rescan_library = Pindai ulang Pustaka
 refresh_music_library = Segarkan Pustaka Musik
 listenbrainz = ListenBrainz
-lastfm = Last.fm
 enable_tracing = Aktifkan Performa Tracing
 tracing_warning = Menambah beban kerja saat runtime dan memperbesar ukuran file jejak; berlaku setelah memulai ulang.
 export_logs = Ekspor Log
@@ -519,19 +532,19 @@ back_behavior = Tindakan Tombol Kembali
 back_behavior_rewind = MUNDUR → BERIKUTNYA
 back_behavior_always_prev = SELALU BERIKUTNYA
 
+metadata_read_failed = Could not load track metadata
 metadata = Metadata
 auto_fetch_covers = Otomatis mengambil sampul album
 prefer_local_lyrics = Prefer lirik lokal (.lrc / disematkan, bukan daring fallback)
-enable_musixmatch_lyrics = Gunakan lirik Musixmatch fallback
+romanize_lyrics = Romanisasi lirik
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = Buramkan baris lirik berdasarkan jarak dari baris aktif
 lyrics_depth_blur_strength = Kekuatan buram lirik
 lyrics_offset = Offset lirik
 lyrics_offset_auto = Tentukan offset lirik secara otomatis
 cover_fetch_strategy = Strategi pengambilan sampul
 musicbrainz_first = Pertama MusicBrainz
-lastfm_first = Pertama Last.fm
 musicbrainz_only = Hanya MusicBrainz
-lastfm_only = Hanya Last.fm
 remove_cover = Hapus sampul
 
 # Radio Page
@@ -580,6 +593,12 @@ disc_heading = Disk { $number }
 duration = Durasi
 sample_rate = Sample rate
 bitrate = Bitrate
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
+bit_depth = Bit depth
 musicbrainz_release = Rilis MusicBrainz
 musicbrainz_recording = Rekaman MusicBrainz
 musicbrainz_track = Trek MusicBrainz
@@ -603,6 +622,7 @@ sort_field_genre = Genre
 sort_field_album = Album
 sort_field_duration = Durasi
 sort_field_date_added = Tanggal ditambahkan
+sort_field_last_played = Terakhir diputar
 sort_field_name = Nama
 sort_field_tracks = Trek
 sort_field_albums = Album
@@ -677,6 +697,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -696,7 +717,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = Kembali
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -710,12 +730,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] Editing { $count } track
        *[other] Editing { $count } tracks
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -733,16 +756,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
+romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = Crossfade pintar
+smart_crossfade_description = Putar lagu dalam satu album tanpa fade, dan mulai fade di tempat musik berakhir alih-alih setelah heningnya.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -827,9 +854,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = Antrian diganti
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -858,12 +887,21 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
 interface_player_queue = Show the queue button
 interface_player_lyrics = Show the lyrics button
 interface_player_favorite = Show the favourite button
+interface_player_quality = Show audio quality
+interface_player_quality_description = The track's format, bit depth and sample rate beside it in the bar, and its full stats in Now Playing.
+interface_player_mini_frameless = Hide the mini player's title bar
+interface_player_mini_frameless_description = Drag the mini player by its top edge instead.
+interface_player_mini_hides_main = Minimize Kopuz while the mini player is open
+interface_player_mini_hides_main_description = The main window comes back when the mini player closes. On Wayland, click it in your taskbar to bring it back.
 interface_sheet = Now playing
 interface_sheet_tab = Opens on
 interface_sheet_tab_description = The tab the now-playing sheet shows first.
@@ -911,6 +949,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = Rating
+rate_stars =
+    { $count ->
+       *[other] Beri { $count } bintang
+    }
+clear_rating = Hapus rating
+library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
 library_density_compact = Compact
@@ -929,6 +974,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -971,6 +1017,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = The background service is older than this app. Update it or restart it.
@@ -979,7 +1026,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = Aplikasi
 settings_group_playback = Pemutaran
 settings_group_services = Layanan
 settings_group_theme = Tema
@@ -999,6 +1045,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1080,7 +1139,7 @@ service_summary_folders = Music files on this computer or a mounted drive
 service_summary_jellyfin = Music from your own Jellyfin server
 service_summary_subsonic = Navidrome, Airsonic or a Subsonic server of your own
 service_summary_custom = Any other server with a Subsonic-compatible API, at the address you enter
-service_summary_ytmusic = YouTube Music's catalog, plus your library and likes when you sign in
+service_summary_ytmusic = YouTube Music with a free or Premium account, or continue without signing in
 service_summary_soundcloud = Tracks, playlists and likes from your SoundCloud account
 service_summary_applemusic = Apple Music's catalog and your library; playback needs a subscription
 service_summary_spotify = Your Spotify library, played through Spotify in a browser; needs Premium
@@ -1093,6 +1152,7 @@ onboarding_privacy_title = Privacy
 onboarding_privacy_discord = Discord presence shows the song you're playing on your Discord profile.
 onboarding_privacy_updates = Update checks ask GitHub for the newest Kopuz release when the app starts.
 onboarding_privacy_watch_history = YouTube watch history adds the songs you play here to your YouTube history, which shapes its recommendations.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary =
     { $tracks ->
         [one] { $tracks } track
@@ -1166,6 +1226,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1181,8 +1249,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1192,10 +1260,349 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = "{ $title }" diputar berikutnya
-swiped_add_to_queue = "{ $title }" ditambahkan ke antrean
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
+output_device = Output device
+output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
+output_device_system_default = System default
+exclusive_output = Exclusive mode
+exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = Sematkan ke bilah samping
+unpin_from_sidebar = Lepas sematan dari bilah samping
+pinned = Disematkan
+pinned_playlist = Daftar putar
+pinned_folder = Folder
+interface_lyrics_size = Ukuran lirik
+interface_lyrics_size_description = Seberapa besar lirik ditampilkan di pemutar.
+sleep_timer_off = Mati
+sleep_timer_minutes = { $count } menit
+sleep_timer_end_of_track = Akhir lagu
+sleep_timer_left = Berhenti dalam { $minutes } mnt
+export_m3u = Ekspor sebagai M3U
+playlist_exported = { $count } lagu disimpan ke berkas.
+interface_notifications_track = Sedang diputar
+interface_notifications_track_description = Beri tahu lagu apa yang mulai saat trek berganti.
+interface_notifications_track_in_app = Di aplikasi
+interface_notifications_track_desktop = Notifikasi desktop
+player_on_other_display = Pemutar di layar lain
+import_playlist_link = Impor tautan daftar putar Spotify
+listening_day = 24 jam
+listening_week = 7 hari
+listening_month = 30 hari
+listening_year = Tahun
+listening_all_time = Sepanjang waktu
+listening_minutes = { $count } min
+listening_hours = { $hours } jam
+listening_top_artists = Artis teratas
+listening_top_albums = Album teratas
+interface_panel_show_pins = Tampilkan yang disematkan
+interface_panel_show_playlists = Tampilkan daftar putar
+interface_panel_playlist_covers = Tampilkan sampul daftar putar
+interface_panel_no_pins = Belum ada yang disematkan. Klik kanan album, artis, atau daftar putar lalu pilih Sematkan ke bilah samping.
+interface_nav_controls_up_top = Kontrol di atas
+interface_nav_controls_up_top_description = Taruh kembali, maju, cari, dan tombol status di bilah tipis atas, bilah samping hanya untuk halaman.
+toggle_sidebar = Tampilkan atau sembunyikan bilah samping
+listening_nothing_yet = Belum ada yang diputar di rentang ini. Putaran dihitung mulai versi ini.
+duplicate = Gandakan
+export = Ekspor
+import = Impor
+theme_exported = Tema disimpan ke berkas.
+theme_copy_of = Salinan { $name }
+theme_import_failed = Tidak bisa membaca tema: { $error }
+interface_player_tray_lyrics = Lirik di baki
+interface_player_tray_lyrics_description = Tampilkan baris yang dinyanyikan sebagai judul dan tooltip ikon baki. Di macOS muncul di bilah menu. Perlu ikon baki aktif.
+interface_page_width = Lebar halaman
+interface_page_width_description = Seberapa lebar halaman di jendela besar sebelum ditengahkan.
+interface_page_width_standard = Standar
+interface_page_width_wide = Lebar
+interface_page_width_full = Lebar penuh
+similar_artists = Artis serupa
+interface_similar_artists = Artis serupa di halaman artis
+interface_similar_artists_description = Tanya MusicBrainz dan ListenBrainz siapa yang didengar pendengar bersama seorang artis. Nama artis dikirim ke mereka.
+interface_panel_side = Sisi
+interface_panel_side_description = Di sisi mana kolom daftar putar berada.
+interface_queue_side = Sisi kolom antrean dan lirik
+interface_queue_side_description = Di sisi mana kolom antrean dan lirik terbuka.
+artist_info_link = Selengkapnya tentang artis ini
+radio_from_server = Dari server Anda
+radio_metadata_basis = AudioMuse belum mengenal lagu-lagu ini, jadi radio ini mengikuti tag dan Last.fm.
+mix_from_queue = Mix dari antrean
+sonic_path_start = Mulai jalur sonik dari sini
+sonic_path_end = Jalur sonik ke sini
+sonic_path_marked = Jalur sonik dimulai dari sini. Pilih "Jalur sonik ke sini" pada lagu lain.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_public_title = Central Kopuz server
+hub_public_description = Sign in with email and password to sync favorites, play counts and app settings across your devices. Remote control is optional. The central server does not support Jam, music uploads or file sharing. Do not use it to share copyrighted material.
+hub_public_key_missing = Create an encryption key on your first device. On your other devices, enter its recovery code to restore sources, themes, layout and Marketplace plugins. Sign in to music services separately.
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# Perintah Daftar Putar & Bilah Sisi
+tracks_removed_from_playlist =
+    { $count ->
+        [one] { $count } lagu dihapus dari daftar putar
+       *[other] { $count } lagu dihapus dari daftar putar
+    }
+playlist_track_move_up = Pindahkan lagu ke atas dalam daftar putar
+playlist_track_move_down = Pindahkan lagu ke bawah dalam daftar putar
+panel_move_up = Pindahkan ke atas di bilah sisi
+panel_move_down = Pindahkan ke bawah di bilah sisi
+panel_reset_order = Atur ulang urutan bilah sisi
+panel_order_reset = Urutan bilah sisi diatur ulang
+switch_to_source = Beralih ke { $source }
+delete_from_disk = Hapus dari Disk
+remove_from_library = Hapus dari Pustaka
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }” akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+       *[other] { $count } lagu akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }” akan dihapus dari pustaka Anda.
+       *[other] { $count } lagu akan dihapus dari pustaka Anda.
+    }
+album_delete_disk_body = “{ $name }” dan lagu-lagunya akan dihapus dari disk. Tindakan ini tidak dapat dibatalkan.
+album_delete_cache_body = “{ $name }” akan dihapus dari cache.
+playlist_delete_local_body = “{ $name }” akan dihapus. Lagu-lagunya tetap ada di pustaka Anda.
+folder_delete_body = Folder “{ $name }” akan dihapus. Daftar putar di dalamnya tetap disimpan.
+shortcuts_reassign = Gunakan di sini saja
+
+# Komponen bersama
+unmute = Bunyikan
+step_down = Kurangi
+step_up = Tambah
+seek_position = Posisi pemutaran
+form_discard_title = Buang perubahan Anda?
+form_discard_body = Perubahan yang belum disimpan akan hilang.
+color_invalid = Masukkan warna dalam format #rrggbb.
+remove_cover_body = Gambar saat ini akan dihapus.
+radio_live = Langsung
+radio_connecting = Menghubungkan…
+radio_no_streams = Stasiun ini tidak punya aliran
+radio_pin = Tambahkan ke Dipilih
+radio_unpin = Hapus dari Dipilih
+radio_more_streams = Tampilkan semua { $count } aliran
+radio_fewer_streams = Tampilkan lebih sedikit aliran
+column_move_left = Pindahkan { $column } ke kiri
+column_move_right = Pindahkan { $column } ke kanan
+
+# Halaman: Beranda, Pustaka, Daftar Putar, Radio
+reset_home_confirm = Kembalikan setiap bagian Beranda ke posisinya dan tampilkan lagi yang disembunyikan?
+hero_shorter = Buat album unggulan lebih pendek
+hero_taller = Buat album unggulan lebih tinggi
+for_you_failed = Tidak dapat memuat mix Anda
+source_signed_out_discover = Masuk ke { $source } untuk menjelajah di Jelajahi.
+server_playlist_detail = Daftar putar server · { $detail }
+cd_rip_hide = Sembunyikan
+cd_rip_runs_on = Proses ripping tetap berjalan di latar belakang.
+no_artists_found = Belum ada artis di pustaka Anda
+playlist_tracks_unavailable = Lagu-lagu ini belum ada di pustaka Anda
+playlist_tracks_unavailable_detail = Lagu akan muncul setelah pustaka disinkronkan.
+playlist_folder_empty = Folder ini kosong
+playlist_folder_empty_detail = Pindahkan daftar putar ke sini dari menunya.
+radio_no_stations = Tidak ada stasiun yang tersedia saat ini
+radio_showing_top = Teratas { $count }
+radio_selected_hidden =
+    { $count ->
+        [one] { $count } stasiun terpilih disembunyikan oleh pencarian Anda
+       *[other] { $count } stasiun terpilih disembunyikan oleh pencarian Anda
+    }
+
+# Halaman: Pengaturan, Orientasi, Lirik, Metadata
+settings_locked_count =
+    { $count ->
+        [one] { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+       *[other] { $count } pengaturan dikunci di luar aplikasi dan tidak dapat diubah di sini.
+    }
+theme_delete_body = “{ $name }” akan dihapus permanen.
+theme_delete_in_use_body = “{ $name }” akan dihapus permanen, dan Kopuz kembali ke tema default.
+theme_name_required = Beri nama tema sebelum menyimpannya.
+theme_contrast_low = Teks sulit dibaca di latar ini (kontras { $ratio }:1, targetkan 4,5:1).
+custom_font_overridden = Tidak dipakai: font antarmuka { $font } di bagian Antarmuka menggantikannya.
+reduce_animations_overrides_motion = Selama ini aktif, pengaturan Gerakan di Antarmuka tidak berpengaruh.
+interface_motion_overridden = Kurangi Animasi aktif di Tampilan, jadi gerakan tetap nonaktif.
+interface_font_overrides_file = Keluarga font ini dipakai sebagai pengganti file font kustom yang dipilih di Tampilan.
+eq_applies_when_on = Nyalakan equalizer untuk mendengar perubahan ini.
+logs_open_failed = Tidak dapat membuka folder log: { $error }
+logs_export_failed = Tidak dapat mengekspor log: { $error }
+logs_exported = Log diekspor.
+plugin_remove_body = { $name } akan dihapus dari Kopuz. Sumber dan integrasi yang ditambahkannya berhenti berfungsi.
+source_delete_body = “{ $name }” dan masuknya akan dihapus, dan lagunya keluar dari pustaka Anda.
+folder_removed = { $folder } dihapus dari sumber ini.
+radio_registry_removed = { $url } dihapus.
+radio_registry_enabled = { $url } aktif.
+radio_registry_url = URL registri
+username_required = Masukkan nama pengguna Anda.
+password_required = Masukkan kata sandi Anda.
+music_upload_read_failed = Tidak dapat membaca file itu: { $error }
+lyrics_load_failed = Tidak dapat memuat lirik
+lyrics_idle = Lirik muncul di sini saat sebuah lagu diputar.
+onboarding_connect_slow = Ini memakan waktu lebih lama dari biasanya. Periksa alamatnya, atau coba lagi.
+onboarding_skip_hint = Anda dapat menjalankan pengaturan lagi dari Pengaturan, Umum.
+onboarding_source_removed = { $name } dihapus.
+onboarding_ready_no_source = Anda bisa menambahkan musik kapan saja dari Pengaturan, Pustaka.
+onboarding_ready_title = Pengaturan selesai
+palette_search_failed = Tidak dapat mencari
+downloads_status = Unduhan: { $pending } antre, { $failed } gagal
+metadata_batch_progress = Menyimpan { $done } dari { $total }…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count } lagu diperbarui.
+       *[other] { $count } lagu diperbarui.
+    }
+cover_read_failed = Tidak dapat membaca gambar itu: { $error }
+more_options = Opsi lainnya
+folder_name_required = Nama folder wajib diisi
+playlist_link_required = Tempel tautan playlist
+prompt_answer_required = Masukkan jawaban
+onboarding_connect_slow_no_address = Ini memakan waktu lebih lama dari biasanya. Coba lagi sebentar lagi.
+listening_show_stats = Tampilkan statistik mendengarkan
+listening_hide_stats = Sembunyikan statistik mendengarkan
+
+marketplace = Marketplace
+marketplace_themes = Tema
+marketplace_themes_description = Jelajahi dan pasang tema yang dibagikan oleh komunitas.
+marketplace_themes_empty = Belum ada tema komunitas. Bagikan punyamu dari Tampilan di Pengaturan.
+marketplace_themes_unreachable = Tidak dapat menjangkau marketplace tema: { $error }
+marketplace_theme_apply = Terapkan
+marketplace_theme_active = Aktif
+marketplace_theme_open_editor = Buka Editor Tema
+theme_share_marketplace = Bagikan ke Marketplace
+theme_share_author = Pembuat
+theme_share_author_placeholder = Nama atau handle Anda
+theme_share_author_required = Masukkan nama pembuat sebelum menerbitkan.
+theme_share_description = Deskripsi
+theme_share_description_placeholder = Deskripsi singkat (opsional)
+theme_share_publish = Terbitkan
+theme_share_published = Tema diterbitkan ke Marketplace.
+theme_quick_start = Mulai Cepat
+theme_from_preset = Mulai dari Preset
+theme_seed_color = Warna Dasar
+theme_generate = Buat
+theme_from_image = Dari Gambar
+theme_from_cover = Dari Lagu Diputar
+theme_image_failed = Tidak dapat mengekstrak warna dari gambar tersebut.
+theme_live_preview = Pratinjau Langsung
+theme_reset = Atur Ulang
+sign_out = Sign out
+source_use = Use this source
+system_language = System default
+welcome_title = Welcome to Kopuz
+source_state_auth_expired = Sign-in expired
+source_state_offline = Unreachable
+source_state_checking = Checking…
+source_state_online = Online
+change_cover = Change Cover
+refresh_artist_image = Refresh Artist Image
+refresh_discover = Refresh Discover
+genres = Genres
+folders = Folders
+import_playlist_csv = Import CSV playlist
+listening_top_tracks = Top tracks
+jam_host = Host
+jam_error = Jam isn't connected
+jam_name = Session name
+jam_seed_queue = Start from the current queue
+jam_policy_shared_queue = Shared queue
+jam_policy_everyone = Everyone controls
+jam_policy_host_only = Host only
+source_tools = Manage
+source_validate = Check status
+daemon_version = Daemon version
+daemon_uptime = Running for
+protocol_revision = Protocol revision
+integration_disconnect = Disconnect
+offline_quality_original = Original
+rating = Rating
+radio_registries = Radio Registries
+radio_registry_found = Found { $count } stations.
+nothing_playing = Nothing playing
+theme = Theme
+skip = Skip
+ui_style_material = Material You
+ui_style_material_description = Android’s shapes and motion with colors from your phone or album cover.
+phone_colors = Warna ponsel
+album_colors = Warna album
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = Sistem
+
+# Android playback and lyrics
+share_card = Share lyric card
+share_card_failed = Couldn’t share this lyric card.
+lyric_translate = Translate lyrics
+lyric_translation_download = Translate to { $language } on this device using Google ML Kit? This may download language packs over your current connection.
+lyric_translation_failed = Couldn’t translate these lyrics. Check the language and your connection.
+lyric_edit_hint = Saved only on this phone. Use plain text or start each line with [mm:ss.xxx]. Clear and save to use the original.
+video_unavailable = Video unavailable. Audio playback can continue.
+video_pip = Picture in picture
+system_output = Android audio output
+system_output_unavailable = Android couldn’t open the output picker.
+identify_song = Identify a song
+identify_install = Install Google song search or Shazam to identify music.
+skip_sponsors = Skip sponsored segments
+skip_sponsors_hint = Ask SponsorBlock for matching segments using part of a hash of the YouTube video ID. SponsorBlock can see your IP address.
+hide_generated = Hide music labeled as AI-generated
+hide_generated_hint = Filter Home and Search using labels like “AI cover” and “made with Suno”. Some matches may be incorrect.
+motion_artwork = Album video loops
+motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
+canvas_add = Choose artwork video
+canvas_remove = Remove artwork video
+
 recap_tab_most_played = Most played
 recap_minutes_listened = Minutes listened
 recap_top_tracks = Top tracks
@@ -1235,3 +1642,10 @@ recap_peak_hour = { $hour }:00
 recap_peak_day = { $month } { $day }
 recap_peak_month = { $month } { $year }
 recap_empty = Nothing played in this period yet. Songs you play from now on count toward your recap.
+
+recap_mode_history = History
+recap_scope_all = All sources
+recap_scope_current = Current source
+recap_import_history = Import history
+recap_importing = Importing…
+recap_import_done = Imported { $count } plays

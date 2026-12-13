@@ -51,6 +51,94 @@ async fn get_json(
     ok_json(resp, ctx).await
 }
 
+/// Parse an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS(.fff)?Z`) into Unix seconds.
+fn parse_rfc3339_utc(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let y: i64 = s.get(0..4)?.parse().ok()?;
+    let m: i64 = s.get(5..7)?.parse().ok()?;
+    let d: i64 = s.get(8..10)?.parse().ok()?;
+    let hh: i64 = s.get(11..13)?.parse().ok()?;
+    let mm: i64 = s.get(14..16)?.parse().ok()?;
+    let ss: i64 = s.get(17..19)?.parse().ok()?;
+    // Howard Hinnant's civil-from-days inverse (UTC).
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj - era * 400;
+    let m_adj = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * m_adj + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Fetch the signed-in Spotify account's recently played tracks (up to 50)
+/// with exact `played_at` timestamps.
+pub async fn recently_played(
+    access: &str,
+) -> Result<Vec<crate::source::RemoteListen>, SourceError> {
+    let url = "https://api.spotify.com/v1/me/player/recently-played";
+    let query = [("limit", "50".to_string())];
+    let body = fetch_json(access, url, &query, "recently-played").await?;
+    let mut out = Vec::new();
+    let Some(items) = body["items"].as_array() else {
+        return Ok(out);
+    };
+    for item in items {
+        let played_at = item["played_at"]
+            .as_str()
+            .and_then(parse_rfc3339_utc)
+            .unwrap_or(0);
+        if played_at <= 0 {
+            continue;
+        }
+        let track = &item["track"];
+        let id = track["id"].as_str().unwrap_or_default();
+        let title = track["name"].as_str().unwrap_or_default();
+        if id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let artist = track["artists"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a["name"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let artist_key = track["artists"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|a| a["id"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let album = track["album"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let album_id = track["album"]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let duration_ms = track["duration_ms"].as_u64().unwrap_or(0);
+        out.push(crate::source::RemoteListen {
+            track_key: id.to_string(),
+            title: title.to_string(),
+            artist,
+            artist_key,
+            album,
+            album_id,
+            duration_ms,
+            played_at,
+            approximate_time: false,
+        });
+    }
+    Ok(out)
+}
+
 /// [`get_json`], with a refused token and an unanswered request told apart.
 async fn fetch_json(
     access: &str,
@@ -219,8 +307,9 @@ pub async fn saved_tracks_page(
     )
     .await?;
 
-    let tracks: Vec<Track> = body["items"]
-        .as_array()
+    let items = body["items"].as_array();
+    let raw_count = items.map_or(0, Vec::len);
+    let tracks: Vec<Track> = items
         .map(|items| {
             items
                 .iter()
@@ -228,7 +317,7 @@ pub async fn saved_tracks_page(
                 .collect()
         })
         .unwrap_or_default();
-    let next = next_offset(&body, offset, tracks.len());
+    let next = next_offset(&body, offset, raw_count);
     Ok((tracks, next))
 }
 
@@ -774,6 +863,8 @@ pub fn parse_track(item: &Value) -> Option<Track> {
         duration: item["duration_ms"].as_u64().unwrap_or(0) / 1000,
         khz: 0,
         bitrate: 0,
+        bit_depth: 0,
+        bpm: None,
         track_number: item["track_number"].as_u64().map(|n| n as u32),
         disc_number: item["disc_number"].as_u64().map(|n| n as u32),
         musicbrainz_release_id: None,

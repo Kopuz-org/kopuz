@@ -9,7 +9,11 @@ use api::ApiError;
 use server::playback_ref::PlaybackItemRef;
 use tokio::sync::{Mutex, Notify};
 
+use crate::mix_ahead::MixAhead;
 use crate::offline_cache::OfflineCache;
+
+/// A downloaded copy under a placeholder extension is not audio a decoder can open.
+const PLACEHOLDER_EXTENSIONS: [&str; 2] = ["audio", "bin"];
 
 #[derive(Clone, Default)]
 pub struct OfflineIndex {
@@ -21,6 +25,8 @@ pub struct OfflineIndex {
     pruned: Arc<Notify>,
     /// A separate store: its songs are evicted and counted against its cap, downloads never.
     cache: OfflineCache,
+    /// Songs fetched whole ahead of a mix for a plugin to read, kept until they have played.
+    mix_ahead: MixAhead,
     /// Listings and playback keep to what plays without the internet; the source service sets it.
     offline_mode: Arc<AtomicBool>,
 }
@@ -58,6 +64,31 @@ impl OfflineIndex {
 
     pub fn cache(&self) -> &OfflineCache {
         &self.cache
+    }
+
+    pub fn with_mix_ahead(mut self, mix_ahead: MixAhead) -> Self {
+        self.mix_ahead = mix_ahead;
+        self
+    }
+
+    pub fn mix_ahead(&self) -> &MixAhead {
+        &self.mix_ahead
+    }
+
+    /// The file holding the audio of server song `item_id` here: its download, its cached copy or its copy fetched ahead of a mix. Reading never marks a cached copy played, unlike playback.
+    pub fn audio_copy(&self, item_id: &str) -> Option<std::path::PathBuf> {
+        let downloaded = self
+            .present(item_id)
+            .map(std::path::PathBuf::from)
+            .filter(|path| {
+                !path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| PLACEHOLDER_EXTENSIONS.contains(&extension))
+            });
+        downloaded
+            .or_else(|| self.cache.path(item_id))
+            .or_else(|| self.mix_ahead.path(item_id))
     }
 
     pub fn offline_mode(&self) -> bool {

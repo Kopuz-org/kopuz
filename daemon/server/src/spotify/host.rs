@@ -368,8 +368,7 @@ async fn launch_browser(id: &str, url: &str) -> bool {
         std::process::Command::new("open")
             .args(["-b", bundle, url])
             .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+            .is_ok_and(|s| s.success())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -392,8 +391,7 @@ async fn launch_browser(id: &str, url: &str) -> bool {
             "edge" => std::process::Command::new("cmd")
                 .args(["/C", "start", "", &format!("microsoft-edge:{url}")])
                 .status()
-                .map(|s| s.success())
-                .unwrap_or(false),
+                .is_ok_and(|s| s.success()),
             _ => false,
         }
     }

@@ -22,6 +22,8 @@ pub enum Table {
     Artists,
     /// The plugins loaded, and the updates waiting for their new hosts.
     Plugins,
+    /// Kopuzer hub account session, passkeys, and linked devices.
+    Hub,
     Unknown,
 }
 

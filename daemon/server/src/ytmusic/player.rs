@@ -780,7 +780,7 @@ fn loudness_db(json: &Value) -> Option<f32> {
 
 /// Above this average bitrate a format is one a subscription unlocks.
 const NORMAL_CAP_BPS: u64 = 160_000;
-/// Itags 249 (Opus) and 139 (AAC) average about 50 kbps.
+/// Itag 249 (Opus) averages about 50 kbps.
 const LOW_CAP_BPS: u64 = 64_000;
 
 fn itag_of(format: &Value) -> Option<u32> {
@@ -812,7 +812,8 @@ fn choose_format<'a>(
         .filter(|f| {
             f.get("mimeType")
                 .and_then(|v| v.as_str())
-                .is_some_and(|m| m.starts_with("audio/"))
+                // HE-AAC (itag 139) carries SBR, which the decoder refuses.
+                .is_some_and(|m| m.starts_with("audio/") && !m.contains("mp4a.40.5"))
         })
         .collect();
     let is_webm = |f: &Value| {
@@ -1569,7 +1570,7 @@ mod tests {
     }
 
     #[test]
-    fn quality_falls_back_to_aac_and_then_to_the_smallest_format() {
+    fn quality_falls_back_to_decodable_aac_and_then_to_the_smallest_format() {
         let mut json = fixture();
         let formats = json
             .pointer_mut("/streamingData/adaptiveFormats")
@@ -1579,7 +1580,7 @@ mod tests {
         assert!(offers_premium(&json), "141 is still offered");
         assert_eq!(chosen(&json, StreamQuality::High, false), Some(141));
         assert_eq!(chosen(&json, StreamQuality::Normal, false), Some(140));
-        assert_eq!(chosen(&json, StreamQuality::Low, false), Some(139));
+        assert_eq!(chosen(&json, StreamQuality::Low, false), Some(140));
 
         let only_large = serde_json::json!([
             { "itag": 140, "mimeType": "audio/mp4", "averageBitrate": 129478 },
@@ -1587,6 +1588,17 @@ mod tests {
         ]);
         let pick = choose_format(only_large.as_array().unwrap(), StreamQuality::Low, true);
         assert_eq!(pick.and_then(itag_of), Some(140));
+
+        let he_aac_or_large = serde_json::json!([
+            { "itag": 139, "mimeType": "audio/mp4; codecs=\"mp4a.40.5\"", "averageBitrate": 48782 },
+            { "itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "averageBitrate": 131468 },
+        ]);
+        let pick = choose_format(
+            he_aac_or_large.as_array().unwrap(),
+            StreamQuality::Low,
+            true,
+        );
+        assert_eq!(pick.and_then(itag_of), Some(251));
     }
 
     /// End-to-end: resolve a public track (decipher via the SubprocessEngine)

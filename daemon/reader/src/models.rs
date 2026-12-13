@@ -50,8 +50,7 @@ pub enum CoverRef {
     None,
 }
 
-/// Typed track identity — replaces the old `Track.path` synthetic-string hack.
-/// Local tracks are a filesystem path; server tracks are a service + item id.
+/// Typed track identity. Local tracks are a filesystem path; server tracks are a service + item id.
 /// The cover reference is a separate `Track.cover` field, NOT part of identity.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum TrackId {
@@ -135,6 +134,12 @@ pub struct Track {
     pub khz: u32,
     #[serde(default)]
     pub bitrate: u16,
+    /// Bits per sample of a lossless stream; 0 for lossy audio or when the source does not say.
+    #[serde(default)]
+    pub bit_depth: u8,
+    /// Tempo as tagged, in beats per minute; may be rounded, halved or doubled.
+    #[serde(default)]
+    pub bpm: Option<f32>,
     pub track_number: Option<u32>,
     pub disc_number: Option<u32>,
     #[serde(default)]
@@ -250,6 +255,7 @@ impl Track {
             .map_or(self.duration, |ms| ms.div_ceil(1000));
         other.khz = 0;
         other.bitrate = 0;
+        other.bit_depth = 0;
         other.playlist_item_id = None;
         other.replay_gain = config::ReplayGainInfo::default();
         other.counterpart = Some(Box::new(counterpart.mirrored(item_id.clone(), own_ms)));
@@ -318,11 +324,15 @@ impl CoverRef {
             "jellyfin" if !item_id.is_empty() => {
                 Self::remote_item(MusicService::Jellyfin, item_id, value)
             }
-            "subsonic" if !item_id.is_empty() => {
-                Self::remote_item(MusicService::Subsonic, item_id, value)
-            }
-            "custom" if !item_id.is_empty() => {
-                Self::remote_item(MusicService::Custom, item_id, value)
+            // The cover id can hold a colon itself (Navidrome's per-disc
+            // `dc-<album>:<disc>`); only a legacy embedded URL is a third segment.
+            "subsonic" | "custom" if !item_id.is_empty() => {
+                match value.and_then(Self::decode_embedded) {
+                    Some(url) => Self::EmbeddedUrl(url),
+                    None => Self::SubsonicItem {
+                        item_id: stored[prefix.len() + 1..].to_string(),
+                    },
+                }
             }
             // YT Music, SoundCloud and Apple Music refs only carry
             // self-contained artwork — a URL, or an Apple artwork template.
@@ -331,8 +341,8 @@ impl CoverRef {
             // need, so the sync caches art to disk and the ref carries a path.
             // A plugin's covers are self-contained too: it cannot rely on the
             // host knowing how to sign a URL for a service the host never saw.
-            "ytmusic" | "soundcloud" | "applemusic" | "nextcloud" | "clippsly" | "smb"
-            | "plugin" => value.map_or(Self::None, Self::parse),
+            "ytmusic" | "soundcloud" | "applemusic" | "spotify" | "nextcloud" | "clippsly"
+            | "smb" | "cdda" | "plugin" => value.map_or(Self::None, Self::parse),
             _ => Self::None,
         }
     }
@@ -453,7 +463,7 @@ impl CoverRef {
             return None;
         }
         let mut bytes = Vec::with_capacity(hex.len() / 2);
-        for pair in hex.as_bytes().chunks_exact(2) {
+        for pair in hex.as_bytes().as_chunks::<2>().0 {
             let pair = std::str::from_utf8(pair).ok()?;
             bytes.push(u8::from_str_radix(pair, 16).ok()?);
         }
@@ -685,6 +695,8 @@ mod tests {
             duration: 0,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -782,6 +794,17 @@ mod tests {
     }
 
     #[test]
+    fn a_navidrome_disc_cover_id_keeps_its_disc_number() {
+        let cover = CoverRef::stored_item_ref(MusicService::Subsonic, "dc-02cunk:1", None);
+        assert_eq!(
+            CoverRef::for_track(&track(MusicService::Subsonic, "song-1", Some(&cover), "")),
+            CoverRef::SubsonicItem {
+                item_id: "dc-02cunk:1".to_string(),
+            }
+        );
+    }
+
+    #[test]
     fn a_subsonic_cover_art_id_in_the_cover_slot_names_that_art() {
         let cover = CoverRef::stored_item_ref(MusicService::Custom, "al-7_0", None);
         assert_eq!(
@@ -805,37 +828,39 @@ mod tests {
 
     #[test]
     fn stored_item_refs_round_trip_through_parse() {
-        for (service, expected) in [
-            (
+        let stored = CoverRef::stored_item_ref(MusicService::Jellyfin, "item-1", Some("tag-1"));
+        assert_eq!(
+            CoverRef::parse(&stored),
+            CoverRef::JellyfinItem {
+                item_id: "item-1".to_string(),
+                tag: Some("tag-1".to_string()),
+            }
+        );
+        assert_eq!(
+            CoverRef::parse(&CoverRef::stored_item_ref(
                 MusicService::Jellyfin,
-                CoverRef::JellyfinItem {
-                    item_id: "item-1".to_string(),
-                    tag: Some("tag-1".to_string()),
-                },
-            ),
-            (
-                MusicService::Subsonic,
-                CoverRef::SubsonicItem {
-                    item_id: "item-1".to_string(),
-                },
-            ),
-            (
-                MusicService::Custom,
-                CoverRef::SubsonicItem {
-                    item_id: "item-1".to_string(),
-                },
-            ),
-        ] {
-            let stored = CoverRef::stored_item_ref(service, "item-1", Some("tag-1"));
-            assert_eq!(CoverRef::parse(&stored), expected, "{stored}");
+                "item-1",
+                Some(CoverRef::NO_COVER)
+            )),
+            CoverRef::None,
+            "the no-cover sentinel survives the round trip"
+        );
+        for service in [MusicService::Subsonic, MusicService::Custom] {
+            let stored = CoverRef::stored_item_ref(service, "item-1", None);
             assert_eq!(
-                CoverRef::parse(&CoverRef::stored_item_ref(
-                    service,
-                    "item-1",
-                    Some(CoverRef::NO_COVER)
-                )),
-                CoverRef::None,
-                "the no-cover sentinel survives the round trip"
+                CoverRef::parse(&stored),
+                CoverRef::SubsonicItem {
+                    item_id: "item-1".to_string(),
+                },
+                "{stored}"
+            );
+            let url = "https://img.example/a:b.jpg";
+            let legacy =
+                CoverRef::stored_item_ref(service, "al-1", Some(&CoverRef::encode_url(url)));
+            assert_eq!(
+                CoverRef::parse(&legacy),
+                CoverRef::EmbeddedUrl(url.to_string()),
+                "a legacy embedded cover still resolves: {legacy}"
             );
         }
 
@@ -961,6 +986,8 @@ mod counterpart_tests {
             duration: 226,
             khz: 48,
             bitrate: 128,
+            bit_depth: 0,
+            bpm: None,
             track_number: Some(1),
             disc_number: None,
             musicbrainz_release_id: None,

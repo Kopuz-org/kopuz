@@ -15,23 +15,6 @@ impl Color {
     }
 }
 
-#[cfg(test)]
-fn local_artwork_path(url: &str) -> Option<String> {
-    let query = url
-        .strip_prefix("artwork://local")
-        .or_else(|| url.strip_prefix("http://artwork.dioxus.localhost/local"))?;
-    let query = query.strip_prefix('?').unwrap_or(query);
-    let raw = query
-        .split('&')
-        .find_map(|kv| kv.strip_prefix("p="))
-        .unwrap_or(query);
-    Some(
-        percent_encoding::percent_decode_str(raw)
-            .decode_utf8_lossy()
-            .to_string(),
-    )
-}
-
 /// The dominant colours of an image, for the surfaces that tint themselves
 /// with the cover. Bytes rather than a URL: the picture may only be reachable
 /// through the daemon, which is what hands them over.
@@ -109,15 +92,14 @@ pub fn get_background_style(colors: Option<&[Color]>) -> String {
                 "background-color: rgb({}, {}, {}); background-image: none;",
                 bg_color.r, bg_color.g, bg_color.b
             );
-        } else {
-            return format!(
-                "background-color: rgb({}, {}, {}); background-image: {};",
-                bg_color.r,
-                bg_color.g,
-                bg_color.b,
-                bg_image_parts.join(", ")
-            );
         }
+        return format!(
+            "background-color: rgb({}, {}, {}); background-image: {};",
+            bg_color.r,
+            bg_color.g,
+            bg_color.b,
+            bg_image_parts.join(", ")
+        );
     }
     "background-color: var(--color-black); background-image: none;".to_string()
 }
@@ -125,26 +107,6 @@ pub fn get_background_style(colors: Option<&[Color]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn local_artwork_path_extracts_percent_encoded_p_param() {
-        assert_eq!(
-            local_artwork_path(
-                "artwork://local?p=%2FMusic%2FMaster%20of%20Puppets%2Fcover.jpg&s=56"
-            ),
-            Some("/Music/Master of Puppets/cover.jpg".to_string())
-        );
-    }
-
-    #[test]
-    fn local_artwork_path_handles_windows_localhost_shim() {
-        assert_eq!(
-            local_artwork_path(
-                "http://artwork.dioxus.localhost/local?p=C%3A%5CMusic%5Ccover.jpg&s=56"
-            ),
-            Some("C:\\Music\\cover.jpg".to_string())
-        );
-    }
 
     #[test]
     fn dim_for_text_contrast_dims_bright_colors() {
@@ -159,11 +121,5 @@ mod tests {
     fn dim_for_text_contrast_keeps_dark_colors() {
         let dark = Color::new(40, 20, 60);
         assert_eq!(dim_for_text_contrast(&dark), dark);
-    }
-
-    #[test]
-    fn local_artwork_path_ignores_remote_urls() {
-        assert_eq!(local_artwork_path("https://example.com/cover.jpg"), None);
-        assert_eq!(local_artwork_path("http://example.com/cover.jpg"), None);
     }
 }

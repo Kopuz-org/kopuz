@@ -15,13 +15,16 @@ mod cfg_store;
 mod collation;
 mod dump;
 mod frontend_prefs;
+mod hub_sync;
 mod listens;
 mod migrations;
 mod offline_cache;
+mod plugin_store;
 mod queries;
 mod rows;
 mod scrobble;
 mod scrobble_queue;
+mod server_stats;
 
 pub use scrobble::{QueuedScrobbleRow, ScrobbleService};
 mod writes;
@@ -238,6 +241,21 @@ impl ReadStore for Native {
         cfg_store::recently_played(&self.pool(), source, limit).await
     }
 
+    async fn artist_keys_by_name(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, String>, DbError> {
+        queries::artist_keys_by_name(&self.pool(), source).await
+    }
+
+    async fn listening(
+        &self,
+        source: &crate::Source,
+        since: Option<i64>,
+    ) -> Result<crate::ListeningRows, DbError> {
+        cfg_store::listening(&self.pool(), source, since).await
+    }
+
     async fn artist_sample_tracks(
         &self,
         source: &crate::Source,
@@ -272,6 +290,10 @@ impl ReadStore for Native {
         page: crate::Page,
     ) -> Result<crate::Listing<crate::ArtistRow>, DbError> {
         queries::artists_page(&self.pool(), query, page).await
+    }
+
+    async fn artist_sort_names(&self, query: &crate::ArtistQuery) -> Result<Vec<String>, DbError> {
+        queries::artist_sort_names(&self.pool(), query).await
     }
 
     async fn artist_fallback_covers(
@@ -319,6 +341,10 @@ impl ReadStore for Native {
         page: crate::Page,
     ) -> Result<crate::Listing<reader::Album>, DbError> {
         queries::albums_page(&self.pool(), query, page).await
+    }
+
+    async fn album_sort_titles(&self, query: &crate::AlbumQuery) -> Result<Vec<String>, DbError> {
+        queries::album_sort_titles(&self.pool(), query).await
     }
 
     async fn albums_recently_added(
@@ -394,15 +420,6 @@ impl ReadStore for Native {
         cfg_store::discord_presence_paused(&self.pool()).await
     }
 
-    async fn set_server_credentials(
-        &self,
-        id: &str,
-        access_token: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<(), DbError> {
-        cfg_store::set_server_credentials(&self.pool(), id, access_token, user_id).await
-    }
-
     async fn cached_lyrics(&self, cache_key: &str) -> Result<Option<crate::CachedLyrics>, DbError> {
         dump::cached_lyrics(&self.pool(), cache_key).await
     }
@@ -436,11 +453,35 @@ impl ReadStore for Native {
 
     async fn listening_recap(
         &self,
-        source: &crate::Source,
+        source: Option<&crate::Source>,
         window: crate::RecapWindow,
         top: u32,
     ) -> Result<crate::ListeningRecap, DbError> {
         listens::recap(&self.pool(), source, window, top).await
+    }
+
+    async fn recent_listens(
+        &self,
+        source: Option<&crate::Source>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<crate::ListenRow>, DbError> {
+        listens::recent(&self.pool(), source, limit, offset).await
+    }
+
+    async fn listens_since_id(
+        &self,
+        after_id: i64,
+        limit: u32,
+    ) -> Result<Vec<crate::ListenRow>, DbError> {
+        listens::since_id(&self.pool(), after_id, limit).await
+    }
+
+    async fn server_ratings(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, u8>, DbError> {
+        server_stats::ratings(&self.pool(), source).await
     }
 
     async fn favorites_liked_at(&self, server_id: &str) -> Result<Vec<(String, i64)>, DbError> {
@@ -516,6 +557,15 @@ impl Storage for Native {
 
     async fn set_discord_presence_paused(&self, paused: bool) -> Result<(), DbError> {
         cfg_store::set_discord_presence_paused(&self.pool(), paused).await
+    }
+
+    async fn set_server_credentials(
+        &self,
+        id: &str,
+        access_token: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<(), DbError> {
+        cfg_store::set_server_credentials(&self.pool(), id, access_token, user_id).await
     }
 
     async fn import_legacy_json(&self, config_dir: &Path) -> Result<crate::ImportReport, DbError> {
@@ -704,6 +754,44 @@ impl Storage for Native {
         listens::record(&self.pool(), source, listen).await
     }
 
+    async fn import_listens(&self, listens: &[crate::ListenRow]) -> Result<usize, DbError> {
+        listens::import_batch(&self.pool(), listens).await
+    }
+
+    async fn local_play_counts(
+        &self,
+        source: &crate::Source,
+    ) -> Result<std::collections::HashMap<String, i64>, DbError> {
+        server_stats::local_counts(&self.pool(), source).await
+    }
+
+    async fn replace_server_track_stats(
+        &self,
+        source: &crate::Source,
+        stats: &[crate::ServerTrackStats],
+        fetched_at: i64,
+        local_plays: &std::collections::HashMap<String, i64>,
+    ) -> Result<(), DbError> {
+        server_stats::replace(&self.pool(), source, stats, fetched_at, local_plays).await
+    }
+
+    async fn set_server_rating(
+        &self,
+        source: &crate::Source,
+        track_key: &str,
+        rating: Option<u8>,
+    ) -> Result<(), DbError> {
+        server_stats::set_rating(&self.pool(), source, track_key, rating).await
+    }
+
+    async fn merge_remote_play_history(
+        &self,
+        source: &crate::Source,
+        records: &[crate::PlayRecord],
+    ) -> Result<usize, DbError> {
+        cfg_store::merge_remote_play_history(&self.pool(), source, records).await
+    }
+
     async fn push_recent(&self, source: &crate::Source, track_key: &str) -> Result<(), DbError> {
         cfg_store::push_recent(&self.pool(), source, track_key).await
     }
@@ -722,6 +810,125 @@ impl Storage for Native {
 
     async fn remove_offline_cache(&self, track_keys: &[String]) -> Result<(), DbError> {
         offline_cache::remove(&self.pool(), track_keys).await
+    }
+
+    async fn plugin_store_get(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<Option<Vec<u8>>, DbError> {
+        plugin_store::get(&self.pool(), plugin_id, key, plugin_store::now_millis()).await
+    }
+
+    async fn plugin_store_put(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value: &[u8],
+    ) -> Result<(), DbError> {
+        plugin_store::put(
+            &self.pool(),
+            plugin_id,
+            key,
+            value,
+            plugin_store::now_millis(),
+        )
+        .await
+    }
+
+    async fn plugin_store_remove(&self, plugin_id: &str, key: &str) -> Result<(), DbError> {
+        plugin_store::remove(&self.pool(), plugin_id, key).await
+    }
+
+    async fn plugin_store_trim(&self, plugin_id: &str, keep: u32) -> Result<(), DbError> {
+        plugin_store::trim(&self.pool(), plugin_id, keep).await
+    }
+
+    async fn hub_sync_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+    ) -> Result<crate::HubSyncCursor, DbError> {
+        hub_sync::cursor(&self.pool(), user_id, hub_url).await
+    }
+
+    async fn hub_sync_advance_cursor(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        last_server_seq: u64,
+        last_synced_at: i64,
+    ) -> Result<(), DbError> {
+        hub_sync::advance_cursor(
+            &self.pool(),
+            user_id,
+            hub_url,
+            last_server_seq,
+            last_synced_at,
+        )
+        .await
+    }
+
+    async fn hub_sync_enqueue_op(
+        &self,
+        user_id: &str,
+        hub_url: &str,
+        namespace: &str,
+        hlc_ms: i64,
+        payload_json: &str,
+        created_at: i64,
+    ) -> Result<u64, DbError> {
+        hub_sync::enqueue_op(
+            &self.pool(),
+            user_id,
+            hub_url,
+            namespace,
+            hlc_ms,
+            payload_json,
+            created_at,
+        )
+        .await
+    }
+
+    async fn hub_sync_pending_ops(&self, limit: u32) -> Result<Vec<crate::HubOutboxOp>, DbError> {
+        hub_sync::pending_ops(&self.pool(), limit).await
+    }
+
+    async fn hub_sync_pending_count(&self) -> Result<u64, DbError> {
+        hub_sync::pending_count(&self.pool()).await
+    }
+
+    async fn hub_sync_ack_outbox(&self, max_client_seq: u64) -> Result<(), DbError> {
+        hub_sync::ack_outbox(&self.pool(), max_client_seq).await
+    }
+
+    async fn hub_sync_lww_wins(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+    ) -> Result<bool, DbError> {
+        hub_sync::lww_wins(&self.pool(), namespace, entity_key, hlc_ms, device_id).await
+    }
+
+    async fn hub_sync_try_apply_lww(
+        &self,
+        namespace: &str,
+        entity_key: &str,
+        hlc_ms: i64,
+        device_id: &str,
+        tombstone: bool,
+    ) -> Result<bool, DbError> {
+        hub_sync::try_apply_lww(
+            &self.pool(),
+            namespace,
+            entity_key,
+            hlc_ms,
+            device_id,
+            tombstone,
+        )
+        .await
     }
 
     async fn save_queue(

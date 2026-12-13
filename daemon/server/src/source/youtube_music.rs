@@ -87,6 +87,96 @@ impl YtSource {
     }
 }
 
+/// Approximate unix timestamp for a YouTube Music `FEmusic_history` shelf header
+/// (`Today`, `Yesterday`, `This week`, `Last week`, `Last month`, `"October 2025"`,
+/// `"March"`, etc.) anchored to stable UTC day/month boundaries so repeated polls
+/// deduplicate cleanly.
+fn history_shelf_timestamp(title: &str, now: i64, shelf_index: usize) -> i64 {
+    const DAY: i64 = 86_400;
+    let day_anchor = now - (now % DAY) + 12 * 3600;
+    let lower = title.trim().to_ascii_lowercase();
+    if lower.contains("yesterday") {
+        return day_anchor - DAY;
+    }
+    if lower.contains("last week") {
+        return day_anchor - 7 * DAY;
+    }
+    if lower.contains("this week") {
+        return day_anchor - 3 * DAY;
+    }
+    if lower.contains("last month") {
+        return day_anchor - 30 * DAY;
+    }
+    if lower.contains("today") || lower.is_empty() {
+        return day_anchor;
+    }
+    if let Some(ts) = parse_month_shelf(&lower, now) {
+        return ts;
+    }
+    // Fallback for localized older shelf titles: step back monotonically per shelf.
+    day_anchor - (45 + (shelf_index as i64) * 30) * DAY
+}
+
+fn parse_month_shelf(lower: &str, now: i64) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    let month = MONTHS
+        .iter()
+        .position(|m| lower.split_whitespace().any(|w| w == *m))
+        .map(|i| (i + 1) as u32)?;
+    let explicit_year = lower
+        .split_whitespace()
+        .find_map(|w| w.parse::<i32>().ok().filter(|y| (2005..=2100).contains(y)));
+    let (cur_year, cur_month) = unix_year_month(now);
+    let year = match explicit_year {
+        Some(y) => y,
+        None => {
+            if month <= cur_month {
+                cur_year
+            } else {
+                cur_year - 1
+            }
+        }
+    };
+    Some(ym_to_unix_midday(year, month))
+}
+
+fn unix_year_month(ts: i64) -> (i32, u32) {
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = (y + i64::from(m <= 2)) as i32;
+    (year, m as u32)
+}
+
+fn ym_to_unix_midday(year: i32, month: u32) -> i64 {
+    let y = i64::from(year) - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    days * 86_400 + 12 * 3600
+}
+
 #[async_trait]
 impl MediaSource for YtSource {
     fn source(&self) -> &Source {
@@ -130,6 +220,10 @@ impl MediaSource for YtSource {
             explicit_flags: true,
             watch_history: self.client.is_authenticated(),
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: if self.client.is_authenticated() {
                 LibraryActions::ALL
             } else {
@@ -219,7 +313,7 @@ impl MediaSource for YtSource {
     }
 
     async fn accounts(&self) -> Result<Vec<SourceAccount>, SourceError> {
-        let listed = self.client.accounts().await?;
+        let listed = self.client.accounts().await.map_err(session_error)?;
         let chosen = self.account.as_deref();
         Ok(listed
             .into_iter()
@@ -341,37 +435,43 @@ impl MediaSource for YtSource {
     }
 
     fn catalog_pages(&self) -> Vec<CatalogPageEntry> {
-        let page = |id: &str, label, icon| CatalogPageEntry {
+        let page = |id: &str, label, icon, landing: bool| CatalogPageEntry {
             id: id.to_string(),
             label,
             icon,
+            landing,
         };
         let mut pages = vec![
-            page(discover::HOME, "home", "fa-solid fa-house"),
+            page(discover::HOME, "home", "fa-solid fa-house", false),
             page(
                 browse::EXPLORE,
                 "catalog_page_explore",
                 "fa-solid fa-compass",
+                false,
             ),
             page(
                 browse::NEW_RELEASES,
                 "new_releases",
                 "fa-solid fa-compact-disc",
+                true,
             ),
             page(
                 browse::CHARTS,
                 "catalog_page_charts",
                 "fa-solid fa-chart-simple",
+                true,
             ),
             page(
                 browse::MOODS,
                 "catalog_page_moods",
                 "fa-solid fa-masks-theater",
+                true,
             ),
             page(
                 browse::PODCASTS,
                 "catalog_page_podcasts",
                 "fa-solid fa-podcast",
+                false,
             ),
         ];
         if self.client.is_authenticated() {
@@ -380,36 +480,43 @@ impl MediaSource for YtSource {
                     browse::LIBRARY_SONGS,
                     "catalog_page_library_songs",
                     "fa-solid fa-music",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ALBUMS,
                     "catalog_page_library_albums",
                     "fa-solid fa-record-vinyl",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_ARTISTS,
                     "catalog_page_library_artists",
                     "fa-solid fa-microphone",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_SUBSCRIPTIONS,
                     "catalog_page_subscriptions",
                     "fa-solid fa-user-check",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_PODCASTS,
                     "catalog_page_library_podcasts",
                     "fa-solid fa-podcast",
+                    false,
                 ),
                 page(
                     browse::LIBRARY_UPLOADS,
                     "catalog_page_uploads",
                     "fa-solid fa-upload",
+                    false,
                 ),
                 page(
                     browse::HISTORY,
                     "catalog_page_history",
                     "fa-solid fa-clock-rotate-left",
+                    false,
                 ),
             ]);
         }
@@ -790,6 +897,71 @@ impl MediaSource for YtSource {
         })
     }
 
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        if self.client.cookies().is_none() {
+            return Ok(Vec::new());
+        }
+        const MAX_HISTORY_PAGES: usize = 200;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+
+        let mut page = self.browse_page(browse::HISTORY, None).await?;
+        let mut out = Vec::new();
+        let mut shelf_index = 0usize;
+        let mut pages = 0usize;
+        for page_num in 0..MAX_HISTORY_PAGES {
+            pages += 1;
+            for shelf in &page.shelves {
+                let shelf_anchor = history_shelf_timestamp(&shelf.title, now, shelf_index);
+                shelf_index += 1;
+                for item in &shelf.items {
+                    let track = match item {
+                        discover::DiscoverItem::Song(t, _)
+                        | discover::DiscoverItem::Video(t, _) => t,
+                        _ => continue,
+                    };
+                    let key = track.id.key().into_owned();
+                    if key.is_empty() || track.title.is_empty() {
+                        continue;
+                    }
+                    let duration_ms = track.duration.saturating_mul(1000);
+                    out.push(super::RemoteListen {
+                        track_key: key,
+                        title: track.title.clone(),
+                        artist: track.artist.clone(),
+                        artist_key: None,
+                        album: track.album.clone(),
+                        album_id: track.album_id.clone(),
+                        duration_ms,
+                        played_at: shelf_anchor,
+                        approximate_time: true,
+                    });
+                }
+            }
+            let next_token = page
+                .continuation
+                .take()
+                .or_else(|| page.shelves.iter_mut().find_map(|s| s.continuation.take()));
+            let Some(token) = next_token.filter(|_| page_num + 1 < MAX_HISTORY_PAGES) else {
+                break;
+            };
+            match self.browse_page(browse::HISTORY, Some(&token)).await {
+                Ok(next) => page = next,
+                Err(error) => {
+                    tracing::debug!(%error, page_num, "yt.history continuation stopped");
+                    break;
+                }
+            }
+        }
+        tracing::info!(
+            pages,
+            items = out.len(),
+            "yt.history remote_listens fetched"
+        );
+        Ok(out)
+    }
+
     async fn validate(&self) -> AuthOutcome {
         match self.client.check_session().await {
             SessionCheck::Valid => AuthOutcome::Valid,
@@ -811,7 +983,8 @@ impl MediaSource for YtSource {
             .stream_liked_songs(|page| {
                 ids.extend(page.into_iter().map(|t| t.id.key().into_owned()));
             })
-            .await?;
+            .await
+            .map_err(session_error)?;
         Ok(ids)
     }
 
@@ -828,7 +1001,8 @@ impl MediaSource for YtSource {
         let mut out: Vec<PlaylistMeta> = self
             .client
             .list_playlists()
-            .await?
+            .await
+            .map_err(session_error)?
             .into_iter()
             .map(|s| PlaylistMeta {
                 id: s.id,
@@ -863,7 +1037,6 @@ impl MediaSource for YtSource {
         if playlist_id == LIKED_MUSIC_ID {
             return self.liked_music_entries().await;
         }
-        // The YT client already returns typed tracks.
         Ok(self.client.get_playlist_entries(playlist_id).await?)
     }
 
@@ -897,7 +1070,11 @@ impl MediaSource for YtSource {
         &self,
         cursor: Option<String>,
     ) -> Result<FavoritesPage, SourceError> {
-        let (tracks, next) = self.client.liked_songs_page(cursor.as_deref()).await?;
+        let (tracks, next) = self
+            .client
+            .liked_songs_page(cursor.as_deref())
+            .await
+            .map_err(session_error)?;
         Ok(FavoritesPage { tracks, next })
     }
 }
@@ -942,6 +1119,7 @@ fn radio_page(page: crate::ytmusic::mix::MixPage) -> RadioPage {
     RadioPage {
         tracks: page.tracks,
         more,
+        basis: None,
     }
 }
 

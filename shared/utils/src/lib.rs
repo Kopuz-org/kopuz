@@ -60,6 +60,13 @@ where
     }
 }
 
+/// Seconds since the Unix epoch, or 0 on a clock set before it.
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
 pub fn format_artwork_url<P: AsRef<Path> + ?Sized>(path: Option<&P>) -> Option<CoverUrl> {
     let p = path?;
     let p = p.as_ref();
@@ -72,7 +79,7 @@ pub fn format_artwork_url<P: AsRef<Path> + ?Sized>(path: Option<&P>) -> Option<C
     };
 
     let abs_str = abs_path.to_string_lossy();
-    let abs_str = if abs_str.starts_with('~') {
+    let abs_str = if abs_str == "~" || abs_str.starts_with("~/") || abs_str.starts_with("~\\") {
         if let Ok(home) = std::env::var("HOME") {
             std::borrow::Cow::Owned(abs_str.replacen('~', &home, 1))
         } else {

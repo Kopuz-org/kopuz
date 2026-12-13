@@ -1,5 +1,4 @@
-//! Headless [`JsEngine`] backed by an in-process `deno_core` V8 isolate — the
-//! decipher path once the WebView (and its JavaScriptCore) is gone. sig/n are
+//! Headless [`JsEngine`] backed by an in-process `deno_core` V8 isolate. sig/n are
 //! pure computation, so a bare isolate runs the vendored `yt_dlp_ejs` solver
 //! directly. Lives on one dedicated thread (`!Send`), reused across tracks to
 //! amortize V8 init and warm the JIT.

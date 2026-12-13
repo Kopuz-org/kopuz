@@ -90,7 +90,7 @@ pub async fn token_from_session(cookie_header: &str) -> Option<String> {
 pub fn find_token(body: &str) -> Option<String> {
     let at = body.find("auth_token")?;
     let rest = &body[at + "auth_token".len()..];
-    let window = &rest[..rest.len().min(64)];
+    let window = &rest[..rest.floor_char_boundary(64)];
     window
         .split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
         .find(|run| is_uuid(run))

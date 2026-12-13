@@ -1,6 +1,7 @@
-# Everything runs inside the flake: a bare binary dies on NoWaylandLib.
-nix := "nix develop --command"
-set working-directory := "../.."
+# The kopuz checkout this app lives in: the daemon, the contract crates and the dev shell come from there.
+kopuz_dir := source_directory() / "../.."
+# Everything runs inside kopuz's flake: a bare binary dies on NoWaylandLib.
+nix := "nix develop " + kopuz_dir + " --command"
 target := env_var_or_default("CARGO_TARGET_DIR", "target")
 runtime_dir := env_var_or_default("XDG_RUNTIME_DIR", env_var_or_default("TMPDIR", "/tmp"))
 socket := env_var_or_default("KOPUZ_SOCKET", runtime_dir / "kopuzd-dev.sock")
@@ -8,11 +9,15 @@ socket := env_var_or_default("KOPUZ_SOCKET", runtime_dir / "kopuzd-dev.sock")
 shared_socket := env_var_or_default("KOPUZ_SOCKET", runtime_dir / "kopuz" / "kopuzd.sock")
 
 _default:
-    @just --list gpui
+    @just --list --justfile {{ source_file() }}
+
+# The daemon, from the kopuz checkout, into this app's target dir.
+_kopuzd profile="debug":
+    {{ nix }} cargo build --manifest-path {{ kopuz_dir }}/Cargo.toml --target-dir {{ target }} -p kopuz-kopuzd {{ if profile == "release" { "--release" } else { "" } }}
 
 # Build the frontend, and the daemon beside it.
-build profile="debug":
-    {{ nix }} cargo build -p kopuz -p kopuz-kopuzd {{ if profile == "release" { "--release" } else { "" } }}
+build profile="debug": (_kopuzd profile)
+    {{ nix }} cargo build -p kopuz {{ if profile == "release" { "--release" } else { "" } }}
 
 # Run the app against its own daemon; neither outlives the other.
 run profile="debug" *args: (build profile)
@@ -76,11 +81,10 @@ watch profile="debug" *args: (build profile)
     done
 
 # The daemon on its own, for a frontend that is going to be rebuilt and restarted beside it.
-daemon profile="debug":
+daemon profile="debug": (_kopuzd profile)
     #!/usr/bin/env bash
     set -euo pipefail
     export TMPDIR={{ runtime_dir }}
-    {{ nix }} cargo build -p kopuz-kopuzd {{ if profile == "release" { "--release" } else { "" } }}
     # kopuzd reclaims a stale socket itself and refuses a live one, so nothing is removed here.
     exec {{ nix }} env TMPDIR={{ runtime_dir }} {{ target }}/{{ profile }}/kopuzd --socket "{{ shared_socket }}"
 
@@ -97,8 +101,8 @@ app profile="debug" *args:
 
 # Everything CI checks, in the order that fails fastest.
 check:
-    apps/kopuz/scripts/check_hover.sh
-    apps/kopuz/scripts/check_source_agnostic.sh
+    scripts/check_hover.sh
+    scripts/check_source_agnostic.sh
     {{ nix }} cargo fmt --all -- --check
     {{ nix }} cargo clippy --workspace --all-targets -j 4 -- -D warnings
     {{ nix }} cargo test --workspace -j 4

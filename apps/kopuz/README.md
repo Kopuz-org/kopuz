@@ -9,12 +9,14 @@ frontend for that daemon, native rather than webview-based.
 
 ## Running
 
-From the repo root, `just gpui run` builds both and starts them together. By
+The app builds against the kopuz checkout it lives in: the daemon, the crates
+that make up its contract, the dev shell and the version all come from there.
+`just gpui run` from the repo root builds both and starts them together. By
 hand, start a daemon, then the app:
 
 ```sh
 kopuzd --socket $XDG_RUNTIME_DIR/kopuzd.sock
-nix develop --command cargo run -p kopuz
+nix develop ../.. --command cargo run -p kopuz
 ```
 
 The app finds the daemon at the standard socket path. `KOPUZ_SOCKET` points it

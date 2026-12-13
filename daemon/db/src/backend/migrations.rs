@@ -732,14 +732,12 @@ pub async fn run_json_import(
         None => LegacyQueue::default(),
     };
 
-    let now = now_secs();
+    let now = utils::unix_now();
     let mut tx = pool.begin().await?;
 
-    // --- servers + active-server creds, resolving the active server id -----
     let active_server_id = import_servers(&mut tx, &cfg_val, now).await?;
     let server_src = active_server_id.clone();
 
-    // --- app_config blob (minus servers/creds/listen_counts) + listen_counts -
     let (imported_settings, imported_source) =
         import_config(&mut tx, &cfg_val, &active_server_id).await?;
     import_listen_counts(&mut tx, &cfg_val, active_server_id.as_deref()).await?;
@@ -779,7 +777,6 @@ pub async fn run_json_import(
         );
     }
 
-    // --- albums (local + server) ------------------------------------------
     for a in &lib.albums {
         insert_album(&mut tx, "local", a).await?;
     }
@@ -789,7 +786,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- tracks (local + server) ------------------------------------------
     for lt in &lib.tracks {
         if let Some(t) = legacy_to_track(lt) {
             insert_track(&mut tx, "local", &t).await?;
@@ -803,7 +799,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- artist images -----------------------------------------------------
     let server_sources: Vec<&str> = server_src.as_deref().into_iter().collect();
     let both_sources: Vec<&str> = ["local"]
         .into_iter()
@@ -819,7 +814,6 @@ pub async fn run_json_import(
     import_artist_images(&mut tx, &["local"], "local", &lib.local_artist_images).await?;
     import_artist_images(&mut tx, &both_sources, "custom", &lib.custom_artist_images).await?;
 
-    // --- playlists + membership -------------------------------------------
     for (i, p) in plists.playlists.iter().enumerate() {
         let pk = insert_playlist(
             &mut tx,
@@ -870,7 +864,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- favorites ---------------------------------------------------------
     for r in &favs.local_favorites {
         insert_favorite(&mut tx, "local", r, now).await?;
     }
@@ -894,7 +887,6 @@ pub async fn run_json_import(
         }
     }
 
-    // --- queue snapshot ----------------------------------------------------
     let snapshot = crate::QueueSnapshot {
         version: queue.version.min(u8::MAX as u32) as u8,
         queue: queue.queue.iter().filter_map(legacy_to_track).collect(),
@@ -960,18 +952,13 @@ pub async fn finalize_migration(pool: &SqlitePool, config_dir: &Path) -> Result<
     let mut renamed = 0;
     for f in LEGACY_FILES {
         let src = config_dir.join(f);
-        if consumed.iter().any(|c| c == f) && src.exists() {
-            backup_aside(&src);
+        if consumed.iter().any(|c| c == f) && src.exists() && backup_aside(&src) {
             renamed += 1;
         }
     }
     let _ = std::fs::remove_file(config_dir.join(".db_migrated"));
     Ok(renamed)
 }
-
-// ---------------------------------------------------------------------------
-// Section importers
-// ---------------------------------------------------------------------------
 
 /// Insert the saved-servers list, then upsert the active server WITH its creds.
 /// Returns the resolved active server id (for `active_server_id` + server-track
@@ -1376,10 +1363,6 @@ async fn insert_favorite(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Convert a mirrored track to the typed shape. Tolerates BOTH on-disk forms:
 /// the legacy `"path"` string AND the new `"id"`+`"cover"` (a file rewritten by
 /// an intermediate build carries the new shape). Returns `None` for an entry
@@ -1402,6 +1385,8 @@ fn legacy_to_track(l: &LegacyTrack) -> Option<Track> {
         duration: l.duration,
         khz: l.khz,
         bitrate: l.bitrate,
+        bit_depth: 0,
+        bpm: None,
         track_number: l.track_number,
         disc_number: l.disc_number,
         musicbrainz_release_id: l.musicbrainz_release_id.clone(),
@@ -1493,13 +1478,6 @@ async fn count(pool: &SqlitePool, sql: &str) -> usize {
         .max(0) as usize
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
 /// Read + parse one legacy file, tolerating damage: an unreadable or
 /// unparseable file logs a warning and yields `None` (the caller imports its
 /// default and leaves the file un-renamed for repair) instead of aborting the
@@ -1524,27 +1502,27 @@ fn read_json_tolerant<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> 
 /// Rename `X.json` → `X.json.bak`. If a `.bak` already exists, the OLD one is
 /// aged to `.bak.<unix>` so the plain `.bak` is always the freshest copy —
 /// a later import never reads a `.bak`. Never deletes. Best-effort.
-fn backup_aside(src: &Path) {
+fn backup_aside(src: &Path) -> bool {
     let mut dst = src.as_os_str().to_os_string();
     dst.push(".bak");
     let dst = std::path::PathBuf::from(dst);
     if dst.exists() {
         let mut aged = dst.as_os_str().to_os_string();
-        aged.push(format!(".{}", now_secs()));
+        aged.push(format!(".{}", utils::unix_now()));
         if let Err(e) = std::fs::rename(&dst, std::path::PathBuf::from(aged)) {
             tracing::warn!(error = %e, "db: could not age old .bak aside");
-            return;
+            return false;
         }
     }
     if let Err(e) = std::fs::rename(src, &dst) {
         tracing::warn!(error = %e, src = %src.display(), "db: could not back up legacy json");
+        return false;
     }
+    true
 }
 
-// ---------------------------------------------------------------------------
 // Legacy on-disk shapes (pre-#347). Only `Track` changed, but the containers
-// embed it, so we mirror the lot to deserialize the old files faithfully.
-// ---------------------------------------------------------------------------
+// embed it, so the lot is mirrored to deserialize the old files faithfully.
 
 #[derive(Deserialize)]
 struct LegacyTrack {
@@ -1710,20 +1688,14 @@ struct LegacyData {
     volume: f32,
     discord_presence_paused: Option<bool>,
     musicbrainz_token: String,
-    lastfm_api_key: String,
-    lastfm_api_secret: String,
-    lastfm_session_key: String,
     librefm_session_key: String,
 }
 
 impl LegacyData {
     /// Each credential under the `integration_credentials` key it is stored by.
-    fn credentials(&self) -> [(&'static str, &str); 5] {
+    fn credentials(&self) -> [(&'static str, &str); 2] {
         [
             ("musicbrainz_token", &self.musicbrainz_token),
-            ("lastfm_api_key", &self.lastfm_api_key),
-            ("lastfm_api_secret", &self.lastfm_api_secret),
-            ("lastfm_session_key", &self.lastfm_session_key),
             ("librefm_session_key", &self.librefm_session_key),
         ]
     }
@@ -1741,9 +1713,6 @@ impl Default for LegacyData {
             volume: 1.0,
             discord_presence_paused: Some(true),
             musicbrainz_token: String::new(),
-            lastfm_api_key: String::new(),
-            lastfm_api_secret: String::new(),
-            lastfm_session_key: String::new(),
             librefm_session_key: String::new(),
         }
     }
@@ -1975,6 +1944,8 @@ mod row_fill_tests {
             duration: u64::MAX,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -2028,9 +1999,17 @@ mod row_fill_tests {
             "ALTER TABLE tracks DROP COLUMN rg_album_peak",
             "ALTER TABLE tracks DROP COLUMN explicit",
             "ALTER TABLE tracks DROP COLUMN plays",
+            "ALTER TABLE tracks DROP COLUMN bit_depth",
+            "ALTER TABLE tracks DROP COLUMN bpm",
             "ALTER TABLE listen_counts DROP COLUMN last_played_at",
             "DROP TABLE offline_cache",
             "DROP TABLE listens",
+            "DROP TABLE plugin_store",
+            "DROP TABLE listen_events",
+            "DROP TABLE server_track_stats",
+            "DROP TABLE hub_sync_state",
+            "DROP TABLE hub_sync_outbox",
+            "DROP TABLE hub_sync_lww",
             "DELETE FROM _sqlx_migrations WHERE version >= 20260930000000",
         ] {
             sqlx::query(sql).execute(&pool).await.unwrap();
@@ -2045,7 +2024,7 @@ mod row_fill_tests {
         .await
         .unwrap();
         sqlx::raw_sql(
-            r#"INSERT INTO app_config (id, json) VALUES (1, '{"theme":"dark","volume":0.3,"discord_presence_paused":false,"active_source":{"Server":"yt-1"},"album_sort":[{"field":"Year","direction":"Desc"}],"lastfm_session_key":"sk","offline_tracks":{"t1":"/c/t1.flac"},"pinned_stations":["{\"id\":\"moe\"}", "not json"]}');
+            r#"INSERT INTO app_config (id, json) VALUES (1, '{"theme":"dark","volume":0.3,"discord_presence_paused":false,"active_source":{"Server":"yt-1"},"album_sort":[{"field":"Year","direction":"Desc"}],"librefm_session_key":"sk","offline_tracks":{"t1":"/c/t1.flac"},"pinned_stations":["{\"id\":\"moe\"}", "not json"]}');
                INSERT INTO servers (id, name, url, service, updated_at) VALUES ('yt-1', 'yt', '', 'YtMusic', 0);
                INSERT INTO kv (name, kind, value) VALUES
                  ('yt_sync', 'timestamps', '{"last_yt_sync_at":1700000000,"last_yt_playlists_sync_at":null}'),
@@ -2122,7 +2101,7 @@ mod row_fill_tests {
             "the blob's sort reaches each frontend's prefs"
         );
         let secret: String = sqlx::query_scalar(
-            "SELECT value FROM integration_credentials WHERE key = 'lastfm_session_key'",
+            "SELECT value FROM integration_credentials WHERE key = 'librefm_session_key'",
         )
         .fetch_one(&pool)
         .await
@@ -2133,7 +2112,7 @@ mod row_fill_tests {
             .parse()
             .unwrap();
         assert_eq!(written["theme"].as_str(), Some("dark"));
-        assert!(!written.contains_key("volume") && !written.contains_key("lastfm_session_key"));
+        assert!(!written.contains_key("volume") && !written.contains_key("librefm_session_key"));
         assert!(!written.contains_key("discord_presence_paused"));
 
         let kv: Vec<(String, String, String)> =

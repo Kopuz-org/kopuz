@@ -1,0 +1,204 @@
+syntax = "proto3";
+
+package kopuzer.v1;
+
+service AuthService {
+  rpc RegisterWithPassword(RegisterWithPasswordRequest) returns (AuthResponse);
+  rpc LoginWithPassword(LoginWithPasswordRequest) returns (AuthResponse);
+
+  // Start browser OAuth flow (returns authorize URL and opaque state).
+  rpc BeginOauth(BeginOauthRequest) returns (BeginOauthResponse);
+  // Complete OAuth login either via authorization code (+ optional PKCE) or
+  // direct native SDK token (Google/Apple id_token or Facebook access_token).
+  // Automatically links accounts across providers when verified emails match.
+  rpc CompleteOauth(CompleteOauthRequest) returns (AuthResponse);
+
+  // Optional WebAuthn / FIDO2 Passkeys.
+  rpc BeginPasskeyRegistration(BeginPasskeyRegistrationRequest) returns (PasskeyChallengeResponse);
+  rpc FinishPasskeyRegistration(FinishPasskeyRegistrationRequest) returns (PasskeyInfo);
+  rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (PasskeyChallengeResponse);
+  rpc FinishPasskeyLogin(FinishPasskeyLoginRequest) returns (AuthResponse);
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse);
+  rpc DeletePasskey(DeletePasskeyRequest) returns (Empty);
+
+  rpc RefreshToken(RefreshTokenRequest) returns (AuthResponse);
+  rpc Logout(LogoutRequest) returns (Empty);
+  rpc GetProfile(GetProfileRequest) returns (UserProfile);
+
+  // Registered Kopuz installations belonging to the authenticated account.
+  rpc RegisterDevice(RegisterDeviceRequest) returns (DeviceInfo);
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc RevokeDevice(RevokeDeviceRequest) returns (Empty);
+}
+
+message Empty {}
+
+enum OauthProvider {
+  OAUTH_PROVIDER_UNSPECIFIED = 0;
+  OAUTH_PROVIDER_GOOGLE = 1;
+  OAUTH_PROVIDER_APPLE = 2;
+  OAUTH_PROVIDER_FACEBOOK = 3;
+}
+
+message RegisterWithPasswordRequest {
+  string email = 1;
+  string password = 2;
+  string display_name = 3;
+  string device_name = 4;
+  string device_platform = 5;
+  bytes device_public_key = 6;
+}
+
+message LoginWithPasswordRequest {
+  string email = 1;
+  string password = 2;
+  string device_id = 3;
+  string device_name = 4;
+  string device_platform = 5;
+  bytes device_public_key = 6;
+}
+
+message BeginOauthRequest {
+  OauthProvider provider = 1;
+  string redirect_uri = 2;
+  string code_challenge = 3;
+}
+
+message BeginOauthResponse {
+  string authorization_url = 1;
+  string state = 2;
+}
+
+message CompleteOauthRequest {
+  OauthProvider provider = 1;
+  // Authorization code flow (web / desktop loopback redirect).
+  string code = 2;
+  string redirect_uri = 3;
+  string state = 4;
+  string code_verifier = 5;
+  // Direct native mobile SDK token (Google/Apple id_token, Facebook access_token).
+  string id_token = 6;
+  string access_token = 7;
+  // Optional Apple first-login display name (Apple only sends it once).
+  string display_name_hint = 8;
+  string device_id = 9;
+  string device_name = 10;
+  string device_platform = 11;
+  bytes device_public_key = 12;
+}
+
+message BeginPasskeyRegistrationRequest {
+  string passkey_name = 1;
+}
+
+message FinishPasskeyRegistrationRequest {
+  string challenge_id = 1;
+  string passkey_name = 2;
+  // JSON-encoded PublicKeyCredential from navigator.credentials.create().
+  string credential_json = 3;
+}
+
+message BeginPasskeyLoginRequest {
+  // Optional email to narrow discoverable credentials.
+  string email = 1;
+}
+
+message FinishPasskeyLoginRequest {
+  string challenge_id = 1;
+  // JSON-encoded PublicKeyCredential from navigator.credentials.get().
+  string credential_json = 2;
+  string device_id = 3;
+  string device_name = 4;
+  string device_platform = 5;
+  bytes device_public_key = 6;
+}
+
+message PasskeyChallengeResponse {
+  string challenge_id = 1;
+  // JSON-encoded WebAuthn CreationChallengeResponse or RequestChallengeResponse.
+  string options_json = 2;
+}
+
+message PasskeyInfo {
+  string id = 1;
+  string name = 2;
+  int64 created_at_unix = 3;
+  int64 last_used_at_unix = 4;
+}
+
+message ListPasskeysRequest {}
+
+message ListPasskeysResponse {
+  repeated PasskeyInfo passkeys = 1;
+}
+
+message DeletePasskeyRequest {
+  string passkey_id = 1;
+}
+
+message RefreshTokenRequest {
+  string refresh_token = 1;
+}
+
+message LogoutRequest {
+  string refresh_token = 1;
+}
+
+message GetProfileRequest {}
+
+message LinkedIdentity {
+  OauthProvider provider = 1;
+  string email = 2;
+  bool email_verified = 3;
+  int64 linked_at_unix = 4;
+}
+
+message UserProfile {
+  string user_id = 1;
+  string email = 2;
+  bool email_verified = 3;
+  string display_name = 4;
+  string avatar_url = 5;
+  bool has_password = 6;
+  repeated LinkedIdentity linked_identities = 7;
+  int64 created_at_unix = 8;
+}
+
+message AuthResponse {
+  string access_token = 1;
+  int64 access_expires_at_unix = 2;
+  string refresh_token = 3;
+  int64 refresh_expires_at_unix = 4;
+  UserProfile user = 5;
+  DeviceInfo device = 6;
+  // True when an OAuth login was automatically linked to an existing account
+  // through a verified matching email address.
+  bool linked_existing_account = 7;
+}
+
+message RegisterDeviceRequest {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  // Public key used by other devices for E2EE sync & remote control envelopes.
+  bytes public_key = 4;
+}
+
+message ListDevicesRequest {}
+
+message ListDevicesResponse {
+  repeated DeviceInfo devices = 1;
+}
+
+message RevokeDeviceRequest {
+  string device_id = 1;
+}
+
+message DeviceInfo {
+  string device_id = 1;
+  string name = 2;
+  string platform = 3;
+  bytes public_key = 4;
+  int64 created_at_unix = 5;
+  int64 last_seen_at_unix = 6;
+}

@@ -10,6 +10,7 @@ use reader::models::{Album, CoverRef, Track};
 use sqlx::SqlitePool;
 
 use super::rows::{AlbumRow, CreditRow, TrackRow};
+use super::server_stats::PLAY_COUNTS;
 use crate::{AlbumQuery, ArtistQuery, DbError, Listing, Page, Source, TrackFilter, TrackSort};
 
 /// Track columns for a `TrackRow`, `t.`-aliased and read via [`TRACKS_FROM`] so a
@@ -26,7 +27,7 @@ use crate::{AlbumQuery, ArtistQuery, DbError, Listing, Page, Source, TrackFilter
 const TRACK_COLUMNS: &str = "t.rowid_pk, t.track_key, t.service, \
     COALESCE(t.cover_path, CASE WHEN t.service IS NULL THEN a.cover_path END) AS cover_path, \
     t.source_album_id, t.title, \
-    t.artist, t.album, t.duration, t.khz, t.bitrate, t.track_number, t.disc_number, \
+    t.artist, t.album, t.duration, t.khz, t.bitrate, t.bit_depth, t.bpm, t.track_number, t.disc_number, \
     mb.release_id AS mb_release_id, mb.recording_id AS mb_recording_id, mb.track_id AS mb_track_id, \
     t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.explicit, t.plays";
 
@@ -93,12 +94,12 @@ fn order_terms(sort: &TrackSort) -> Vec<Term> {
         TrackSort::Liked => vec![
             (
                 "COALESCE((SELECT f.rank FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key), 9223372036854775807)",
+                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2), 9223372036854775807)",
                 false,
             ),
             (
                 "(SELECT f.rowid FROM favorites f \
-                 WHERE f.server_id = t.source AND f.ref = t.track_key)",
+                 WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2)",
                 false,
             ),
             TITLE,
@@ -245,7 +246,7 @@ fn filter_clauses(filter: &TrackFilter) -> Clauses {
         let exists = if favorite { "EXISTS" } else { "NOT EXISTS" };
         c.sql.push_str(&format!(
             " AND {exists} (SELECT 1 FROM favorites f \
-              WHERE f.server_id = t.source AND f.ref = t.track_key)"
+              WHERE f.server_id = t.source AND f.ref = t.track_key AND f.dirty != 2)"
         ));
     }
     if let Some(downloaded) = filter.downloaded {
@@ -279,12 +280,12 @@ pub async fn tracks_page(
     let (limit_n, offset_n) = c.page_slots();
     let clauses = &c.sql;
     let order = order_by(&filter.sort, filter.reverse);
-    // PlayCount needs the listen_counts join; the other sorts stay join-free
+    // PlayCount needs the PLAY_COUNTS join; the other sorts stay join-free
     // so they read straight off the tracks indexes.
     let sql = if filter.sort == TrackSort::PlayCount {
         format!(
             "SELECT {TRACK_COLUMNS} {TRACKS_FROM} \
-             LEFT JOIN listen_counts lc ON lc.source = t.source AND lc.track_key = t.track_key \
+             LEFT JOIN {PLAY_COUNTS} lc ON lc.source = t.source AND lc.track_key = t.track_key \
              WHERE t.source = ?1{clauses} ORDER BY {order} LIMIT ?{limit_n} OFFSET ?{offset_n}",
         )
     } else {
@@ -381,7 +382,7 @@ pub async fn folder_tracks(
         TrackRow,
         r#"SELECT t.rowid_pk AS "rowid_pk!", t.track_key, t.service,
                   COALESCE(t.cover_path, CASE WHEN t.service IS NULL THEN a.cover_path END) AS "cover_path?: String",
-                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate,
+                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate, t.bit_depth, t.bpm,
                   t.track_number, t.disc_number,
                   mb.release_id AS "mb_release_id?", mb.recording_id AS "mb_recording_id?", mb.track_id AS "mb_track_id?",
                   t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.explicit, t.plays
@@ -429,16 +430,17 @@ pub async fn artist_sample_tracks(
 
 pub async fn top_genre(pool: &SqlitePool, source: &Source) -> Result<Option<String>, DbError> {
     let src = source.as_str();
-    Ok(sqlx::query_scalar!(
-        r#"SELECT a.genre FROM tracks t
-             JOIN albums a ON a.source = t.source AND a.source_album_id = t.source_album_id
-             JOIN listen_counts lc ON lc.source = t.source AND lc.track_key = t.track_key
-            WHERE t.source = ?1 AND TRIM(a.genre) != ''
-            GROUP BY a.genre ORDER BY SUM(lc.count) DESC LIMIT 1"#,
-        src
-    )
-    .fetch_optional(pool)
-    .await?)
+    let sql = format!(
+        "SELECT a.genre FROM tracks t \
+           JOIN albums a ON a.source = t.source AND a.source_album_id = t.source_album_id \
+           JOIN {PLAY_COUNTS} lc ON lc.source = t.source AND lc.track_key = t.track_key \
+          WHERE t.source = ?1 AND TRIM(a.genre) != '' AND lc.count > 0 \
+          GROUP BY a.genre ORDER BY SUM(lc.count) DESC LIMIT 1"
+    );
+    Ok(sqlx::query_scalar(&sql)
+        .bind(src)
+        .fetch_optional(pool)
+        .await?)
 }
 
 /// The one whole-source read: full-text search needs the corpus because its
@@ -477,7 +479,7 @@ pub async fn tracks_by_keys(
         TrackRow,
         r#"SELECT t.rowid_pk AS "rowid_pk!", t.track_key, t.service,
                   COALESCE(t.cover_path, CASE WHEN t.service IS NULL THEN a.cover_path END) AS "cover_path?: String",
-                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate,
+                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate, t.bit_depth, t.bpm,
                   t.track_number, t.disc_number,
                   mb.release_id AS "mb_release_id?", mb.recording_id AS "mb_recording_id?", mb.track_id AS "mb_track_id?",
                   t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.explicit, t.plays
@@ -515,7 +517,7 @@ pub(crate) async fn refresh_from_library(
         TrackRow,
         r#"SELECT t.rowid_pk AS "rowid_pk!", t.track_key, t.service,
                   COALESCE(t.cover_path, CASE WHEN t.service IS NULL THEN a.cover_path END) AS "cover_path?: String",
-                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate,
+                  t.source_album_id, t.title, t.artist, t.album, t.duration, t.khz, t.bitrate, t.bit_depth, t.bpm,
                   t.track_number, t.disc_number,
                   mb.release_id AS "mb_release_id?", mb.recording_id AS "mb_recording_id?", mb.track_id AS "mb_track_id?",
                   t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.explicit, t.plays
@@ -582,12 +584,8 @@ struct ArtistListRow {
     n_albums: i64,
 }
 
-/// One window of [`artists`]: the name search, the order and the cut all run in SQL.
-pub async fn artists_page(
-    pool: &SqlitePool,
-    query: &ArtistQuery,
-    page: Page,
-) -> Result<Listing<crate::ArtistRow>, DbError> {
+/// The `WHERE` tail an artist listing filters by, shared by its pages and its letter index.
+fn artist_filter(query: &ArtistQuery) -> Clauses {
     let mut c = Clauses::default();
     if !query.search.trim().is_empty() {
         let n = c.bind(Arg::Text(format!("%{}%", escape_like(query.search.trim()))));
@@ -612,6 +610,40 @@ pub async fn artists_page(
             plays_offline("ft.track_key", true)
         ));
     }
+    c
+}
+
+/// Every artist name `query` selects, in its order, for the jump rail's letter offsets.
+pub async fn artist_sort_names(
+    pool: &SqlitePool,
+    query: &ArtistQuery,
+) -> Result<Vec<String>, DbError> {
+    let c = artist_filter(query);
+    let dir = query
+        .sort
+        .first()
+        .map_or("ASC", |sort| direction(sort.direction));
+    let sql = format!(
+        "SELECT ar.name FROM artist_credit_rows cr JOIN artists ar ON ar.id = cr.artist_pk \
+          WHERE cr.source = ?1{} GROUP BY ar.id \
+          ORDER BY ar.name COLLATE LOCALE {dir}, ar.name COLLATE LOCALE ASC, ar.key ASC",
+        c.sql
+    );
+    Ok(bind_scalar_args(
+        sqlx::query_scalar::<_, String>(&sql).bind(query.source.as_str()),
+        &c.args,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One window of [`artists`]: the name search, the order and the cut all run in SQL.
+pub async fn artists_page(
+    pool: &SqlitePool,
+    query: &ArtistQuery,
+    page: Page,
+) -> Result<Listing<crate::ArtistRow>, DbError> {
+    let c = artist_filter(query);
     let src = query.source.as_str();
     let from = "FROM artist_credit_rows cr JOIN artists ar ON ar.id = cr.artist_pk";
 
@@ -721,6 +753,18 @@ pub async fn unlinked_artist_keys(
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|r| (r.name_key, r.key)).collect())
+}
+
+pub async fn artist_keys_by_name(
+    pool: &SqlitePool,
+    source: &Source,
+) -> Result<std::collections::HashMap<String, String>, DbError> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT name_key, key FROM artists WHERE source = ?1")
+            .bind(source.as_str())
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// One artist of `source` by its key, counted as [`artists`] counts it.
@@ -857,12 +901,8 @@ pub async fn albums(pool: &SqlitePool, source: &Source) -> Result<Vec<Album>, Db
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// One window of an album listing: filter, order and cut all run in SQL, and `total` counts the filtered set.
-pub async fn albums_page(
-    pool: &SqlitePool,
-    query: &AlbumQuery,
-    page: Page,
-) -> Result<Listing<Album>, DbError> {
+/// The `WHERE` tail an album listing filters by, shared by its pages and its letter index.
+fn album_filter(query: &AlbumQuery) -> Clauses {
     let mut c = Clauses::default();
     if !query.search.trim().is_empty() {
         let n = c.bind(Arg::Text(format!("%{}%", escape_like(query.search.trim()))));
@@ -907,6 +947,41 @@ pub async fn albums_page(
             ));
         }
     }
+    c
+}
+
+/// Every album title `query` selects, in its order, for the jump rail's letter offsets.
+pub async fn album_sort_titles(
+    pool: &SqlitePool,
+    query: &AlbumQuery,
+) -> Result<Vec<String>, DbError> {
+    let c = album_filter(query);
+    let dir = query
+        .sort
+        .first()
+        .map_or("ASC", |sort| direction(sort.direction));
+    let sql = format!(
+        "SELECT al.title FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk \
+          WHERE al.source = ?1{} \
+          ORDER BY al.title COLLATE LOCALE {dir}, al.artist COLLATE LOCALE ASC, \
+                   al.title COLLATE LOCALE ASC, al.rowid_pk ASC",
+        c.sql
+    );
+    Ok(bind_scalar_args(
+        sqlx::query_scalar::<_, String>(&sql).bind(query.source.as_str()),
+        &c.args,
+    )
+    .fetch_all(pool)
+    .await?)
+}
+
+/// One window of an album listing: filter, order and cut all run in SQL, and `total` counts the filtered set.
+pub async fn albums_page(
+    pool: &SqlitePool,
+    query: &AlbumQuery,
+    page: Page,
+) -> Result<Listing<Album>, DbError> {
+    let c = album_filter(query);
     let src = query.source.as_str();
     let from = "FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk";
 
@@ -930,6 +1005,22 @@ pub async fn albums_page(
     } else {
         ""
     };
+    // An album was played when any of its tracks was, here or on the server.
+    let played = query
+        .sort
+        .iter()
+        .any(|sort| sort.field == config::AlbumSortField::LastPlayed);
+    let played_join = if played {
+        format!(
+            "LEFT JOIN (SELECT t.source_album_id, MAX(pc.last_played_at) AS at \
+                          FROM tracks t JOIN {PLAY_COUNTS} pc \
+                            ON pc.source = t.source AND pc.track_key = t.track_key \
+                         WHERE t.source = ?1 GROUP BY t.source_album_id) lp \
+               ON lp.source_album_id = al.source_album_id"
+        )
+    } else {
+        String::new()
+    };
     let mut order: Vec<String> = Vec::new();
     for sort in &query.sort {
         let dir = direction(sort.direction);
@@ -943,6 +1034,10 @@ pub async fn albums_page(
                 order.push(format!("COALESCE(tc.last_pk, 0) {dir}"));
             }
             config::AlbumSortField::TrackCount => order.push(format!("COALESCE(tc.n, 0) {dir}")),
+            // Never-played albums last, whichever the direction.
+            config::AlbumSortField::LastPlayed => {
+                order.push(format!("lp.at IS NULL, lp.at {dir}"));
+            }
         }
     }
     order.push("al.artist COLLATE LOCALE ASC".into());
@@ -952,7 +1047,7 @@ pub async fn albums_page(
     let sql = format!(
         "SELECT al.source_album_id, al.title, al.artist, al.genre, al.year, al.cover_path, \
                 al.manual_cover, ar.key AS artist_key, ar.source_artist_id AS artist_source_id \
-           {from} {tracks_join} WHERE al.source = ?1{} \
+           {from} {tracks_join} {played_join} WHERE al.source = ?1{} \
           ORDER BY {} LIMIT ?{limit_n} OFFSET ?{offset_n}",
         c.sql,
         order.join(", "),
@@ -1058,7 +1153,7 @@ pub async fn favorites_liked_at(
 
 /// An album counts as played once any of its tracks has a play count or a place in the recent history.
 pub async fn unplayed_albums(pool: &SqlitePool, source: &Source) -> Result<Vec<Album>, DbError> {
-    let rows = sqlx::query_as::<_, AlbumRow>(
+    let sql = format!(
         "SELECT al.source_album_id, al.title, al.artist, al.genre, al.year, al.cover_path, \
                 al.manual_cover, ar.key AS artist_key, ar.source_artist_id AS artist_source_id \
            FROM albums al LEFT JOIN artists ar ON ar.id = al.artist_pk \
@@ -1066,7 +1161,7 @@ pub async fn unplayed_albums(pool: &SqlitePool, source: &Source) -> Result<Vec<A
             AND EXISTS (SELECT 1 FROM tracks t \
                          WHERE t.source = al.source AND t.source_album_id = al.source_album_id) \
             AND NOT EXISTS (SELECT 1 FROM tracks t \
-                              JOIN listen_counts lc \
+                              JOIN {PLAY_COUNTS} lc \
                                 ON lc.source = t.source AND lc.track_key = t.track_key \
                              WHERE t.source = al.source AND t.source_album_id = al.source_album_id \
                                AND lc.count > 0) \
@@ -1075,10 +1170,11 @@ pub async fn unplayed_albums(pool: &SqlitePool, source: &Source) -> Result<Vec<A
                                 ON rp.source = t.source AND rp.track_key = t.track_key \
                              WHERE t.source = al.source AND t.source_album_id = al.source_album_id) \
           ORDER BY al.artist COLLATE LOCALE, al.title COLLATE LOCALE",
-    )
-    .bind(source.as_str())
-    .fetch_all(pool)
-    .await?;
+    );
+    let rows = sqlx::query_as::<_, AlbumRow>(&sql)
+        .bind(source.as_str())
+        .fetch_all(pool)
+        .await?;
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
@@ -1124,6 +1220,8 @@ mod tests {
             duration: 60,
             khz: 44,
             bitrate: 320,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -1650,6 +1748,35 @@ mod tests {
             .await
             .unwrap();
         assert!(unplayed_albums(&pool, &elsewhere).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn listening_ranks_what_this_source_played() {
+        let (pool, source) = seeded().await;
+        for key in ["/b.flac", "/b.flac", "/c.flac"] {
+            super::super::cfg_store::bump_listen_count(&pool, &source, key)
+                .await
+                .unwrap();
+        }
+        let elsewhere = Source::Server("srv".into());
+        super::super::cfg_store::bump_listen_count(&pool, &elsewhere, "/a.flac")
+            .await
+            .unwrap();
+
+        let rows = super::super::cfg_store::listening(&pool, &source, None)
+            .await
+            .unwrap();
+        assert_eq!(rows.plays, 3);
+        assert_eq!(rows.tracks[0].key, "/b.flac");
+        assert_eq!(rows.tracks[0].plays, 2);
+        assert_eq!(rows.artists[0].name, "Ada");
+        assert_eq!(rows.artists[0].plays, 2);
+        assert_eq!(rows.days.iter().map(|day| day.plays).sum::<u32>(), 3);
+
+        let later = super::super::cfg_store::listening(&pool, &source, Some(i64::MAX))
+            .await
+            .unwrap();
+        assert_eq!(later.plays, 0);
     }
 
     #[tokio::test]

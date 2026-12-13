@@ -14,6 +14,7 @@ use crate::sources::Sources;
 
 mod apple_music;
 mod audio_cd;
+mod jellyfin;
 mod local;
 mod native;
 mod nextcloud;
@@ -22,14 +23,17 @@ mod plugin;
 mod search;
 mod smb;
 mod spotify;
+mod subsonic;
 mod types;
 mod youtube_music;
 use apple_music::AppleMusicSource;
+use jellyfin::JellyfinSource;
 use local::LocalSource;
 use nextcloud::NextcloudSource;
 use offline::OfflineServerSource;
 use smb::SmbSource;
 use spotify::SpotifySource;
+use subsonic::SubsonicSource;
 pub use types::*;
 
 /// A plugin's error as a source error.
@@ -47,6 +51,22 @@ use youtube_music::YtSource;
 /// [`source`](Self::source) + [`db`](Self::db) (the seam the default methods
 /// build on), [`capabilities`](Self::capabilities), and the remote-reaching
 /// ops; the uniform DB ops are inherited.
+/// One listen fetched directly from a cloud provider's account history.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteListen {
+    pub track_key: String,
+    pub title: String,
+    pub artist: String,
+    pub artist_key: Option<String>,
+    pub album: String,
+    pub album_id: String,
+    pub duration_ms: u64,
+    pub played_at: i64,
+    /// True when the provider only supplies a shelf/bucket date or no timestamp
+    /// at all (e.g. YouTube Music history shelves, Apple Music recent tracks).
+    pub approximate_time: bool,
+}
+
 #[async_trait]
 pub trait MediaSource: Send + Sync {
     /// The typed source this acts on; its [`as_str`](Source::as_str) is the
@@ -65,8 +85,6 @@ pub trait MediaSource: Send + Sync {
     fn rip_audio(&self) -> bool {
         false
     }
-
-    // --- remote-reaching ops (required) -------------------------------------
 
     /// Append refs to an existing playlist. Local writes the DB; a server calls
     /// the remote and mirrors what landed into the DB cache. Returns the refs
@@ -101,13 +119,15 @@ pub trait MediaSource: Send + Sync {
         quality: config::StreamQuality,
     ) -> Result<StreamInfo, SourceError>;
 
-    /// A seekable protocol-native stream, or `None` to use the resolved URL.
+    /// A seekable protocol-native stream, the stream resolved on the way at
+    /// `quality`, or neither.
     async fn open_stream(
         &self,
         _item_id: &str,
+        _quality: config::StreamQuality,
         _progress: Option<crate::stream::stream_buffer::BufferProgressCallback>,
-    ) -> Result<Option<Box<dyn symphonia::core::io::MediaSource>>, SourceError> {
-        Ok(None)
+    ) -> Result<Opened, SourceError> {
+        Ok(Opened::Unopened)
     }
 
     /// The bytes of one track, for sources that can't express it as a URL.
@@ -146,8 +166,29 @@ pub trait MediaSource: Send + Sync {
         Err(SourceError::unsupported("storage quota"))
     }
 
-    async fn upload_track(&self, _filename: String, _content: Vec<u8>) -> Result<(), SourceError> {
+    /// `album` is the id of one of [`Self::upload_targets`]' albums; `None`
+    /// leaves the album to the file's own tags.
+    async fn upload_track(
+        &self,
+        _filename: String,
+        _content: Vec<u8>,
+        _album: Option<String>,
+    ) -> Result<(), SourceError> {
         Err(SourceError::unsupported("music uploads"))
+    }
+
+    /// Several files as one new album.
+    async fn upload_album(
+        &self,
+        _title: String,
+        _artist: Option<String>,
+        _files: Vec<UploadFile>,
+    ) -> Result<(), SourceError> {
+        Err(SourceError::unsupported("album uploads"))
+    }
+
+    async fn upload_targets(&self) -> Result<UploadTargets, SourceError> {
+        Ok(UploadTargets::default())
     }
 
     /// All favorited item ids on the remote (YT pages internally). Local has no
@@ -257,6 +298,40 @@ pub trait MediaSource: Send + Sync {
     /// Only a source that hands out a cursor is ever asked.
     async fn more_radio(&self, _cursor: &str) -> Result<RadioPage, SourceError> {
         Err(SourceError::unsupported("radio continuation"))
+    }
+
+    /// Start a mix from an album, an artist or several tracks, by item id.
+    async fn start_mix(&self, _seed: MixSeed, _refs: &[String]) -> Result<RadioPage, SourceError> {
+        Err(SourceError::unsupported("mixes"))
+    }
+
+    /// Songs leading step by step from one track to another, both included.
+    async fn sonic_path(
+        &self,
+        _from_id: &str,
+        _to_id: &str,
+        _count: u32,
+    ) -> Result<RadioPage, SourceError> {
+        Err(SourceError::unsupported("sonic path"))
+    }
+
+    /// 1 to 5 stars, or 0 to clear.
+    async fn set_rating(&self, _item_id: &str, _stars: u8) -> Result<(), SourceError> {
+        Err(SourceError::unsupported("ratings"))
+    }
+
+    async fn fetch_artist_info(&self, _artist_id: &str) -> Result<Option<ArtistInfo>, SourceError> {
+        Err(SourceError::unsupported("artist info"))
+    }
+
+    async fn fetch_radio_stations(&self) -> Result<Vec<RadioStation>, SourceError> {
+        Err(SourceError::unsupported("radio stations"))
+    }
+
+    /// What the daemon holds a stream this source lists to, such as one of
+    /// its radio stations; nothing for a source kopuz trusts.
+    fn stream_guard(&self) -> Option<utils::http::Guard> {
+        None
     }
 
     /// Whether the server now holds `queue`. A queue holding tracks the source
@@ -605,6 +680,17 @@ pub trait MediaSource: Send + Sync {
         Ok(())
     }
 
+    /// Push a completed play (optionally stamped with Unix seconds) back to
+    /// the server so remote activity history stays blended with local listens.
+    /// Returns `Ok(false)` when the source does not support play-history pushes.
+    async fn push_play(
+        &self,
+        _item_id: &str,
+        _played_at: Option<i64>,
+    ) -> Result<bool, SourceError> {
+        Ok(false)
+    }
+
     /// Keep the remote session warm (periodic ping). Default no-op; only remotes
     /// with sessions (Jellyfin) override.
     async fn keepalive(&self) -> Result<(), SourceError> {
@@ -862,6 +948,12 @@ pub trait MediaSource: Send + Sync {
             .map_err(SourceError::from)
     }
 
+    /// Recent listening history directly from the signed-in cloud account
+    /// (including plays made outside Kopuz). Returns empty when unsupported.
+    async fn remote_listens(&self) -> Result<Vec<RemoteListen>, SourceError> {
+        Ok(Vec::new())
+    }
+
     /// Record a play in this source's recently-played history. DB-cache op.
     async fn record_recent(&self, track_key: &str) -> Result<(), SourceError> {
         self.db()
@@ -970,8 +1062,6 @@ pub(super) async fn mirror_created(
         .await
         .map_err(SourceError::from)
 }
-
-// ============================ Resolvers ================================
 
 /// Build the per-remote source for `conn` — the ONE place service dispatch
 /// happens: the plugin registered for the service, native or sandboxed.

@@ -400,6 +400,7 @@ Category → rows. **[H]** = hardcoded `Settings` field (applied to the local co
 
 ### 4.4 Connectivity (integrations)
 - [x] [S] For each `api.integrations()` (refetched on inv:Servers or after change): SchemaForm over `IntegrationInfo.fields` → `api.set_integration_settings(id, [value])`
+- [x] [S] Plugin integrations (`plugin:` id, configured): live panel under the fields from `api.integration_panels()`, polled every 200 ms while the page is drawn; a control acts through `api.act_on_integration`
 - [x] [A] `ConnectKind::WebSignIn` → button "integration_connect{name}" / "integration_connected{name}" → `api.authenticate_integration(id)`
 - [x] [A] Connect an integration from a browser profile (`api.browser_profiles()`, `api.connect_integration_from_browser`)
 
@@ -408,7 +409,7 @@ Category → rows. **[H]** = hardcoded `Settings` field (applied to the local co
 
 ### 4.6 Metadata
 - [x] [S] Artwork provider settings: `api.artwork_settings()` → `api.set_artwork_settings([value])`
-- [x] [H] `prefer_local_lyrics`, `enable_musixmatch_lyrics` toggles
+- [x] [H] `prefer_local_lyrics`, `romanize_lyrics` toggles
 - [x] [H] `lyrics_offset_auto` toggle (label shows measured output latency); `lyrics_offset_ms` slider ±`LYRICS_OFFSET_LIMIT_MS` step 50 (disabled when auto)
 
 ### 4.7 Player
@@ -417,6 +418,8 @@ Category → rows. **[H]** = hardcoded `Settings` field (applied to the local co
 - [x] [H] `channel_mode` Stereo/Mono/LeftOnly/RightOnly/SwapLeftRight
 - [x] [H] `device_change_behavior` Resume/Pause
 - [x] [H] `sample_rate_mode` System/Source
+- [x] [H] `output_device` System default or one listed output
+- [x] [H] `exclusive_output` toggle, shown only for a device the daemon can hold alone (ALSA hardware)
 - [x] [H]+[A] Equalizer panel (`equalizer`): enable/disable, preset (Flat, BassBoost, TrebleBoost, VocalBoost, Loudness, Custom; animated band interpolation; preset preamp default), preamp slider, 10 band sliders on a curve graph; every change → `api.preview_equalizer(eq)` live, commit writes `cfg.equalizer`
 - [x] [H] `autoplay_radio` toggle
 - [x] [H] `skip_explicit` toggle (`caps.explicit_flags`)

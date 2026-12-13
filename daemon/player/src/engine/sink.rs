@@ -38,6 +38,14 @@ pub trait AudioSink: Send {
     fn play(&mut self) -> Result<(), String>;
     fn pause(&mut self);
     fn close(&mut self);
+    /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
+    fn set_device(&mut self, _device: Option<String>) {}
+    /// Whether the next `open` should hold its device alone.
+    fn set_exclusive(&mut self, _exclusive: bool) {}
+    /// The next `open` holds a hardware device alone, so it must run at the source's rate.
+    fn exclusive(&self) -> bool {
+        false
+    }
 }
 
 /// Discards audio: opens successfully, never pulls samples. Lets the full
@@ -110,34 +118,81 @@ pub enum SinkEvent {
 /// imperceptible next to the device switch itself.
 const DEVICE_WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Interleaved samples the conversion scratch holds before the first callback, so it rarely grows on the audio thread.
+const SCRATCH_SAMPLES: usize = 16_384;
+
+/// What a device says it can play, read once per open so a probe never reopens a device the stream holds.
+#[derive(Clone)]
+struct DeviceCaps {
+    default: cpal::SupportedStreamConfig,
+    ranges: Vec<cpal::SupportedStreamConfigRange>,
+}
+
+impl DeviceCaps {
+    fn query(device: &cpal::Device) -> Result<Self, cpal::Error> {
+        let default = device.default_output_config()?;
+        let ranges = match device.supported_output_configs() {
+            Ok(ranges) => ranges.collect(),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "failed to query supported output configs; using default output config"
+                );
+                Vec::new()
+            }
+        };
+        Ok(Self { default, ranges })
+    }
+}
+
 pub struct CpalSink {
     device: cpal::Device,
+    /// The setting's device id; `None` follows the system default.
+    preferred: Option<String>,
+    /// Hold the preferred device's raw hardware path alone instead of sharing it.
+    exclusive: bool,
+    caps: Option<DeviceCaps>,
     stream: Option<cpal::Stream>,
+    /// Whether the stream was last started, so a second start does not reach AAudio, which refuses it.
+    running: bool,
     config: Option<SinkConfig>,
     on_event: std::sync::Arc<dyn Fn(SinkEvent) + Send + Sync + 'static>,
     watcher_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Off while the chosen device is open, so a default change leaves it alone.
+    follow_default: std::sync::Arc<std::sync::atomic::AtomicBool>,
     latency_micros: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CpalSink {
     pub fn try_new(
+        preferred: Option<String>,
+        exclusive: bool,
         on_event: impl Fn(SinkEvent) + Send + Sync + 'static,
     ) -> Result<Self, PlayerInitError> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
+        let (device, pick) = crate::output::pick_device(preferred.as_deref(), exclusive)
             .ok_or(PlayerInitError::NoOutputDevice)?;
 
         let on_event = std::sync::Arc::new(on_event);
         let watcher_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        spawn_default_device_watcher(on_event.clone(), watcher_stop.clone());
+        let follow_default =
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(pick.follows_default()));
+        spawn_default_device_watcher(
+            on_event.clone(),
+            watcher_stop.clone(),
+            follow_default.clone(),
+        );
 
         Ok(Self {
             device,
+            preferred,
+            exclusive,
+            caps: None,
             stream: None,
+            running: false,
             config: None,
             on_event,
             watcher_stop,
+            follow_default,
             latency_micros: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
@@ -159,56 +214,150 @@ impl CpalSink {
         stream_config
     }
 
-    fn output_config_for_sample_rate(
-        &self,
-        desired_sample_rate: Option<u32>,
-    ) -> Result<cpal::SupportedStreamConfig, String> {
-        let default_config = self
-            .device
-            .default_output_config()
+    fn caps(&mut self) -> Result<DeviceCaps, String> {
+        if let Some(caps) = &self.caps {
+            return Ok(caps.clone());
+        }
+        let caps = DeviceCaps::query(&self.device)
             .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
+        self.caps = Some(caps.clone());
+        Ok(caps)
+    }
 
-        let Some(desired_sample_rate) = desired_sample_rate else {
-            return Ok(default_config);
-        };
-
-        let default_channels = default_config.channels();
-        let default_sample_format = default_config.sample_format();
-        let supported_configs = match self.device.supported_output_configs() {
-            Ok(configs) => configs,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    "failed to query supported output configs; using default output config"
-                );
-                return Ok(default_config);
+    /// Re-resolve the device and read its caps afresh, letting go of our own stream first if it holds the device.
+    fn reacquire(&mut self) -> Result<DeviceCaps, String> {
+        let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
+            .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
+        self.device = device;
+        self.caps = None;
+        self.follow_default
+            .store(pick.follows_default(), std::sync::atomic::Ordering::Relaxed);
+        let caps = match DeviceCaps::query(&self.device) {
+            Ok(caps) => caps,
+            // A raw hw: device admits one opener, and that may be the stream being replaced.
+            Err(e) if e.kind() == cpal::ErrorKind::DeviceBusy && self.stream.is_some() => {
+                self.stream = None;
+                self.running = false;
+                self.config = None;
+                DeviceCaps::query(&self.device)
+                    .map_err(|e| PlayerInitError::OutputStream(e).to_string())?
             }
+            Err(e) => return Err(PlayerInitError::OutputStream(e).to_string()),
         };
+        self.caps = Some(caps.clone());
+        Ok(caps)
+    }
+}
 
-        let mut best_config = None;
-        let mut best_distance = u32::MAX;
-        for supported_config in supported_configs {
-            if supported_config.channels() != default_channels
-                || supported_config.sample_format() != default_sample_format
-            {
-                continue;
-            }
+/// Whether the data callback can write this format from the engine's f32.
+fn convertible(format: cpal::SampleFormat) -> bool {
+    use cpal::SampleFormat as F;
+    matches!(
+        format,
+        F::I8
+            | F::I16
+            | F::I24
+            | F::I32
+            | F::I64
+            | F::U8
+            | F::U16
+            | F::U24
+            | F::U32
+            | F::U64
+            | F::F32
+            | F::F64
+    )
+}
 
-            let sample_rate = desired_sample_rate.clamp(
-                supported_config.min_sample_rate(),
-                supported_config.max_sample_rate(),
-            );
-            let Some(config) = supported_config.try_with_sample_rate(sample_rate) else {
-                continue;
-            };
-            let distance = sample_rate.abs_diff(desired_sample_rate);
-            if distance < best_distance {
-                best_distance = distance;
-                best_config = Some(config);
+/// cpal's WASAPI backend opens streams in shared mode and validates with
+/// `IsFormatSupported(AUDCLNT_SHAREMODE_SHARED)`, which rejects any rate or
+/// format other than the device's mix format even though `supported_output_configs`
+/// lists wider ranges. Keeping `default` lets the worker resample instead of failing.
+const SHARED_MODE_ONLY: bool = cfg!(target_os = "windows");
+
+/// The config to open: the default's channels, f32 when the device takes it
+/// (else its own format, converted), at the rate nearest `desired_sample_rate`.
+fn choose_config(
+    caps: &DeviceCaps,
+    desired_sample_rate: Option<u32>,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    choose_config_for(caps, desired_sample_rate, SHARED_MODE_ONLY)
+}
+
+fn choose_config_for(
+    caps: &DeviceCaps,
+    desired_sample_rate: Option<u32>,
+    shared_mode_only: bool,
+) -> Result<cpal::SupportedStreamConfig, String> {
+    let default = caps.default;
+    if shared_mode_only {
+        if !convertible(default.sample_format()) {
+            return Err(format!(
+                "output device only takes {} samples",
+                default.sample_format()
+            ));
+        }
+        return Ok(default);
+    }
+    let channels = default.channels();
+    let format = if caps.ranges.iter().any(|range| {
+        range.channels() == channels && range.sample_format() == cpal::SampleFormat::F32
+    }) {
+        cpal::SampleFormat::F32
+    } else {
+        default.sample_format()
+    };
+    if !convertible(format) {
+        return Err(format!("output device only takes {format} samples"));
+    }
+    if desired_sample_rate.is_none() && format == default.sample_format() {
+        return Ok(default);
+    }
+    let target = desired_sample_rate.unwrap_or(default.sample_rate());
+
+    let mut best_config = None;
+    let mut best_distance = u32::MAX;
+    for range in &caps.ranges {
+        if range.channels() != channels || range.sample_format() != format {
+            continue;
+        }
+        let sample_rate = target.clamp(range.min_sample_rate(), range.max_sample_rate());
+        let Some(config) = range.try_with_sample_rate(sample_rate) else {
+            continue;
+        };
+        let distance = sample_rate.abs_diff(target);
+        if distance < best_distance {
+            best_distance = distance;
+            best_config = Some(config);
+        }
+    }
+    Ok(best_config.unwrap_or(default))
+}
+
+/// Write the engine's f32 samples into a device buffer of another format.
+fn write_converted(data: &mut cpal::Data, samples: &[f32]) {
+    fn fill<T: cpal::SizedSample + cpal::FromSample<f32>>(data: &mut cpal::Data, samples: &[f32]) {
+        if let Some(out) = data.as_slice_mut::<T>() {
+            for (out, sample) in out.iter_mut().zip(samples) {
+                *out = T::from_sample(*sample);
             }
         }
-
-        Ok(best_config.unwrap_or(default_config))
+    }
+    use cpal::SampleFormat as F;
+    match data.sample_format() {
+        F::I8 => fill::<i8>(data, samples),
+        F::I16 => fill::<i16>(data, samples),
+        F::I24 => fill::<cpal::I24>(data, samples),
+        F::I32 => fill::<i32>(data, samples),
+        F::I64 => fill::<i64>(data, samples),
+        F::U8 => fill::<u8>(data, samples),
+        F::U16 => fill::<u16>(data, samples),
+        F::U24 => fill::<cpal::U24>(data, samples),
+        F::U32 => fill::<u32>(data, samples),
+        F::U64 => fill::<u64>(data, samples),
+        F::F32 => fill::<f32>(data, samples),
+        F::F64 => fill::<f64>(data, samples),
+        _ => {}
     }
 }
 
@@ -218,7 +367,8 @@ impl AudioSink for CpalSink {
     }
 
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
-        let supported = self.output_config_for_sample_rate(desired_sample_rate)?;
+        let caps = self.caps()?;
+        let supported = choose_config(&caps, desired_sample_rate)?;
         let stream_config = Self::preferred_stream_config(&supported);
         Ok(SinkConfig {
             channels: stream_config.channels as usize,
@@ -231,11 +381,9 @@ impl AudioSink for CpalSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
-        if let Some(device) = cpal::default_host().default_output_device() {
-            self.device = device;
-        }
-
-        let supported = self.output_config_for_sample_rate(desired_sample_rate)?;
+        let caps = self.reacquire()?;
+        let supported = choose_config(&caps, desired_sample_rate)?;
+        let sample_format = supported.sample_format();
         let stream_config = Self::preferred_stream_config(&supported);
         let config = SinkConfig {
             channels: stream_config.channels as usize,
@@ -243,6 +391,7 @@ impl AudioSink for CpalSink {
         };
 
         let mut data_cb = make_cb(config);
+        let mut scratch = vec![0.0f32; SCRATCH_SAMPLES];
         let on_event = self.on_event.clone();
         let latency_micros = self.latency_micros.clone();
 
@@ -250,9 +399,10 @@ impl AudioSink for CpalSink {
             .store(0, std::sync::atomic::Ordering::Relaxed);
         let stream = self
             .device
-            .build_output_stream(
+            .build_output_stream_raw(
                 stream_config,
-                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                sample_format,
+                move |data: &mut cpal::Data, info: &cpal::OutputCallbackInfo| {
                     let stamps = info.timestamp();
                     if let Some(ahead) = stamps.playback.checked_duration_since(stamps.callback) {
                         let sample = ahead.as_micros() as u64;
@@ -264,7 +414,17 @@ impl AudioSink for CpalSink {
                         };
                         latency_micros.store(next, std::sync::atomic::Ordering::Relaxed);
                     }
-                    data_cb(data)
+                    if let Some(out) = data.as_slice_mut::<f32>() {
+                        data_cb(out);
+                        return;
+                    }
+                    let len = data.len();
+                    if scratch.len() < len {
+                        scratch.resize(len, 0.0);
+                    }
+                    let samples = &mut scratch[..len];
+                    data_cb(samples);
+                    write_converted(data, samples);
                 },
                 move |err: cpal::Error| {
                     let event = match err.kind() {
@@ -293,6 +453,7 @@ impl AudioSink for CpalSink {
             .map_err(|e| PlayerInitError::OutputStream(e).to_string())?;
 
         self.stream = Some(stream);
+        self.running = true;
         self.config = Some(config);
         Ok(config)
     }
@@ -302,10 +463,14 @@ impl AudioSink for CpalSink {
     }
 
     fn play(&mut self) -> Result<(), String> {
-        if let Some(stream) = &self.stream {
-            stream.play().map_err(|e| e.to_string())
-        } else {
-            Ok(())
+        match &self.stream {
+            Some(_) if self.running => Ok(()),
+            Some(stream) => {
+                stream.play().map_err(|e| e.to_string())?;
+                self.running = true;
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 
@@ -313,11 +478,30 @@ impl AudioSink for CpalSink {
         if let Some(stream) = &self.stream {
             let _ = stream.pause();
         }
+        self.running = false;
     }
 
     fn close(&mut self) {
         self.stream = None;
+        self.running = false;
         self.config = None;
+    }
+
+    fn set_device(&mut self, device: Option<String>) {
+        self.preferred = device;
+    }
+
+    fn set_exclusive(&mut self, exclusive: bool) {
+        self.exclusive = exclusive;
+    }
+
+    fn exclusive(&self) -> bool {
+        self.exclusive
+            && self
+                .preferred
+                .as_deref()
+                .and_then(crate::output::exclusive_target)
+                .is_some()
     }
 }
 
@@ -336,6 +520,7 @@ impl Drop for CpalSink {
 fn spawn_default_device_watcher(
     on_event: std::sync::Arc<dyn Fn(SinkEvent) + Send + Sync + 'static>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    follow_default: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let _ = std::thread::Builder::new()
         .name("kopuz-device-watch".to_string())
@@ -346,7 +531,9 @@ fn spawn_default_device_watcher(
                     .default_output_device()
                     .and_then(|device| device.id().ok());
                 if let Some(current) = current {
-                    if last.as_ref().is_some_and(|previous| *previous != current) {
+                    if last.as_ref().is_some_and(|previous| *previous != current)
+                        && follow_default.load(std::sync::atomic::Ordering::Relaxed)
+                    {
                         tracing::info!(device = ?current, "default output device changed");
                         on_event(SinkEvent::DefaultDeviceChanged);
                     }
@@ -355,4 +542,112 @@ fn spawn_default_device_watcher(
                 std::thread::sleep(DEVICE_WATCH_INTERVAL);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(
+        channels: u16,
+        min: u32,
+        max: u32,
+        format: cpal::SampleFormat,
+    ) -> cpal::SupportedStreamConfigRange {
+        cpal::SupportedStreamConfigRange::new(
+            channels,
+            min,
+            max,
+            cpal::SupportedBufferSize::Unknown,
+            format,
+        )
+    }
+
+    fn caps(
+        default_format: cpal::SampleFormat,
+        ranges: Vec<cpal::SupportedStreamConfigRange>,
+    ) -> DeviceCaps {
+        DeviceCaps {
+            default: cpal::SupportedStreamConfig::new(
+                2,
+                48_000,
+                cpal::SupportedBufferSize::Unknown,
+                default_format,
+            ),
+            ranges,
+        }
+    }
+
+    #[test]
+    fn a_float_device_keeps_its_default_unless_a_rate_is_asked() {
+        let caps = caps(
+            cpal::SampleFormat::F32,
+            vec![range(2, 8_000, 192_000, cpal::SampleFormat::F32)],
+        );
+        assert_eq!(choose_config_for(&caps, None, false).unwrap(), caps.default);
+        let at_source = choose_config_for(&caps, Some(44_100), false).unwrap();
+        assert_eq!(at_source.sample_rate(), 44_100);
+        assert_eq!(at_source.sample_format(), cpal::SampleFormat::F32);
+    }
+
+    #[test]
+    fn a_hardware_device_without_float_opens_in_its_own_format() {
+        let caps = caps(
+            cpal::SampleFormat::I32,
+            vec![
+                range(2, 44_100, 44_100, cpal::SampleFormat::I16),
+                range(2, 48_000, 48_000, cpal::SampleFormat::I16),
+                range(2, 44_100, 44_100, cpal::SampleFormat::I32),
+                range(2, 48_000, 48_000, cpal::SampleFormat::I32),
+                range(2, 96_000, 96_000, cpal::SampleFormat::I32),
+            ],
+        );
+        let chosen = choose_config_for(&caps, Some(96_000), false).unwrap();
+        assert_eq!(chosen.sample_format(), cpal::SampleFormat::I32);
+        assert_eq!(chosen.sample_rate(), 96_000);
+        assert_eq!(
+            choose_config_for(&caps, Some(88_200), false)
+                .unwrap()
+                .sample_rate(),
+            96_000
+        );
+    }
+
+    #[test]
+    fn shared_mode_keeps_the_default_rate_and_format() {
+        let float_caps = caps(
+            cpal::SampleFormat::F32,
+            vec![range(2, 8_000, 384_000, cpal::SampleFormat::F32)],
+        );
+        assert_eq!(
+            choose_config_for(&float_caps, Some(96_000), true).unwrap(),
+            float_caps.default
+        );
+        assert_eq!(
+            choose_config_for(&float_caps, Some(44_100), true).unwrap(),
+            float_caps.default
+        );
+
+        let pcm_caps = caps(
+            cpal::SampleFormat::I16,
+            vec![
+                range(2, 48_000, 48_000, cpal::SampleFormat::I16),
+                range(2, 48_000, 48_000, cpal::SampleFormat::F32),
+            ],
+        );
+        assert_eq!(
+            choose_config_for(&pcm_caps, None, true).unwrap(),
+            pcm_caps.default
+        );
+    }
+
+    #[test]
+    fn a_dsd_only_device_is_refused() {
+        let caps = caps(
+            cpal::SampleFormat::DsdU32,
+            vec![range(2, 44_100, 44_100, cpal::SampleFormat::DsdU32)],
+        );
+        assert!(choose_config_for(&caps, None, false).is_err());
+        assert!(choose_config_for(&caps, None, true).is_err());
+    }
 }

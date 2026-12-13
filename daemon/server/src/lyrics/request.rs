@@ -18,13 +18,6 @@ pub struct AppleMusicLyricsAuth {
     pub catalog_id: String,
 }
 
-/// `account` is the brand account to read as; `None` is the Google account itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct YouTubeMusicLyricsAuth {
-    pub cookies: String,
-    pub account: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LyricsRequest {
     pub artist: String,
@@ -34,12 +27,14 @@ pub struct LyricsRequest {
     pub track_path: String,
     pub server: Option<LyricsServerAuth>,
     pub prefer_local: bool,
-    pub enable_musixmatch: bool,
+    /// Word-timed lyrics are wanted; a stored line-timed answer is worth asking about again.
+    pub prefer_word_sync: bool,
+    /// Ask the providers even when an answer is cached; the new answer replaces it.
+    pub refresh: bool,
     /// Optional Apple Music auth for the lyrics provider. When present and the
     /// track path starts with `applemusic:`, the lyrics chain fetches TTML
     /// directly from the amp-api instead of using the paxsenix proxy.
     pub apple_music_auth: Option<AppleMusicLyricsAuth>,
-    pub youtube_music_auth: Option<YouTubeMusicLyricsAuth>,
 }
 
 impl LyricsRequest {
@@ -58,9 +53,9 @@ impl LyricsRequest {
             track_path: track_path.into(),
             server: None,
             prefer_local: false,
-            enable_musixmatch: false,
+            prefer_word_sync: false,
+            refresh: false,
             apple_music_auth: None,
-            youtube_music_auth: None,
         }
     }
 
@@ -83,18 +78,18 @@ impl LyricsRequest {
         self
     }
 
-    pub fn enable_musixmatch(mut self, value: bool) -> Self {
-        self.enable_musixmatch = value;
+    pub fn prefer_word_sync(mut self, value: bool) -> Self {
+        self.prefer_word_sync = value;
+        self
+    }
+
+    pub fn refresh(mut self) -> Self {
+        self.refresh = true;
         self
     }
 
     pub fn apple_music_auth(mut self, auth: AppleMusicLyricsAuth) -> Self {
         self.apple_music_auth = Some(auth);
-        self
-    }
-
-    pub fn youtube_music_auth(mut self, auth: YouTubeMusicLyricsAuth) -> Self {
-        self.youtube_music_auth = Some(auth);
         self
     }
 
@@ -105,7 +100,7 @@ impl LyricsRequest {
             &self.album,
             self.duration,
             &self.track_path,
-            self.enable_musixmatch,
+            self.prefer_word_sync,
         )
     }
 }

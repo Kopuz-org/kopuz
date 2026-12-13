@@ -1,6 +1,6 @@
 use super::metadata::{
     ScannedTrack, album_credit, album_id_is_current, folder_key, is_folder_album, make_album_id,
-    read_metadata, title_key, track_is_current,
+    read_metadata, title_key,
 };
 use super::models::{Album, Library, Track};
 use super::utils::is_artist_image_file;
@@ -33,18 +33,11 @@ pub async fn scan_directory(
         .local_artist_images
         .retain(|_, image_path| !image_path.starts_with(&dir));
 
-    let existing_paths: HashSet<PathBuf> = library
-        .tracks
-        .iter()
-        .filter(|track| track_is_current(track))
-        .filter_map(|t| t.id.local_path().map(Path::to_path_buf))
-        .collect();
-
     let (mut all_audio, artist_image_dirs) = collect_audio_files(&dir).await;
     all_audio.sort_unstable();
     tracing::info!(
         audio_files = all_audio.len(),
-        existing = existing_paths.len(),
+        existing = library.tracks.len(),
         "scanning library directory"
     );
 
@@ -207,6 +200,46 @@ fn albums_with_files(library: &Library) -> HashSet<String> {
         .collect()
 }
 
+const RELEASE_MARK: char = '~';
+
+fn split_releases_by_folder(library: &Library) -> Vec<(usize, String)> {
+    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, track) in library.tracks.iter().enumerate() {
+        if track.id.local_path().is_none() || is_folder_album(&track.album_id) {
+            continue;
+        }
+        let base = track
+            .album_id
+            .split(RELEASE_MARK)
+            .next()
+            .unwrap_or_default();
+        groups.entry(base).or_default().push(index);
+    }
+    let mut moves = Vec::new();
+    for (base, members) in groups {
+        let folders: BTreeSet<String> = members
+            .iter()
+            .filter_map(|&index| library.tracks[index].id.local_path().map(folder_key))
+            .collect();
+        let tracks: Vec<&Track> = members
+            .iter()
+            .map(|&index| &library.tracks[index])
+            .collect();
+        let split = folders.len() > 1 && positions_collide(&tracks);
+        for &index in &members {
+            let Some(path) = library.tracks[index].id.local_path() else {
+                continue;
+            };
+            let id = match split {
+                true => format!("{base}{RELEASE_MARK}{}", folder_key(path)),
+                false => base.to_string(),
+            };
+            moves.push((index, id));
+        }
+    }
+    moves
+}
+
 /// Two tracks claiming the same disc and track number cannot be one release.
 fn positions_collide(tracks: &[&Track]) -> bool {
     let mut seen = HashSet::new();
@@ -220,7 +253,6 @@ fn positions_collide(tracks: &[&Track]) -> bool {
         .any(|position| !seen.insert(position))
 }
 
-/// Settle what one file cannot: untagged files join the folder's lone tagged release, colliding same-titled albums split by artist.
 pub(crate) fn settle_local_albums(library: &mut Library) {
     join_releases_split_by_album_artist(library);
     let mut groups: HashMap<(String, String), Vec<usize>> = HashMap::new();
@@ -274,6 +306,7 @@ pub(crate) fn settle_local_albums(library: &mut Library) {
         }
     }
 
+    moves.extend(split_releases_by_folder(library));
     let mut album_rows: HashMap<String, usize> = library
         .albums
         .iter()
@@ -425,12 +458,23 @@ fn tagged_releases(library: &Library) -> HashMap<(String, String), BTreeSet<Stri
     releases
 }
 
+/// Each directory is read once, by its real path where one is reachable: real
+/// directories are all walked before any symlinked one, which only adds what
+/// the walk has not reached, and a link back up the tree is not followed.
 async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut audio_files = Vec::new();
     let mut artist_image_dirs = Vec::new();
+    let mut visited = HashSet::new();
     let mut dirs = vec![root.to_path_buf()];
+    let mut linked = Vec::new();
 
-    while let Some(dir) = dirs.pop() {
+    while let Some(dir) = dirs.pop().or_else(|| linked.pop()) {
+        let Ok(canon) = tokio::fs::canonicalize(&dir).await else {
+            continue;
+        };
+        if !visited.insert(canon) {
+            continue;
+        }
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(e) => e,
             Err(_) => continue,
@@ -438,12 +482,13 @@ async fn collect_audio_files(root: &Path) -> (Vec<PathBuf>, Vec<(PathBuf, PathBu
 
         while let Ok(Some(entry)) = entries.next_entry().await {
             let path = entry.path();
-            let is_dir = tokio::fs::metadata(&path)
-                .await
-                .map(|t| t.is_dir())
-                .unwrap_or(false);
+            let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|t| t.is_dir());
             if is_dir {
-                dirs.push(path);
+                if entry.file_type().await.is_ok_and(|t| t.is_symlink()) {
+                    linked.push(path);
+                } else {
+                    dirs.push(path);
+                }
             } else if is_artist_image_file(&path) {
                 artist_image_dirs.push((dir.clone(), path));
             } else if is_audio_file(&path) {
@@ -465,6 +510,25 @@ pub fn is_audio_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlinked_alias_yields_the_real_path_and_a_cycle_ends() {
+        let root = std::env::temp_dir().join(format!("kopuz-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let album = root.join("Artist").join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("song.flac"), b"").unwrap();
+        std::fs::write(root.join("Artist").join("artist.jpg"), b"").unwrap();
+        std::os::unix::fs::symlink(&album, root.join("Alias")).unwrap();
+        std::os::unix::fs::symlink(&root, album.join("loop")).unwrap();
+
+        let (audio, images) = collect_audio_files(&root).await;
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(audio, vec![album.join("song.flac")]);
+        assert_eq!(images.len(), 1);
+    }
     use crate::models::{Album, Track, TrackId};
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::Accessor;
@@ -482,6 +546,8 @@ mod tests {
             duration: 1,
             khz: 44_100,
             bitrate: 1_000,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -618,6 +684,86 @@ mod tests {
             .iter()
             .find(|album| &album.id == id)
             .expect("album row")
+    }
+
+    #[test]
+    fn two_releases_of_one_album_in_two_folders_stay_apart() {
+        let mut library = Library::default();
+        for folder in ["original", "remaster"] {
+            for number in 1..=2 {
+                let path = format!("/music/{folder}/{number}.flac");
+                scanned(
+                    &mut library,
+                    &path,
+                    "Divane",
+                    Some("Yaşar"),
+                    "Yaşar",
+                    number,
+                );
+            }
+        }
+        settle_local_albums(&mut library);
+
+        let original = album_of(&library, "/music/original/1.flac").id.clone();
+        let remaster = album_of(&library, "/music/remaster/1.flac").id.clone();
+        assert_ne!(original, remaster);
+        assert_eq!(album_of(&library, "/music/original/2.flac").id, original);
+        assert_eq!(album_of(&library, "/music/remaster/2.flac").id, remaster);
+
+        settle_local_albums(&mut library);
+        assert_eq!(album_of(&library, "/music/original/1.flac").id, original);
+    }
+
+    #[test]
+    fn one_release_spread_over_two_folders_stays_one_album() {
+        let mut library = Library::default();
+        scanned(
+            &mut library,
+            "/music/a/1.flac",
+            "Divane",
+            Some("Yaşar"),
+            "Yaşar",
+            1,
+        );
+        scanned(
+            &mut library,
+            "/music/b/2.flac",
+            "Divane",
+            Some("Yaşar"),
+            "Yaşar",
+            2,
+        );
+        settle_local_albums(&mut library);
+
+        assert_eq!(
+            album_of(&library, "/music/a/1.flac").id,
+            album_of(&library, "/music/b/2.flac").id
+        );
+    }
+
+    #[test]
+    fn a_release_whose_twin_is_gone_joins_back_into_one_album() {
+        let mut library = Library::default();
+        for folder in ["original", "remaster"] {
+            scanned(
+                &mut library,
+                &format!("/music/{folder}/1.flac"),
+                "Divane",
+                Some("Yaşar"),
+                "Yaşar",
+                1,
+            );
+        }
+        settle_local_albums(&mut library);
+        library
+            .tracks
+            .retain(|track| track.id.local_path() != Some(Path::new("/music/remaster/1.flac")));
+        settle_local_albums(&mut library);
+
+        assert_eq!(
+            album_of(&library, "/music/original/1.flac").id,
+            make_album_id("Divane", Some("Yaşar"), Path::new("/music/original/1.flac"))
+        );
     }
 
     #[test]
@@ -868,6 +1014,11 @@ mod tests {
         assert_eq!(library.tracks.len(), 1);
         assert_eq!(library.tracks[0].album, "Untagged");
         assert_eq!(library.tracks[0].album_id, id);
+        // A row stored before bit depth was read gets it from the rescan.
+        assert_eq!(
+            (library.tracks[0].khz, library.tracks[0].bit_depth),
+            (8_000, 16)
+        );
         assert_eq!(
             album_of(&library, path.to_str().expect("utf-8 path")).title,
             "Untagged"

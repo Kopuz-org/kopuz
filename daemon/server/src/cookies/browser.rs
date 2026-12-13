@@ -173,8 +173,7 @@ pub(crate) async fn check_browser_command(arg: String) -> bool {
         .stderr(std::process::Stdio::null())
         .status()
         .await
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Resolve a browser to something spawnable. `profile` is the isolated

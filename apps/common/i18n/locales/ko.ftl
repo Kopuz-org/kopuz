@@ -4,6 +4,7 @@ is_rtl = false
 settings = 설정
 settings_layout = 설정 탐색
 settings_layout_cd = CD
+settings_layout_sidebar = Sidebar
 settings_layout_topbar = 상단 표시줄
 theme_editor = 테마 편집기
 appearance = 모양
@@ -43,9 +44,7 @@ no_subfolders = 하위 폴더 없음
 loading_folders = 폴더 불러오는 중…
 folder_browse_failed = 폴더를 불러올 수 없습니다: { $error }
 add_source = 소스 추가
-connect_to_lastfm = Last.fm에 연결
 connect_to_librefm = Libre.fm에 연결
-lastfm_connected = Last.fm 연결됨
 librefm_connected = Libre.fm 연결됨
 server_details = 서버 세부 정보
 source_name = 이름
@@ -92,6 +91,7 @@ hide_side_panel = 사이드 패널 숨기기
 show_side_panel = 사이드 패널 표시
 show_source_toggle = 소스 전환 표시
 show_row_images = 행 이미지 표시
+show_quality_column = Show audio quality
 titlebar_mode = 제목 표시줄
 titlebar_custom = 사용자 정의 (앱이 그린)
 titlebar_system = 시스템 장식
@@ -167,6 +167,12 @@ loading_lyrics = 가사 불러오는 중...
 lyrics_not_found = 가사를 찾을 수 없습니다
 instrumental_break = 간주
 no_previous_songs = 이전 곡이 없습니다
+playlist_tracks_added =
+    { $count ->
+        [one] Added { $count } track to { $playlist }
+       *[other] Added { $count } tracks to { $playlist }
+    }
+playlist_already_holds = { $playlist } already has these tracks
 playlist_track_count = { $count }곡
 playlist_folder_count = 재생목록 { $count }개
 playlists_synced_count = 재생목록 { $count }개 동기화됨
@@ -182,6 +188,7 @@ playlist_name_input = 재생목록 이름
 browser_sign_in_needs_host = 브라우저 로그인을 하려면 호스트에 접근할 수 있어야 합니다. 아래 명령을 실행한 뒤 kopuz를 다시 시작하세요.
 browser_playback_needs_host = 재생은 호스트의 브라우저에서 실행되지만, 이 Flatpak은 아직 호스트에 접근할 수 없습니다. 아래 명령을 실행한 뒤 kopuz를 다시 시작하세요.
 experimental = experimental
+sponsored = sponsored
 copy = Copy
 media_server = 미디어 서버
 saved_servers = 저장된 서버
@@ -211,10 +218,6 @@ search_placeholder = 아티스트, 앨범 또는 트랙 검색...
 quick_search_placeholder = 입력하여 검색, Enter로 재생…
 no_results_found = "{ $query }"에 대한 결과가 없습니다
 listenbrainz_token_placeholder = ListenBrainz 토큰 입력
-lastfm_api_key_placeholder = Last.fm API 키를 입력하세요
-lastfm_api_key_label = API key
-lastfm_api_secret_placeholder = Last.fm API 비밀 키를 입력하세요
-lastfm_api_secret_label = API secret
 
 # Empty States
 album_not_found = 앨범을 찾을 수 없습니다
@@ -222,6 +225,7 @@ artist_not_found = Artist not found
 artist_load_failed = Couldn't load this artist: { $error }
 playlist_not_found = 재생목록을 찾을 수 없습니다
 no_playlists_found = 재생목록을 찾을 수 없습니다
+playlist_folder_missing = This folder no longer exists.
 no_playlists_yet = 아직 재생목록이 없습니다. 라이브러리에서 곡을 추가하세요!
 add_music_to_get_started = 시작하려면 음악을 추가하세요
 
@@ -231,6 +235,8 @@ time = 시간
 genre = 장르
 plays = 재생 횟수
 track_count = { $count }곡
+album_count = 앨범 { $count }개
+artist_count = 아티스트 { $count }명
 songs = 곡
 min = 분
 
@@ -267,6 +273,7 @@ no_songs_here = 여기에 곡이 없습니다.
 syncing_with_server = 서버와 동기화 중...
 yt_syncing_progress = 동기화 중 — 지금까지 { $count }개의 트랙을 불러왔습니다
 yt_synced_total = { $count }개의 좋아하는 트랙이 동기화됨
+refreshing_everything = Reading everything again
 refresh = 새로고침
 most_played_tracks = 가장 많이 들은 트랙입니다.
 no_more_songs = 대기열에 더 이상 곡이 없습니다
@@ -275,6 +282,7 @@ folder_playlists = 폴더 플레이리스트
 folder_playlist = 폴더
 featured_album = 추천 앨범
 minimize = 최소화
+restore_window = Restore window
 maximize = 최대화
 close = 닫기
 mini_player = 미니 플레이어
@@ -287,7 +295,6 @@ repeat_track = 반복: 트랙
 rescan_library = 라이브러리 다시 스캔
 refresh_music_library = 음악 라이브러리 새로고침
 listenbrainz = ListenBrainz
-lastfm = Last.fm
 librefm = Libre.fm
 enable_tracing = 성능 추적 활성화
 tracing_warning = 오버헤드가 늘고 추적 파일이 커집니다. 다시 시작한 후 적용됩니다.
@@ -433,7 +440,12 @@ music = 음악
 made_for_you = 당신을 위해
 recently_added = 최근 추가됨
 customize_home = 홈 맞춤설정
+customize_sidebar = 사이드바 맞춤설정…
+artist_about = 정보
+interface_sidebar = 사이드바
 done_editing = 완료
+reset_section = Reset { $section }
+reset_section_confirm = Put every { $section } setting back to its default?
 reset_home = 초기화
 hide_section = 숨기기
 show_section = 표시
@@ -460,19 +472,19 @@ player_bar_position = 플레이어 바 위치
 position_bottom = 아래
 position_top = 위
 
+metadata_read_failed = Could not load track metadata
 metadata = 메타데이터
 auto_fetch_covers = 앨범 커버 자동 가져오기
 prefer_local_lyrics = 로컬 가사 우선 (.lrc / 내장, 온라인 대체 없음)
-enable_musixmatch_lyrics = Musixmatch를 가사 예비 소스로 사용
+romanize_lyrics = 가사 로마자 표기
+prefer_word_synced_lyrics = Look for word-synced lyrics
 lyrics_depth_blur = 활성 줄과의 거리에 따라 가사 줄 흐림 처리
 lyrics_depth_blur_strength = 가사 흐림 강도
 lyrics_offset = 가사 오프셋
 lyrics_offset_auto = 가사 오프셋 자동 결정
 cover_fetch_strategy = 커버 가져오기 전략
 musicbrainz_first = MusicBrainz 우선
-lastfm_first = Last.fm 우선
 musicbrainz_only = MusicBrainz만
-lastfm_only = Last.fm만
 remove_cover = 커버 제거
 
 # Radio Page
@@ -524,6 +536,7 @@ radio_registries_empty = 구성된 레지스트리가 없습니다
 offline_downloads = 오프라인 다운로드
 download_quality = 다운로드 품질
 saving = 저장 중...
+discover_more_failed = Couldn't load more results
 discover_more_loading = 더 불러오는 중…
 discover_failed = 탐색을 불러올 수 없음: { $error }
 discover_show_all = 모두 보기
@@ -586,6 +599,12 @@ disc_heading = 디스크 { $number }
 duration = 재생 시간
 sample_rate = 샘플 레이트
 bitrate = 비트레이트
+bitrate_kbps = { $kbps } kbps
+bit_depth_bits = { $bits }-bit
+sample_rate_khz = { $khz } kHz
+duration_hours_minutes = { $hours } hr { $minutes } min
+duration_minutes = { $minutes } min
+bit_depth = Bit depth
 musicbrainz_release = MusicBrainz 릴리스
 musicbrainz_recording = MusicBrainz 레코딩
 musicbrainz_track = MusicBrainz 트랙
@@ -609,6 +628,7 @@ sort_field_genre = 장르
 sort_field_album = 앨범
 sort_field_duration = 재생 시간
 sort_field_date_added = 추가된 날짜
+sort_field_last_played = 마지막 재생
 sort_field_name = 이름
 sort_field_tracks = 트랙
 sort_field_albums = 앨범
@@ -683,6 +703,7 @@ first_run_server_title = Choose a media server
 first_run_server_hint = Pick a service and Kopuz will ask for what it needs.
 first_run_streaming_title = Choose a streaming service
 first_run_streaming_hint = Signing in opens your browser; Kopuz never sees your password.
+first_run_services_failed = Could not load services
 first_run_no_services = No services available
 first_run_sync_title = Building your library
 first_run_sync_hint = This runs in the background. Tracks appear as they are found.
@@ -702,7 +723,6 @@ volume_down = Volume Down
 toggle_mute = Mute
 toggle_fullscreen = Fullscreen Player
 command_palette = Command Palette
-filter_view = Filter
 go_back = 뒤로
 go_forward = Forward
 keyboard_shortcuts = Keyboard Shortcuts
@@ -716,12 +736,15 @@ waiting_for_browser = Waiting for your browser…
 signed_in = Signed in
 metadata_number_invalid = Enter a number, or leave it empty to clear the tag.
 metadata_batch_keep = Leave unchanged
+metadata_batch_partial = Saved { $saved } of { $total } tracks, then: { $error }
 metadata_batch_count =
     { $count ->
         [one] Editing { $count } track
        *[other] Editing { $count } tracks
     }
+interface_font_load_failed = Could not load the custom font. Check that the file is a readable OpenType or TrueType font.
 interface_font = Interface font
+interface_font_missing = { $font } is not installed here, so the theme's font is used.
 interface_font_description = The font family to draw the interface with.
 interface_font_placeholder = Theme default
 theme_description = The colour palette the whole app is drawn with.
@@ -739,16 +762,20 @@ show_source_toggle_description = Put the source switcher in the chrome.
 show_row_images_description = Draw cover thumbnails in track and album lists.
 download_quality_description = The bitrate downloads are saved at, where the source offers a choice.
 prefer_local_lyrics_description = Use .lrc files and embedded lyrics only; never ask a lyrics service.
-enable_musixmatch_lyrics_description = Fall back to Musixmatch when a track has no local lyrics.
+romanize_lyrics_description = Show a Latin reading under lyric lines in other scripts, such as Korean, Japanese kana, Chinese or Cyrillic.
+prefer_word_synced_lyrics_description = Ask every lyrics provider for word-by-word timing, and check lyrics saved without it again. Uses more network requests.
 lyrics_offset_description = Shift the lyrics against the audio, in milliseconds.
 lyrics_offset_auto_description = Shift by the engine's measured output latency, currently { $latency } ms.
 crossfade_description = Overlap the end of one track with the start of the next.
+smart_crossfade = 스마트 크로스페이드
+smart_crossfade_description = 같은 앨범의 트랙은 페이드 없이 재생하고, 무음 뒤가 아니라 음악이 끝나는 곳에서 페이드를 시작합니다.
 volume_scroll_step_description = How far one scroll over the volume control moves it.
 channel_mode_description = Remap the output channels, for one speaker or a broken headphone.
 device_change_behavior_description = What playback does when the audio output device changes.
 sample_rate_mode_description = Resample to the system rate, or follow each track's own.
 equalizer_description = A gain curve applied to everything that plays.
 enable_tracing_description = Write a performance trace for diagnosing slowness.
+language_auto = System default
 
 interface_nav = Navigation
 interface_nav_position = Navigation bar
@@ -833,9 +860,11 @@ job_audio_rip = Disc rip
 job = Background job
 job_finished = { $job } finished
 job_failed = { $job } failed
+job_scheduled = Scheduled
 job_done = Finished
 job_stopped = Stopped
 removed_from_queue = Removed "{ $title }" from the queue
+queue_replaced = 대기열 교체됨
 unfavorited_count = Removed { $count } from Favorites
 track_removed_from_playlist = Removed from the playlist
 interface_notifications = Notifications
@@ -864,12 +893,21 @@ interface_player_cover_description = How large the cover is drawn in the bar.
 interface_player_cover_small = Small
 interface_player_cover_medium = Medium
 interface_player_cover_large = Large
+interface_player_cover_extra_large = Extra large
+interface_sheet_cover_description = How large the cover is drawn in the now-playing sheet.
+interface_player_size = Player bar size
 interface_player_shuffle = Show shuffle
 interface_player_repeat = Show repeat
 interface_player_volume = Show volume
 interface_player_queue = Show the queue button
 interface_player_lyrics = Show the lyrics button
 interface_player_favorite = Show the favourite button
+interface_player_quality = Show audio quality
+interface_player_quality_description = The track's format, bit depth and sample rate beside it in the bar, and its full stats in Now Playing.
+interface_player_mini_frameless = Hide the mini player's title bar
+interface_player_mini_frameless_description = Drag the mini player by its top edge instead.
+interface_player_mini_hides_main = Minimize Kopuz while the mini player is open
+interface_player_mini_hides_main_description = The main window comes back when the mini player closes. On Wayland, click it in your taskbar to bring it back.
 interface_sheet = Now playing
 interface_sheet_tab = Opens on
 interface_sheet_tab_description = The tab the now-playing sheet shows first.
@@ -917,6 +955,13 @@ library_group_unknown = Unknown
 library_columns = Columns
 library_column_plays = Plays
 library_column_format = Format
+library_column_rating = 평점
+rate_stars =
+    { $count ->
+       *[other] 별 { $count }개로 평가
+    }
+clear_rating = 평점 지우기
+library_column_quality = Quality
 library_density = Row height
 library_density_description = How much room each row is given.
 library_density_compact = Compact
@@ -935,6 +980,7 @@ library_artist_tracks =
     }
 library_selected = { $count } selected
 library_whole_selection = Everything that matches
+settings_read_failed = Could not load this section
 library_read_failed = Could not read the library
 library_no_matches = Nothing matches those filters
 library_no_matches_detail = Take a chip off, or change what you typed.
@@ -977,6 +1023,7 @@ home_plays =
 interface_ambient = Ambient light
 interface_ambient_description = Let the current cover cast its colour across the window.
 interface_ambient_glow = Glow
+interface_ambient_off = Off
 interface_ambient_full = Whole window
 
 daemon_older = The background service is older than this app. Update it or restart it.
@@ -985,7 +1032,6 @@ daemon_newer = Kopuz was updated while it was open. Restart it to finish updatin
 sign_in_with_webview = Sign in within Kopuz
 webview_sign_in_help = Sign-in opens inside Kopuz. Close the sign-in window to cancel.
 
-settings_group_app = 앱
 settings_group_playback = 재생
 settings_group_services = 서비스
 settings_group_theme = 테마
@@ -1005,6 +1051,19 @@ music_uploaded =
        *[other] Uploaded { $count } files.
     }
 music_upload_too_large = Audio files must be no larger than 500 MiB.
+upload_tags_hint = Title, artist, genre and cover come from each file's tags. A file can be up to 500 MiB.
+upload_drop_hint = Drop audio files here
+upload_choose_files = Choose files
+upload_album_from_tags = From each file's tags
+upload_album_new = New album…
+upload_album_artist_hint = From the first file's tags
+upload_album_too_large = An album can be no larger than 500 MiB in one upload.
+upload_done = Uploaded
+upload_start =
+    { $count ->
+        [one] Upload { $count } file
+       *[other] Upload { $count } files
+    }
 cloud_storage_loading = Loading storage usage…
 
 smb_url_placeholder = smb://nas/Music
@@ -1086,7 +1145,7 @@ service_summary_folders = Music files on this computer or a mounted drive
 service_summary_jellyfin = Music from your own Jellyfin server
 service_summary_subsonic = Navidrome, Airsonic or a Subsonic server of your own
 service_summary_custom = Any other server with a Subsonic-compatible API, at the address you enter
-service_summary_ytmusic = YouTube Music's catalog, plus your library and likes when you sign in
+service_summary_ytmusic = YouTube Music with a free or Premium account, or continue without signing in
 service_summary_soundcloud = Tracks, playlists and likes from your SoundCloud account
 service_summary_applemusic = Apple Music's catalog and your library; playback needs a subscription
 service_summary_spotify = Your Spotify library, played through Spotify in a browser; needs Premium
@@ -1099,6 +1158,7 @@ onboarding_privacy_title = Privacy
 onboarding_privacy_discord = Discord presence shows the song you're playing on your Discord profile.
 onboarding_privacy_updates = Update checks ask GitHub for the newest Kopuz release when the app starts.
 onboarding_privacy_watch_history = YouTube watch history adds the songs you play here to your YouTube history, which shapes its recommendations.
+onboarding_fill_failed = The library could not be filled. You can sync again from Settings, Sources.
 onboarding_ready_summary =
     { $tracks ->
         [one] { $tracks } track
@@ -1172,6 +1232,14 @@ plugin_install = Install
 plugin_update = Update
 plugin_remove = Remove
 plugin_working = Working…
+plugin_integration = Integration
+plugin_integration_hint = Adds an integration rather than a source. Turn it on under Connectivity.
+plugin_set_up = Set up
+plugin_controls_playback = Can play, pause, skip and change what is queued. Only install it if you trust it.
+plugin_reads_library = Can see your library, playlists and favorites. Only install it if you trust it.
+plugin_reads_audio = Can read the audio of your tracks. Only install it if you trust it.
+plugin_keeps_storage = Keeps data of its own. Only install it if you trust it.
+plugin_tab_empty = Nothing here for this track
 library_empty_offline = Nothing is available offline yet
 library_empty_offline_detail = Download songs, or play them while online, to keep them for offline listening.
 
@@ -1187,8 +1255,8 @@ removable_listen_help = Switch to this disc and start listening? It stays availa
 removable_later = Not now
 removable_listen = Listen
 removable_temporary = Temporary — until ejected
-discord_presence_upload_cover = Upload local covers for Discord
-discord_presence_upload_cover_help = When a local song has no cover MusicBrainz or iTunes can find, its embedded art is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
+discord_presence_upload_cover = Upload covers Discord can't reach
+discord_presence_upload_cover_help = When a song has no cover MusicBrainz or iTunes can find, its own art (embedded in a local file, or from your Subsonic server) is shrunk and uploaded to Litterbox (or Uguu) for a day so Discord can show it. The image leaves your computer.
 discord_presence_listen_button = Show a "Listen on Kopuz" button
 discord_presence_listen_button_help = For songs from a source anyone can play, such as YouTube Music, your Discord card gets a button that starts the song where you are in it, followed by what you have queued. Friends without Kopuz land on its download page.
 listen_link_playing = Playing the shared song
@@ -1198,10 +1266,349 @@ listen_link_failed = Couldn't play the shared song
 import_playlist = Import M3U playlist
 playlist_imported = Imported { $matched } songs.
 playlist_imported_partly = Imported { $matched } songs. { $missing } are not in your library.
-swiped_play_next = 다음에 "{ $title }" 재생
-swiped_add_to_queue = "{ $title }"을(를) 대기열에 추가했습니다
 listen_address = Serve the API on a TCP address
 listen_address_description = An <ip>:<port> where kopuzctl and other clients can reach Kopuz without the local socket. Anyone who can reach it can control playback, so keep it on 127.0.0.1 unless you trust your network. Takes effect after a restart.
+output_device = Output device
+output_device_description = Where Kopuz plays. A device picked here stays put when the system default changes.
+output_device_missing = { $device } (not connected)
+output_device_system_default = System default
+exclusive_output = Exclusive mode
+exclusive_output_description = Hold the chosen card's hardware device alone, with no mixing, at each track's own sample rate. Nothing else can play on it meanwhile; under PipeWire, release the card first with pw-reserve.
+pin_to_sidebar = 사이드바에 고정
+unpin_from_sidebar = 사이드바에서 고정 해제
+pinned = 고정됨
+pinned_playlist = 재생목록
+pinned_folder = 폴더
+interface_lyrics_size = 가사 크기
+interface_lyrics_size_description = 플레이어에 표시되는 가사의 크기.
+sleep_timer_off = 끄기
+sleep_timer_minutes = { $count }분
+sleep_timer_end_of_track = 트랙이 끝나면
+sleep_timer_left = { $minutes }분 후 정지
+export_m3u = M3U로 내보내기
+playlist_exported = { $count }곡을 파일에 저장했습니다.
+interface_notifications_track = 지금 재생 중
+interface_notifications_track_description = 트랙이 바뀌면 어떤 곡이 시작됐는지 알려줍니다.
+interface_notifications_track_in_app = 앱 안에서
+interface_notifications_track_desktop = 데스크톱 알림
+player_on_other_display = 다른 화면에 플레이어 표시
+import_playlist_link = Spotify 재생목록 링크 가져오기
+listening_day = 24시간
+listening_week = 7일
+listening_month = 30일
+listening_year = 1년
+listening_all_time = 전체
+listening_minutes = { $count }분
+listening_hours = { $hours }시간
+listening_top_artists = 많이 들은 아티스트
+listening_top_albums = 많이 들은 앨범
+interface_panel_show_pins = 고정 항목 표시
+interface_panel_show_playlists = 재생목록 표시
+interface_panel_playlist_covers = 재생목록 커버 표시
+interface_panel_no_pins = 아직 고정된 항목이 없습니다. 앨범, 아티스트 또는 재생목록을 오른쪽 클릭하고 사이드바에 고정을 선택하세요.
+interface_nav_controls_up_top = 컨트롤을 위쪽에
+interface_nav_controls_up_top_description = 뒤로, 앞으로, 검색, 상태 버튼을 위쪽의 얇은 막대에 두고 사이드바는 이동용으로만 씁니다.
+toggle_sidebar = 사이드바 표시 또는 숨기기
+listening_nothing_yet = 이 기간에는 아직 재생된 곡이 없습니다. 재생은 이 버전부터 집계됩니다.
+duplicate = 복제
+export = 내보내기
+import = 가져오기
+theme_exported = 테마를 파일로 저장했습니다.
+theme_copy_of = { $name } 사본
+theme_import_failed = 테마를 읽을 수 없습니다: { $error }
+interface_player_tray_lyrics = 트레이에 가사
+interface_player_tray_lyrics_description = 부르는 줄을 트레이 아이콘의 제목과 툴팁으로 표시합니다. macOS에서는 메뉴 막대에 나옵니다. 트레이 아이콘이 켜져 있어야 합니다.
+interface_page_width = 페이지 너비
+interface_page_width_description = 큰 창에서 페이지가 가운데 정렬되기 전까지 넓어지는 정도.
+interface_page_width_standard = 표준
+interface_page_width_wide = 넓게
+interface_page_width_full = 전체 너비
+similar_artists = 비슷한 아티스트
+interface_similar_artists = 아티스트 페이지에 비슷한 아티스트 표시
+interface_similar_artists_description = MusicBrainz와 ListenBrainz에 함께 듣는 아티스트를 묻습니다. 아티스트 이름이 전송됩니다.
+interface_panel_side = 위치
+interface_panel_side_description = 재생목록 열을 페이지 어느 쪽에 둘지.
+interface_queue_side = 대기열·가사 열 위치
+interface_queue_side_description = 대기열과 가사 열을 어느 쪽에 열지.
+artist_info_link = 이 아티스트에 대해 더 보기
+radio_from_server = 내 서버에서
+radio_metadata_basis = AudioMuse가 아직 이 곡들을 알지 못해서, 이 라디오는 태그와 Last.fm을 따릅니다.
+mix_from_queue = 대기열에서 믹스
+sonic_path_start = 여기서 소닉 패스 시작
+sonic_path_end = 여기까지 소닉 패스
+sonic_path_marked = 소닉 패스가 여기서 시작됩니다. 다른 곡에서 "여기까지 소닉 패스"를 선택하세요.
+integration_controls = Plugin controls
+hub_account = Kopuz Account
+hub_public_title = Central Kopuz server
+hub_public_description = Sign in with email and password to sync favorites, play counts and app settings across your devices. Remote control is optional. The central server does not support Jam, music uploads or file sharing. Do not use it to share copyrighted material.
+hub_public_key_missing = Create an encryption key on your first device. On your other devices, enter its recovery code to restore sources, themes, layout and Marketplace plugins. Sign in to music services separately.
+hub_account_description = Sign in to sync your library, control playback across devices, and join Jam sessions.
+hub_server_url = Hub server URL
+hub_server_url_description = Use the default Kopuzer hub or point to your own self-hosted instance.
+hub_sync_enabled = Sync library across devices
+hub_remote_control_enabled = Allow remote control
+hub_email = Email
+hub_display_name = Display name
+hub_sign_in = Sign in
+hub_create_account = Create account
+hub_sign_out = Sign out
+hub_signing_in = Signing in…
+hub_continue_with = Continue with { $provider }
+hub_linked_accounts = Linked accounts
+hub_linked_existing_account = Linked to your existing Kopuz account.
+hub_devices = Devices
+hub_this_device = This device
+hub_revoke_device = Revoke
+hub_passkeys = Passkeys
+hub_no_passkeys = No passkeys registered
+hub_no_devices = No devices registered
+hub_switch_to_register = Need an account? Create one
+hub_switch_to_login = Already have an account? Sign in
+
+hub_jam = Jam
+hub_jam_description = Listen together with friends in sync across different music sources.
+hub_jam_start = Start Jam
+hub_jam_join = Join Jam
+hub_jam_leave = Leave Jam
+hub_jam_invite_code = Invite code or link
+hub_jam_copy_invite = Copy invite link
+hub_jam_invite_copied = Jam invite link copied
+hub_jam_members = Listeners
+hub_jam_queue = Jam queue
+hub_jam_add_current = Add current track
+
+hub_sync_now = Sync now
+hub_sync_status_synced = Synced
+hub_sync_status_syncing = Syncing...
+hub_sync_status_pending = { $count } pending
+hub_sync_status_off = Sync disabled
+
+hub_key_title = Encryption key
+hub_key_missing = Sync and remote control stay off on this device until it has your account's encryption key. Create one on your first device, or enter the recovery code from a device that has it.
+hub_key_create = Create new key
+hub_key_import = Use recovery code
+hub_key_code_placeholder = Recovery code
+hub_key_fingerprint = Key { $fingerprint }
+hub_key_show = Show recovery code
+hub_key_hide = Hide recovery code
+hub_key_code_hint = Keep this code somewhere safe. Anyone with it can read your synced data, and the hub cannot recover it for you.
+hub_key_copy = Copy
+hub_key_copied = Recovery code copied
+hub_key_needed = Needs encryption key
+
+# 재생목록 및 사이드바 명령
+tracks_removed_from_playlist =
+    { $count ->
+        [one] 재생목록에서 곡 { $count }개를 제거했습니다
+       *[other] 재생목록에서 곡 { $count }개를 제거했습니다
+    }
+playlist_track_move_up = 재생목록에서 곡을 위로 이동
+playlist_track_move_down = 재생목록에서 곡을 아래로 이동
+panel_move_up = 사이드바에서 위로 이동
+panel_move_down = 사이드바에서 아래로 이동
+panel_reset_order = 사이드바 순서 초기화
+panel_order_reset = 사이드바 순서를 초기화했습니다
+switch_to_source = { $source }(으)로 전환
+delete_from_disk = 디스크에서 삭제
+remove_from_library = 라이브러리에서 제거
+delete_tracks_disk_body =
+    { $count ->
+        [one] “{ $name }”을(를) 디스크에서 삭제합니다. 이 작업은 되돌릴 수 없습니다.
+       *[other] 곡 { $count }개를 디스크에서 삭제합니다. 이 작업은 되돌릴 수 없습니다.
+    }
+delete_tracks_library_body =
+    { $count ->
+        [one] “{ $name }”을(를) 라이브러리에서 제거합니다.
+       *[other] 곡 { $count }개를 라이브러리에서 제거합니다.
+    }
+album_delete_disk_body = “{ $name }” 앨범과 수록곡을 디스크에서 삭제합니다. 이 작업은 되돌릴 수 없습니다.
+album_delete_cache_body = “{ $name }”을(를) 캐시에서 삭제합니다.
+playlist_delete_local_body = “{ $name }”이(가) 삭제됩니다. 수록곡은 라이브러리에 남습니다.
+folder_delete_body = “{ $name }” 폴더가 삭제됩니다. 안의 재생목록은 남습니다.
+shortcuts_reassign = 대신 여기서 사용
+
+# 공용 컴포넌트
+unmute = 음소거 해제
+step_down = 줄이기
+step_up = 늘리기
+seek_position = 재생 위치
+form_discard_title = 변경 사항을 버리시겠습니까?
+form_discard_body = 저장하지 않은 변경 사항은 사라집니다.
+color_invalid = 색상은 #rrggbb 형식으로 입력하세요.
+remove_cover_body = 현재 사진이 제거됩니다.
+radio_live = 라이브
+radio_connecting = 연결 중…
+radio_no_streams = 이 방송국에는 스트림이 없습니다
+radio_pin = 선택에 추가
+radio_unpin = 선택에서 제거
+radio_more_streams = 스트림 { $count }개 모두 보기
+radio_fewer_streams = 스트림 덜 보기
+column_move_left = { $column }을(를) 왼쪽으로 이동
+column_move_right = { $column }을(를) 오른쪽으로 이동
+
+# 페이지: 홈, 라이브러리, 재생목록, 라디오
+reset_home_confirm = 홈의 모든 섹션을 원래 자리로 되돌리고 숨긴 섹션도 다시 표시할까요?
+hero_shorter = 추천 앨범을 짧게 만들기
+hero_taller = 추천 앨범을 높게 만들기
+for_you_failed = 믹스를 불러올 수 없습니다
+source_signed_out_discover = { $source }에 로그인하면 발견을 둘러볼 수 있습니다.
+server_playlist_detail = 서버 재생목록 · { $detail }
+cd_rip_hide = 숨기기
+cd_rip_runs_on = 추출은 백그라운드에서 계속됩니다.
+no_artists_found = 라이브러리에 아티스트가 아직 없습니다
+playlist_tracks_unavailable = 이 곡들은 아직 라이브러리에 없습니다
+playlist_tracks_unavailable_detail = 라이브러리 동기화가 끝나면 표시됩니다.
+playlist_folder_empty = 이 폴더는 비어 있습니다
+playlist_folder_empty_detail = 재생목록 메뉴에서 여기로 옮기세요.
+radio_no_stations = 지금 사용할 수 있는 방송국이 없습니다
+radio_showing_top = 상위 { $count }개
+radio_selected_hidden =
+    { $count ->
+        [one] 검색에 가려진 선택 방송국 { $count }개
+       *[other] 검색에 가려진 선택 방송국 { $count }개
+    }
+
+# 페이지: 설정, 온보딩, 가사, 메타데이터
+settings_locked_count =
+    { $count ->
+        [one] 설정 { $count }개는 앱 밖에서 고정되어 있어 여기서 바꿀 수 없습니다.
+       *[other] 설정 { $count }개는 앱 밖에서 고정되어 있어 여기서 바꿀 수 없습니다.
+    }
+theme_delete_body = “{ $name }”이(가) 영구적으로 삭제됩니다.
+theme_delete_in_use_body = “{ $name }”이(가) 영구적으로 삭제되고, Kopuz는 기본 테마로 돌아갑니다.
+theme_name_required = 저장하기 전에 테마 이름을 입력하세요.
+theme_contrast_low = 이 배경에서는 글자가 잘 보이지 않습니다(대비 { $ratio }:1, 4.5:1 이상을 권장합니다).
+custom_font_overridden = 사용되지 않음: 인터페이스의 글꼴 { $font }이(가) 대신 사용됩니다.
+reduce_animations_overrides_motion = 이 옵션이 켜져 있으면 인터페이스의 움직임 설정은 적용되지 않습니다.
+interface_motion_overridden = 모양의 애니메이션 줄이기가 켜져 있어 움직임은 계속 꺼집니다.
+interface_font_overrides_file = 모양에서 고른 사용자 지정 글꼴 파일 대신 이 글꼴 계열이 사용됩니다.
+eq_applies_when_on = 이 변경 사항을 들으려면 이퀄라이저를 켜세요.
+logs_open_failed = 로그 폴더를 열 수 없습니다: { $error }
+logs_export_failed = 로그를 내보낼 수 없습니다: { $error }
+logs_exported = 로그를 내보냈습니다.
+plugin_remove_body = { $name }이(가) Kopuz에서 제거됩니다. 추가된 소스와 연동 기능이 작동을 멈춥니다.
+source_delete_body = “{ $name }”과(와) 로그인 정보가 제거되며, 수록곡은 라이브러리에서 빠집니다.
+folder_removed = 이 소스에서 { $folder }을(를) 제거했습니다.
+radio_registry_removed = { $url }을(를) 제거했습니다.
+radio_registry_enabled = { $url }이(가) 켜졌습니다.
+radio_registry_url = 레지스트리 URL
+username_required = 사용자 이름을 입력하세요.
+password_required = 비밀번호를 입력하세요.
+music_upload_read_failed = 파일을 읽을 수 없습니다: { $error }
+lyrics_load_failed = 가사를 불러올 수 없습니다
+lyrics_idle = 곡이 재생되면 여기에 가사가 표시됩니다.
+onboarding_connect_slow = 평소보다 오래 걸리고 있습니다. 주소를 확인하거나 다시 시도하세요.
+onboarding_skip_hint = 설정의 일반에서 설정을 언제든지 다시 실행할 수 있습니다.
+onboarding_source_removed = { $name }을(를) 제거했습니다.
+onboarding_ready_no_source = 설정의 라이브러리에서 언제든지 음악을 추가할 수 있습니다.
+onboarding_ready_title = 설정이 완료되었습니다
+palette_search_failed = 검색할 수 없습니다
+downloads_status = 다운로드: 대기 { $pending }개, 실패 { $failed }개
+metadata_batch_progress = { $done }/{ $total } 저장 중…
+metadata_batch_saved =
+    { $count ->
+        [one] { $count }곡을 업데이트했습니다.
+       *[other] { $count }곡을 업데이트했습니다.
+    }
+cover_read_failed = 이미지를 읽을 수 없습니다: { $error }
+more_options = 더 보기
+folder_name_required = 폴더 이름을 입력하세요
+playlist_link_required = 재생목록 링크를 붙여넣으세요
+prompt_answer_required = 답변을 입력하세요
+onboarding_connect_slow_no_address = 평소보다 오래 걸리고 있습니다. 잠시 후 다시 시도하세요.
+listening_show_stats = 감상 통계 보기
+listening_hide_stats = 감상 통계 숨기기
+
+marketplace = 마켓플레이스
+marketplace_themes = 테마
+marketplace_themes_description = 커뮤니티에서 공유한 테마를 둘러보고 설치하세요.
+marketplace_themes_empty = 아직 커뮤니티 테마가 없습니다. 설정의 모양에서 테마를 공유해 보세요.
+marketplace_themes_unreachable = 테마 마켓플레이스에 연결할 수 없습니다: { $error }
+marketplace_theme_apply = 적용
+marketplace_theme_active = 사용 중
+marketplace_theme_open_editor = 테마 편집기 열기
+theme_share_marketplace = 마켓플레이스에 공유
+theme_share_author = 작성자
+theme_share_author_placeholder = 이름 또는 핸들
+theme_share_author_required = 게시하기 전에 작성자 이름을 입력하세요.
+theme_share_description = 설명
+theme_share_description_placeholder = 짧은 설명 (선택)
+theme_share_publish = 게시
+theme_share_published = 테마가 마켓플레이스에 게시되었습니다.
+theme_quick_start = 빠른 시작
+theme_from_preset = 프리셋에서 시작
+theme_seed_color = 기본 색상
+theme_generate = 생성
+theme_from_image = 이미지에서 추출
+theme_from_cover = 재생 중인 트랙에서 추출
+theme_image_failed = 해당 이미지에서 색상을 추출할 수 없습니다.
+theme_live_preview = 실시간 미리보기
+theme_reset = 재설정
+sign_out = Sign out
+source_use = Use this source
+system_language = System default
+welcome_title = Welcome to Kopuz
+source_state_auth_expired = Sign-in expired
+source_state_offline = Unreachable
+source_state_checking = Checking…
+source_state_online = Online
+change_cover = Change Cover
+refresh_artist_image = Refresh Artist Image
+refresh_discover = Refresh Discover
+genres = Genres
+folders = Folders
+import_playlist_csv = Import CSV playlist
+listening_top_tracks = Top tracks
+jam_host = Host
+jam_error = Jam isn't connected
+jam_name = Session name
+jam_seed_queue = Start from the current queue
+jam_policy_shared_queue = Shared queue
+jam_policy_everyone = Everyone controls
+jam_policy_host_only = Host only
+source_tools = Manage
+source_validate = Check status
+daemon_version = Daemon version
+daemon_uptime = Running for
+protocol_revision = Protocol revision
+integration_disconnect = Disconnect
+offline_quality_original = Original
+rating = Rating
+radio_registries = Radio Registries
+radio_registry_found = Found { $count } stations.
+nothing_playing = Nothing playing
+theme = Theme
+skip = Skip
+ui_style_material = Material You
+ui_style_material_description = Android’s shapes and motion with colors from your phone or album cover.
+phone_colors = 휴대전화 색상
+album_colors = 앨범 색상
+ui_style_kopuz = Kopuz
+ui_style_kopuz_description = The desktop app's themes, with flatter corners and calmer motion.
+theme_mode_system = 시스템
+
+# Android playback and lyrics
+share_card = Share lyric card
+share_card_failed = Couldn’t share this lyric card.
+lyric_translate = Translate lyrics
+lyric_translation_download = Translate to { $language } on this device using Google ML Kit? This may download language packs over your current connection.
+lyric_translation_failed = Couldn’t translate these lyrics. Check the language and your connection.
+lyric_edit_hint = Saved only on this phone. Use plain text or start each line with [mm:ss.xxx]. Clear and save to use the original.
+video_unavailable = Video unavailable. Audio playback can continue.
+video_pip = Picture in picture
+system_output = Android audio output
+system_output_unavailable = Android couldn’t open the output picker.
+identify_song = Identify a song
+identify_install = Install Google song search or Shazam to identify music.
+skip_sponsors = Skip sponsored segments
+skip_sponsors_hint = Ask SponsorBlock for matching segments using part of a hash of the YouTube video ID. SponsorBlock can see your IP address.
+hide_generated = Hide music labeled as AI-generated
+hide_generated_hint = Filter Home and Search using labels like “AI cover” and “made with Suno”. Some matches may be incorrect.
+motion_artwork = Album video loops
+motion_artwork_hint = Choose a silent looping video for an album from the player menu. Other covers stay still.
+canvas_add = Choose artwork video
+canvas_remove = Remove artwork video
+
 recap_tab_most_played = Most played
 recap_minutes_listened = Minutes listened
 recap_top_tracks = Top tracks
@@ -1241,3 +1648,10 @@ recap_peak_hour = { $hour }:00
 recap_peak_day = { $month } { $day }
 recap_peak_month = { $month } { $year }
 recap_empty = Nothing played in this period yet. Songs you play from now on count toward your recap.
+
+recap_mode_history = History
+recap_scope_all = All sources
+recap_scope_current = Current source
+recap_import_history = Import history
+recap_importing = Importing…
+recap_import_done = Imported { $count } plays

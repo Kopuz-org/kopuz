@@ -14,6 +14,8 @@ use player::engine::{AudioSink, DataCallback, DataCallbackFactory, SinkConfig};
 use super::*;
 use crate::wire::track_info;
 
+mod ahead;
+
 const TEST_CONFIG: SinkConfig = SinkConfig {
     channels: 2,
     sample_rate: 44_100,
@@ -114,12 +116,18 @@ impl QueueMaterializer for StubLibrary {
                 let name = match container {
                     QueueContext::Album { id }
                     | QueueContext::Playlist { id }
-                    | QueueContext::PlaylistRadio { id } => id.clone(),
-                    QueueContext::Artist { artist } => artist.clone(),
+                    | QueueContext::PlaylistRadio { id }
+                    | QueueContext::AlbumRadio { id } => id.clone(),
+                    QueueContext::Artist { artist } | QueueContext::ArtistRadio { artist } => {
+                        artist.clone()
+                    }
                     QueueContext::Genre { name } => name.clone(),
                     QueueContext::Radio { station_id, .. } => station_id.clone(),
                     QueueContext::TrackRadio { key } => key.clone(),
-                    QueueContext::Filter { .. } | QueueContext::Tracks { .. } => "filter".into(),
+                    QueueContext::Filter { .. }
+                    | QueueContext::Tracks { .. }
+                    | QueueContext::MixRadio { .. }
+                    | QueueContext::SonicPath { .. } => "filter".into(),
                 };
                 // A container named "empty" has nothing in it.
                 if name == "empty" {
@@ -176,6 +184,8 @@ fn test_track(key: &String) -> Track {
         duration,
         khz: 44,
         bitrate: 320,
+        bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -302,7 +312,7 @@ fn wav_bytes(seconds: u64) -> Vec<u8> {
     bytes
 }
 
-fn wav_factory(seconds: u64) -> SourceFactory {
+pub(crate) fn wav_factory(seconds: u64) -> SourceFactory {
     let bytes = wav_bytes(seconds);
     Box::new(move || Ok(player::decoder::from_stream(Cursor::new(bytes))))
 }
@@ -659,7 +669,7 @@ async fn drive_until(
     }
 }
 
-async fn wait_committed(api: &LocalApi) -> PlayerState {
+pub(crate) async fn wait_committed(api: &LocalApi) -> PlayerState {
     wait_state(api, "committed playback", |state| {
         state.phase == ApiPhase::Playing && matches!(state.intent, Intent::Committed { .. })
     })
@@ -2456,6 +2466,8 @@ fn external_track(title: &str) -> Track {
         duration: 180,
         khz: 44,
         bitrate: 320,
+        bit_depth: 0,
+        bpm: None,
         track_number: None,
         disc_number: None,
         musicbrainz_release_id: None,
@@ -3596,6 +3608,7 @@ impl QueueMaterializer for RadioLibrary {
             QueueContext::TrackRadio { key } => Ok(RadioPage {
                 tracks: radio_tracks(&[key, "r1", "r2", "r3", "r4", "r5"]),
                 more: Some("p1".into()),
+                basis: None,
             }),
             other => Ok(RadioPage::last(self.materialize(other).await?)),
         }
@@ -3613,10 +3626,12 @@ impl QueueMaterializer for RadioLibrary {
             "p1" => RadioPage {
                 tracks: radio_tracks(&["r6", "r3", "r7", "r8", "r9", "r10"]),
                 more: Some("p2".into()),
+                basis: None,
             },
             "p2" => RadioPage {
                 tracks: radio_tracks(&["r11", "r12", "r13"]),
                 more: Some("p1".into()),
+                basis: None,
             },
             _ => RadioPage::default(),
         })
@@ -4392,6 +4407,8 @@ async fn a_counterpart_the_source_finds_later_reaches_the_playing_row() {
 struct RadioSource {
     db: db::Db,
     source: config::Source,
+    /// How a track streams; none cannot.
+    stream: Option<ahead::TestStream>,
 }
 
 #[async_trait::async_trait]
@@ -4432,6 +4449,10 @@ impl server::source::MediaSource for RadioSource {
             explicit_flags: true,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             accounts: false,
             music_videos: false,
             library_actions: server::source::LibraryActions::NONE,
@@ -4464,7 +4485,32 @@ impl server::source::MediaSource for RadioSource {
         _: &str,
         _: config::StreamQuality,
     ) -> Result<server::source::StreamInfo, server::source::SourceError> {
-        Err(server::source::SourceError::unsupported("streams"))
+        let Some(ahead::TestStream::Http(url)) = &self.stream else {
+            return Err(server::source::SourceError::unsupported("streams"));
+        };
+        Ok(server::source::StreamInfo {
+            url: url.clone(),
+            guard: None,
+            format: None,
+            user_agent: None,
+            duration_secs: None,
+            bitrate: None,
+            content_length: None,
+            loudness_db: None,
+        })
+    }
+    async fn open_stream(
+        &self,
+        _: &str,
+        _: config::StreamQuality,
+        _: Option<server::stream::stream_buffer::BufferProgressCallback>,
+    ) -> Result<server::source::Opened, server::source::SourceError> {
+        Ok(match self.stream {
+            Some(ahead::TestStream::Native) => {
+                server::source::Opened::Native(Box::new(std::io::Cursor::new(wav_bytes(6))))
+            }
+            _ => server::source::Opened::Unopened,
+        })
     }
     async fn validate(&self) -> server::source::AuthOutcome {
         server::source::AuthOutcome::Valid
@@ -4497,6 +4543,7 @@ async fn autoplay_harness(
     services.active_source = Some(Arc::new(RadioSource {
         db: database,
         source: config::Source::default(),
+        stream: None,
     }));
     let engine_events = player.subscribe();
     let session = SessionHandle::spawn_with_factory(
@@ -4652,6 +4699,83 @@ async fn a_run_out_queue_stops_without_autoplay_or_without_track_radio() {
             "autoplay {autoplay}, track radio {with_radio}"
         );
     }
+}
+
+/// A library with no track radio of its own, where a plugin provides one.
+#[derive(Default)]
+struct PluginRadioLibrary {
+    asked: std::sync::Mutex<Vec<(String, Vec<String>)>>,
+}
+
+#[async_trait::async_trait]
+impl QueueMaterializer for PluginRadioLibrary {
+    async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+        StubLibrary.materialize(context).await
+    }
+
+    async fn plugin_radio(&self, seed: &str, recent: &[String]) -> Vec<Track> {
+        self.asked
+            .lock()
+            .expect("asked lock")
+            .push((seed.to_string(), recent.to_vec()));
+        let picks: Vec<String> = ["short-p1", "short-p2"]
+            .into_iter()
+            .filter(|key| !recent.iter().any(|seen| seen == key))
+            .map(str::to_string)
+            .collect();
+        StubLibrary
+            .materialize(&QueueContext::Tracks { keys: picks })
+            .await
+            .unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn a_run_out_queue_goes_on_with_what_a_radio_plugin_picks() {
+    let library = Arc::new(PluginRadioLibrary::default());
+    let sink = FakeSinkHandle::default();
+    let player =
+        Player::try_with_sink(Box::new(FakeSink(sink.clone()))).expect("headless player starts");
+    let engine_events = player.subscribe();
+    let mut services = PlaybackServices::default();
+    services.settings.playback.crossfade_seconds = 0;
+    services.settings.playback.autoplay_radio = true;
+    let session = SessionHandle::spawn_with_factory(
+        library.clone(),
+        player,
+        services,
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+    );
+    let harness = Harness {
+        api: LocalApi::new(session),
+        sink,
+        engine_events,
+    };
+    harness
+        .api
+        .set_queue(replace(&["short-seed"]))
+        .await
+        .expect("set queue");
+    wait_committed(&harness.api).await;
+
+    let state = drive_until(&harness, "the plugin's pick after the seed", |state| {
+        state.queue.index == Some(1) && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    assert_eq!(
+        state.track.map(|track| track.title),
+        Some("short-p1".to_string()),
+        "a source with no track radio still goes on"
+    );
+    assert_eq!(
+        queue_titles(&harness.api).await,
+        ["short-seed", "short-p1", "short-p2"]
+    );
+    let asked = library.asked.lock().expect("asked lock").clone();
+    assert_eq!(
+        asked.first(),
+        Some(&("short-seed".to_string(), vec!["short-seed".to_string()]))
+    );
 }
 
 fn album(id: &str) -> QueueContext {
@@ -5773,4 +5897,589 @@ async fn offline_mode_steps_over_queued_songs_without_a_copy() {
     })
     .await;
     assert_eq!(state.queue.index, Some(2), "ytm-gone was stepped over");
+}
+
+/// Frames one `drive_until` round pulls: 2048 interleaved stereo samples.
+const DRIVE_FRAMES: u32 = 1024;
+/// Where the stub plan mixes track-0 (6 s) into track-1.
+const PLAN_START: f64 = 3.5;
+const PLAN_LENGTH: f64 = 1.0;
+const PLAN_ENTRY: f64 = 1.0;
+const PLAN_STEP: f64 = 0.1;
+
+/// A library whose transition plugin plans the same mix for every pair, at once.
+struct PlannedLibrary(crate::transition::TransitionPlan);
+
+#[async_trait::async_trait]
+impl QueueMaterializer for PlannedLibrary {
+    async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+        StubLibrary.materialize(context).await
+    }
+
+    async fn plugin_transition(
+        &self,
+        _outgoing: &str,
+        _incoming: &str,
+    ) -> crate::transition::TransitionAnswer {
+        crate::transition::TransitionAnswer {
+            plan: Some(self.0.clone()),
+            again: None,
+        }
+    }
+}
+
+/// A plain linear crossfade starting `start` seconds into the outgoing track.
+fn stub_plan(start: f64) -> crate::transition::TransitionPlan {
+    use crate::transition::{Bands, DeckCurves, TransitionPlan};
+
+    let points = (PLAN_LENGTH / PLAN_STEP) as usize + 1;
+    let ramp = |rising: bool| -> Vec<f32> {
+        (0..points)
+            .map(|point| point as f32 / (points - 1) as f32)
+            .map(|level| if rising { level } else { 1.0 - level })
+            .collect()
+    };
+    let curves = |rising: bool| DeckCurves {
+        volume: ramp(rising),
+        speed: vec![1.0; points],
+        high_db: vec![0.0; points],
+        mid_db: vec![0.0; points],
+        bass_db: vec![0.0; points],
+        highpass_hz: None,
+    };
+    TransitionPlan {
+        start,
+        length: PLAN_LENGTH,
+        entry: PLAN_ENTRY,
+        step: PLAN_STEP,
+        bands: Bands {
+            high_hz: 4000.0,
+            mid_hz: 1000.0,
+            mid_q: 0.5,
+            bass_hz: 180.0,
+        },
+        outgoing: curves(false),
+        incoming: curves(true),
+    }
+}
+
+async fn planned_harness(start: f64) -> Harness {
+    planned_harness_with(
+        PlannedLibrary(stub_plan(start)),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+        None,
+        "track-1",
+    )
+    .await
+}
+
+/// `planned_harness` with its own library, sources and integration.
+async fn planned_harness_with(
+    library: impl QueueMaterializer + 'static,
+    factory: FactoryOverride,
+    external: Option<Arc<StubExternal>>,
+    next: &str,
+) -> Harness {
+    let sink = FakeSinkHandle::default();
+    let player =
+        Player::try_with_sink(Box::new(FakeSink(sink.clone()))).expect("headless player starts");
+    let engine_events = player.subscribe();
+    let mut services = PlaybackServices::default();
+    services.settings.playback.crossfade_seconds = 1;
+    let session = SessionHandle::spawn_with_factory(Arc::new(library), player, services, factory);
+    let harness = Harness {
+        api: LocalApi::new(session),
+        sink,
+        engine_events,
+    };
+    if let Some(external) = external {
+        harness.api.session.set_external_sink(external);
+    }
+    harness
+        .api
+        .set_queue(replace(&["track-0", next]))
+        .await
+        .expect("set queue");
+    // Not committed: a plan may open track-1 as soon as track-0 plays.
+    wait_state(&harness.api, "playing", |state| {
+        state.phase == ApiPhase::Playing
+    })
+    .await;
+    harness
+}
+
+/// `drive_until`, also returning how much audio it pulled.
+async fn drive_timed(
+    harness: &Harness,
+    description: &str,
+    predicate: impl Fn(&PlayerState) -> bool,
+) -> (PlayerState, Duration) {
+    let rounds = AtomicUsize::new(0);
+    let state = drive_until(harness, description, |state| {
+        rounds.fetch_add(1, Ordering::Relaxed);
+        predicate(state)
+    })
+    .await;
+    let frames = rounds.load(Ordering::Relaxed) as u32 * DRIVE_FRAMES;
+    let pulled = Duration::from_secs_f64(f64::from(frames) / f64::from(TEST_CONFIG.sample_rate));
+    (state, pulled)
+}
+
+fn crossfade_armed(state: &PlayerState) -> bool {
+    state.fading.is_some()
+        || matches!(
+            state.intent,
+            Intent::Loading {
+                from_token: Some(_),
+                ..
+            }
+        )
+}
+
+#[tokio::test]
+async fn a_planned_mix_arms_ahead_and_enters_where_it_plans() {
+    let harness = planned_harness(PLAN_START).await;
+
+    let (_, pulled) = drive_timed(&harness, "mix armed", crossfade_armed).await;
+    assert!(
+        pulled < Duration::from_secs(1),
+        "armed {pulled:?} in, not in the last second"
+    );
+
+    let (state, pulled) = drive_timed(&harness, "mix played", |state| {
+        state.queue.index == Some(1) && state.fading.is_none()
+    })
+    .await;
+    assert!(
+        pulled >= Duration::from_secs_f64(PLAN_START),
+        "track-0 played {pulled:?} into its mix"
+    );
+    let entered = state
+        .position
+        .map(|position| position.ms)
+        .unwrap_or_default();
+    assert!(
+        entered >= ((PLAN_ENTRY + PLAN_LENGTH / 2.0) * 1000.0) as u64,
+        "track-1 carries on from its entry point, at {entered} ms"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_too_late_to_install_leaves_the_crossfade_window() {
+    let harness = planned_harness(2.0).await;
+
+    let (_, pulled) = drive_timed(&harness, "crossfade armed", crossfade_armed).await;
+    assert!(
+        pulled >= Duration::from_secs(4),
+        "armed in the last second, not at {pulled:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_missed_mix_is_not_armed_again() {
+    let harness = planned_harness(PLAN_START).await;
+    drive_until(&harness, "mix fading", |state| state.fading.is_some()).await;
+
+    // A seek drops the engine's plan and reverts the transition.
+    harness
+        .api
+        .player_command(PlayerCommand::Seek { position_ms: 200 })
+        .await
+        .expect("seek");
+    wait_state(&harness.api, "outgoing session restored", |state| {
+        state.fading.is_none()
+            && state.queue.index == Some(0)
+            && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let (_, pulled) = drive_timed(&harness, "crossfade armed again", crossfade_armed).await;
+    assert!(
+        pulled >= Duration::from_secs(4),
+        "armed in the crossfade window, not at {pulled:?}"
+    );
+}
+
+/// The planned harness with track-1's source held at `gate`, failing once
+/// opened when `fails`.
+async fn planned_harness_gated(gate: Arc<(Mutex<bool>, Condvar)>, fails: bool) -> Harness {
+    planned_harness_with(
+        PlannedLibrary(stub_plan(PLAN_START)),
+        Arc::new(move |track| {
+            if track.id.key() != "track-1" {
+                return Some(wav_factory(track.duration.min(6)));
+            }
+            if fails {
+                return Some(gated_failing_factory(gate.clone()));
+            }
+            Some(gated_factory(track.duration.min(6), gate.clone()))
+        }),
+        None,
+        "track-1",
+    )
+    .await
+}
+
+fn open_gate(gate: &Arc<(Mutex<bool>, Condvar)>) {
+    let (lock, ready) = &**gate;
+    *lock.lock().expect("gate lock") = false;
+    ready.notify_all();
+}
+
+/// Where the last position anchor stands; the fake sink pulls faster than
+/// the wall clock it is carried forward by.
+fn position_ms(state: &PlayerState) -> u64 {
+    state.position.map(|anchor| anchor.ms).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_mix_the_engine_refuses_plays_on_without_an_error() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let harness = planned_harness_gated(gate.clone(), false).await;
+    drive_until(&harness, "mix armed", crossfade_armed).await;
+
+    // track-1 opens once track-0 has played to just short of the mix start;
+    // while it loads, the state carries no position, so count the audio.
+    let rounds = AtomicUsize::new(0);
+    let short_of_start = (PLAN_START - 0.1) * f64::from(TEST_CONFIG.sample_rate);
+    drive_until(&harness, "short of the mix start", |_| {
+        let pulled = rounds.fetch_add(1, Ordering::Relaxed) as u32 * DRIVE_FRAMES;
+        f64::from(pulled) >= short_of_start
+    })
+    .await;
+    open_gate(&gate);
+
+    let error = Mutex::new(None);
+    let state = drive_until(&harness, "track-1 plays", |state| {
+        if state.error.is_some() {
+            *error.lock().expect("error slot") = state.error.clone();
+        }
+        state.queue.index == Some(1) && state.fading.is_none()
+    })
+    .await;
+    assert_eq!(*error.lock().expect("error slot"), None);
+    // The ordinary 1 s crossfade has played that much of track-1 when it
+    // ends; from the plan's entry it would be past entry and fade.
+    let from_entry = ((PLAN_ENTRY + 1.0) * 1000.0) as u64;
+    assert!(
+        position_ms(&state) < from_entry,
+        "track-1 starts from its beginning, at {} ms",
+        position_ms(&state)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_incoming_load_drops_the_outgoing_plan() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let harness = planned_harness_gated(gate.clone(), true).await;
+    drive_until(&harness, "mix armed", crossfade_armed).await;
+    open_gate(&gate);
+
+    // Planned, track-0 would end with the mix at 4.5 s; dropped, it plays 6 s.
+    let (_, pulled) = drive_timed(&harness, "track-0 over", |state| {
+        state.queue.index != Some(0) || state.phase == ApiPhase::Ended
+    })
+    .await;
+    assert!(
+        pulled >= Duration::from_secs_f64(5.5),
+        "track-0 ended at {pulled:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_past_the_track_end_leaves_the_crossfade_window() {
+    let harness = planned_harness(7.0).await;
+
+    let (_, pulled) = drive_timed(&harness, "crossfade armed", crossfade_armed).await;
+    assert!(
+        pulled >= Duration::from_secs(4),
+        "armed in the last second, not at {pulled:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_into_an_integration_track_is_not_armed() {
+    let stub = Arc::new(StubExternal::default());
+    let harness = planned_harness_with(
+        PlannedLibrary(stub_plan(PLAN_START)),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+        Some(stub.clone()),
+        "spotify:track-1",
+    )
+    .await;
+
+    // Past the plan's start, track-0 still plays in the engine.
+    let rounds = AtomicUsize::new(0);
+    let past_start = (PLAN_START + 0.5) * f64::from(TEST_CONFIG.sample_rate);
+    let state = drive_until(&harness, "past the mix start", |_| {
+        let pulled = rounds.fetch_add(1, Ordering::Relaxed) as u32 * DRIVE_FRAMES;
+        f64::from(pulled) >= past_start
+    })
+    .await;
+    assert_eq!(state.phase, ApiPhase::Playing, "{state:?}");
+    assert!(state.external.is_none(), "{state:?}");
+}
+
+#[tokio::test]
+async fn a_mix_refused_after_the_outgoing_track_ended_starts_the_next_one() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let harness = planned_harness_gated(gate.clone(), false).await;
+    drive_until(&harness, "mix armed", crossfade_armed).await;
+
+    // The plan ends track-0 while track-1 still opens; the queue moves on.
+    drive_until(&harness, "track-0 ended into track-1", |state| {
+        state.phase == ApiPhase::Ended && state.queue.index == Some(1)
+    })
+    .await;
+    open_gate(&gate);
+
+    let state = drive_until(&harness, "track-1 plays", |state| {
+        state.phase == ApiPhase::Playing
+            && state.queue.index == Some(1)
+            && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    let from_entry = (PLAN_ENTRY * 1000.0) as u64;
+    assert!(
+        position_ms(&state) < from_entry,
+        "track-1 starts from its beginning, at {} ms",
+        position_ms(&state)
+    );
+}
+
+#[tokio::test]
+async fn a_refused_mix_starts_the_next_track_where_the_queue_moved_it() {
+    let gate = Arc::new((Mutex::new(true), Condvar::new()));
+    let harness = planned_harness_gated(gate.clone(), false).await;
+    drive_until(&harness, "mix armed", crossfade_armed).await;
+    drive_until(&harness, "track-0 ended into track-1", |state| {
+        state.phase == ApiPhase::Ended && state.queue.index == Some(1)
+    })
+    .await;
+
+    // track-1 is still opening when the ended track-0 is removed.
+    harness
+        .api
+        .queue_edit(QueueEdit::Remove { index: 0 })
+        .await
+        .expect("remove the ended track");
+    open_gate(&gate);
+
+    let state = drive_until(&harness, "track-1 plays", |state| {
+        state.phase == ApiPhase::Playing
+            && state.queue.index == Some(0)
+            && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    assert_eq!(state.queue.length, 1);
+}
+
+/// A library whose first plan is too late to install and asks to be asked
+/// again; the second plan is in time.
+struct Replanning(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl QueueMaterializer for Replanning {
+    async fn materialize(&self, context: &QueueContext) -> Result<Vec<Track>, ApiError> {
+        StubLibrary.materialize(context).await
+    }
+
+    async fn plugin_transition(
+        &self,
+        _outgoing: &str,
+        _incoming: &str,
+    ) -> crate::transition::TransitionAnswer {
+        const TOO_LATE: f64 = 2.0;
+        const ASK_AGAIN: Duration = Duration::from_millis(20);
+
+        let first = self.0.fetch_add(1, Ordering::SeqCst) == 0;
+        match first {
+            true => crate::transition::TransitionAnswer {
+                plan: Some(stub_plan(TOO_LATE)),
+                again: Some(ASK_AGAIN),
+            },
+            false => crate::transition::TransitionAnswer {
+                plan: Some(stub_plan(PLAN_START)),
+                again: None,
+            },
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_plan_in_time_replaces_one_that_came_too_late() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let harness = planned_harness_with(
+        Replanning(asked.clone()),
+        Arc::new(|track| Some(wav_factory(track.duration.min(6)))),
+        None,
+        "track-1",
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while asked.load(Ordering::SeqCst) < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the plugin is asked again");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let (_, pulled) = drive_timed(&harness, "mix armed", crossfade_armed).await;
+    assert!(
+        pulled < Duration::from_secs(1),
+        "armed {pulled:?} in, not in the last second"
+    );
+}
+
+#[tokio::test]
+async fn undo_puts_back_the_replaced_queue_where_it_was() {
+    let mut harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(from_context(QueueMode::Replace, album("long")))
+        .await
+        .expect("replace");
+    wait_committed(api).await;
+    api.queue_edit(QueueEdit::Jump { index: 1 })
+        .await
+        .expect("jump");
+    wait_state(api, "the jumped-to track", |state| {
+        state.queue.index == Some(1)
+            && state.phase == ApiPhase::Playing
+            && matches!(state.intent, Intent::Committed { .. })
+    })
+    .await;
+    api.player_command(PlayerCommand::Seek { position_ms: 3_000 })
+        .await
+        .expect("seek");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(event) = harness.engine_events.recv().await {
+            if matches!(event, EngineEvent::Position { position, .. } if position >= Duration::from_secs(3)) {
+                return;
+            }
+        }
+        panic!("engine events closed before the seek");
+    })
+    .await
+    .expect("seek landed on the engine");
+    api.player_command(PlayerCommand::Pause)
+        .await
+        .expect("pause");
+    let before = queue_keys(api).await;
+
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    assert_ne!(queue_keys(api).await, before);
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+
+    let snapshot = api.queue_snapshot().await.expect("snapshot");
+    assert_eq!(
+        snapshot
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect::<Vec<_>>(),
+        before
+    );
+    assert_eq!(snapshot.position, Some(1));
+    assert_eq!(snapshot.context, Some(album("long")));
+    let anchor = api
+        .player_state()
+        .await
+        .expect("state")
+        .position
+        .expect("anchor");
+    assert!(
+        anchor.ms.abs_diff(3_000) < 1_000,
+        "restored at {}ms",
+        anchor.ms
+    );
+}
+
+#[tokio::test]
+async fn undo_resumes_playing_when_the_replaced_queue_was_playing() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["long-0", "long-1"]))
+        .await
+        .expect("replace");
+    wait_committed(api).await;
+    let playing = api.player_state().await.expect("state").track;
+
+    api.set_queue(replace(&["long-2"])).await.expect("replace");
+    wait_committed(api).await;
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+
+    let state = wait_committed(api).await;
+    assert_eq!(state.phase, ApiPhase::Playing);
+    assert_eq!(
+        state.track.map(|track| track.key),
+        playing.map(|track| track.key)
+    );
+}
+
+#[tokio::test]
+async fn undo_with_nothing_held_is_not_found() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("nothing held");
+    assert_eq!(error.code, ErrorCode::NotFound);
+
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    api.set_queue(replace(&["t-1"])).await.expect("replace");
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("already put back");
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn replacing_an_empty_queue_holds_nothing() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["t-0"])).await.expect("replace");
+    let error = api
+        .queue_edit(QueueEdit::UndoReplace)
+        .await
+        .expect_err("the first replace threw nothing away");
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn adding_to_a_queue_keeps_the_held_one() {
+    let harness = harness(|_| {});
+    let api = &harness.api;
+    api.set_queue(replace(&["a-0", "a-1"]))
+        .await
+        .expect("replace");
+    let a = queue_keys(api).await;
+    api.set_queue(replace(&["b-0"])).await.expect("replace");
+    api.set_queue(enqueue(QueueMode::Append, &["x"]))
+        .await
+        .expect("append");
+
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    assert_eq!(queue_keys(api).await, a);
+}
+
+#[tokio::test]
+async fn a_refused_replace_keeps_the_held_queue() {
+    let harness = harness(|config| config.playback.skip_explicit = true);
+    let api = &harness.api;
+    api.set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("replace");
+    let a = queue_keys(api).await;
+    api.set_queue(replace(&["track-2"])).await.expect("replace");
+    api.set_queue(replace(&["explicit-5"]))
+        .await
+        .expect_err("a queue of only explicit tracks");
+
+    api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
+    assert_eq!(queue_keys(api).await, a);
 }

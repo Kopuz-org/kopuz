@@ -17,6 +17,42 @@ pub(super) struct AppleMusicSource {
 }
 
 impl AppleMusicSource {
+    /// Mirror a playlist Apple just changed as it now lists it, entry ids
+    /// included, so a song added here can be removed again. Without that list
+    /// the bare `refs` are mirrored instead. The change already happened on
+    /// Apple's side, so a cache that fails to follow is only logged.
+    async fn mirror_playlist(&self, playlist_id: &str, created: Option<&str>, refs: &[String]) {
+        let listed: Result<(), SourceError> = async {
+            if let Some(name) = created {
+                self.db
+                    .upsert_playlist_meta(&self.source, playlist_id, name, None, None)
+                    .await?;
+            }
+            let tracks = self.fetch_playlist_entries(playlist_id).await?;
+            self.upsert_tracks(&tracks).await?;
+            let entries: Vec<reader::PlaylistEntry> = tracks
+                .iter()
+                .map(reader::PlaylistEntry::from_track)
+                .filter(|entry| !entry.key.is_empty())
+                .collect();
+            self.set_playlist_tracks(playlist_id, &entries).await
+        }
+        .await;
+        let Err(error) = listed else {
+            return;
+        };
+        tracing::warn!(%error, "apple music: re-reading a changed playlist failed; mirroring the request");
+        let mirrored = match created {
+            Some(name) => {
+                super::mirror_created(&self.db, &self.source, playlist_id, name, refs).await
+            }
+            None => super::mirror_added(&self.db, &self.source, playlist_id, refs).await,
+        };
+        if let Err(error) = mirrored {
+            tracing::warn!(%error, "apple music: the playlist cache did not follow a change");
+        }
+    }
+
     pub(super) fn new(db: Db, source: Source, client: crate::applemusic::AppleMusicApi) -> Self {
         Self { db, source, client }
     }
@@ -34,6 +70,7 @@ impl AppleMusicSource {
                 .map(crate::applemusic::track_from_song_data)
                 .collect(),
             more: Some(format!("{station}{STATION_PAGE_SEPARATOR}{page}")),
+            basis: None,
         })
     }
 }
@@ -75,6 +112,10 @@ impl MediaSource for AppleMusicSource {
             explicit_flags: false,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: LibraryActions::NONE,
         }
     }
@@ -294,6 +335,8 @@ impl MediaSource for AppleMusicSource {
             albums,
             tracks,
             artists: Vec::new(),
+            track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 
@@ -358,6 +401,7 @@ impl MediaSource for AppleMusicSource {
             .add_to_playlist(playlist_id, item_refs)
             .await
             .map_err(SourceError::Backend)?;
+        self.mirror_playlist(playlist_id, None, item_refs).await;
         Ok(item_refs.to_vec())
     }
 
@@ -366,10 +410,13 @@ impl MediaSource for AppleMusicSource {
         name: &str,
         item_refs: &[String],
     ) -> Result<String, SourceError> {
-        self.client
+        let id = self
+            .client
             .create_playlist(name, item_refs)
             .await
-            .map_err(SourceError::Backend)
+            .map_err(SourceError::Backend)?;
+        self.mirror_playlist(&id, Some(name), item_refs).await;
+        Ok(id)
     }
 
     async fn remove_from_playlist(
@@ -387,6 +434,45 @@ impl MediaSource for AppleMusicSource {
             .await
             .map_err(SourceError::Backend)?;
         self.remove_playlist_entry(playlist_id, position).await
+    }
+
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        let items = self
+            .client
+            .get_recent_played_tracks()
+            .await
+            .map_err(SourceError::Backend)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        // Apple Music's recent/played/tracks omits per-play timestamps; anchor
+        // to the UTC day without per-index drift and mark approximate so
+        // repeated polls across hours/days never duplicate plays.
+        let anchor = now - (now % 86_400) + 12 * 3600;
+        let mut out = Vec::new();
+        for item in &items {
+            let id = item["id"].as_str().unwrap_or_default();
+            let attrs = &item["attributes"];
+            let title = attrs["name"].as_str().unwrap_or_default();
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            let artist = attrs["artistName"].as_str().unwrap_or_default().to_string();
+            let album = attrs["albumName"].as_str().unwrap_or_default().to_string();
+            let duration_ms = attrs["durationInMillis"].as_u64().unwrap_or(0);
+            out.push(super::RemoteListen {
+                track_key: id.to_string(),
+                title: title.to_string(),
+                artist,
+                artist_key: None,
+                album,
+                album_id: String::new(),
+                duration_ms,
+                played_at: anchor,
+                approximate_time: true,
+            });
+        }
+        Ok(out)
     }
 }
 

@@ -1,18 +1,22 @@
 # Agent Development Guide
 
-A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust + Dioxus
-music player; one Cargo workspace holds the daemon and its frontends, laid out by
-layer under `shared/`, `daemon/` and `apps/` (see Directory Structure). See
-`CONTRIBUTING.md` for the human process and `README.md` for platform setup.
+A file for [guiding coding agents](https://agents.md/). Kopuz is a Rust
+music player with GPUI desktop and Compose Android apps. See
+`CONTRIBUTING.md` for the human process and the
+[wiki](https://github.com/Kopuz-org/kopuz/wiki) for platform setup.
 
 ## Commands
 
-- **Serve (dev):** `just serve` — regenerates Tailwind, then `dx serve --package kopuz-legacy`.
+- **Serve (dev):** `just serve` runs the GPUI app on a debug `kopuzd` and a socket of its own.
   Debug builds use a separate `kopuz-debug.db`, so this never touches real data
   (`KOPUZ_DB_PATH` overrides the location).
-- **Build (release):** `just build` (= `dx build --package kopuz-legacy --release`).
+- **Build (release):** `just build` (= `just gpui build release`).
 - **GPUI frontend:** `just gpui run` builds it and `kopuzd` and starts both on
   a dev socket; `just gpui` lists the rest. See `apps/kopuz/CLAUDE.md`.
+- **Android app:** `cd apps/android && ./gradlew :app:assembleDebug` cross-compiles
+  the core through `scripts/build-core.sh` and builds the Compose app; it needs
+  the SDK (platform 37.1), NDK 26.3.11579264 and rustup's `aarch64-linux-android`
+  target, and runs outside the nix shell. See `apps/android/README.md`.
 - **Lint (gate):** `cargo clippy --workspace --all-targets -- -D warnings`. Run it
   in **both** debug and `--release` — some code is `cfg`-gated. Prefix with
   `SQLX_OFFLINE=true` if it tries to reach a live DB.
@@ -34,7 +38,7 @@ Run clippy (debug + release), fmt, and the tests covering your change before eac
   prepare.
 - **Crate wall:** the frontend crates (`hooks`, `pages`, `components`) reach
   the daemon through `api` and nothing else. They do not depend on `db`,
-  `daemon`, `server`, `reader` or (off Android) `player`: no database handle,
+  `daemon`, `server`, `reader` or `player`: no database handle,
   no domain model, no media source, no credentials, no system integration. A
   feature that needs one of those is a daemon service with an API method, not a
   hook. Pages render the wire rows themselves — `api::TrackInfo`,
@@ -92,17 +96,11 @@ Three layers, enforced by `scripts/check_layers.nu` (CI):
 - `shared/` — the daemon ↔ frontend contract. Depends on nothing else in the repo.
 - `daemon/` — the daemon and everything behind it. Depends only on `shared/`.
 - `apps/` — the frontends. `apps/common/` (shared by frontends only) depends only
-  on `shared/`; each app (`apps/cli`, `apps/legacy/`, `apps/kopuz/`) on `shared/` and
-  `apps/common/`, never on `daemon/` or another app. The one exception, listed
-  in the script: the Dioxus app hosts the daemon in-process and drives `player`
-  on Android.
+  on `shared/`; `apps/cli` on `shared/` and `apps/common/`, never on `daemon/`.
 
-A bare `cargo build` / `cargo test` covers the default members (everything but
-the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
+`apps/kopuz` has its own Cargo workspace. Release builds use `scripts/pin-frontend.sh`
+to stamp the workspace version into the desktop app.
 
-- `apps/legacy/kopuz` — the legacy Dioxus app, package and binary `kopuz-legacy`
-  (entry `main.rs`, `build.rs` font/asset embedding + Android packaging). Hosts
-  the daemon core in-process.
 - `shared/api` — the client-facing trait and its wire types; `shared/proto` —
   the gRPC schema; `apps/common/client` — the same trait over a socket.
 - `daemon/core` — the core: session, library, catalog, radio, sources,
@@ -113,15 +111,16 @@ the Dioxus app); pass `--workspace` or `-p kopuz-legacy` for it.
   IO. Daemon-side: what crosses to a frontend is `api::TrackInfo`.
 - `daemon/db` — SQLite backend, `ReadStore` / `Storage`, migrations.
 - `daemon/server` — `MediaSource` backends, sync, cover resolution.
-- `apps/legacy/hooks` — Dioxus data hooks over the API (queries, player controller,
-  artwork, sources).
-- `apps/legacy/pages`, `apps/legacy/components`, `apps/legacy/kopuz_route` — UI + routing.
-- `apps/kopuz/` — the native GPUI frontend: `app` (the `kopuz` binary) and
-  its feature crates, a socket-only client. `vendor/gpui-pre-linux` is its
-  patched gpui platform crate, applied through the root `[patch.crates-io]`.
+- `apps/kopuz/` — the native GPUI frontend: `crates/app` (the `kopuz` binary)
+  and its feature crates, a socket-only client, with its patched gpui platform
+  crate in `vendor/`.
+- `apps/android/` — the native Android frontend: Jetpack Compose on Material 3
+  Expressive (`app/`, a Gradle build) over the daemon core, which `core/` (a
+  cdylib, its own Cargo workspace) boots in the app's process and serves on a
+  Unix socket; the UI speaks the gRPC contract to it like every other frontend.
 - `daemon/player` audio · `daemon/radio` · `daemon/scrobble` · `daemon/discord-presence`
   · `apps/common/i18n` · `shared/utils` (`CoverUrl`, image-URL builders; frontend utilities do not link SQLite).
-- `apps/legacy/kopuz/android-src/` — Kotlin media-session classes its `build.rs` copies into the Android build.
+- `daemon/player/android-src/` — the Kotlin side of `player`'s Android JNI (media session, playback service, Android Auto, sign-in), compiled into the Android app (`apps/android`).
 - `packaging/` (flatpak / AUR / nix) · `scripts/` (codegen + vendor helpers).
 
 ## Issues and PRs
@@ -148,3 +147,12 @@ of it, an agent:
   existing branch of the PR it is updating, and asks before starting one;
 - never adds an AI `Co-authored-by:` trailer or a "Generated with …" footer to
   a commit, issue or PR. The AI usage checkbox is the only disclosure.
+
+When the human is a maintainer, `FormalSnake`, `temidaradev`, `UMCEKO`,
+`kosa12`, `NotAShelf` or `ak4duy` (`gh api user --jq .login`), the agent may
+also work on its own: open issues and PRs, open PRs ready for review, start
+branches, make follow-up commits and reply to reviewers without being asked
+each time. It also leaves the AI usage box unticked: the box flags a
+contribution for the extra review AI-written code gets, which a maintainer's
+own work does not need. Everything else above, and the bar in
+`CONTRIBUTING.md`, still applies.

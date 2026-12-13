@@ -104,6 +104,7 @@ pub fn all() -> Vec<ServiceInfo> {
             icon: icon(*service),
             accent: accent(*service).to_string(),
             experimental: matches!(service, MusicService::Spotify),
+            sponsored: matches!(service, MusicService::Clippsly),
             fields: add_fields(*service),
         })
         .collect();
@@ -129,6 +130,7 @@ fn plugin_service_info(own: &server::plugins::OwnService) -> ServiceInfo {
             .clone()
             .unwrap_or_else(|| PLUGIN_ACCENT.to_string()),
         experimental: own.origin != plugin_host::Origin::Bundled,
+        sponsored: false,
         fields: match (&service.url, own.reads_folders) {
             (_, true) => vec![directories_field(&[])],
             (Some(_), false) => Vec::new(),
@@ -202,6 +204,7 @@ pub fn folders() -> ServiceInfo {
         icon: Icon::Class("fa-solid fa-folder-tree".into()),
         accent: "#6366f1".to_string(),
         experimental: false,
+        sponsored: false,
         fields: vec![folder_source_field(&[])],
     }
 }
@@ -674,6 +677,7 @@ fn draft_sign_in(
             .map(|own| own.service.sign_in)
         {
             Some(plugin_host::manifest::SignIn::Password) => SignInKind::Password,
+            Some(plugin_host::manifest::SignIn::Browser) => SignInKind::Browser,
             Some(plugin_host::manifest::SignIn::None) | None => SignInKind::None,
         }
     } else if service.uses_browser_signin() {
@@ -900,6 +904,9 @@ pub fn probe_target(draft: &SourceDraft) -> Result<ProbeTarget, api::ApiError> {
         | MusicService::Subsonic
         | MusicService::Custom
         | MusicService::Nextcloud => probe_address(draft),
+        MusicService::Plugin if reads_folders(service, draft) => {
+            Ok(ProbeTarget::Folders(folder_paths(&draft.values)))
+        }
         MusicService::Plugin if asks_address => probe_address(draft),
         MusicService::YtMusic
         | MusicService::SoundCloud

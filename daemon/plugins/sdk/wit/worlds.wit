@@ -1,0 +1,26 @@
+// 0.2 changed while only in nightlies: a component built before that must be rebuilt, its manifest still saying "0.2".
+package kopuz:plugin@0.2.0;
+
+world source-plugin {
+    import http;
+    import log;
+    import details;
+    import tcp;
+    import browser;
+    import decryption;
+
+    export source;
+}
+
+world integration-plugin {
+    import http;
+    import log;
+    import tcp;
+    import browser;
+    import playback;
+    import library;
+    import audio;
+    import storage;
+
+    export integration;
+}

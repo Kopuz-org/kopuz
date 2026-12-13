@@ -16,11 +16,15 @@ struct FakeShared {
     play_calls: usize,
     pause_calls: usize,
     open_calls: usize,
+    fail_reopen: bool,
     /// The `desired_sample_rate` passed to the most recent open().
     last_open_request: Option<Option<u32>>,
     /// What the next open() lands on — a "device" whose config tests can
     /// switch to exercise rebuild-onto-a-different-rate paths.
     device_config: SinkConfig,
+    /// What the last `set_device` asked for.
+    device: Option<String>,
+    exclusive: bool,
 }
 
 impl Default for FakeShared {
@@ -32,8 +36,11 @@ impl Default for FakeShared {
             play_calls: 0,
             pause_calls: 0,
             open_calls: 0,
+            fail_reopen: false,
             last_open_request: None,
             device_config: TEST_CONFIG,
+            device: None,
+            exclusive: false,
         }
     }
 }
@@ -96,6 +103,10 @@ impl AudioSink for FakeSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
+        if self.0.0.lock().unwrap().fail_reopen {
+            self.close();
+            return Err("device unavailable".into());
+        }
         let config = self.0.0.lock().unwrap().device_config;
         let callback = make_cb(config);
         let mut shared = self.0.0.lock().unwrap();
@@ -129,6 +140,18 @@ impl AudioSink for FakeSink {
         shared.callback = None;
         shared.opened = None;
         shared.playing = false;
+    }
+
+    fn set_device(&mut self, device: Option<String>) {
+        self.0.0.lock().unwrap().device = device;
+    }
+
+    fn set_exclusive(&mut self, exclusive: bool) {
+        self.0.0.lock().unwrap().exclusive = exclusive;
+    }
+
+    fn exclusive(&self) -> bool {
+        self.0.0.lock().unwrap().exclusive
     }
 }
 
@@ -190,6 +213,27 @@ fn wav_factory(seconds: f64) -> (SourceFactory, Duration) {
     (factory, Duration::from_secs_f64(seconds))
 }
 
+/// A WAV of constant-amplitude runs; amplitude 0 is digital silence.
+fn segments_factory(segments: &[(f64, i16)]) -> (SourceFactory, Duration) {
+    let rate = TEST_CONFIG.sample_rate;
+    let channels = TEST_CONFIG.channels as u16;
+    let mut pcm = Vec::new();
+    for (seconds, amplitude) in segments {
+        let frames = (seconds * rate as f64) as usize;
+        for _ in 0..frames * channels as usize {
+            pcm.extend_from_slice(&amplitude.to_le_bytes());
+        }
+    }
+    let mut bytes = wav_bytes(0, rate, channels);
+    bytes[4..8].copy_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+    bytes[40..44].copy_from_slice(&(pcm.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&pcm);
+    let total: f64 = segments.iter().map(|(seconds, _)| seconds).sum();
+    let factory: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    (factory, Duration::from_secs_f64(total))
+}
+
 /// A real cue-less WebM/Opus stream (matches YouTube's itag-774 structure):
 /// symphonia's Matroska demuxer can't `seek` once it has read past EOF, which
 /// is the seek-after-a-YT-track-ends repro.
@@ -212,6 +256,24 @@ fn load_with(
     duration: Duration,
     transition: Transition,
 ) -> LoadOutcome {
+    load_trimmed(
+        engine,
+        token,
+        factory,
+        duration,
+        transition,
+        LeadingSilence::Keep,
+    )
+}
+
+fn load_trimmed(
+    engine: &EngineHandle,
+    token: u64,
+    factory: SourceFactory,
+    duration: Duration,
+    transition: Transition,
+    leading_silence: LeadingSilence,
+) -> LoadOutcome {
     let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
     engine.send(Command::Load(LoadRequest {
         token,
@@ -219,8 +281,10 @@ fn load_with(
         duration,
         transition,
         start_at: None,
+        leading_silence,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
         reply: Some(reply_tx),
     }));
     reply_rx
@@ -261,6 +325,57 @@ fn load_plays_and_position_advances() {
     wait_until("position advances ~1s with pulled audio", || {
         sink.pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels / 4);
         engine.status().position() >= before + Duration::from_millis(900)
+    });
+
+    engine.shutdown();
+}
+
+#[test]
+fn double_speed_covers_two_seconds_of_track_per_second_played() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(8.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("non-silent audio", || {
+        sink.pull(4410).iter().any(|s| *s != 0.0)
+    });
+
+    wait_until("a second and a half played", || {
+        sink.pull(4410);
+        engine.status().position() > Duration::from_millis(1_500)
+    });
+    let before = engine.status().position();
+    engine.send(Command::SetSpeed(2.0));
+    wait_until("the speed lands", || {
+        engine.status().speed_permille == 2_000
+    });
+    let changed = engine.status().position();
+    assert!(
+        changed.abs_diff(before) < Duration::from_millis(250),
+        "changing speed moved the position from {before:?} to {changed:?}"
+    );
+
+    let second = TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels;
+    let start = engine.status().position();
+    let mut played = 0;
+    wait_until("a second played at the new speed", || {
+        played += sink.pull(4410).iter().filter(|s| **s != 0.0).count();
+        played >= second
+    });
+    let advanced = (engine.status().position() - start).as_secs_f64();
+    let expected = 2. * played as f64 / second as f64;
+    assert!(
+        (advanced - expected).abs() < 0.2,
+        "{expected:.2}s of track played at 2x moved the position by {advanced:.2}s"
+    );
+
+    engine.send(Command::SetSpeed(9.0));
+    wait_until("speed is clamped", || {
+        engine.status().speed_permille == 2_000
+    });
+    engine.send(Command::SetSpeed(0.1));
+    wait_until("speed is clamped low", || {
+        engine.status().speed_permille == 500
     });
 
     engine.shutdown();
@@ -326,11 +441,13 @@ fn service_replay_gain_levels_a_stream_without_tags() {
         duration,
         transition: Transition::Immediate,
         start_at: None,
+        leading_silence: LeadingSilence::Keep,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo {
             track_gain_db: Some(-6.0),
             ..Default::default()
         },
+        mix: None,
         reply: Some(reply_tx),
     }));
     reply_rx
@@ -369,11 +486,13 @@ fn service_loudness_attenuates_and_its_absence_is_unity() {
             duration,
             transition: Transition::Immediate,
             start_at: None,
+            leading_silence: LeadingSilence::Keep,
             album_context: false,
             service_replay_gain: config::ReplayGainInfo {
                 loudness_db,
                 ..Default::default()
             },
+            mix: None,
             reply: Some(reply_tx),
         }));
         reply_rx
@@ -522,7 +641,7 @@ fn album_context_updates_both_sessions_during_a_crossfade() {
     }));
     for token in [1, 2] {
         let mut bytes = wav_bytes(5 * 44_100, 44_100, 2);
-        for sample in bytes[44..].chunks_exact_mut(2) {
+        for sample in bytes[44..].as_chunks_mut::<2>().0 {
             sample.copy_from_slice(&10_000_i16.to_le_bytes());
         }
         let (reply, received) = tokio::sync::oneshot::channel();
@@ -536,12 +655,14 @@ fn album_context_updates_both_sessions_during_a_crossfade() {
                 Transition::Crossfade(Duration::from_secs(2))
             },
             start_at: None,
+            leading_silence: LeadingSilence::Keep,
             album_context: true,
             service_replay_gain: config::ReplayGainInfo {
                 track_gain_db: Some(-6.0),
                 album_gain_db: Some(-12.0),
                 ..Default::default()
             },
+            mix: None,
             reply: Some(reply),
         }));
         received.blocking_recv().unwrap().unwrap();
@@ -829,6 +950,59 @@ fn seek_after_end_of_queue_pause_resumes_playback() {
 }
 
 #[test]
+fn failed_reopen_retires_a_paused_track_and_allows_a_later_load() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 1, factory, duration);
+    engine.send(Command::Pause);
+    wait_until("paused", || engine.status().phase == Phase::Paused);
+    sink.0.lock().unwrap().fail_reopen = true;
+    let (factory, duration) = wav_factory(2.0);
+    assert!(try_load_with(&engine, 2, factory, duration, Transition::Immediate).is_err());
+    assert_eq!(engine.status().phase, Phase::Idle);
+    assert!(!engine.status().paused);
+    sink.0.lock().unwrap().fail_reopen = false;
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 3, factory, duration);
+    wait_until("audio recovered", || {
+        sink.pull(512).iter().any(|s| *s != 0.0)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn replacing_a_paused_track_discards_buffered_device_audio() {
+    for remote in [false, true] {
+        let (sink, engine) = spawn_engine();
+        let (factory, duration) = segments_factory(&[(2.0, 8000)]);
+        load(&engine, 1, factory, duration);
+        wait_until("first track audible", || {
+            sink.pull(512).iter().any(|s| *s > 0.0)
+        });
+        engine.send(Command::Pause);
+        wait_until("paused", || engine.status().phase == Phase::Paused);
+        let opens = sink.open_calls();
+        if remote {
+            engine.send(Command::Stop {
+                pause_device: false,
+            });
+        }
+        let (factory, duration) = segments_factory(&[(2.0, -8000)]);
+        load(&engine, 2, factory, duration);
+        assert!(
+            sink.open_calls() > opens,
+            "paused device buffers must be discarded"
+        );
+        wait_until("second track audible", || {
+            let samples = sink.pull(512);
+            assert!(samples.iter().all(|s| *s <= 0.0));
+            samples.iter().any(|s| *s < 0.0)
+        });
+        engine.shutdown();
+    }
+}
+
+#[test]
 fn pause_freezes_drain_and_blocks_ended() {
     let (sink, engine) = spawn_engine();
     let (factory, duration) = wav_factory(0.25);
@@ -992,6 +1166,38 @@ fn source_mode_reopens_at_track_rate() {
 }
 
 #[test]
+fn exclusive_output_plays_each_track_at_its_own_rate() {
+    let (sink, engine) = spawn_engine();
+    let (factory_a, duration_a) = wav_factory(5.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    assert_eq!(sink.last_open_request(), Some(None), "System mode shares");
+
+    let opens_before = sink.open_calls();
+    engine.send(Command::SetExclusiveOutput(true));
+    wait_until("stream reopened held alone", || {
+        sink.open_calls() > opens_before
+    });
+    assert_eq!(
+        sink.last_open_request(),
+        Some(Some(TEST_CONFIG.sample_rate))
+    );
+
+    let opens_before = sink.open_calls();
+    let bytes = wav_bytes(5 * 22_050, 22_050, TEST_CONFIG.channels as u16);
+    let factory_b: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    load(&engine, 2, factory_b, Duration::from_secs(5));
+    wait_until("status switches to token 2", || engine.status().token == 2);
+    assert!(
+        sink.open_calls() > opens_before,
+        "a new rate reopens the device"
+    );
+    assert_eq!(sink.last_open_request(), Some(Some(22_050)));
+    engine.shutdown();
+}
+
+#[test]
 fn status_reports_pending_and_fading() {
     let (sink, engine) = spawn_engine();
     let mut events = engine_subscribe(&engine);
@@ -1015,8 +1221,10 @@ fn status_reports_pending_and_fading() {
         duration: Duration::from_secs(1),
         transition: Transition::Immediate,
         start_at: None,
+        leading_silence: LeadingSilence::Keep,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
         reply: None,
     }));
     wait_until("pending token 2 visible", || {
@@ -1161,8 +1369,10 @@ fn superseding_load_drops_stale_session() {
         duration: Duration::from_secs(1),
         transition: Transition::Immediate,
         start_at: None,
+        leading_silence: LeadingSilence::Keep,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
         reply: Some(reply_tx),
     }));
 
@@ -1204,8 +1414,10 @@ fn try_load_with(
         duration,
         transition,
         start_at: None,
+        leading_silence: LeadingSilence::Keep,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
         reply: Some(reply_tx),
     }));
     reply_rx.blocking_recv().expect("load reply")
@@ -1734,6 +1946,47 @@ fn default_device_change_leaves_radio_alone() {
 }
 
 #[test]
+fn choosing_an_output_device_moves_playback_without_pausing() {
+    let (sink, engine) = spawn_engine();
+    engine.send(Command::SetDeviceChangeBehavior(
+        config::DeviceChangeBehavior::Pause,
+    ));
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("played one second", || {
+        sink.pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels);
+        engine.status().position() >= Duration::from_secs(1)
+    });
+    let position_before = engine.status().position();
+    let opens_before = sink.open_calls();
+
+    engine.send(Command::SetOutputDevice(Some(
+        "alsa:hw:CARD=0,DEV=0".into(),
+    )));
+
+    wait_until("stream reopened on the chosen device", || {
+        sink.open_calls() > opens_before
+    });
+    assert_eq!(
+        sink.0.lock().unwrap().device.as_deref(),
+        Some("alsa:hw:CARD=0,DEV=0")
+    );
+    wait_until("still playing on the chosen device", || {
+        engine.status().phase == Phase::Playing
+    });
+    assert!(
+        engine.status().position() >= position_before.saturating_sub(Duration::from_millis(500)),
+        "position survives the move"
+    );
+    wait_until("audio on the chosen device", || {
+        sink.pull(4096).iter().any(|s| *s != 0.0)
+    });
+
+    engine.shutdown();
+}
+
+#[test]
 fn device_change_pause_behavior_holds_after_migration() {
     let (sink, engine, actor_tx) = spawn_engine_with_tx();
     engine.send(Command::SetDeviceChangeBehavior(
@@ -1904,8 +2157,10 @@ fn load_paced_source(
         duration: Duration::from_secs_f64(seconds),
         transition: Transition::Immediate,
         start_at: None,
+        leading_silence: LeadingSilence::Keep,
         album_context: false,
         service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
         reply: Some(reply_tx),
     }));
     reply_rx
@@ -2041,5 +2296,1071 @@ fn a_cancelled_gapless_load_lets_the_current_track_end() {
     );
     assert_eq!(engine.status().token, 1);
     assert!(sink.pull(4096).iter().all(|sample| *sample == 0.0));
+    engine.shutdown();
+}
+
+const LOUD: i16 = 16_000;
+
+/// Plays at roughly 2x realtime until `done`, giving the actor's ticks time to see the level.
+fn pull_paced(sink: &FakeSinkHandle, mut done: impl FnMut() -> bool) {
+    wait_until("paced playback", || {
+        sink.pull(4096);
+        std::thread::sleep(Duration::from_millis(20));
+        done()
+    });
+}
+
+fn silent_events(seen: &[Event]) -> Vec<Duration> {
+    seen.iter()
+        .filter_map(|event| match event {
+            Event::Silent { token: 1, position } => Some(*position),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_session_gone_quiet_emits_silent_once() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory, duration) = segments_factory(&[(0.5, LOUD), (4.0, 0)]);
+    load(&engine, 1, factory, duration);
+
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        engine.status().phase == Phase::Ended
+    });
+    for _ in 0..10 {
+        sink.pull(4096);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drain_events(&mut events, &mut seen);
+
+    let silent = silent_events(&seen);
+    assert_eq!(silent.len(), 1, "once per silent stretch: {seen:?}");
+    assert!(
+        silent[0] >= Duration::from_secs(2),
+        "after the span, not at its start: {:?}",
+        silent[0]
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn music_after_a_pause_rearms_the_silent_event() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory, duration) = segments_factory(&[(0.3, LOUD), (2.5, 0), (0.3, LOUD), (2.5, 0)]);
+    load(&engine, 1, factory, duration);
+
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        engine.status().phase == Phase::Ended
+    });
+    drain_events(&mut events, &mut seen);
+
+    let silent = silent_events(&seen);
+    assert_eq!(silent.len(), 2, "one per stretch: {seen:?}");
+    assert!(silent[0] < Duration::from_secs(3), "{silent:?}");
+    assert!(silent[1] > Duration::from_secs(4), "{silent:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_blip_between_ticks_rearms_the_silent_event() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory, duration) = segments_factory(&[(0.3, LOUD), (1.9, 0), (0.02, LOUD), (6.0, 0)]);
+    load(&engine, 1, factory, duration);
+
+    let samples =
+        |seconds: f64| (seconds * TEST_CONFIG.sample_rate as f64) as usize * TEST_CONFIG.channels;
+    let mut pulled = 0;
+    pull_paced(&sink, || {
+        pulled += 4096;
+        drain_events(&mut events, &mut seen);
+        !silent_events(&seen).is_empty()
+    });
+
+    // The blip and the silence after it reach the device in one block, so no
+    // tick can see the counter at zero.
+    std::thread::sleep(Duration::from_millis(200));
+    sink.pull(samples(2.5) - pulled);
+
+    wait_until("second Silent", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        silent_events(&seen).len() == 2
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn silence_waits_until_the_quiet_track_is_the_visible_one() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("audio from A", || sink.pull(4096).iter().any(|s| *s != 0.0));
+
+    // B is quiet for longer than the silence span while A still fades out.
+    let (factory_b, duration_b) = segments_factory(&[(8.0, 0)]);
+    load_with(
+        &engine,
+        2,
+        factory_b,
+        duration_b,
+        Transition::Crossfade(Duration::from_secs(3)),
+    );
+
+    let silent_b = |seen: &[Event]| {
+        seen.iter()
+            .position(|e| matches!(e, Event::Silent { token: 2, .. }))
+    };
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        silent_b(&seen).is_some()
+    });
+
+    let switched = seen
+        .iter()
+        .position(|e| matches!(e, Event::TrackSwitched { token: 2, .. }));
+    assert!(
+        switched.is_some_and(|at| at < silent_b(&seen).unwrap()),
+        "B is reported quiet only once A is gone: {seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn quiet_but_audible_music_is_not_silent() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    // About -40 dBFS, above the threshold.
+    let (factory, duration) = segments_factory(&[(3.0, 330)]);
+    load(&engine, 1, factory, duration);
+
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        engine.status().phase == Phase::Ended
+    });
+
+    assert!(silent_events(&seen).is_empty(), "{seen:?}");
+    engine.shutdown();
+}
+
+/// Plays `track` over a running one and returns where it stands after the
+/// first audio has been pulled.
+fn position_after_start(
+    leading_silence: LeadingSilence,
+    transition: Transition,
+    segments: &[(f64, i16)],
+) -> Duration {
+    let (sink, engine) = spawn_engine();
+    let (first, first_duration) = wav_factory(30.0);
+    load(&engine, 1, first, first_duration);
+    wait_until("audio from A", || sink.pull(4096).iter().any(|s| *s != 0.0));
+
+    let (factory, duration) = segments_factory(segments);
+    load_trimmed(&engine, 2, factory, duration, transition, leading_silence);
+    wait_until("status switches to token 2", || engine.status().token == 2);
+    // Lets the worker run past its leading silence, if it drops any.
+    std::thread::sleep(Duration::from_millis(300));
+    // B's first progress, so a ring still empty cannot pass for an intro kept.
+    let mut position = Duration::ZERO;
+    wait_until("B plays", || {
+        sink.pull(1024);
+        position = engine.status().position();
+        !position.is_zero()
+    });
+
+    engine.shutdown();
+    position
+}
+
+const FADE: Transition = Transition::Crossfade(Duration::from_millis(500));
+
+#[test]
+fn leading_silence_is_trimmed_for_a_smart_crossfade() {
+    let position = position_after_start(LeadingSilence::Trim, FADE, &[(2.0, 0), (3.0, LOUD)]);
+
+    assert!(
+        position >= Duration::from_millis(2000) && position < Duration::from_millis(2300),
+        "position follows the track timeline past the dropped silence: {position:?}"
+    );
+}
+
+#[test]
+fn leading_silence_is_kept_without_the_flag() {
+    let position = position_after_start(LeadingSilence::Keep, FADE, &[(2.0, 0), (3.0, LOUD)]);
+
+    assert!(position < Duration::from_millis(500), "{position:?}");
+}
+
+#[test]
+fn leading_silence_is_kept_when_the_load_does_not_crossfade() {
+    let position = position_after_start(
+        LeadingSilence::Trim,
+        Transition::Immediate,
+        &[(2.0, 0), (3.0, LOUD)],
+    );
+
+    assert!(position < Duration::from_millis(500), "{position:?}");
+}
+
+#[test]
+fn leading_silence_trim_stops_at_the_cap() {
+    let position = position_after_start(LeadingSilence::Trim, FADE, &[(8.0, 0), (3.0, LOUD)]);
+
+    assert!(
+        position >= LEADING_SILENCE_CAP
+            && position < LEADING_SILENCE_CAP + Duration::from_millis(300),
+        "{position:?}"
+    );
+}
+
+fn flat_mix(length: Duration) -> DeckMix {
+    let step = Duration::from_millis(100);
+    DeckMix::new(mix::flat_curves(2), mix::TEST_FILTERS, step, length).expect("valid mix")
+}
+
+/// A mix start beyond the desktop ring, which a worker can fill before it
+/// handles a plan sent right after the load.
+const PAST_THE_RING: Duration = Duration::from_secs(3);
+
+/// Loads `token` as the incoming deck of `from_token`'s planned mix.
+fn load_mixed(
+    engine: &EngineHandle,
+    token: u64,
+    factory: SourceFactory,
+    duration: Duration,
+    from_token: u64,
+) -> Result<LoadOutcome, Failure> {
+    let mix = flat_mix(Duration::from_millis(500));
+    load_mixed_with(engine, token, factory, duration, from_token, mix)
+}
+
+/// `load_mixed` with the incoming deck's own `mix`.
+fn load_mixed_with(
+    engine: &EngineHandle,
+    token: u64,
+    factory: SourceFactory,
+    duration: Duration,
+    from_token: u64,
+    mix: DeckMix,
+) -> Result<LoadOutcome, Failure> {
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    engine.send(Command::Load(LoadRequest {
+        token,
+        factory,
+        duration,
+        transition: FADE,
+        start_at: None,
+        leading_silence: LeadingSilence::Trim,
+        album_context: false,
+        service_replay_gain: config::ReplayGainInfo::default(),
+        mix: Some(IncomingMix { mix, from_token }),
+        reply: Some(reply_tx),
+    }));
+    reply_rx.blocking_recv().expect("load reply")
+}
+
+fn samples_at(seconds: f64) -> usize {
+    (seconds * TEST_CONFIG.sample_rate as f64) as usize * TEST_CONFIG.channels
+}
+
+#[test]
+fn a_planned_mix_brings_the_incoming_track_in_on_the_target_frame() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    // A is silent until the mix starts at 3.0 s and loud from there on, so
+    // B's entrance and A's cut at 3.5 s both show as level changes.
+    let (factory_a, duration_a) = segments_factory(&[(0.5, LOUD), (2.5, 0), (7.0, LOUD)]);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(3),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    let (factory_b, duration_b) = segments_factory(&[(5.0, LOUD / 2)]);
+    let outcome = load_mixed(&engine, 2, factory_b, duration_b, 1).expect("mixed load");
+    assert!(outcome.mixed && outcome.crossfaded && !outcome.gapless);
+    std::thread::sleep(Duration::from_millis(200));
+
+    // Paced well under the worker's refill, so a gap could only be the mix's.
+    let mut samples = Vec::new();
+    while samples.len() < samples_at(4.0) {
+        samples.extend(sink.pull(4096));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_until("TrackSwitched", || {
+        drain_events(&mut events, &mut seen);
+        seen.iter().any(|e| {
+            matches!(
+                e,
+                Event::TrackSwitched {
+                    token: 2,
+                    from_token: 1
+                }
+            )
+        })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::Stalled { .. } | Event::MixMissed { .. })),
+        "{seen:?}"
+    );
+
+    let target = samples_at(3.0);
+    let end = samples_at(3.5);
+    let a_level = samples[0];
+    let both = a_level * 1.5;
+    let near = |s: f32, level: f32| (s - level).abs() < 1e-3 * a_level;
+    assert_eq!(samples[target - 1], 0.0, "nothing before the mix start");
+    let overlap = &samples[target..end];
+    assert!(
+        overlap.iter().all(|s| near(*s, both)),
+        "A and B from the mix start to its last frame: {:?}",
+        overlap.iter().position(|s| !near(*s, both))
+    );
+    let tail = &samples[end..samples_at(4.0)];
+    assert!(
+        tail.iter().all(|s| near(*s, a_level / 2.0)),
+        "only B once the mix is over: {:?}",
+        tail.iter().position(|s| !near(*s, a_level / 2.0))
+    );
+    assert_eq!(engine.status().token, 2);
+    engine.shutdown();
+}
+
+/// A WAV whose sample at frame `i` is `i + 1`; at most 32767 frames (0.74 s).
+fn ramp_factory(seconds: f64) -> (SourceFactory, Duration) {
+    let rate = TEST_CONFIG.sample_rate;
+    let channels = TEST_CONFIG.channels as u16;
+    let frames = (seconds * rate as f64) as usize;
+    let mut pcm = Vec::new();
+    for i in 0..frames {
+        for _ in 0..channels {
+            pcm.extend_from_slice(&(i as i16 + 1).to_le_bytes());
+        }
+    }
+    let mut bytes = wav_bytes(0, rate, channels);
+    bytes[4..8].copy_from_slice(&((36 + pcm.len()) as u32).to_le_bytes());
+    bytes[40..44].copy_from_slice(&(pcm.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&pcm);
+    let factory: SourceFactory =
+        Box::new(move || Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes))));
+    (factory, Duration::from_secs_f64(seconds))
+}
+
+#[test]
+fn a_mixed_deck_enters_on_the_frame_of_its_start_at() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = segments_factory(&[(10.0, 0)]);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(3),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // Not on a packet boundary of the source.
+    let entry_frame = 4_567;
+    let entry = Duration::from_secs_f64(entry_frame as f64 / TEST_CONFIG.sample_rate as f64);
+    let (factory_b, duration_b) = ramp_factory(0.7);
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    engine.send(Command::Load(LoadRequest {
+        token: 2,
+        factory: factory_b,
+        duration: duration_b,
+        transition: FADE,
+        start_at: Some(entry),
+        leading_silence: LeadingSilence::Trim,
+        album_context: false,
+        service_replay_gain: config::ReplayGainInfo::default(),
+        mix: Some(IncomingMix {
+            mix: flat_mix(Duration::from_millis(500)),
+            from_token: 1,
+        }),
+        reply: Some(reply_tx),
+    }));
+    reply_rx
+        .blocking_recv()
+        .expect("load reply")
+        .expect("mixed load");
+
+    let mut samples = Vec::new();
+    while samples.len() < samples_at(3.1) {
+        samples.extend(sink.pull(4096));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // A is silent, so the first sound is B's first frame.
+    let first = samples
+        .iter()
+        .position(|s| s.abs() > 0.0)
+        .expect("B is heard");
+    assert_eq!(first / TEST_CONFIG.channels, 3 * 44_100);
+    let frame = (samples[first] * 32768.0).round() as i64 - 1;
+    assert!(
+        (frame - entry_frame as i64).abs() <= 1,
+        "B starts at frame {frame}, not {entry_frame}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_the_decoder_has_passed_is_refused() {
+    let (_sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    // Lets the worker fill its ring, seconds past `at`.
+    std::thread::sleep(Duration::from_millis(200));
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_millis(500),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    engine.send(Command::PlanOutgoing {
+        token: 9,
+        at: Duration::from_secs(5),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    wait_until("MixMissed for both", || {
+        drain_events(&mut events, &mut seen);
+        [1, 9]
+            .iter()
+            .all(|token| seen.contains(&Event::MixMissed { token: *token }))
+    });
+
+    // Without an armed plan the incoming load is refused.
+    let (factory_b, duration_b) = wav_factory(10.0);
+    let refused = load_mixed(&engine, 2, factory_b, duration_b, 1);
+    assert_mix_missed(&refused);
+    engine.shutdown();
+}
+
+#[test]
+fn a_seek_drops_a_planned_mix() {
+    let (_sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(20),
+        mix: flat_mix(Duration::from_secs(1)),
+    });
+    engine.send(Command::Seek {
+        position: Duration::from_secs(5),
+        token: None,
+    });
+
+    wait_until("MixMissed", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::MixMissed { token: 1 })
+    });
+    engine.shutdown();
+}
+
+/// A WAV whose bytes past `open_after` wait until `gate` is set, so its
+/// decode worker can be held in a read.
+fn held_factory(
+    seconds: f64,
+    open_after: usize,
+    gate: Arc<std::sync::atomic::AtomicBool>,
+) -> (SourceFactory, Duration) {
+    let frames = (seconds * TEST_CONFIG.sample_rate as f64) as usize;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let len = bytes.len() as u64;
+    let factory: SourceFactory = Box::new(move || {
+        let reader = HeldReader {
+            inner: std::io::Cursor::new(bytes),
+            open_after,
+            gate,
+        };
+        Ok(crate::decoder::from_stream_with_len(reader, Some(len)))
+    });
+    (factory, Duration::from_secs_f64(seconds))
+}
+
+/// Bytes at the end of a held source that a probe may read at once.
+const TAIL_PROBE: usize = 4096;
+
+struct HeldReader {
+    inner: std::io::Cursor<Vec<u8>>,
+    open_after: usize,
+    gate: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl std::io::Read for HeldReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A seekable source is probed at its tail, which must not wait.
+        let tail = self.inner.get_ref().len().saturating_sub(TAIL_PROBE);
+        while (self.open_after..tail).contains(&(self.inner.position() as usize))
+            && !self.gate.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let position = self.inner.position() as usize;
+        let room = if self.gate.load(std::sync::atomic::Ordering::Relaxed) || position >= tail {
+            buf.len()
+        } else {
+            buf.len().min(self.open_after.saturating_sub(position))
+        };
+        self.inner.read(&mut buf[..room])
+    }
+}
+
+impl std::io::Seek for HeldReader {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+/// Loads B as the incoming deck while A's worker is held in a read, so the
+/// plan stays unanswered until the gate opens after `answer_after`.
+fn mixed_while_unanswered(answer_after: Duration) -> Result<LoadOutcome, Failure> {
+    let (_sink, engine) = spawn_engine();
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let (factory_a, duration_a) = held_factory(30.0, TEST_AUDIO_BYTES_PER_SEC, gate.clone());
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    std::thread::sleep(Duration::from_millis(100));
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(20),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    let opener = gate.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(answer_after);
+        opener.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let (factory_b, duration_b) = wav_factory(10.0);
+    let outcome = load_mixed(&engine, 2, factory_b, duration_b, 1);
+    gate.store(true, std::sync::atomic::Ordering::Relaxed);
+    engine.shutdown();
+    outcome
+}
+
+#[test]
+fn a_ready_load_waits_for_the_worker_to_answer_the_plan() {
+    let outcome = mixed_while_unanswered(Duration::from_millis(300));
+    assert!(outcome.is_ok_and(|outcome| outcome.mixed));
+}
+
+#[test]
+fn a_plan_left_unanswered_refuses_the_load() {
+    assert_mix_missed(&mixed_while_unanswered(Duration::from_secs(5)));
+}
+
+/// A load whose mix cannot play is refused rather than started some other way.
+fn assert_mix_missed(outcome: &Result<LoadOutcome, Failure>) {
+    assert!(
+        matches!(outcome, Err(failure) if failure.kind == FailureKind::MixMissed),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_mix_start_playback_has_passed_refuses_the_load() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(3),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // Play A past the start, still inside its mix.
+    let mut pulled = 0;
+    while pulled < samples_at(3.2) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let (factory_b, duration_b) = wav_factory(10.0);
+    assert_mix_missed(&load_mixed(&engine, 2, factory_b, duration_b, 1));
+    assert_eq!(engine.status().token, 1, "A plays on");
+    engine.shutdown();
+}
+
+#[test]
+fn a_refused_mix_does_not_end_the_track_at_the_mix_end() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_secs(3),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // The decoder runs a ring ahead, so A's deck is live when B is refused.
+    let mut pulled = 0;
+    while pulled < samples_at(3.2) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (factory_b, duration_b) = wav_factory(10.0);
+    assert_mix_missed(&load_mixed(&engine, 2, factory_b, duration_b, 1));
+
+    // Without the plan, A plays on well past the mix end at 3.5 s.
+    let mut tail = Vec::new();
+    while tail.len() < samples_at(1.5) {
+        tail.extend(sink.pull(4096));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let status = engine.status();
+    assert_eq!((status.token, status.phase), (1, Phase::Playing));
+    let late = &tail[samples_at(1.0)..];
+    assert!(late.iter().any(|s| *s != 0.0), "A is still audible");
+    engine.shutdown();
+}
+
+#[test]
+fn a_cancelled_plan_lets_the_track_play_past_its_mix() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    // Past the ring the worker may fill before it reads the plan.
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    engine.send(Command::CancelPlan { token: 1 });
+
+    // Armed, A would end at 3.5 s.
+    let mut pulled = 0;
+    while pulled < samples_at(4.5) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let status = engine.status();
+    assert_eq!((status.token, status.phase), (1, Phase::Playing));
+
+    let (factory_b, duration_b) = wav_factory(10.0);
+    assert_mix_missed(&load_mixed(&engine, 2, factory_b, duration_b, 1));
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_cancelled_after_the_incoming_deck_is_installed_does_not_mix() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    let (factory_b, duration_b) = wav_factory(10.0);
+    let outcome = load_mixed(&engine, 2, factory_b, duration_b, 1).expect("mixed load");
+    assert!(outcome.mixed);
+
+    // The session drops the plan before it has processed the load's reply.
+    engine.send(Command::CancelPlan { token: 1 });
+
+    // Mixing, A would end at 3.5 s and B would take over.
+    let mut pulled = 0;
+    while pulled < samples_at(4.5) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drain_events(&mut events, &mut seen);
+    let status = engine.status();
+    assert_eq!(
+        (status.token, status.phase, status.fading.is_some()),
+        (1, Phase::Playing, false),
+        "A plays on alone: {seen:?}"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::TrackSwitched { .. })),
+        "{seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_whose_incoming_deck_never_arrives_does_not_cut_the_track() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // B is still resolving; mixing alone, A would end at 3.5 s.
+    let mut samples = Vec::new();
+    while samples.len() < samples_at(5.0) {
+        samples.extend(sink.pull(4096));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let status = engine.status();
+    assert_eq!((status.token, status.phase), (1, Phase::Playing));
+    let late = &samples[samples_at(4.0)..];
+    assert!(late.iter().any(|s| *s != 0.0), "A is still audible");
+    engine.shutdown();
+}
+
+#[test]
+fn a_planned_mix_can_follow_a_planned_mix() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    // Past the ring the worker may fill before it reads the plan.
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    let (factory_b, duration_b) = wav_factory(30.0);
+    assert!(load_mixed(&engine, 2, factory_b, duration_b, 1).is_ok_and(|outcome| outcome.mixed));
+
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|e| matches!(e, Event::TrackSwitched { token: 2, .. }))
+    });
+
+    // B is past its own mix; its outgoing plan starts well ahead of the decoder.
+    engine.send(Command::PlanOutgoing {
+        token: 2,
+        at: Duration::from_secs(20),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let (factory_c, duration_c) = wav_factory(10.0);
+    let outcome = load_mixed(&engine, 3, factory_c, duration_c, 2).expect("mixed load");
+
+    drain_events(&mut events, &mut seen);
+    assert!(!seen.contains(&Event::MixMissed { token: 2 }), "{seen:?}");
+    assert!(outcome.mixed, "{outcome:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn position_follows_the_source_an_incoming_deck_read_faster() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_secs(1)),
+    });
+
+    // B ramps from double speed to normal over the 1 s mix: it reads 1.5 s.
+    let mut curves = mix::flat_curves(2);
+    curves.speed = vec![2.0, 1.0];
+    let step = Duration::from_secs(1);
+    let ramp = DeckMix::new(curves, mix::TEST_FILTERS, step, step).expect("valid mix");
+    let (factory_b, duration_b) = wav_factory(30.0);
+    let outcome = load_mixed_with(&engine, 2, factory_b, duration_b, 1, ramp);
+    assert!(outcome.is_ok_and(|outcome| outcome.mixed));
+
+    // 2 s past the mix end, B's source is at 3.5 s, not 3 s.
+    let mut pulled = 0;
+    while pulled < samples_at(PAST_THE_RING.as_secs_f64() + 3.0) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drain_events(&mut events, &mut seen);
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, Event::TrackSwitched { token: 2, .. })),
+        "{seen:?}"
+    );
+    let played = pulled as f64 / samples_at(1.0) as f64;
+    let source = played - PAST_THE_RING.as_secs_f64() + 0.5;
+    let position = engine.status().position().as_secs_f64();
+    assert!((position - source).abs() < 0.01, "{position} vs {source}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_crossfade_both_decks_outrun_still_ends_the_incoming_track() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    // Both run dry long before the 2 s fade is up.
+    let (factory_a, duration_a) = wav_factory(0.3);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(0.2);
+    load_with(
+        &engine,
+        2,
+        factory_b,
+        duration_b,
+        Transition::Crossfade(Duration::from_secs(2)),
+    );
+
+    wait_until("B ends", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Ended { token: 2 })
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn position_waits_for_the_mix_the_worker_rendered_ahead() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    // A runs at double speed through its 1 s mix, reading 2 s of the track.
+    let mut curves = mix::flat_curves(2);
+    curves.speed = vec![2.0, 2.0];
+    let step = Duration::from_secs(1);
+    let fast = DeckMix::new(curves, mix::TEST_FILTERS, step, step).expect("valid mix");
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: fast,
+    });
+
+    // The ring now holds the mix, 1.5 s ahead of what has played.
+    let mut pulled = 0;
+    while pulled < samples_at(1.5) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+
+    let played = pulled as f64 / samples_at(1.0) as f64;
+    // An underrun under load can leave it behind; the mix must not put it ahead.
+    let position = engine.status().position().as_secs_f64();
+    assert!(position <= played + 0.01, "{position} vs {played}");
+    engine.shutdown();
+}
+
+/// A stream that cannot seek, like a radio station.
+fn radio_factory(seconds: f64) -> (SourceFactory, Duration) {
+    let frames = (seconds * TEST_CONFIG.sample_rate as f64) as usize;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "wav",
+        ))
+    });
+    (factory, Duration::from_secs(u64::MAX / 2))
+}
+
+#[test]
+fn a_plan_for_a_source_that_cannot_seek_is_refused() {
+    let (_sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory, duration) = radio_factory(10.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+
+    // A refused load could not take the plan back, and A would end at the mix.
+    wait_until("MixMissed", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::MixMissed { token: 1 })
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_for_a_track_still_fading_in_is_refused() {
+    let (_sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(10.0);
+    assert!(load_with(&engine, 2, factory_b, duration_b, FADE).crossfaded);
+
+    // A seek could not take the plan back while A fades out.
+    engine.send(Command::PlanOutgoing {
+        token: 2,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    wait_until("MixMissed", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::MixMissed { token: 2 })
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_cancelled_as_the_worker_starts_it_lets_the_track_play_on() {
+    let (sink, engine) = spawn_engine();
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    // The worker stalls in a read just before the mix start at 2.91 s.
+    let stall = TEST_AUDIO_BYTES_PER_SEC * 29 / 10;
+    let (factory_a, duration_a) = held_factory(30.0, stall, gate.clone());
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    std::thread::sleep(Duration::from_millis(100));
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: Duration::from_millis(2_910),
+        mix: flat_mix(Duration::from_millis(500)),
+    });
+    std::thread::sleep(Duration::from_millis(100));
+
+    let mut pulled = 0;
+    while pulled < samples_at(1.0) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+
+    // The plan reads as armed, so the cancel only queues for the worker,
+    // which starts the mix as soon as its read returns.
+    engine.send(Command::CancelPlan { token: 1 });
+    std::thread::sleep(Duration::from_millis(100));
+    gate.store(true, std::sync::atomic::Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Started, A would end at 3.41 s.
+    while pulled < samples_at(4.5) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let tail = sink.pull(4096);
+    let status = engine.status();
+    assert_eq!((status.token, status.phase), (1, Phase::Playing));
+    assert!(tail.iter().any(|s| *s != 0.0), "A is still audible");
+    engine.shutdown();
+}
+
+#[test]
+fn an_incoming_deck_shorter_than_the_mix_ends_after_the_switch() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+
+    let (factory_a, duration_a) = wav_factory(10.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_secs(1)),
+    });
+    // B runs dry 0.3 s into the 1 s mix.
+    let (factory_b, duration_b) = wav_factory(0.3);
+    let mix = flat_mix(Duration::from_secs(1));
+    let outcome = load_mixed_with(&engine, 2, factory_b, duration_b, 1, mix);
+    assert!(outcome.is_ok_and(|outcome| outcome.mixed));
+
+    pull_paced(&sink, || {
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|e| matches!(e, Event::TrackSwitched { token: 2, .. }))
+    });
+    wait_until("B ends", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Ended { token: 2 })
+    });
+
+    let switched = seen
+        .iter()
+        .position(|e| matches!(e, Event::TrackSwitched { token: 2, .. }));
+    let ended = seen.iter().position(|e| *e == Event::Ended { token: 2 });
+    assert!(switched < ended, "A fades out before B ends: {seen:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_plan_cancelled_late_in_a_short_track_keeps_the_position() {
+    let (sink, engine) = spawn_engine();
+
+    let (factory_a, duration_a) = wav_factory(6.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    engine.send(Command::PlanOutgoing {
+        token: 1,
+        at: PAST_THE_RING,
+        mix: flat_mix(Duration::from_millis(2_500)),
+    });
+
+    // Inside the mix and inside the seek guard before the end (6 s - 2 s).
+    let mut pulled = 0;
+    while pulled < samples_at(5.2) {
+        pulled += sink.pull(4096).len();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    engine.send(Command::CancelPlan { token: 1 });
+    std::thread::sleep(Duration::from_millis(300));
+
+    // Recovery resumes where playback was, not at the guard's 4 s.
+    let position = engine.status().position();
+    assert!(position >= Duration::from_millis(5_100), "{position:?}");
     engine.shutdown();
 }

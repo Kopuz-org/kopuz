@@ -89,12 +89,52 @@ impl From<db::DbError> for SourceError {
 pub struct RadioPage {
     pub tracks: Vec<reader::Track>,
     pub more: Option<String>,
+    /// What picked the songs; none for a page that is not a radio or mix.
+    pub basis: Option<MixBasis>,
 }
 
 impl RadioPage {
     pub fn last(tracks: Vec<reader::Track>) -> Self {
-        Self { tracks, more: None }
+        Self {
+            tracks,
+            more: None,
+            basis: None,
+        }
     }
+}
+
+/// How a radio or mix found its songs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixBasis {
+    /// Analysis of the audio itself.
+    Sonic,
+    /// Tags, listening data or a metadata service.
+    Metadata,
+}
+
+/// What a mix starts from; each ref is an item id of that kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MixSeed {
+    Album,
+    Artist,
+    Tracks,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistInfo {
+    pub biography: Option<String>,
+    pub image: Option<String>,
+    pub similar: Vec<reader::ArtistCredit>,
+    /// A page about the artist elsewhere.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioStation {
+    pub id: String,
+    pub name: String,
+    pub stream_url: String,
+    pub homepage: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,6 +176,12 @@ pub struct RadioSeeds {
     /// results: a catalog search is a list of unrelated matches, not an album.
     /// Needs `track`.
     pub search: bool,
+    /// Backs [`MediaSource::start_mix`](super::MediaSource::start_mix) seeded from an album.
+    pub album: bool,
+    /// Backs [`MediaSource::start_mix`](super::MediaSource::start_mix) seeded from an artist.
+    pub artist: bool,
+    /// Backs [`MediaSource::start_mix`](super::MediaSource::start_mix) seeded from several tracks.
+    pub tracks: bool,
 }
 
 impl RadioSeeds {
@@ -144,6 +190,9 @@ impl RadioSeeds {
         track: false,
         playlist: false,
         search: false,
+        album: false,
+        artist: false,
+        tracks: false,
     };
 
     /// A song seed only, the Subsonic/OpenSubsonic shape.
@@ -151,6 +200,9 @@ impl RadioSeeds {
         track: true,
         playlist: false,
         search: false,
+        album: false,
+        artist: false,
+        tracks: false,
     };
 
     /// Both seeds, the catalog-remote shape.
@@ -158,6 +210,9 @@ impl RadioSeeds {
         track: true,
         playlist: true,
         search: false,
+        album: false,
+        artist: false,
+        tracks: false,
     };
 }
 
@@ -216,12 +271,90 @@ pub struct ArtistLookup {
     pub name: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePlayRecord {
+    pub track_key: String,
+    pub count: u64,
+    pub last_played_at: Option<i64>,
+}
+
 #[derive(Default)]
 pub struct LibrarySnapshot {
     pub albums: Vec<reader::Album>,
     pub tracks: Vec<reader::Track>,
     /// The source's own artist listing, with each photo URL it has.
     pub artists: Vec<(reader::ArtistCredit, Option<String>)>,
+    /// What the server reports per track for the account: plays and ratings.
+    pub track_stats: Vec<db::ServerTrackStats>,
+    /// Server-side play counts and timestamps to blend into local listening logs.
+    pub play_history: Vec<RemotePlayRecord>,
+}
+
+/// Parse an RFC 3339 / ISO-8601 UTC or offset timestamp into Unix seconds.
+pub(crate) fn parse_iso8601_unix(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let (date, rest) = raw.split_once(['T', 't', ' '])?;
+    let mut date_parts = date.split('-');
+    let year: i64 = date_parts.next()?.parse().ok()?;
+    let month: u32 = date_parts.next()?.parse().ok()?;
+    let day: u32 = date_parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let (time_part, offset_secs) = if let Some(stripped) = rest.strip_suffix(['Z', 'z']) {
+        (stripped, 0i64)
+    } else if let Some(pos) = rest.rfind(['+', '-']) {
+        let (time_part, tz) = rest.split_at(pos);
+        let sign = if tz.starts_with('-') { -1i64 } else { 1i64 };
+        let tz = &tz[1..];
+        let (h, m) = tz.split_once(':').unwrap_or((tz, "0"));
+        let tz_hours: i64 = h.parse().ok()?;
+        let tz_mins: i64 = m.parse().ok()?;
+        (time_part, sign * (tz_hours * 3600 + tz_mins * 60))
+    } else {
+        (rest, 0i64)
+    };
+
+    let time_no_frac = time_part.split('.').next()?;
+    let mut time_parts = time_no_frac.split(':');
+    let hour: i64 = time_parts.next()?.parse().ok()?;
+    let minute: i64 = time_parts.next()?.parse().ok()?;
+    let second: i64 = time_parts.next().unwrap_or("0").parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=60).contains(&second) {
+        return None;
+    }
+
+    // Howard Hinnant's civil-from-days formula (inverse) for days since 1970-01-01.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs)
+}
+
+/// Format Unix seconds as Jellyfin's UTC `yyyyMMddHHmmss` `datePlayed` parameter.
+pub(crate) fn format_compact_utc(unix_secs: i64) -> String {
+    let days = unix_secs.div_euclid(86_400);
+    let secs_of_day = unix_secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + i64::from(month <= 2);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    format!("{year:04}{month:02}{day:02}{hour:02}{minute:02}{second:02}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +398,13 @@ pub struct Capabilities {
     pub watch_history: bool,
     /// Every play of its tracks goes through kopuz, so kopuz's play counts are its whole listening history.
     pub complete_play_history: bool,
+    /// The account can rate tracks and albums.
+    pub ratings: bool,
+    pub artist_info: bool,
+    /// It lists internet radio stations.
+    pub radio_stations: bool,
+    /// Backs [`MediaSource::sonic_path`](super::MediaSource::sonic_path).
+    pub sonic_path: bool,
     pub library_actions: LibraryActions,
 }
 
@@ -274,6 +414,8 @@ pub struct CatalogPageEntry {
     pub id: String,
     pub label: &'static str,
     pub icon: &'static str,
+    /// Discover's landing previews this page as a row.
+    pub landing: bool,
 }
 
 /// `label` is a translation key.
@@ -354,6 +496,16 @@ pub enum AuthOutcome {
     Unreachable,
 }
 
+/// What [`super::MediaSource::open_stream`] found for an item.
+pub enum Opened {
+    /// A seekable protocol-native stream.
+    Native(Box<dyn symphonia::core::io::MediaSource>),
+    /// The stream it resolved to learn the above, so the load need not ask again.
+    Resolved(StreamInfo),
+    /// Nothing: the load resolves the stream itself.
+    Unopened,
+}
+
 pub struct StreamInfo {
     pub url: String,
     /// A community plugin's hosts, which every fetch of `url` is held to.
@@ -432,10 +584,60 @@ pub struct StorageQuota {
     pub remaining_bytes: u64,
 }
 
+/// An album on the source that an upload can join.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: Option<String>,
+}
+
+/// Where an upload can go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadTargets {
+    pub albums: Vec<UploadAlbum>,
+    /// Whether [`super::MediaSource::upload_album`] is supported.
+    pub new_albums: bool,
+}
+
+pub struct UploadFile {
+    pub filename: String,
+    pub content: Vec<u8>,
+}
+
 pub struct RemotePlayQueue {
     pub tracks: Vec<reader::Track>,
     /// The playing track's item id, matched against `tracks[i].id.key()`.
     pub current_id: Option<String>,
     pub position_ms: u64,
     pub changed_by: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_iso8601_utc_and_offset_timestamps() {
+        assert_eq!(parse_iso8601_unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_iso8601_unix("2025-03-14T15:09:26.1234567Z"),
+            Some(1_741_964_966)
+        );
+        assert_eq!(
+            parse_iso8601_unix("2025-03-14T18:09:26+03:00"),
+            Some(1_741_964_966)
+        );
+        assert_eq!(
+            parse_iso8601_unix("2025-03-14T10:09:26-05:00"),
+            Some(1_741_964_966)
+        );
+        assert_eq!(parse_iso8601_unix("not-a-timestamp"), None);
+    }
+
+    #[test]
+    fn formats_compact_utc_for_jellyfin_date_played() {
+        assert_eq!(format_compact_utc(0), "19700101000000");
+        assert_eq!(format_compact_utc(1_741_964_966), "20250314150926");
+    }
 }

@@ -1,20 +1,19 @@
 [workspace]
-members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/subsonic", "daemon/plugins/jellyfin", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "apps/common/*", "apps/cli", "apps/legacy/*", "apps/kopuz/*"]
+members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 # daemon/plugins holds crates but is not one; its crates are listed by name.
-exclude = ["vendor/*", "daemon/plugins", "apps/kopuz/.claude", "apps/kopuz/docs", "apps/kopuz/scripts"]
-# A bare `cargo build` skips the legacy Dioxus app; build it with `just build` or `-p kopuz-legacy`.
-default-members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/subsonic", "daemon/plugins/jellyfin", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "apps/common/*", "apps/cli", "apps/kopuz/*"]
+exclude = ["daemon/plugins", "apps/kopuz"]
+default-members = ["shared/*", "daemon/*", "daemon/plugins/sdk", "daemon/plugins/clippsly", "daemon/plugins/soundcloud", "daemon/plugins/examples/internet-archive", "daemon/plugins/examples/webhook", "daemon/plugins/examples/remote", "daemon/plugins/examples/lyrics-server", "apps/common/*", "apps/cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.68.0"
+version = "1.2.1"
 edition = "2024"
 rust-version = "1.95.0"
-description = "A modern, lightweight music player built with Rust and Dioxus."
+description = "A modern, lightweight music player built with Rust."
 license = "EUPL-1.2"
 repository = "https://github.com/Kopuz-org/kopuz"
-homepage = "https://github.com/Kopuz-org/kopuz"
-keywords = ["music", "player", "audio", "dioxus"]
+homepage = "https://kopuz.moe"
+keywords = ["music", "player", "audio", "gpui"]
 
 [workspace.dependencies]
 dioxus = { version = "0.7.9", features = [] }
@@ -47,6 +46,7 @@ tonic = "0.12"
 tonic-reflection = "0.12"
 prost = "0.13"
 tonic-build = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 protox = "0.7"
 tokio-stream = "0.1"
 libc = "0.2"
@@ -85,6 +85,8 @@ ctrlc = "3.5"
 webbrowser = "1.2.1"
 base64 = "0.22"
 aes-gcm = "0.11"
+aes = "0.8"
+ctr = "0.9"
 async-trait = "0.1"
 sqlx = { version = "0.8", default-features = false }
 arc-swap = "1.7"
@@ -145,42 +147,37 @@ wasmtime = { version = "48", default-features = false, features = [
 wasmtime-wasi = { version = "48", default-features = false, features = ["p2"] }
 wit-bindgen = "0.63"
 url = "2.5"
+# Lyrics romanization: per-script tables, and a MeCab tokenizer for Japanese whose
+# IPADIC dictionary the daemon downloads and compiles on first use.
+wana_kana = { version = "5", default-features = false }
+vibrato = { version = "0.5", default-features = false }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+any_ascii = "0.3"
+unicode-script = "0.5"
 
 # Workspace components
-i18n = { package = "kopuz-i18n", version = "0.68.0", path = "./apps/common/i18n" }
-player = { package = "kopuz-player", version = "0.68.0", path = "./daemon/player" }
-reader = { package = "kopuz-reader", version = "0.68.0", path = "./daemon/reader" }
-components = { package = "kopuz-components", version = "0.68.0", path = "./apps/legacy/components" }
-hooks = { package = "kopuz-hooks", version = "0.68.0", path = "./apps/legacy/hooks" }
-pages = { package = "kopuz-pages", version = "0.68.0", path = "./apps/legacy/pages" }
-utils = { package = "kopuz-utils", version = "0.68.0", path = "./shared/utils" }
-config = { package = "kopuz-config", version = "0.68.0", path = "./shared/config" }
-db = { package = "kopuz-db", version = "0.68.0", path = "./daemon/db" }
-api = { package = "kopuz-api", version = "0.68.0", path = "./shared/api" }
-proto = { package = "kopuz-proto", version = "0.68.0", path = "./shared/proto" }
-daemon = { package = "kopuz-daemon", version = "0.68.0", path = "./daemon/core" }
-kopuzd = { package = "kopuz-kopuzd", version = "0.68.0", path = "./daemon/kopuzd" }
-client = { package = "kopuz-client", version = "0.68.0", path = "./apps/common/client" }
-kopuz-legacy = { version = "0.68.0", path = "./apps/legacy/kopuz" }
-server = { package = "kopuz-server", version = "0.68.0", path = "./daemon/server" }
-kopuz_route = { package = "kopuz-route", version = "0.68.0", path = "./apps/legacy/kopuz_route" }
-discord-presence = { package = "kopuz-discord-presence", version = "0.68.0", path = "./daemon/discord-presence" }
-scrobble = { package = "kopuz-scrobble", version = "0.68.0", path = "./daemon/scrobble" }
-radio = { package = "kopuz-radio", version = "0.68.0", path = "./daemon/radio" }
-plugin-host = { package = "kopuz-plugin-host", version = "0.68.0", path = "./daemon/plugin-host" }
-bundled-plugins = { package = "kopuz-bundled-plugins", version = "0.68.0", path = "./daemon/bundled-plugins" }
+i18n = { package = "kopuz-i18n", version = "1.2.1", path = "./apps/common/i18n" }
+player = { package = "kopuz-player", version = "1.2.1", path = "./daemon/player" }
+reader = { package = "kopuz-reader", version = "1.2.1", path = "./daemon/reader" }
+utils = { package = "kopuz-utils", version = "1.2.1", path = "./shared/utils" }
+config = { package = "kopuz-config", version = "1.2.1", path = "./shared/config" }
+db = { package = "kopuz-db", version = "1.2.1", path = "./daemon/db" }
+api = { package = "kopuz-api", version = "1.2.1", path = "./shared/api" }
+proto = { package = "kopuz-proto", version = "1.2.1", path = "./shared/proto" }
+daemon = { package = "kopuz-daemon", version = "1.2.1", path = "./daemon/core" }
+hub-proto = { package = "kopuz-hub-proto", version = "1.2.1", path = "./daemon/hub-proto" }
+kopuzd = { package = "kopuz-kopuzd", version = "1.2.1", path = "./daemon/kopuzd" }
+client = { package = "kopuz-client", version = "1.2.1", path = "./apps/common/client" }
+server = { package = "kopuz-server", version = "1.2.1", path = "./daemon/server" }
+discord-presence = { package = "kopuz-discord-presence", version = "1.2.1", path = "./daemon/discord-presence" }
+scrobble = { package = "kopuz-scrobble", version = "1.2.1", path = "./daemon/scrobble" }
+radio = { package = "kopuz-radio", version = "1.2.1", path = "./daemon/radio" }
+plugin-host = { package = "kopuz-plugin-host", version = "1.2.1", path = "./daemon/plugin-host" }
+bundled-plugins = { package = "kopuz-bundled-plugins", version = "1.2.1", path = "./daemon/bundled-plugins" }
 
-# GPUI frontend; its own `components` is a path dependency, as the key above is Dioxus's.
-gpui-kit = "0.6.4"
-futures = "0.3"
-anyhow = "1"
-commands = { path = "./apps/kopuz/commands" }
-link = { path = "./apps/kopuz/link" }
-store = { path = "./apps/kopuz/store" }
-primitives = { path = "./apps/kopuz/primitives" }
-theme = { path = "./apps/kopuz/theme" }
-
-# Steer code toward the tracing subscriber (see apps/legacy/kopuz/src/logging.rs).
+# Steer code toward the tracing subscriber.
 # Inherited per-crate via `[lints] workspace = true`. Build scripts (cargo:
 # directives), examples, and test diagnostics opt out with `#[expect(...)]`.
 [workspace.lints.clippy]
@@ -219,7 +216,3 @@ strip = "symbols"
 lto = "thin"
 codegen-units = 1
 panic = "unwind"
-
-# Vendored for the GPUI frontend: the gpui-pre snapshot of zed's gpui_linux.
-[patch.crates-io]
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }

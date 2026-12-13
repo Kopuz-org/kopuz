@@ -14,8 +14,9 @@
 //! ## Engine seam
 //!
 //! JS execution is behind [`JsEngine`]: desktop defaults to [`DenoCoreEngine`]
-//! (in-process `deno_core`, no WebView/external runtime); Android falls back to
-//! a system runtime ([`SubprocessEngine`]). Injectable via [`set_engine`].
+//! (in-process `deno_core`, no WebView/external runtime); Android's host installs
+//! its WebView isolate with [`set_engine`], else it falls back to a system runtime
+//! ([`SubprocessEngine`]).
 //!
 //! ## Solver scripts
 //!
@@ -32,7 +33,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
 
 #[cfg(not(target_os = "android"))]
 mod deno_engine;
@@ -63,11 +63,9 @@ pub trait JsEngine: Send + Sync {
 
 static ENGINE: OnceLock<Box<dyn JsEngine>> = OnceLock::new();
 
-/// Register the JS engine to use for deciphering. Intended for the UI layer
-/// to install a WebView-backed engine at startup. No-op (returns `Err`) if an
-/// engine was already resolved — register before the first track resolves.
-pub fn set_engine(engine: Box<dyn JsEngine>) -> Result<(), Box<dyn JsEngine>> {
-    ENGINE.set(engine)
+/// Installs a host's engine, such as Android's WebView isolate; false once one is in use.
+pub fn set_engine(engine: Box<dyn JsEngine>) -> bool {
+    ENGINE.set(engine).is_ok()
 }
 
 fn engine() -> &'static dyn JsEngine {
@@ -124,12 +122,25 @@ pub async fn deciphered_url(base_js: &str, format: &Value) -> Result<String, Str
 /// doesn't read window.location (verified: decipher works without it).
 fn patched_core() -> String {
     CORE.replace("globalThis.location =", "globalThis.__kopuz_loc =")
+        .replace(PLAYER_FILTER, KEEP_INHERITS)
 }
+
+/// `modifyPlayer`'s filter, which drops every top-level call in the player,
+/// including its class inheritance calls such as `g.z(YD, g.Q)`. Players from
+/// November 2026 build a kept `new YD` that needs them, and fail with
+/// `a.addOnDisposeCallback is not a function`. Unfixed upstream as of 0.8.0
+/// (yt-dlp/ejs#79); drop this once a refreshed solver carries the fix.
+const PLAYER_FILTER: &str = r#"t.body=t.body.filter(e=>"ExpressionStatement"!==e.type||("AssignmentExpression"===e.expression.type||"Literal"===e.expression.type)),t.body}"#;
+
+/// The same filter, also keeping top-level calls to the inheritance helper,
+/// found by its shape (sets `X.prototype.constructor`) since its name changes
+/// between players. Ported from yt-dlp/ejs#80.
+const KEEP_INHERITS: &str = r#"t.body=function(){var k=function(x){return x&&"Identifier"===x.type?x.name:x&&"MemberExpression"===x.type&&!x.computed&&"Identifier"===x.property.type?k(x.object)+"."+x.property.name:null},h=null;for(var s of t.body){if("ExpressionStatement"!==s.type||"AssignmentExpression"!==s.expression.type||"="!==s.expression.operator||"FunctionExpression"!==s.expression.right.type||2!==s.expression.right.params.length)continue;if(s.expression.right.body.body.some(function(q){var l="ExpressionStatement"===q.type&&"AssignmentExpression"===q.expression.type&&q.expression.left;return l&&"MemberExpression"===l.type&&!l.computed&&"Identifier"===l.property.type&&"constructor"===l.property.name&&"MemberExpression"===l.object.type&&!l.object.computed&&"Identifier"===l.object.property.type&&"prototype"===l.object.property.name})&&(h=k(s.expression.left)))break}return t.body.filter(e=>"ExpressionStatement"!==e.type||("AssignmentExpression"===e.expression.type||null!==h&&"CallExpression"===e.expression.type&&k(e.expression.callee)===h||"Literal"===e.expression.type))}(),t.body}"#;
 
 /// The vendored solver itself (`lib` + `jsc`), with no player attached. A
 /// persistent engine runs this once at isolate boot; a subprocess engine gets
 /// it prepended to every program.
-pub(super) fn solver_bootstrap() -> String {
+pub fn solver_bootstrap() -> String {
     format!("{LIB}\nObject.assign(globalThis, lib);\n{}", patched_core())
 }
 
@@ -384,11 +395,7 @@ async fn fetch_player_js(video_id: &str) -> Result<(String, u64), String> {
     let raw = str_between(&watch, "\"jsUrl\":\"", "\"")
         .ok_or("no jsUrl in watch page")?
         .replace("\\/", "/");
-    let js_url = if raw.starts_with("http") {
-        raw
-    } else {
-        format!("https://www.youtube.com{raw}")
-    };
+    let js_url = pinned_player_url(&raw);
     let base_js = http
         .get(&js_url)
         .header("User-Agent", WEB_UA)
@@ -408,6 +415,16 @@ async fn fetch_player_js(video_id: &str) -> Result<(String, u64), String> {
         .and_then(|s| s.parse::<u64>().ok())
         .ok_or("no signatureTimestamp in base.js")?;
     Ok((base_js, sts))
+}
+
+fn pinned_player_url(raw: &str) -> String {
+    match str_between(raw, "/s/player/", "/") {
+        Some(id) if !id.is_empty() => {
+            format!("https://www.youtube.com/s/player/{id}/player_ias.vflset/en_US/base.js")
+        }
+        _ if raw.starts_with("http") => raw.to_string(),
+        _ => format!("https://www.youtube.com{raw}"),
+    }
 }
 
 fn str_between<'a>(haystack: &'a str, start: &str, end: &str) -> Option<&'a str> {
@@ -455,7 +472,7 @@ fn detect_runtime() -> Option<Runtime> {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x0800_0000);
             }
-            cmd.status().map(|s| s.success()).unwrap_or(false)
+            cmd.status().is_ok_and(|s| s.success())
         })
     })
 }
@@ -528,55 +545,18 @@ impl JsEngine for SubprocessEngine {
     }
 }
 
-/// A unit of work for the UI-layer solver loop: a JS `program` to run in the
-/// resident WebView, plus a one-shot `reply` for whatever it prints.
-pub struct SolveRequest {
-    pub program: String,
-    pub reply: oneshot::Sender<Result<String, String>>,
-}
-
-/// [`JsEngine`] that forwards each program to a solver loop running in the UI
-/// layer, which executes it via `dioxus::document::eval` inside the resident
-/// WebView. Desktop runs the in-process `DenoCoreEngine` instead; Android has
-/// no V8, so this is its only working engine (the subprocess fallback needs a
-/// system JS runtime no phone ships). Built by [`webview_channel`]; the UI
-/// registers it via [`set_engine`] and drains the returned receiver.
-pub struct ChannelEngine {
-    tx: mpsc::UnboundedSender<SolveRequest>,
-}
-
-impl JsEngine for ChannelEngine {
-    fn run<'a>(&'a self, program: String) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move {
-            let (reply, rx) = oneshot::channel();
-            self.tx
-                .send(SolveRequest { program, reply })
-                .map_err(|_| "webview solver loop is gone".to_string())?;
-            rx.await
-                .map_err(|_| "webview solver dropped the reply".to_string())?
-        })
-    }
-
-    /// The WebView page's `globalThis` survives between evals, so the solver
-    /// can install the player functions once and reuse them per track; a page
-    /// reload is caught by the `CACHE_MISS` handshake and reinstalls.
-    fn is_persistent(&self) -> bool {
-        true
-    }
-}
-
-/// Create a WebView-backed engine plus the receiver its solver loop drains.
-/// The UI calls this once at startup, `set_engine`s the returned engine, and
-/// spawns a Dioxus task that runs each `SolveRequest.program` via
-/// `document::eval` and answers on `reply`.
-pub fn webview_channel() -> (Box<dyn JsEngine>, mpsc::UnboundedReceiver<SolveRequest>) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    (Box::new(ChannelEngine { tx }), rx)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_inheritance_patch_still_finds_its_filter() {
+        // A refreshed solver that moved this line would silently drop the fix.
+        assert_eq!(CORE.matches(PLAYER_FILTER).count(), 1);
+        let core = patched_core();
+        assert!(!core.contains(PLAYER_FILTER));
+        assert_eq!(core.matches(KEEP_INHERITS).count(), 1);
+    }
 
     #[test]
     fn pct_roundtrip() {
@@ -627,6 +607,25 @@ mod tests {
     }
 
     #[test]
+    fn player_url_is_pinned_to_the_ias_variant() {
+        let pinned = "https://www.youtube.com/s/player/6b3d0364/player_ias.vflset/en_US/base.js";
+        assert_eq!(
+            pinned_player_url("/s/player/6b3d0364/player_es6_tcl.vflset/en_US/base.js"),
+            pinned
+        );
+        assert_eq!(
+            pinned_player_url(
+                "https://www.youtube.com/s/player/6b3d0364/player_es6.vflset/en_US/base.js"
+            ),
+            pinned
+        );
+        assert_eq!(
+            pinned_player_url("/yts/jsbin/base.js"),
+            "https://www.youtube.com/yts/jsbin/base.js"
+        );
+    }
+
+    #[test]
     fn str_between_basic() {
         assert_eq!(
             str_between(r#"x"jsUrl":"/s/player/abc/base.js"y"#, "\"jsUrl\":\"", "\""),
@@ -673,15 +672,13 @@ mod tests {
         assert_eq!(resp.status().as_u16(), 206, "deciphered URL must stream");
     }
 
-    /// End-to-end proof through the headless [`DenoCoreEngine`]. Run alone:
+    /// End-to-end proof through the headless [`DenoCoreEngine`]:
     /// `cargo test -p kopuz-server deno_decipher -- --ignored --nocapture`.
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
-    #[ignore = "hits live YouTube; run manually and alone (registers the global engine)"]
+    #[ignore = "hits live YouTube; run manually"]
     async fn live_deno_decipher_streams() {
         use super::super::{clients::WEB_REMIX, innertube};
-        super::set_engine(Box::new(super::DenoCoreEngine::new()))
-            .unwrap_or_else(|_| panic!("engine already set — run this test alone"));
         let vid = "dQw4w9WgXcQ";
         let player = player_js(vid).await.expect("base.js");
         let extras = innertube::PlayerExtras {

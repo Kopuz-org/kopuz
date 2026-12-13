@@ -250,12 +250,12 @@ mod live {
         );
 
         let args = ["--password-store=basic".to_string()];
-        let stored = cdp::read_headless(&bin, &profile, &args, "youtube.com")
+        let stored = crate::cookies::read_profile_cookies(browser, &profile, "youtube.com", &args)
             .await
-            .expect("headless read");
+            .expect("stored read");
         let names: Vec<_> = stored.iter().map(|c| c.name.as_str()).collect();
         eprintln!(
-            "live: {} cookies read headless: {}",
+            "live: {} cookies read from the store: {}",
             browser.label(),
             names.join(", ")
         );

@@ -65,8 +65,7 @@ fn read_local_lrc(audio_path: &str) -> Option<String> {
         let matches_appended = cand_name == format!("{file_name}.lrc");
         let matches_stem = stem
             .as_ref()
-            .map(|s| cand_name == format!("{s}.lrc"))
-            .unwrap_or(false);
+            .is_some_and(|s| cand_name == format!("{s}.lrc"));
         if (matches_appended || matches_stem)
             && let Ok(content) = std::fs::read_to_string(&path)
         {

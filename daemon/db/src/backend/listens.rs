@@ -3,15 +3,25 @@
 use config::Source;
 use sqlx::SqlitePool;
 
-use crate::{DbError, Listen, ListeningRecap, RecapBucket, RecapEntry, RecapPeak, RecapWindow};
+use crate::{
+    DbError, Listen, ListenRow, ListeningRecap, RecapBucket, RecapEntry, RecapPeak, RecapWindow,
+};
 
 const DAY: i64 = 86_400;
 
-const IN_WINDOW: &str = "source = ?1 AND played_at >= ?2 AND played_at < ?3";
+const IN_WINDOW: &str = "(?1 IS NULL OR source = ?1) AND played_at >= ?2 AND played_at < ?3";
 
 // An album without an id is told apart by its name and artist; a listen with neither has no album.
-const ALBUM_GROUP: &str = "CASE WHEN album_id != '' THEN 'id:' || album_id \
+const ALBUM_GROUP_SINGLE: &str = "CASE WHEN album_id != '' THEN 'id:' || album_id \
      WHEN album != '' THEN 'name:' || lower(album) || char(31) || lower(artist) END";
+
+// Across sources, unify albums by title + artist so the same album played on
+// Spotify and Local merges into one entry.
+const ALBUM_GROUP_UNIFIED: &str = "CASE WHEN album != '' THEN 'name:' || lower(album) || char(31) || lower(artist) \
+     WHEN album_id != '' THEN 'id:' || source || char(31) || album_id END";
+
+const TRACK_GROUP_UNIFIED: &str = "CASE WHEN title != '' THEN lower(title) || char(31) || lower(artist) \
+     ELSE source || char(31) || track_key END";
 
 /// Count one listen and log it, stamped with the local offset it was heard at.
 pub async fn record(pool: &SqlitePool, source: &Source, listen: &Listen) -> Result<(), DbError> {
@@ -22,10 +32,17 @@ pub async fn record(pool: &SqlitePool, source: &Source, listen: &Listen) -> Resu
         .execute(&mut *tx)
         .await?;
     sqlx::query(
+        "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, unixepoch())",
+    )
+    .bind(source.as_str())
+    .bind(&listen.track_key)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO listens (source, track_key, played_at, utc_offset, duration_ms, \
-                              title, artist, artist_key, album, album_id) \
+                              title, artist, artist_key, album, album_id, origin) \
          VALUES (?1, ?2, unixepoch(), unixepoch('now', 'localtime') - unixepoch('now'), \
-                 ?3, ?4, ?5, ?6, ?7, ?8)",
+                 ?3, ?4, ?5, ?6, ?7, ?8, 'local')",
     )
     .bind(source.as_str())
     .bind(&listen.track_key)
@@ -41,22 +58,209 @@ pub async fn record(pool: &SqlitePool, source: &Source, listen: &Listen) -> Resu
     Ok(())
 }
 
+/// Insert remote or Kopuzer-synced listens, deduplicating by `(source, track_key, played_at)`.
+pub async fn import_batch(pool: &SqlitePool, listens: &[ListenRow]) -> Result<usize, DbError> {
+    if listens.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    let mut inserted = 0usize;
+    for row in listens {
+        let origin = if row.origin.is_empty() {
+            "remote"
+        } else {
+            row.origin.as_str()
+        };
+        let res = if origin == "remote_approx" {
+            // Undated or shelf-dated cloud history (Apple Music recent tracks,
+            // YouTube Music history shelves): skip if this track was already
+            // recorded for this source within ±7 days so repeated polls never
+            // multiply plays.
+            sqlx::query(
+                "INSERT OR IGNORE INTO listens (source, track_key, played_at, utc_offset, \
+                                                duration_ms, title, artist, artist_key, album, \
+                                                album_id, origin) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
+                  WHERE NOT EXISTS ( \
+                    SELECT 1 FROM listens \
+                     WHERE source = ?1 AND track_key = ?2 \
+                       AND ABS(played_at - ?3) <= 604800)",
+            )
+            .bind(&row.source)
+            .bind(&row.track_key)
+            .bind(row.played_at)
+            .bind(row.utc_offset)
+            .bind(i64::try_from(row.duration_ms).unwrap_or(i64::MAX))
+            .bind(&row.title)
+            .bind(&row.artist)
+            .bind(row.artist_key.as_deref())
+            .bind(&row.album)
+            .bind(&row.album_id)
+            .bind(origin)
+            .execute(&mut *tx)
+            .await?
+        } else {
+            sqlx::query(
+                "INSERT OR IGNORE INTO listens (source, track_key, played_at, utc_offset, \
+                                                duration_ms, title, artist, artist_key, album, \
+                                                album_id, origin) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 \
+                  WHERE NOT EXISTS ( \
+                    SELECT 1 FROM listens \
+                     WHERE source = ?1 AND track_key = ?2 AND played_at = ?3)",
+            )
+            .bind(&row.source)
+            .bind(&row.track_key)
+            .bind(row.played_at)
+            .bind(row.utc_offset)
+            .bind(i64::try_from(row.duration_ms).unwrap_or(i64::MAX))
+            .bind(&row.title)
+            .bind(&row.artist)
+            .bind(row.artist_key.as_deref())
+            .bind(&row.album)
+            .bind(&row.album_id)
+            .bind(origin)
+            .execute(&mut *tx)
+            .await?
+        };
+        let affected = usize::try_from(res.rows_affected()).unwrap_or(0);
+        if affected > 0 {
+            sqlx::query(
+                "INSERT INTO listen_events (source, track_key, played_at) VALUES (?1, ?2, ?3)",
+            )
+            .bind(&row.source)
+            .bind(&row.track_key)
+            .bind(row.played_at)
+            .execute(&mut *tx)
+            .await?;
+        }
+        inserted += affected;
+    }
+    tx.commit().await?;
+    Ok(inserted)
+}
+
+type RawListenRow = (
+    i64,
+    String,
+    String,
+    i64,
+    i64,
+    i64,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    String,
+);
+
+/// Chronological listening log (`source = None` unifies every source), newest first.
+pub async fn recent(
+    pool: &SqlitePool,
+    source: Option<&Source>,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<ListenRow>, DbError> {
+    let limit = i64::from(limit.clamp(1, 500));
+    let offset = i64::from(offset);
+    let rows: Vec<RawListenRow> = sqlx::query_as(
+        "SELECT id, source, track_key, played_at, utc_offset, duration_ms, \
+                title, artist, artist_key, album, album_id, origin \
+           FROM listens \
+          WHERE (?1 IS NULL OR source = ?1) \
+          ORDER BY played_at DESC, id DESC \
+          LIMIT ?2 OFFSET ?3",
+    )
+    .bind(source.map(Source::as_str))
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(row_from_tuple).collect())
+}
+
+/// Local and imported listens with `id > after_id` for E2EE Kopuzer sync.
+pub async fn since_id(
+    pool: &SqlitePool,
+    after_id: i64,
+    limit: u32,
+) -> Result<Vec<ListenRow>, DbError> {
+    let limit = i64::from(limit.clamp(1, 500));
+    let rows: Vec<RawListenRow> = sqlx::query_as(
+        "SELECT id, source, track_key, played_at, utc_offset, duration_ms, \
+                title, artist, artist_key, album, album_id, origin \
+           FROM listens \
+          WHERE id > ?1 AND origin IN ('local', 'import') \
+          ORDER BY id ASC \
+          LIMIT ?2",
+    )
+    .bind(after_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(row_from_tuple).collect())
+}
+
+fn row_from_tuple(
+    (
+        id,
+        source,
+        track_key,
+        played_at,
+        utc_offset,
+        duration_ms,
+        title,
+        artist,
+        artist_key,
+        album,
+        album_id,
+        origin,
+    ): RawListenRow,
+) -> ListenRow {
+    ListenRow {
+        id,
+        source,
+        track_key,
+        played_at,
+        utc_offset,
+        duration_ms: count(duration_ms),
+        title,
+        artist,
+        artist_key,
+        album,
+        album_id,
+        origin,
+    }
+}
+
 pub async fn recap(
     pool: &SqlitePool,
-    source: &Source,
+    source: Option<&Source>,
     window: RecapWindow,
     top: u32,
 ) -> Result<ListeningRecap, DbError> {
+    let unified = source.is_none();
     let span = Span {
-        source: source.as_str(),
+        source: source.map(Source::as_str),
         since: window.since.unwrap_or(i64::MIN),
         until: window.until,
     };
+    let track_group = if unified {
+        TRACK_GROUP_UNIFIED
+    } else {
+        "track_key"
+    };
+    let album_group = if unified {
+        ALBUM_GROUP_UNIFIED
+    } else {
+        ALBUM_GROUP_SINGLE
+    };
 
     let totals = format!(
-        "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), COUNT(DISTINCT track_key), \
+        "SELECT COUNT(*), COALESCE(SUM(duration_ms), 0), COUNT(DISTINCT {track_group}), \
                 COUNT(DISTINCT CASE WHEN artist != '' THEN lower(artist) END), \
-                COUNT(DISTINCT {ALBUM_GROUP}) \
+                COUNT(DISTINCT {album_group}) \
            FROM listens WHERE {IN_WINDOW}"
     );
     let (plays, listened_ms, tracks, artists, albums): (i64, i64, i64, i64, i64) =
@@ -64,15 +268,15 @@ pub async fn recap(
 
     let top_tracks = format!(
         "SELECT track_key, title, artist, plays, ms FROM ( \
-           SELECT track_key, title, artist, COUNT(*) AS plays, \
+           SELECT {track_group} AS grp, track_key, title, artist, COUNT(*) AS plays, \
                   COALESCE(SUM(duration_ms), 0) AS ms, MAX(played_at) AS last \
-             FROM listens WHERE {IN_WINDOW} GROUP BY track_key) \
+             FROM listens WHERE {IN_WINDOW} AND title != '' GROUP BY grp) \
           ORDER BY plays DESC, ms DESC, lower(title), track_key LIMIT ?4"
     );
     // The key is looked up for the few artists kept, not every one heard.
     let top_artists = format!(
         "SELECT (SELECT l.artist_key FROM listens l \
-                  WHERE l.source = ?1 AND lower(l.artist) = g.name_key \
+                  WHERE (?1 IS NULL OR l.source = ?1) AND lower(l.artist) = g.name_key \
                     AND l.artist_key IS NOT NULL AND l.artist_key != '' \
                   ORDER BY l.played_at DESC LIMIT 1), \
                 g.artist, '', g.plays, g.ms FROM ( \
@@ -84,7 +288,7 @@ pub async fn recap(
     );
     let top_albums = format!(
         "SELECT album_id, album, artist, plays, ms FROM ( \
-           SELECT {ALBUM_GROUP} AS grp, album_id, album, artist, COUNT(*) AS plays, \
+           SELECT {album_group} AS grp, album_id, album, artist, COUNT(*) AS plays, \
                   COALESCE(SUM(duration_ms), 0) AS ms, MAX(played_at) AS last \
              FROM listens WHERE {IN_WINDOW} GROUP BY grp HAVING grp IS NOT NULL) \
           ORDER BY plays DESC, ms DESC, lower(album), grp LIMIT ?4"
@@ -144,7 +348,7 @@ pub async fn recap(
 
 /// The bind values every recap query opens with.
 struct Span<'a> {
-    source: &'a str,
+    source: Option<&'a str>,
     since: i64,
     until: i64,
 }
@@ -323,7 +527,7 @@ mod tests {
             until: i64::MAX,
             bucket: RecapBucket::Month,
         };
-        let recap = recap(&pool, &source, all_time, 5).await.unwrap();
+        let recap = recap(&pool, Some(&source), all_time, 5).await.unwrap();
         assert_eq!((recap.plays, recap.listened_ms), (2, 360_000));
         assert_eq!(recap.top_artists[0].key.as_deref(), Some("artist"));
         assert_eq!(recap.top_albums[0].key.as_deref(), Some("al-1"));
@@ -350,7 +554,7 @@ mod tests {
         heard(&pool, &source, &four, at + 60, 0).await;
         heard(&pool, &Source::Server("srv".into()), &one, at, 0).await;
 
-        let recap = recap(&pool, &source, window(None, RecapBucket::Month), 2)
+        let recap = recap(&pool, Some(&source), window(None, RecapBucket::Month), 2)
             .await
             .unwrap();
 
@@ -365,6 +569,13 @@ mod tests {
         assert_eq!(recap.top_albums[0].subtitle, "Alpha");
         let peak = recap.peak.expect("a busiest month");
         assert_eq!((peak.year, peak.month, peak.plays), (2026, 3, 8));
+
+        // Unified across all sources merges `srv`'s play of `t1` with local's plays.
+        let unified = super::recap(&pool, None, window(None, RecapBucket::Month), 5)
+            .await
+            .unwrap();
+        assert_eq!(unified.plays, 9);
+        assert_eq!(unified.tracks, 4);
     }
 
     #[tokio::test]
@@ -383,7 +594,7 @@ mod tests {
         let mut plays = Vec::new();
         for days in [Some(1), Some(7), Some(30), Some(365), None] {
             let since = days.map(|days| NOW - days * DAY);
-            let recap = recap(&pool, &source, window(since, RecapBucket::Day), 5)
+            let recap = recap(&pool, Some(&source), window(since, RecapBucket::Day), 5)
                 .await
                 .unwrap();
             plays.push(recap.plays);
@@ -392,7 +603,7 @@ mod tests {
 
         let edge = recap(
             &pool,
-            &source,
+            Some(&source),
             window(Some(NOW - 3 * DAY), RecapBucket::Day),
             5,
         )
@@ -413,7 +624,7 @@ mod tests {
 
         let hour = recap(
             &pool,
-            &source,
+            Some(&source),
             window(Some(NOW - DAY), RecapBucket::Hour),
             5,
         )
@@ -430,7 +641,7 @@ mod tests {
         heard(&pool, &source, &one, NOW - DAY - 13 * HOUR + 180, HOUR).await;
         let day = recap(
             &pool,
-            &source,
+            Some(&source),
             window(Some(NOW - 7 * DAY), RecapBucket::Day),
             5,
         )
@@ -442,7 +653,7 @@ mod tests {
 
         let empty = recap(
             &pool,
-            &Source::Server("none".into()),
+            Some(&Source::Server("none".into())),
             window(None, RecapBucket::Month),
             5,
         )
@@ -467,18 +678,52 @@ mod tests {
         // 22:00 UTC is the next day three hours east: a second listen on the same local day.
         heard(&pool, &source, &one, NOW - DAY - 14 * HOUR, 3 * HOUR).await;
 
-        let all = recap(&pool, &source, window(None, RecapBucket::Month), 5)
+        let all = recap(&pool, Some(&source), window(None, RecapBucket::Month), 5)
             .await
             .unwrap();
         assert_eq!(all.longest_streak_days, 10);
         let week = recap(
             &pool,
-            &source,
+            Some(&source),
             window(Some(NOW - 7 * DAY), RecapBucket::Day),
             5,
         )
         .await
         .unwrap();
         assert_eq!(week.longest_streak_days, 7);
+    }
+
+    #[tokio::test]
+    async fn import_batch_deduplicates_remote_and_synced_listens() {
+        let pool = mem_pool().await;
+        let row = ListenRow {
+            id: 0,
+            source: "server:spotify-1".into(),
+            track_key: "sp:track:1".into(),
+            played_at: NOW - 120,
+            utc_offset: 0,
+            duration_ms: 210_000,
+            title: "Song".into(),
+            artist: "Artist".into(),
+            artist_key: None,
+            album: "Album".into(),
+            album_id: "sp:album:1".into(),
+            origin: "remote".into(),
+        };
+        assert_eq!(
+            import_batch(&pool, std::slice::from_ref(&row))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            import_batch(&pool, std::slice::from_ref(&row))
+                .await
+                .unwrap(),
+            0
+        );
+        let rows = recent(&pool, None, 10, 0).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].origin, "remote");
     }
 }

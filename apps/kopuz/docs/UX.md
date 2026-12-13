@@ -11,14 +11,13 @@ anyway. Severities are the auditors'. Tick items as they land.
       the `Root` layers and the `connected` check. In mini-player mode no toast
       can appear, no dialog can open, and a daemon disconnect shows nothing —
       the last track stays on screen forever.
-- [x] **A failed daemon read renders as "there is nothing here."**
+- [ ] **A failed daemon read renders as "there is nothing here."**
       `store/src/query.rs:390` keeps the error but only two call sites ever read
-      it. Everywhere else is `value().unwrap_or_default()` + `is_settled()`, so
-      a refused call shows "No tracks in your library" / "Album not found".
-- [ ] **The app quits with no window if the link cannot be set up.**
-      `app/src/main.rs:56` calls `cx.quit()` before a window exists, so from a
-      desktop icon it appears to do nothing. `Connection` already models
-      `Unreachable` and would retry.
+      it. Open sites in Batch B: artwork settings, offline cache, plugins and
+      integrations loading, lyrics, devices loading.
+- [x] **The app quits with no window if the link cannot be set up.**
+      A failed link or address opens the `StartupError` window
+      (`app/src/lib.rs`); `daemon_address()` is no longer fatal.
 - [x] **Nothing can be dragged to the queue.** `TrackDrag` is declared and the
       queue registers `on_drop` + a drop-target highlight, but no row ever calls
       `.on_drag` — `components/src/track_list.rs:117`, `side_panel/src/queue.rs:83`.
@@ -40,7 +39,7 @@ anyway. Severities are the auditors'. Tick items as they land.
 - [x] **No keyboard navigation in any list.** Nothing but the shell holds a
       focus handle. No arrows, no Enter, no ctrl-a; Escape does not clear a
       selection. Quick-search already does this properly and is the model.
-- [ ] **Library's column header looks sortable and is inert.** Same
+- [x] **Library's column header looks sortable and is inert.** Same
       `columns::frame()` as Favorites and Artist detail, which both sort on
       click. `page_library/src/lib.rs:357`.
 - [x] **Every error reads `DebugEnumVariant: raw message`.** ~20 sites do
@@ -54,7 +53,7 @@ anyway. Severities are the auditors'. Tick items as they land.
 - [x] **A dismissed playback error stays dismissed forever**, keyed on the
       message string — the same failure never speaks again.
       `overlays/src/lib.rs:54`.
-- [ ] **Player and queue edits are fire-and-forget with no rollback.** A failed
+- [x] **Player and queue edits are fire-and-forget with no rollback.** A failed
       command leaves the play glyph flipped and the playhead ticking; a failed
       queue move leaves the row where it was dropped while the real order
       differs. `store/src/player.rs:259`, `store/src/queue.rs:204`.
@@ -70,9 +69,10 @@ anyway. Severities are the auditors'. Tick items as they land.
       results and artist-detail albums. `page_artists/src/grid.rs:183`.
 - [x] The albums grid re-clones, re-dedupes and re-sorts the whole library on
       every hover, because hover calls `cx.notify()`. `page_albums/src/grid.rs:320`.
-- [ ] Empty states name the emptiness and stop. Library's is a bare italic line,
-      not even the `EmptyState` widget. Favorites is the counter-example.
-- [x] Long titles truncate with no tooltip, anywhere.
+- [ ] Empty states name the emptiness and stop, on other pages. Library's now
+      uses `EmptyState`; Favorites is the counter-example.
+- [ ] Long titles truncate with no tooltip: only `TrackRow` is done. `Tile`,
+      `TileRow`, `StationRow`, the headers and `PathField` are still open.
 - [ ] Playlist detail has no loading state, no empty state, no column header.
 - [x] Cancelling a job has no pending state and swallows its failure.
 - [x] The scan banner cannot be cancelled, unlike the download card.
@@ -92,6 +92,39 @@ anyway. Severities are the auditors'. Tick items as they land.
 - [ ] Nothing in a grid marks what is currently playing.
 - [x] A cover that fails to load shows a blank square, not the placeholder.
 - [ ] A daemon notice with no `en.ftl` entry renders its raw snake_case key.
+
+## Settings, player and shell (Batch B)
+
+- [x] **Banners cover the page header.** `Overlays::banners()` is an in-flow
+      column above the page in `app/src/shell.rs`, so the page moves down.
+- [x] **The docked queue never yields at narrow widths.** Below `PAGE_FLOOR` it
+      floats over the page edge with a scrim (`app/src/shell.rs`).
+- [x] **The sectioned sidebar has no search trigger.** `topbar/src/lib.rs`
+      `sidebar()` now carries one under the source switcher.
+- [x] **Enter can run the wrong palette row after async results land above it.**
+      `Item.key` and `moved` keep the highlight on its row (`palette/src/lib.rs`).
+- [x] **Palette search loading and failure are silent.** A spinner while the
+      answer is in flight, and a failed state with a retry.
+- [x] **Destructive palette commands are not tinted.** `CommandRow::danger`.
+- [x] **No way to switch source from the keyboard.** `source.switch` rows in the
+      palette's command block.
+- [x] **Hover steals the palette selection while the keyboard scrolls.**
+      `pointer_parked` holds it until the pointer moves.
+- [x] **Status badges are colour-only, too small, hide failures, omit counts.**
+      `status/src/lib.rs`: `text_10`, a `!` failed badge, counts in the tooltips.
+- [x] **The dismiss ✕ is faint and copied three times.** `DismissButton` in
+      overlays, network and update banners.
+- [x] **Scan banner text is too small and faint.** `text_xs` on `slate_400`.
+- [x] **The shortcuts sheet clips its bottom rows.** It scrolls now.
+- [x] **A shortcut conflict shows above the list, with no way to reassign.** It
+      sits under its row with a reassign button, and a row can be cleared.
+- [x] **Closing the batch metadata dialog cancels the write midway.** The save
+      is detached, reports progress, and says how many tracks it updated.
+- [x] **Escape and ✕ bypass the metadata dialog's unsaved-edit guard.**
+      `dirty_with` on the single dialog, `busy_with` on the batch one.
+- [x] **Edit does not focus the Title field, and a cover-read error is raw.**
+- [ ] Settings, now playing and onboarding items from the Batch B spec outside
+      these crates (`page_settings`, `settings_*`, `now_playing`, `onboarding`).
 
 ## Confirmed good, leave alone
 

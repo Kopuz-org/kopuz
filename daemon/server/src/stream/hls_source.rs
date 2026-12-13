@@ -119,32 +119,11 @@ fn extract_attr_uri(attrs: &str) -> Option<String> {
 
 /// Resolve a possibly-relative segment reference against the playlist URL.
 fn resolve_url(base: &str, reference: &str) -> String {
-    if reference.starts_with("http://") || reference.starts_with("https://") {
-        return reference.to_string();
-    }
-    if let Some(scheme_end) = base.find("://") {
-        let after_scheme = &base[scheme_end + 3..];
-        if let Some(rel) = reference.strip_prefix('/') {
-            if let Some(host_len) = after_scheme.find('/') {
-                let host = &after_scheme[..host_len];
-                return format!("{}://{host}/{rel}", &base[..scheme_end]);
-            }
-            return format!("{base}/{rel}");
-        }
-        let path_part = base.split('?').next().unwrap_or(base);
-
-        let after_scheme_start = scheme_end + 3;
-        if let Some(rel) = path_part
-            .get(after_scheme_start..)
-            .and_then(|host_and_path| host_and_path.rfind('/'))
-        {
-            let slash = after_scheme_start + rel;
-            return format!("{}/{reference}", &path_part[..slash]);
-        }
-
-        return format!("{path_part}/{reference}");
-    }
-    reference.to_string()
+    reqwest::Url::parse(base)
+        .ok()
+        .and_then(|url| url.join(reference).ok())
+        .map(String::from)
+        .unwrap_or_else(|| reference.to_string())
 }
 
 #[cfg(test)]

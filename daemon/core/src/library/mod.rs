@@ -24,8 +24,6 @@ pub struct LibraryService {
     /// registry toggle takes effect without a restart.
     station_registry: std::sync::RwLock<Arc<radio::registry::StationRegistry>>,
     cover_cache: PathBuf,
-    /// The cover fetcher's Last.fm key.
-    credentials: crate::CredentialStore,
     config_rx: OnceLock<watch::Receiver<config::Settings>>,
     sources_rx: OnceLock<watch::Receiver<Arc<server::sources::Sources>>>,
     session: OnceLock<SessionHandle>,
@@ -35,6 +33,13 @@ pub struct LibraryService {
     artwork_in_flight: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// When each source's photos were last swept for, by source.
     photo_sweeps: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// When each source's remote cloud account listening history was last pulled.
+    remote_listen_sweeps: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Asked for lyrics and radio the sources have none of. Weak, since the
+    /// plugins reach back into the library through the API.
+    plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
+    /// Held across a rating's source and store writes; see `rate_track`.
+    rating: tokio::sync::Mutex<()>,
 }
 
 /// Tracks that exist but the database has never seen: a browse shelf, a
@@ -140,35 +145,73 @@ fn artist_query(
     }
 }
 
-fn lyrics_view(lyrics: server::lyrics::Lyrics) -> api::LyricsView {
+/// The wire's lyrics, with a Latin reading per line when `romanize` asks for one.
+fn lyrics_view(lyrics: server::lyrics::Lyrics, romanize: bool) -> api::LyricsView {
     let to_ms = |seconds: f64| (seconds.max(0.0) * 1000.0) as u64;
+    let readings = |lines: &[String]| {
+        let readings = server::lyrics::romanize::romanize_lines(lines);
+        if readings.iter().any(Option::is_some) {
+            readings
+        } else {
+            Vec::new()
+        }
+    };
     match lyrics {
         server::lyrics::Lyrics::Plain(text) => api::LyricsView {
+            plain_romanized: if romanize {
+                readings(&text.lines().map(str::to_owned).collect::<Vec<_>>())
+            } else {
+                Vec::new()
+            },
             plain: Some(text),
             synced: Vec::new(),
         },
-        server::lyrics::Lyrics::Synced(lines) => api::LyricsView {
-            plain: None,
-            synced: lines
-                .into_iter()
-                .map(|line| api::LyricLineView {
-                    start_ms: to_ms(line.start_time),
-                    end_ms: line.end_time.map(to_ms),
-                    text: line.text,
-                    chunks: line
-                        .chunks
-                        .into_iter()
-                        .map(|chunk| api::LyricChunkView {
-                            start_ms: to_ms(chunk.start_time),
-                            text: chunk.text,
-                        })
-                        .collect(),
-                    parent_line_index: line.parent_line_index.map(|index| index as u32),
-                    background: line.background,
-                    opposite_turn: line.opposite_turn,
-                })
-                .collect(),
-        },
+        server::lyrics::Lyrics::Synced(lines) => {
+            let mut romanized = if romanize {
+                // A word-synced line can leave its text empty and carry the words in its chunks.
+                let texts: Vec<String> = lines
+                    .iter()
+                    .map(|line| {
+                        if line.text.is_empty() {
+                            line.chunks
+                                .iter()
+                                .map(|chunk| chunk.text.as_str())
+                                .collect()
+                        } else {
+                            line.text.clone()
+                        }
+                    })
+                    .collect();
+                readings(&texts)
+            } else {
+                Vec::new()
+            }
+            .into_iter();
+            api::LyricsView {
+                plain: None,
+                plain_romanized: Vec::new(),
+                synced: lines
+                    .into_iter()
+                    .map(|line| api::LyricLineView {
+                        romanized: romanized.next().flatten(),
+                        start_ms: to_ms(line.start_time),
+                        end_ms: line.end_time.map(to_ms),
+                        text: line.text,
+                        chunks: line
+                            .chunks
+                            .into_iter()
+                            .map(|chunk| api::LyricChunkView {
+                                start_ms: to_ms(chunk.start_time),
+                                text: chunk.text,
+                            })
+                            .collect(),
+                        parent_line_index: line.parent_line_index.map(|index| index as u32),
+                        background: line.background,
+                        opposite_turn: line.opposite_turn,
+                    })
+                    .collect(),
+            }
+        }
     }
 }
 
@@ -178,14 +221,12 @@ impl LibraryService {
         source: config::Source,
         station_registry: Arc<radio::registry::StationRegistry>,
         cover_cache: PathBuf,
-        credentials: crate::CredentialStore,
     ) -> Self {
         Self {
             db,
             source,
             station_registry: std::sync::RwLock::new(station_registry),
             cover_cache,
-            credentials,
             config_rx: OnceLock::new(),
             sources_rx: OnceLock::new(),
             session: OnceLock::new(),
@@ -193,6 +234,9 @@ impl LibraryService {
             transient: std::sync::Mutex::new(TransientTracks::default()),
             artwork_in_flight: Arc::default(),
             photo_sweeps: std::sync::Mutex::default(),
+            remote_listen_sweeps: std::sync::Mutex::default(),
+            plugins: OnceLock::new(),
+            rating: tokio::sync::Mutex::default(),
         }
     }
 
@@ -219,11 +263,53 @@ impl LibraryService {
         self.transient.lock().ok()?.by_key.get(key).cloned()
     }
 
+    /// Resolve a single key from the active library or transient cache without hitting the network.
+    pub(crate) async fn track_by_key(&self, key: &str) -> Option<Track> {
+        if key.is_empty() {
+            return None;
+        }
+        if let Ok(mut rows) = self
+            .db
+            .tracks_by_keys(&self.query_source(), &[key.to_string()])
+            .await
+            && let Some(track) = rows.pop()
+        {
+            return Some(track);
+        }
+        self.transient_track(key)
+    }
+
     fn catalog_service(&self) -> Result<&dyn crate::catalog::CatalogQueue, ApiError> {
         self.catalog
             .get()
             .map(Arc::as_ref)
             .ok_or_else(|| ApiError::unsupported("this daemon runs without a catalog service"))
+    }
+
+    /// The library's own rows for `keys`, in their order, each once, leaving out any it does
+    /// not hold. Only the database is read: a plugin's key is never taken for a path on disk
+    /// or looked up at the source.
+    async fn library_tracks(&self, keys: &[String]) -> Vec<Track> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let rows = match self.db.tracks_by_keys(&self.query_source(), keys).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                tracing::warn!(%error, "a plugin's tracks could not be read");
+                return Vec::new();
+            }
+        };
+        let mut by_key: HashMap<String, Track> = rows
+            .into_iter()
+            .map(|track| (track.id.key().to_string(), track))
+            .collect();
+        keys.iter().filter_map(|key| by_key.remove(key)).collect()
+    }
+
+    /// Ask `plugins` for lyrics and radio the sources have none of.
+    pub fn attach_plugins(&self, plugins: &Arc<crate::plugin_integrations::PluginIntegrations>) {
+        let _ = self.plugins.set(Arc::downgrade(plugins));
     }
 
     /// Late-bound, because the catalog service needs this one to register
@@ -393,8 +479,52 @@ impl LibraryService {
         })
     }
 
+    pub async fn listening_stats(
+        &self,
+        days: Option<u32>,
+    ) -> Result<api::ListeningStats, ApiError> {
+        self.refresh_remote_listens(false).await;
+        let since = days.map(|days| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or_default();
+            now - i64::from(days) * 86_400
+        });
+        let rows = self
+            .db
+            .listening(&self.query_source(), since)
+            .await
+            .map_err(db_error)?;
+        Ok(api::ListeningStats {
+            plays: rows.plays,
+            seconds: rows.seconds,
+            tracks: rows
+                .tracks
+                .into_iter()
+                .map(|track| api::RankedTrack {
+                    key: track.key,
+                    title: track.title,
+                    artist: track.artist,
+                    plays: track.plays,
+                })
+                .collect(),
+            artists: rows.artists.into_iter().map(ranked).collect(),
+            albums: rows.albums.into_iter().map(ranked).collect(),
+            days: rows
+                .days
+                .into_iter()
+                .map(|day| api::DayPlays {
+                    day: day.day,
+                    plays: day.plays,
+                })
+                .collect(),
+        })
+    }
+
     pub async fn stats(&self) -> Result<api::StatsView, ApiError> {
-        let own = self.query_source().listen_count_key("");
+        let source = self.query_source();
+        let own = source.listen_count_key("");
         let listen_counts = self
             .db
             .listen_counts()
@@ -409,13 +539,29 @@ impl LibraryService {
                 }
             })
             .collect();
-        Ok(api::StatsView { listen_counts })
+        let ratings = self.db.server_ratings(&source).await.map_err(db_error)?;
+        Ok(api::StatsView {
+            listen_counts,
+            ratings,
+        })
+    }
+
+    /// Stars go to the source first; only what it accepted is kept locally, so the two never disagree.
+    pub async fn set_star_rating(&self, key: &str, stars: u8) -> Result<(), ApiError> {
+        let source = server::source::active(self.db.clone(), &self.current_sources());
+        rate_track(&self.rating, source.as_ref(), key, stars).await?;
+        self.invalidate(Table::Recents);
+        Ok(())
     }
 
     /// Lyrics for one library track, through the app's full provider chain
     /// (local .lrc, server lyrics API, synced fallbacks, lrclib) with its
     /// process cache. Radio has no lyrics by construction.
-    pub async fn lyrics(&self, key: &str) -> Result<api::LyricsView, ApiError> {
+    pub async fn lyrics(
+        &self,
+        key: &str,
+        plugins: Option<&crate::plugin_integrations::PluginIntegrations>,
+    ) -> Result<api::LyricsView, ApiError> {
         let config = self.current_config();
         let sources = self.current_sources();
         let track = match self
@@ -444,7 +590,7 @@ impl LibraryService {
             track.id.uid(),
         )
         .prefer_local(config.lyrics.prefer_local_lyrics)
-        .enable_musixmatch(config.lyrics.enable_musixmatch_lyrics);
+        .prefer_word_sync(config.lyrics.prefer_word_synced_lyrics);
         if let Some(server) = &sources.server {
             request = request.with_server(
                 Some(&server.url),
@@ -468,33 +614,50 @@ impl LibraryService {
                     catalog_id: catalog_id.to_string(),
                 });
             }
-            if let Some(auth) = youtube_music_lyrics_auth(server) {
-                request = request.youtube_music_auth(auth);
-            }
         }
 
         let cache_key = request.cache_key();
-        let lyrics = match server::lyrics::cached_lyrics_for_request(&request) {
-            Some(cached) => cached,
+        // `stored`: the answer was looked up before, so it may predate a provider that now has word timing.
+        let (lyrics, stored) = match server::lyrics::cached_lyrics_for_request(&request) {
+            Some(cached) => (cached, true),
             None => match self.persisted_lyrics(&cache_key).await {
                 Some(persisted) => {
                     server::lyrics::prime(&cache_key, persisted.clone());
-                    persisted
+                    (persisted, true)
                 }
-                None if self.offline().offline_mode() => {
-                    server::lyrics::local_lyrics_for_request(&request).await
-                }
+                None if self.offline().offline_mode() => (
+                    server::lyrics::local_lyrics_for_request(&request).await,
+                    false,
+                ),
                 None => {
                     let fetched = server::lyrics::fetch_lyrics_for_request(&request).await;
                     if fetched.conclusive {
                         self.persist_lyrics(&cache_key, &fetched.lyrics).await;
                     }
-                    fetched.lyrics
+                    (fetched.lyrics, false)
                 }
             },
         };
+        if stored && config.lyrics.prefer_word_synced_lyrics && !self.offline().offline_mode() {
+            self.upgrade_to_word_sync(&cache_key, request.clone(), lyrics.as_ref());
+        }
+        // Plugins only fill a gap, and their words are kept with them rather than in the lyrics
+        // cache, so one turned off takes its words with it.
+        let lyrics = match (lyrics, plugins) {
+            (None, Some(plugins)) if !self.offline().offline_mode() => {
+                let asked = plugin_host::wit::Song {
+                    key: key.to_string(),
+                    title: track.title.clone(),
+                    artist: track.artist.clone(),
+                    album: track.album.clone(),
+                    duration_ms: (track.duration > 0).then_some(track.duration * 1_000),
+                };
+                plugins.lyrics(&asked).await
+            }
+            (lyrics, _) => lyrics,
+        };
         lyrics
-            .map(lyrics_view)
+            .map(|lyrics| lyrics_view(lyrics, config.lyrics.romanize_lyrics))
             .ok_or_else(|| ApiError::not_found("no lyrics found"))
     }
 
@@ -546,6 +709,8 @@ impl LibraryService {
             duration: u64::MAX,
             khz: 0,
             bitrate: 0,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -559,6 +724,14 @@ impl LibraryService {
             plays: None,
             counterpart: None,
         }
+    }
+
+    /// Probe a single readable local audio file path outside the indexed DB.
+    pub(crate) async fn probe_local_file(&self, key: &str) -> Option<Track> {
+        Self::probe_local_files(vec![key.to_string()], self.cover_cache.clone())
+            .await
+            .into_iter()
+            .next()
     }
 
     /// Keys the database does not know but that exist as local audio files are
@@ -585,12 +758,25 @@ impl LibraryService {
 }
 
 mod artist_art;
+mod history_import;
 mod jobs;
 mod lyrics_cache;
+mod plugin_reads;
 mod reads;
 mod recap;
 
 pub(crate) use reads::album_info;
+
+/// `track`, under its library `key`, as a plugin is told of it.
+fn song_of(key: &str, track: &Track) -> plugin_host::wit::Song {
+    plugin_host::wit::Song {
+        key: key.to_string(),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        duration_ms: (track.duration > 0).then_some(track.duration * 1_000),
+    }
+}
 
 #[async_trait::async_trait]
 impl QueueMaterializer for LibraryService {
@@ -607,9 +793,12 @@ impl QueueMaterializer for LibraryService {
                     .map(|track| (track.id.key().to_string(), track))
                     .collect();
 
+                let mut seen_missing = HashSet::new();
                 let missing: Vec<String> = keys
                     .iter()
-                    .filter(|key| !by_key.contains_key(*key))
+                    .filter(|key| {
+                        !by_key.contains_key(*key) && seen_missing.insert((*key).as_str())
+                    })
                     .cloned()
                     .collect();
                 let mut on_disk = Vec::new();
@@ -625,9 +814,12 @@ impl QueueMaterializer for LibraryService {
                     by_key.insert(track.id.key().to_string(), track);
                 }
                 // Anything left was never listed this session; only the source can name it.
+                let mut seen_unresolved = HashSet::new();
                 let unresolved: Vec<&String> = keys
                     .iter()
-                    .filter(|key| !by_key.contains_key(*key))
+                    .filter(|key| {
+                        !by_key.contains_key(*key) && seen_unresolved.insert((*key).as_str())
+                    })
                     .collect();
                 let mut unknown = Vec::new();
                 for key in unresolved {
@@ -648,7 +840,12 @@ impl QueueMaterializer for LibraryService {
                         unknown.join(", ")
                     )));
                 }
-                Ok(keys.iter().filter_map(|key| by_key.remove(key)).collect())
+                // get(), not remove(): a playlist can hold the same track twice,
+                // and dropping repeats shifts every later start_index off by one.
+                Ok(keys
+                    .iter()
+                    .filter_map(|key| by_key.get(key).cloned())
+                    .collect())
             }
             QueueContext::Album { id } => {
                 let tracks = self
@@ -689,10 +886,18 @@ impl QueueMaterializer for LibraryService {
                         .await
                         .map_err(missing_as("playlist"));
                 };
-                self.db
+                let mut tracks = self
+                    .db
                     .tracks_by_keys(&self.query_source(), &playlist.tracks)
                     .await
-                    .map_err(db_error)
+                    .map_err(db_error)?;
+                if !tracks.is_empty() {
+                    self.keep_offline(&mut tracks);
+                    if tracks.is_empty() {
+                        return Err(crate::session::offline_refusal());
+                    }
+                }
+                Ok(tracks)
             }
             QueueContext::Filter { filter } => Ok(self
                 .tracks_raw(
@@ -713,9 +918,12 @@ impl QueueMaterializer for LibraryService {
                 }
                 Ok(vec![self.radio_track(station_id, stream_id)])
             }
-            QueueContext::TrackRadio { .. } | QueueContext::PlaylistRadio { .. } => {
-                Ok(self.materialize_queue(context).await?.tracks)
-            }
+            QueueContext::TrackRadio { .. }
+            | QueueContext::PlaylistRadio { .. }
+            | QueueContext::AlbumRadio { .. }
+            | QueueContext::ArtistRadio { .. }
+            | QueueContext::MixRadio { .. }
+            | QueueContext::SonicPath { .. } => Ok(self.materialize_queue(context).await?.tracks),
         }
     }
 
@@ -723,6 +931,14 @@ impl QueueMaterializer for LibraryService {
         match context {
             QueueContext::TrackRadio { key } => self.catalog_service()?.track_radio(key).await,
             QueueContext::PlaylistRadio { id } => self.catalog_service()?.playlist_radio(id).await,
+            QueueContext::AlbumRadio { id } => self.catalog_service()?.album_radio(id).await,
+            QueueContext::ArtistRadio { artist } => {
+                self.catalog_service()?.artist_radio(artist).await
+            }
+            QueueContext::MixRadio { keys } => self.catalog_service()?.mix_radio(keys).await,
+            QueueContext::SonicPath { from, to } => {
+                self.catalog_service()?.sonic_path(from, to).await
+            }
             _ => Ok(RadioPage::last(self.materialize(context).await?)),
         }
     }
@@ -731,52 +947,309 @@ impl QueueMaterializer for LibraryService {
         self.catalog_service()?.more_radio(cursor).await
     }
 
+    async fn plugin_radio(&self, seed: &str, recent: &[String]) -> Vec<Track> {
+        let Some(plugins) = self.plugins.get().and_then(std::sync::Weak::upgrade) else {
+            return Vec::new();
+        };
+        let track = match self.library_tracks(&[seed.to_string()]).await.pop() {
+            Some(track) => track,
+            None => match self.transient_track(seed) {
+                Some(track) => track,
+                None => return Vec::new(),
+            },
+        };
+        let keys = plugins.radio(&song_of(seed, &track), recent).await;
+        self.library_tracks(&keys).await
+    }
+
+    async fn plugin_transition(
+        &self,
+        outgoing: &str,
+        incoming: &str,
+    ) -> crate::transition::TransitionAnswer {
+        let Some(plugins) = self.plugins.get().and_then(std::sync::Weak::upgrade) else {
+            return crate::transition::TransitionAnswer::default();
+        };
+        let song = |key: &str| {
+            let key = key.to_string();
+            async move {
+                let track = match self.library_tracks(std::slice::from_ref(&key)).await.pop() {
+                    Some(track) => track,
+                    None => self.transient_track(&key)?,
+                };
+                Some(song_of(&key, &track))
+            }
+        };
+        let (Some(outgoing), Some(incoming)) = (song(outgoing).await, song(incoming).await) else {
+            return crate::transition::TransitionAnswer::default();
+        };
+        plugins.transition(&outgoing, &incoming).await
+    }
+
+    fn plugin_reads_audio(&self) -> bool {
+        self.plugins
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|plugins| plugins.transitions_read_audio())
+    }
+
     fn register_restored(&self, tracks: &[Track]) {
         self.register_transient(tracks);
     }
 }
 
-fn youtube_music_lyrics_auth(
-    server: &config::MusicServer,
-) -> Option<server::lyrics::YouTubeMusicLyricsAuth> {
-    if server.service != config::MusicService::YtMusic || server.yt_anonymous {
-        return None;
+const MAX_STARS: u8 = 5;
+
+/// The source takes the stars first; a refusal leaves the stored ratings as
+/// they were. `lock` keeps two quick ratings from crossing, where the source
+/// ends on one and the store on the other.
+async fn rate_track(
+    lock: &tokio::sync::Mutex<()>,
+    source: &dyn server::source::MediaSource,
+    key: &str,
+    stars: u8,
+) -> Result<(), ApiError> {
+    if key.trim().is_empty() {
+        return Err(ApiError::invalid_input("nothing to rate"));
     }
-    let cookies = server.access_token.clone().filter(|c| !c.is_empty())?;
-    Some(server::lyrics::YouTubeMusicLyricsAuth {
-        cookies,
-        account: server.account.clone(),
-    })
+    if stars > MAX_STARS {
+        return Err(ApiError::invalid_input("a rating is 0 to 5 stars"));
+    }
+    if !source.capabilities().ratings {
+        return Err(ApiError::unsupported("ratings"));
+    }
+
+    let _held = lock.lock().await;
+    source
+        .set_rating(key, stars)
+        .await
+        .map_err(crate::sources::source_error)?;
+    source
+        .db()
+        .set_server_rating(source.source(), key, (stars > 0).then_some(stars))
+        .await
+        .map_err(db_error)
+}
+
+fn ranked(row: db::NamePlays) -> api::Ranked {
+    api::Ranked {
+        name: row.name,
+        detail: row.detail,
+        plays: row.plays,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use server::source::{Capabilities, MediaSource, SourceError};
+
+    /// A local source that claims ratings and answers `set_rating` as told.
+    /// It logs what it accepts; an answer for `slow` stars comes late.
+    struct Rater {
+        inner: Box<dyn MediaSource>,
+        accept: bool,
+        ratings: bool,
+        slow: Option<u8>,
+        accepted: std::sync::Mutex<Vec<u8>>,
+    }
+
+    #[async_trait::async_trait]
+    impl MediaSource for Rater {
+        fn source(&self) -> &config::Source {
+            self.inner.source()
+        }
+        fn db(&self) -> &db::Db {
+            self.inner.db()
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                ratings: self.ratings,
+                ..self.inner.capabilities()
+            }
+        }
+        async fn add_to_playlist(
+            &self,
+            id: &str,
+            keys: &[String],
+        ) -> Result<Vec<String>, SourceError> {
+            self.inner.add_to_playlist(id, keys).await
+        }
+        async fn create_playlist(
+            &self,
+            name: &str,
+            keys: &[String],
+        ) -> Result<String, SourceError> {
+            self.inner.create_playlist(name, keys).await
+        }
+        async fn remove_from_playlist(
+            &self,
+            id: &str,
+            track: &Track,
+            position: usize,
+        ) -> Result<(), SourceError> {
+            self.inner.remove_from_playlist(id, track, position).await
+        }
+        async fn resolve_stream(
+            &self,
+            key: &str,
+            quality: config::StreamQuality,
+        ) -> Result<server::source::StreamInfo, SourceError> {
+            self.inner.resolve_stream(key, quality).await
+        }
+        async fn validate(&self) -> server::source::AuthOutcome {
+            self.inner.validate().await
+        }
+        async fn fetch_favorites(&self) -> Result<Vec<String>, SourceError> {
+            self.inner.fetch_favorites().await
+        }
+        async fn push_favorite(&self, key: &str, on: bool) -> Result<(), SourceError> {
+            self.inner.push_favorite(key, on).await
+        }
+        async fn set_rating(&self, _: &str, stars: u8) -> Result<(), SourceError> {
+            if !self.accept {
+                return Err(SourceError::Connectivity);
+            }
+            self.accepted.lock().expect("log").push(stars);
+            if self.slow == Some(stars) {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Ok(())
+        }
+    }
+
+    fn unlocked() -> tokio::sync::Mutex<()> {
+        tokio::sync::Mutex::new(())
+    }
+
+    async fn rater(dir: &tempfile::TempDir, accept: bool, ratings: bool) -> Rater {
+        let database = db::init(&dir.path().join("rating.db")).await.expect("db");
+        Rater {
+            inner: server::source::local(database, config::Source::default()),
+            accept,
+            ratings,
+            slow: None,
+            accepted: std::sync::Mutex::default(),
+        }
+    }
+
+    async fn stored(source: &Rater) -> HashMap<String, u8> {
+        source
+            .db()
+            .server_ratings(source.source())
+            .await
+            .expect("ratings")
+    }
+
+    #[tokio::test]
+    async fn a_rating_the_source_took_is_stored_and_zero_clears_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = rater(&dir, true, true).await;
+
+        rate_track(&unlocked(), &source, "t1", 4)
+            .await
+            .expect("rate");
+        assert_eq!(stored(&source).await.get("t1"), Some(&4));
+
+        rate_track(&unlocked(), &source, "t1", 0)
+            .await
+            .expect("clear");
+        assert!(stored(&source).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_quick_ratings_end_on_the_same_stars_in_both_places() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = Rater {
+            slow: Some(1),
+            ..rater(&dir, true, true).await
+        };
+        let lock = tokio::sync::Mutex::new(());
+
+        // The source takes 1, then 5, but answers 1 last.
+        let first = rate_track(&lock, &source, "t1", 1);
+        let second = async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            rate_track(&lock, &source, "t1", 5).await
+        };
+        let (first, second) = tokio::join!(first, second);
+        first.expect("rate 1");
+        second.expect("rate 5");
+
+        let last = *source
+            .accepted
+            .lock()
+            .expect("log")
+            .last()
+            .expect("accepted");
+        assert_eq!(stored(&source).await.get("t1"), Some(&last));
+    }
+
+    #[tokio::test]
+    async fn a_rating_the_source_refused_stores_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = rater(&dir, false, true).await;
+
+        assert!(rate_track(&unlocked(), &source, "t1", 4).await.is_err());
+        assert!(stored(&source).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn too_many_stars_or_no_capability_is_refused_before_the_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = rater(&dir, true, true).await;
+        let error = rate_track(&unlocked(), &source, "t1", 6)
+            .await
+            .expect_err("six stars");
+        assert_eq!(error.code, api::ErrorCode::InvalidInput);
+
+        let plain = rater(&dir, true, false).await;
+        let error = rate_track(&unlocked(), &plain, "t1", 3)
+            .await
+            .expect_err("no ratings");
+        assert_eq!(error.code, api::ErrorCode::Unsupported);
+        assert!(stored(&plain).await.is_empty());
+    }
+
+    fn synced(text: &str) -> server::lyrics::LyricLine {
+        server::lyrics::LyricLine {
+            start_time: 1.0,
+            end_time: None,
+            text: text.into(),
+            chunks: Vec::new(),
+            parent_line_index: None,
+            background: false,
+            opposite_turn: false,
+        }
+    }
 
     #[test]
-    fn youtube_music_lyrics_carry_the_chosen_brand_account() {
-        let mut server = config::MusicServer::new_with_service(
-            "YouTube Music".into(),
-            String::new(),
-            config::MusicService::YtMusic,
+    fn lyrics_carry_a_reading_only_while_romanization_is_on() {
+        let lyrics = server::lyrics::Lyrics::Synced(vec![synced("사랑해"), synced("love")]);
+
+        let on = lyrics_view(lyrics.clone(), true);
+        let readings: Vec<_> = on
+            .synced
+            .iter()
+            .map(|line| line.romanized.clone())
+            .collect();
+        assert_eq!(readings, vec![Some("saranghae".to_string()), None]);
+
+        let off = lyrics_view(lyrics, false);
+        assert!(off.synced.iter().all(|line| line.romanized.is_none()));
+    }
+
+    #[test]
+    fn plain_lyrics_carry_one_reading_per_line() {
+        let plain = server::lyrics::Lyrics::Plain("Привет\nhello".into());
+        assert_eq!(
+            lyrics_view(plain.clone(), true).plain_romanized,
+            vec![Some("Privet".to_string()), None]
         );
-        server.access_token = Some("SAPISID=abc".into());
-        server.account = Some("4242".into());
-        let auth = youtube_music_lyrics_auth(&server).expect("signed in");
-        assert_eq!(auth.cookies, "SAPISID=abc");
-        assert_eq!(auth.account.as_deref(), Some("4242"));
+        assert!(lyrics_view(plain, false).plain_romanized.is_empty());
 
-        server.account = None;
-        let own = youtube_music_lyrics_auth(&server).expect("signed in");
-        assert_eq!(own.account, None);
-
-        server.access_token = Some(String::new());
-        assert_eq!(youtube_music_lyrics_auth(&server), None);
-
-        let mut jellyfin = server.clone();
-        jellyfin.service = config::MusicService::Jellyfin;
-        jellyfin.access_token = Some("token".into());
-        assert_eq!(youtube_music_lyrics_auth(&jellyfin), None);
+        let latin = server::lyrics::Lyrics::Plain("hello\nworld".into());
+        assert!(lyrics_view(latin, true).plain_romanized.is_empty());
     }
 
     fn track(n: usize, artist: &str) -> Track {
@@ -790,6 +1263,8 @@ mod tests {
             duration: 60,
             khz: 44,
             bitrate: 320,
+            bit_depth: 0,
+            bpm: None,
             track_number: Some(n as u32),
             disc_number: None,
             musicbrainz_release_id: None,
@@ -819,15 +1294,11 @@ mod tests {
             .await
             .expect("seed tracks");
         let cover_cache = dir.path().join("covers");
-        let credentials = crate::CredentialStore::load(&database)
-            .await
-            .expect("credentials");
         let service = LibraryService::new(
             database,
             source,
             Arc::new(radio::registry::StationRegistry::default()),
             cover_cache,
-            credentials,
         );
         (dir, service)
     }
@@ -941,6 +1412,8 @@ mod tests {
             duration: 200,
             khz: 44,
             bitrate: 128,
+            bit_depth: 0,
+            bpm: None,
             track_number: None,
             disc_number: None,
             musicbrainz_release_id: None,
@@ -1047,6 +1520,22 @@ mod tests {
             Err(ApiError::unsupported("radio"))
         }
 
+        async fn album_radio(&self, _id: &str) -> Result<RadioPage, ApiError> {
+            Err(ApiError::unsupported("radio"))
+        }
+
+        async fn artist_radio(&self, _artist: &str) -> Result<RadioPage, ApiError> {
+            Err(ApiError::unsupported("radio"))
+        }
+
+        async fn mix_radio(&self, _keys: &[String]) -> Result<RadioPage, ApiError> {
+            Err(ApiError::unsupported("radio"))
+        }
+
+        async fn sonic_path(&self, _from: &str, _to: &str) -> Result<RadioPage, ApiError> {
+            Err(ApiError::unsupported("sonic path"))
+        }
+
         async fn more_radio(&self, _cursor: &str) -> Result<RadioPage, ApiError> {
             Err(ApiError::unsupported("radio"))
         }
@@ -1130,6 +1619,66 @@ mod tests {
         assert!(refused.message.contains("nobody"), "{}", refused.message);
     }
 
+    #[tokio::test]
+    async fn duplicate_track_keys_keep_every_entry_and_their_indices() {
+        let (_dir, library) = library_with_catalog().await;
+        let library = Arc::new(library);
+
+        let keys = vec![
+            "/lib/0.flac".into(),
+            "/lib/1.flac".into(),
+            "/lib/0.flac".into(),
+            "/lib/2.flac".into(),
+            "unseen".into(),
+            "unseen".into(),
+        ];
+        let tracks = library
+            .materialize(&QueueContext::Tracks { keys: keys.clone() })
+            .await
+            .expect("duplicate keys materialize");
+        assert_eq!(
+            titles(&tracks),
+            [
+                "song 0",
+                "song 1",
+                "song 0",
+                "song 2",
+                "remote unseen",
+                "remote unseen",
+            ]
+        );
+
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices::default(),
+        );
+        session
+            .set_queue(api::SetQueueRequest {
+                mode: api::QueueMode::Replace,
+                context: QueueContext::Tracks { keys },
+                start_index: Some(3),
+                shuffle: Some(false),
+            })
+            .await
+            .expect("set queue");
+        let window = session
+            .queue_window(Page::default())
+            .await
+            .expect("queue window");
+        assert_eq!(window.total, 6);
+        assert_eq!(window.items[3].track.title, "song 2");
+        let state = session.state();
+        assert_eq!(state.queue.index, Some(3));
+        assert_eq!(
+            state.track.as_ref().map(|track| track.title.as_str()),
+            Some("song 2")
+        );
+    }
+
     /// Offline mode on a source across the internet lists only songs with a copy here, and its search never leaves the library.
     #[tokio::test]
     async fn offline_mode_lists_only_songs_with_a_copy() {
@@ -1145,6 +1694,19 @@ mod tests {
             })
             .collect();
         database.upsert_tracks(&yt, &songs).await.expect("seed");
+        database
+            .set_playlist_tracks(
+                &yt,
+                "mix",
+                &[
+                    "gone".into(),
+                    "kept".into(),
+                    "downloaded".into(),
+                    "kept".into(),
+                ],
+            )
+            .await
+            .expect("playlist");
         let download = dir.path().join("downloaded.webm");
         std::fs::write(&download, b"audio").expect("a download");
         database
@@ -1173,15 +1735,11 @@ mod tests {
             .await
             .expect("index")
             .with_cache(cache);
-        let credentials = crate::CredentialStore::load(&database)
-            .await
-            .expect("credentials");
         let library = Arc::new(LibraryService::new(
             database,
             yt.clone(),
             Arc::new(radio::registry::StationRegistry::default()),
             dir.path().join("covers"),
-            credentials,
         ));
         let player =
             player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
@@ -1253,6 +1811,14 @@ mod tests {
             .await
             .expect("by key");
         assert_eq!(keyed.len(), 1);
+        let playlist = library
+            .materialize(&QueueContext::Playlist { id: "mix".into() })
+            .await
+            .expect("offline playlist");
+        assert_eq!(
+            self::titles(&playlist),
+            ["remote kept", "remote downloaded", "remote kept"]
+        );
 
         let refused = catalog.catalog(None).await.expect_err("no live home");
         assert_eq!(refused.reason, Some(api::ErrorReason::OfflineMode));
@@ -1282,5 +1848,55 @@ mod tests {
             .await
             .expect_err("an artist the library does not file");
         assert_eq!(refused.reason, Some(api::ErrorReason::OfflineMode));
+    }
+
+    /// A plugin reads the audio of a catalog track the database has never seen,
+    /// once it is downloaded; a key nothing has made known is still no path.
+    #[tokio::test]
+    async fn audio_file_finds_the_copy_of_a_transient_track() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("test.db")).await.expect("db");
+        let yt = config::Source::Server("yt".into());
+        let download = dir.path().join("vid-1.webm");
+        std::fs::write(&download, b"audio").expect("a download");
+        let offline = crate::OfflineIndex::load(&database).await.expect("index");
+        offline
+            .set(
+                &database,
+                "vid-1",
+                Some(download.to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("registered");
+        let library = Arc::new(LibraryService::new(
+            database,
+            yt.clone(),
+            Arc::new(radio::registry::StationRegistry::default()),
+            dir.path().join("covers"),
+        ));
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player");
+        let session = SessionHandle::spawn_with_player(
+            library.clone(),
+            player,
+            crate::PlaybackServices {
+                sources: Arc::new(server::sources::Sources {
+                    active: yt,
+                    ..Default::default()
+                }),
+                offline,
+                ..Default::default()
+            },
+        );
+        library.attach_session(session);
+
+        library.register_transient(&[remote("vid-1")]);
+
+        assert_eq!(
+            library.audio_file("vid-1").await.expect("read"),
+            Some(download)
+        );
+        assert_eq!(library.audio_file("unknown").await.expect("read"), None);
     }
 }

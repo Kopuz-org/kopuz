@@ -56,12 +56,11 @@ impl LibraryService {
         })
     }
 
-    /// Local filesystem scan, ported from the app's rescan effect: DB-seeded
-    /// working set, per-root scan, retain-by-root, chunked upserts, prune,
-    /// local artist images with self-heal, then cover indexing and (when
-    /// enabled) network cover fetching. The job runner's single-flight
-    /// replaces the app's epoch supersession; cancellation is checked between
-    /// phases and chunks.
+    /// Local filesystem scan: DB-seeded working set, per-root scan,
+    /// retain-by-root, chunked upserts, prune, local artist images with
+    /// self-heal, then cover indexing and (when enabled) network cover
+    /// fetching. The job runner keeps it single-flight; cancellation is
+    /// checked between phases and chunks.
     pub async fn run_scan(&self, ctx: &JobCtx, config: &config::Settings) -> Result<(), ApiError> {
         let db_error = |error: db::DbError| ApiError::internal(format!("database error: {error}"));
         for (source, configured_dirs) in Self::scan_roots(config) {
@@ -236,14 +235,8 @@ impl LibraryService {
 
             if config.library.auto_fetch_covers && !ctx.cancelled() {
                 ctx.progress("fetching covers", None, None, None);
-                let lastfm_key = {
-                    let key = self.credentials.snapshot().lastfm_api_key.trim().to_owned();
-                    (!key.is_empty()).then_some(key)
-                };
                 let fetcher = reader::cover_fetcher::CoverFetcher::new(
                     self.cover_cache.clone(),
-                    config.library.cover_fetch_strategy,
-                    lastfm_key,
                     progress.clone(),
                 );
                 let missing_before = reader::missing_cover_ids(&library);
@@ -333,6 +326,10 @@ impl LibraryService {
 
         ctx.progress("fetching library", None, None, None);
         let progress_ctx = ctx.clone();
+        // A rating set while the library is read and stored is newer than this snapshot.
+        let fetched_at = utils::unix_now();
+        // The server's play counts hold the plays up to this read, and no later one.
+        let local_plays = self.db.local_play_counts(&src).await.map_err(db_error)?;
         let mut snapshot = source
             .fetch_library_with_progress(Arc::new(move |file| {
                 progress_ctx.progress_throttled("scanning", None, None, Some(file));
@@ -368,6 +365,11 @@ impl LibraryService {
             ctx.progress("persisting", Some(done), Some(total), None);
             self.invalidate(Table::Tracks);
         }
+        self.db
+            .replace_server_track_stats(&src, &snapshot.track_stats, fetched_at, &local_plays)
+            .await
+            .map_err(db_error)?;
+        self.invalidate(Table::Recents);
         let linked = self.db.linked_artist_keys(&src).await.map_err(db_error)?;
         for (artist, url) in &snapshot.artists {
             let (Some(key), Some(url)) = (super::artist_art::credit_key(artist, &linked), url)
@@ -394,6 +396,11 @@ impl LibraryService {
             .map_err(crate::error::source_error)?;
         self.invalidate(Table::Tracks);
         self.invalidate(Table::Albums);
+        if ctx.cancelled() {
+            return Ok(());
+        }
+        self.reconcile_play_history(ctx, &source, &src, &snapshot.play_history, &keep_keys)
+            .await;
         if ctx.cancelled() {
             return Ok(());
         }
@@ -445,5 +452,96 @@ impl LibraryService {
             self.invalidate(Table::Tracks);
         }
         Ok(())
+    }
+
+    /// Blend remote play counts and timestamps into the local listening logs,
+    /// and push local plays that the remote server has not recorded yet.
+    async fn reconcile_play_history(
+        &self,
+        ctx: &JobCtx,
+        source: &server::source::ActiveSource,
+        src: &config::Source,
+        remote: &[server::source::RemotePlayRecord],
+        keep_keys: &[String],
+    ) {
+        const MAX_PUSH_PER_TRACK: u64 = 5;
+        const MAX_PUSH_PER_SYNC: usize = 50;
+
+        let local_before = self.db.play_history(src).await.unwrap_or_default();
+
+        if !remote.is_empty() {
+            let records: Vec<db::PlayRecord> = remote
+                .iter()
+                .map(|r| db::PlayRecord {
+                    track_key: r.track_key.clone(),
+                    count: r.count,
+                    last_played_at: r.last_played_at,
+                })
+                .collect();
+            match self.db.merge_remote_play_history(src, &records).await {
+                Ok(changed) if changed > 0 => {
+                    self.invalidate(Table::Recents);
+                    self.invalidate(Table::Tracks);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not merge remote play history");
+                }
+            }
+        }
+
+        if local_before.is_empty() {
+            return;
+        }
+        let remote_counts: HashMap<&str, u64> = remote
+            .iter()
+            .map(|r| (r.track_key.as_str(), r.count))
+            .collect();
+        let present: HashSet<&str> = keep_keys.iter().map(String::as_str).collect();
+        let mut pushed = 0usize;
+
+        'outer: for record in &local_before {
+            if ctx.cancelled() || pushed >= MAX_PUSH_PER_SYNC {
+                break;
+            }
+            if !present.contains(record.track_key.as_str()) {
+                continue;
+            }
+            let remote_count = remote_counts
+                .get(record.track_key.as_str())
+                .copied()
+                .unwrap_or(0);
+            if record.count <= remote_count {
+                continue;
+            }
+            let delta = (record.count - remote_count).min(MAX_PUSH_PER_TRACK);
+            for _ in 0..delta {
+                if ctx.cancelled() || pushed >= MAX_PUSH_PER_SYNC {
+                    break 'outer;
+                }
+                match source
+                    .push_play(&record.track_key, record.last_played_at)
+                    .await
+                {
+                    Ok(true) => pushed += 1,
+                    Ok(false) => break 'outer,
+                    Err(error) => {
+                        tracing::debug!(
+                            %error,
+                            track = %record.track_key,
+                            "could not push local listen to remote server"
+                        );
+                        if matches!(
+                            error,
+                            server::source::SourceError::Auth
+                                | server::source::SourceError::Connectivity
+                        ) {
+                            break 'outer;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
     }
 }

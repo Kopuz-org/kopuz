@@ -61,12 +61,6 @@ impl ServerConn {
     }
 }
 
-/// Pull the id segment out of a `"service:id[:…]"` track path. Returns `None`
-/// for paths without an id or with an empty one.
-pub fn parse_item_id(path: &str) -> Option<&str> {
-    path.split(':').nth(1).filter(|s| !s.trim().is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,15 +89,6 @@ mod tests {
         let connection = ServerConn::resolve(&cfg("AudioCd", None, None)).unwrap();
         assert_eq!(connection.service, MusicService::AudioCd);
         assert!(connection.token.is_empty());
-    }
-
-    #[test]
-    fn parse_item_id_cases() {
-        assert_eq!(parse_item_id("jellyfin:abc"), Some("abc"));
-        assert_eq!(parse_item_id("x:abc:def"), Some("abc"));
-        assert_eq!(parse_item_id("nocolon"), None);
-        assert_eq!(parse_item_id("x:"), None);
-        assert_eq!(parse_item_id("x: "), None);
     }
 
     #[test]

@@ -73,6 +73,7 @@ fn smb_rescans_only_new_or_incomplete_tracks() {
     let file = TaggedFile::new(FileType::Flac, FileProperties::default(), Vec::new());
     let mut known = metadata("Album/known.flac", &file, 0);
     known.track.duration = 60;
+    known.track.bit_depth = 16;
     let incomplete = metadata("Album/incomplete.flac", &file, 0);
     let mut legacy = metadata("Album/legacy.flac", &file, 0);
     legacy.track.duration = 60;
@@ -101,7 +102,29 @@ fn smb_rescans_only_new_or_incomplete_tracks() {
 }
 
 #[test]
-fn smb_cover_indexing_uses_one_track_per_album_and_preserves_manual_covers() {
+fn smb_reads_lossless_tracks_stored_before_bit_depth_once() {
+    let file = TaggedFile::new(FileType::Flac, FileProperties::default(), Vec::new());
+    let mut stale = metadata("Album/stale.flac", &file, 0);
+    stale.track.duration = 60;
+    let mut read = metadata("Album/read.flac", &file, 0);
+    read.track.duration = 60;
+    read.track.bit_depth = 24;
+    let mut lossy = metadata("Album/lossy.mp3", &file, 0);
+    lossy.track.duration = 60;
+    lossy.track.album_id = stale.track.album_id.clone();
+    let library = reader::Library {
+        albums: vec![stale.album],
+        tracks: vec![stale.track, read.track, lossy.track],
+        ..Default::default()
+    };
+    let paths = ["Album/stale.flac", "Album/read.flac", "Album/lossy.mp3"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(scan_candidates(paths, &library), ["Album/stale.flac"]);
+}
+
+#[test]
+fn smb_cover_indexing_lists_each_albums_tracks_and_preserves_manual_covers() {
     let file = TaggedFile::new(FileType::Flac, FileProperties::default(), Vec::new());
     let first = metadata("Album/01.flac", &file, 0);
     let second = metadata("Album/02.flac", &file, 0);
@@ -110,7 +133,7 @@ fn smb_cover_indexing_uses_one_track_per_album_and_preserves_manual_covers() {
     let tracks = vec![first.track, second.track, manual.track];
     let candidates = cover_candidates(&[first.album, manual.album], &tracks);
     assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].1, "Album/01.flac");
+    assert_eq!(candidates[0].1, ["Album/01.flac", "Album/02.flac"]);
 }
 
 struct MeasuredStream {

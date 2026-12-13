@@ -83,6 +83,10 @@ impl MediaSource for SpotifySource {
             explicit_flags: false,
             watch_history: false,
             complete_play_history: false,
+            ratings: false,
+            artist_info: false,
+            radio_stations: false,
+            sonic_path: false,
             library_actions: LibraryActions::NONE,
         }
     }
@@ -183,6 +187,8 @@ impl MediaSource for SpotifySource {
             albums,
             tracks,
             artists: Vec::new(),
+            track_stats: Vec::new(),
+            play_history: Vec::new(),
         })
     }
 
@@ -232,5 +238,10 @@ impl MediaSource for SpotifySource {
         _position: usize,
     ) -> Result<(), SourceError> {
         Err(SourceError::unsupported("playlist remove"))
+    }
+
+    async fn remote_listens(&self) -> Result<Vec<super::RemoteListen>, SourceError> {
+        let token = self.token()?;
+        crate::spotify::api::recently_played(token).await
     }
 }

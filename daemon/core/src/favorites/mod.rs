@@ -39,6 +39,7 @@ pub struct FavoritesService {
     flight: Mutex<Flight>,
     /// Syncs started so far; the one running is this number.
     started: AtomicU64,
+    recovery: crate::sources::SessionRepair,
 }
 
 /// How much a sync imports after it pushes what is pending.
@@ -73,7 +74,12 @@ impl FavoritesService {
                 outcome: Ok(()),
             }),
             started: AtomicU64::new(0),
+            recovery: crate::sources::SessionRepair::new(),
         })
+    }
+
+    pub fn attach_sources(&self, sources: &Arc<crate::SourceService>) {
+        let _ = self.recovery.set(Arc::downgrade(sources));
     }
 
     fn active_source(&self) -> server::source::ActiveSource {
@@ -210,12 +216,6 @@ impl FavoritesService {
         Ok(())
     }
 
-    /// Ask the reconciler to run soon without the after-mutation marker
-    /// (the app window regained focus).
-    pub fn nudge_activate(&self) {
-        self.nudge.notify_one();
-    }
-
     /// Push what is pending, then import what the remote holds. Both halves
     /// are one job because a caller only ever wants "make these agree", and
     /// pushing after importing would fight the epoch sweep.
@@ -260,7 +260,8 @@ impl FavoritesService {
             };
             ctx.progress(phase, None, None, None);
         }
-        let reconciled = self.reconcile(reason).await;
+        let reconciled =
+            crate::sources::recovering_through(&self.recovery, || self.reconcile(reason)).await;
         let pulled = match import {
             Import::Always => self.pull(ctx, true).await,
             Import::UnlessRecent if self.imported_recently(&config, &source).await => Ok(false),

@@ -22,6 +22,12 @@ pub fn offline() -> bool {
 /// stream, which reqwest reports only as "error sending request".
 const MAX_RESPONSE_HEADER_BYTES: u32 = 256 * 1024;
 
+/// Idle connections kept per host, and for how long. reqwest keeps every one
+/// for 90 seconds by default, so a burst of requests to an HTTP/1.1 server
+/// holds that many sockets open long after it ends.
+const MAX_IDLE_PER_HOST: usize = 16;
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A client builder on rustls, kept off the internet in offline mode.
 pub fn builder() -> reqwest::ClientBuilder {
     internet_builder().dns_resolver(Arc::new(OfflineGate))
@@ -32,6 +38,8 @@ pub fn internet_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_rustls()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
 }
 
 /// A rustls client with reqwest's defaults; panics where `reqwest::Client::new` would.
@@ -42,12 +50,17 @@ pub fn client() -> reqwest::Client {
     }
 }
 
-/// A blocking client builder on rustls.
-pub fn blocking_builder() -> reqwest::blocking::ClientBuilder {
+fn internet_blocking_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .tls_backend_rustls()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
-        .dns_resolver(Arc::new(OfflineGate))
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
+}
+
+/// A blocking client builder on rustls.
+pub fn blocking_builder() -> reqwest::blocking::ClientBuilder {
+    internet_blocking_builder().dns_resolver(Arc::new(OfflineGate))
 }
 
 /// A client builder on the platform's TLS (OpenSSL on Linux), for servers that reset rustls's handshake.
@@ -56,6 +69,8 @@ pub fn native_tls_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_backend_native()
         .http2_max_header_list_size(MAX_RESPONSE_HEADER_BYTES)
+        .pool_max_idle_per_host(MAX_IDLE_PER_HOST)
+        .pool_idle_timeout(IDLE_TIMEOUT)
         .dns_resolver(Arc::new(OfflineGate))
 }
 
@@ -91,7 +106,9 @@ pub fn within(reach: &dyn Reach, url: &reqwest::Url) -> bool {
 }
 
 fn local_or_unspecified(ip: IpAddr) -> bool {
-    ip.is_unspecified() || local_ip(ip)
+    ip.is_unspecified()
+        || matches!(ip, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some_and(|v4| v4.is_unspecified()))
+        || local_ip(ip)
 }
 
 /// [`builder`], or with `guard` one whose every redirect and every name it
@@ -109,8 +126,7 @@ pub fn guarded_builder(guard: Option<Guard>) -> reqwest::ClientBuilder {
 pub fn guarded_blocking_builder(guard: Option<Guard>) -> reqwest::blocking::ClientBuilder {
     match guard {
         None => blocking_builder(),
-        Some(guard) => reqwest::blocking::Client::builder()
-            .tls_backend_rustls()
+        Some(guard) => internet_blocking_builder()
             .dns_resolver(Arc::new(GuardedGate(Arc::clone(&guard))))
             .redirect(held_to(guard)),
     }
