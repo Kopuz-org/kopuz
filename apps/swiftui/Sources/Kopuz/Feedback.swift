@@ -164,7 +164,21 @@ final class Playback {
     /// Play an album, playlist, artist or genre from its song at `index`, one of `tracks`.
     func play(row index: Int, of tracks: [Track], from context: Kopuz_V1_QueueContext, at position: Int? = nil) {
         guard tracks.indices.contains(index) else { return }
-        play(.track(tracks[index].key), context, at: position ?? index)
+        guard case .playlist = context.kind else {
+            play(.track(tracks[index].key), context, at: position ?? index)
+            return
+        }
+        run(.track(tracks[index].key), shuffle: false) { [daemon] in
+            if daemon.context == context,
+               let queue = try? await daemon.api?.getQueueSnapshot(.init()),
+               queue.matches(context, tracks: tracks) {
+                let done = await daemon.perform { try await $0.editQueue(.with {
+                    $0.jumpPhysical = .with { $0.index = UInt32(index) }
+                }) }
+                return done == nil ? nil : []
+            }
+            return await daemon.start(context, at: position ?? index) ? [] : nil
+        }
     }
 
     /// Play a source's album or playlist: its songs as the source lists them.
@@ -272,6 +286,16 @@ extension Playback.State {
 }
 
 extension Kopuz_V1_QueueSnapshot {
+    func matches(_ source: Kopuz_V1_QueueContext, tracks: [Track]) -> Bool {
+        hasContext && context == source && holds(tracks.map(\.key))
+    }
+
+    var physicalIndex: Int? {
+        guard hasPosition, items.indices.contains(Int(position)) else { return nil }
+        let row = shuffleOrder.count == items.count ? Int(shuffleOrder[Int(position)]) : Int(position)
+        return items.indices.contains(row) ? row : nil
+    }
+
     /// Whether the queue is exactly `keys`, in the listing's own order however shuffle plays it.
     func holds(_ keys: [String]) -> Bool {
         guard !items.isEmpty, items.count == keys.count else { return false }

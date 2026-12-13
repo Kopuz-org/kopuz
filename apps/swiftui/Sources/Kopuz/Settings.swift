@@ -8,11 +8,26 @@ import SwiftUI
 final class Preferences {
     static let shared = Preferences()
 
-    private(set) var view: Kopuz_V1_ConfigView?
+    private(set) var view: Kopuz_V1_ConfigView? {
+        didSet {
+            if oldValue?.config.language != view?.config.language { Strings.useLanguage(config.language) }
+        }
+    }
     private(set) var error: String?
     private var daemon: Daemon { .shared }
 
     var config: Kopuz_V1_Config { view?.config ?? .init() }
+
+    var outputDeviceBinding: Binding<String> {
+        Binding(
+            get: { self.config.hasOutputDevice ? self.config.outputDevice : "" },
+            set: { id in
+                self.edit(.outputDevice(.with { if !id.isEmpty { $0.value = id } })) {
+                    if id.isEmpty { $0.clearOutputDevice() } else { $0.outputDevice = id }
+                }
+            }
+        )
+    }
 
     func load() async {
         guard let api = daemon.api else { return }
@@ -36,10 +51,14 @@ final class Preferences {
     }
 
     func edit(_ edit: Kopuz_V1_ConfigEdit.OneOf_Edit, apply: (inout Kopuz_V1_Config) -> Void = { _ in }) {
+        editAll([edit], apply: apply)
+    }
+
+    func editAll(_ edits: [Kopuz_V1_ConfigEdit.OneOf_Edit], apply: (inout Kopuz_V1_Config) -> Void = { _ in }) {
         if view != nil { apply(&view!.config) }
         Task {
             let report = await daemon.perform { api in
-                try await api.editConfig(.with { $0.edits = [.with { $0.edit = edit }] })
+                try await api.editConfig(.with { $0.edits = edits.map { edit in .with { $0.edit = edit } } })
             }
             guard let report else {
                 await load()
@@ -78,18 +97,21 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("General", systemImage: "gearshape", value: "general") { GeneralSettings() }
-            Tab("Playback", systemImage: "play.circle", value: "playback") { PlaybackSettings() }
+            Group {
+                Tab(fluent("general"), systemImage: "gearshape", value: "general") { GeneralSettings() }
+                Tab(fluent("appearance"), systemImage: "paintpalette", value: "appearance") { AppearanceSettings() }
+                Tab(fluent("playback_extras"), systemImage: "play.circle", value: "playback") { PlaybackSettings() }
+            }
             Tab("Sound", systemImage: "slider.vertical.3", value: "sound") { SoundSettings() }
-            Tab("Lyrics", systemImage: "quote.bubble", value: "lyrics") { LyricsSettings() }
-            Tab("Sources", systemImage: "music.note.house", value: "sources") { SourcesSettings() }
-            Tab("Account", systemImage: "person.crop.circle", value: "account") { AccountSettings() }
+            Tab(fluent("lyrics"), systemImage: "quote.bubble", value: "lyrics") { LyricsSettings() }
+            Tab(fluent("sources"), systemImage: "music.note.house", value: "sources") { SourcesSettings() }
+            Tab(fluent("source_account"), systemImage: "person.crop.circle", value: "account") { AccountSettings() }
             Tab("Integrations", systemImage: "link", value: "integrations") { IntegrationsSettings() }
-            Tab("Plugins", systemImage: "puzzlepiece.extension", value: "plugins") { PluginsSettings() }
+            Tab(fluent("plugins"), systemImage: "puzzlepiece.extension", value: "plugins") { PluginsSettings() }
             Tab("Shortcuts", systemImage: "keyboard", value: "shortcuts") { ShortcutsSettings() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
         }
-        .frame(width: 640)
+        .frame(width: 820)
         .overlay {
             if !daemon.connected {
                 ContentUnavailableView("Kopuz Isn't Running", systemImage: "bolt.horizontal.circle", description: Text("Settings appear once the app connects to its music service."))
@@ -110,6 +132,7 @@ struct SettingsForm<Content: View>: View {
     var body: some View {
         Form { content }
             .formStyle(.grouped)
+            .buttonStyle(.bordered)
             .frame(minHeight: 460, idealHeight: 560)
     }
 }
@@ -341,7 +364,8 @@ private struct UpdateRow: View {
             Text(version.isEmpty ? "Kopuz" : "Kopuz \(version)")
             Text(statusText)
         }
-        .task {
+        .task(id: daemon.connected) {
+            guard daemon.connected else { return }
             if let status = await daemon.perform({ try await $0.getStatus(.init()) }) {
                 version = status.version
             }
@@ -381,14 +405,7 @@ private struct PlaybackSettings: View {
         let config = preferences.config
         SettingsForm {
             Section("Output") {
-                Picker("Output device", selection: Binding(
-                    get: { config.hasOutputDevice ? config.outputDevice : "" },
-                    set: { id in
-                        preferences.edit(.outputDevice(.with { if !id.isEmpty { $0.value = id } })) {
-                            if id.isEmpty { $0.clearOutputDevice() } else { $0.outputDevice = id }
-                        }
-                    }
-                )) {
+                Picker("Output device", selection: preferences.outputDeviceBinding) {
                     Text("System Default").tag("")
                     Divider()
                     ForEach(devices, id: \.id) { device in
@@ -809,6 +826,7 @@ private struct AdvancedSettings: View {
     var body: some View {
         let config = preferences.config
         SettingsForm {
+            RadioRegistries()
             Section {
                 LabeledContent("Address") {
                     TextField("Address", text: $listen, prompt: Text("Off"))
@@ -825,22 +843,13 @@ private struct AdvancedSettings: View {
             }
             Section("Kopuz Hub") {
                 LabeledContent("Server") {
-                    TextField("Server", text: $hub, prompt: Text("https://hub.kopuz.moe"))
+                    TextField("Server", text: $hub, prompt: Text("https://public-sync.kopuz.moe"))
                         .labelsHidden()
                         .frame(width: 260)
                         .onSubmit { preferences.edit(.hubURL(hub)) { $0.hubURL = hub } }
                 }
                 .setting(.hubURL)
-                Toggle("Sync favorites and playlists", isOn: Binding(
-                    get: { config.hubSyncEnabled },
-                    set: { value in preferences.edit(.hubSyncEnabled(value)) { $0.hubSyncEnabled = value } }
-                ))
-                .setting(.hubSyncEnabled)
-                Toggle("Allow remote control from other devices", isOn: Binding(
-                    get: { config.hubRemoteControlEnabled },
-                    set: { value in preferences.edit(.hubRemoteControlEnabled(value)) { $0.hubRemoteControlEnabled = value } }
-                ))
-                .setting(.hubRemoteControlEnabled)
+                HubControls()
             }
             Section("Diagnostics") {
                 Toggle(isOn: preferences.binding(\.tracingEnabled) { .tracingEnabled($0) }) {

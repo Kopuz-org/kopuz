@@ -9,6 +9,24 @@ struct TrackRows: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let tracks: [Track]
+    var playlistID: String?
+    @State private var queuedRow: Int?
+
+    private struct QueueKey: Equatable {
+        let playlist: String
+        let revision: UInt64
+        let index: UInt32?
+        let epoch: Int
+        let context: Kopuz_V1_QueueContext?
+        let keys: [String]
+    }
+
+    private var queueKey: QueueKey? {
+        playlistID.map {
+            QueueKey(playlist: $0, revision: daemon.queueRevision, index: daemon.queueIndex,
+                     epoch: daemon.queueEpoch, context: daemon.context, keys: tracks.map(\.key))
+        }
+    }
     var numbered = false
     var showsAlbum = true
     /// Hairlines between rows, inset from the number or cover column, as Music draws album lists.
@@ -28,6 +46,7 @@ struct TrackRows: View {
                 TrackRow(
                     track: track,
                     index: index,
+                    inPlayingList: playlistID == nil || queuedRow == index,
                     numbered: numbered,
                     showsAlbum: showsAlbum,
                     separator: separators && index < tracks.count - 1,
@@ -37,6 +56,15 @@ struct TrackRows: View {
                     play(index)
                 }
             }
+        }
+        .task(id: queueKey) {
+            guard let playlistID else { return }
+            queuedRow = nil
+            let context = Kopuz_V1_QueueContext.playlist(playlistID)
+            guard daemon.context == context,
+                  let queue = try? await daemon.api?.getQueueSnapshot(.init()),
+                  !Task.isCancelled, queue.matches(context, tracks: tracks) else { return }
+            queuedRow = queue.physicalIndex
         }
     }
 
@@ -55,6 +83,7 @@ struct TrackRow: View {
     private var shell: Shell { .shared }
     let track: Track
     let index: Int
+    var inPlayingList = true
     var numbered = false
     var showsAlbum = true
     var separator = false
@@ -67,7 +96,7 @@ struct TrackRow: View {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
-    private var current: Bool { daemon.track?.key == track.key }
+    private var current: Bool { inPlayingList && daemon.track?.key == track.key }
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
     private static let leadingWidth: CGFloat = 36
@@ -570,6 +599,13 @@ struct ActionButtonStyle: ButtonStyle {
 }
 
 private struct ActionButtonBody: View {
+    @Environment(\.playerAccent) private var accent
+
+    private var labelColor: Color {
+        guard let accent else { return .white }
+        return ThemeColors.scheme(accent) == .light ? .black : .white
+    }
+
     let configuration: ButtonStyleConfiguration
     let prominent: Bool
     let circle: Bool
@@ -580,7 +616,7 @@ private struct ActionButtonBody: View {
         configuration.label
             .labelStyle(ActionLabelStyle(iconOnly: circle))
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(prominent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .foregroundStyle(prominent ? AnyShapeStyle(labelColor) : AnyShapeStyle(.primary))
             .padding(.horizontal, circle ? 0 : 16)
             .frame(width: circle ? ActionButtonStyle.height : nil, height: ActionButtonStyle.height)
             .modifier(ActionButtonBacking(prominent: prominent))
@@ -604,11 +640,12 @@ private struct ActionLabelStyle: LabelStyle {
 }
 
 private struct ActionButtonBacking: ViewModifier {
+    @Environment(\.playerAccent) private var accent
     let prominent: Bool
 
     func body(content: Content) -> some View {
         if prominent {
-            content.background(Color.accentColor, in: .capsule)
+            content.background(accent ?? Color.accentColor, in: .capsule)
         } else if #available(macOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: .capsule)
         } else {

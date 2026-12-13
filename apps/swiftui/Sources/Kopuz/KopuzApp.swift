@@ -53,6 +53,7 @@ struct KopuzApp: App {
     var body: some Scene {
         Window("Kopuz", id: "main") {
             ContentView()
+                .modifier(AppAppearance())
                 .modifier(LinkHandler())
                 .frame(minWidth: 900, minHeight: 560)
                 .frame(idealWidth: 1280, idealHeight: 800)
@@ -64,6 +65,7 @@ struct KopuzApp: App {
             InspectorCommands()
             CommandMenu("Controls") {
                 Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
+                Button("Stop") { daemon.stop() }.disabled(daemon.track == nil)
                 item(.next)
                 item(.previous)
                 item(.seekForward)
@@ -129,6 +131,7 @@ struct KopuzApp: App {
 
         Settings {
             SettingsView()
+                .modifier(AppLanguage())
         }
     }
 

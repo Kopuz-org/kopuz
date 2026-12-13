@@ -8,19 +8,19 @@ enum Destination: Hashable {
 
     var title: LocalizedStringKey {
         switch self {
-        case .home: "Home"
-        case .artists: "Artists"
-        case .albums: "Albums"
-        case .library: "Songs"
-        case .favorites: "Favorites"
-        case .playlists: "All Playlists"
-        case .discover: "Discover"
-        case .radio: "Radio"
+        case .home: LocalizedStringKey(fluent("home"))
+        case .artists: LocalizedStringKey(fluent("artists"))
+        case .albums: LocalizedStringKey(fluent("albums"))
+        case .library: LocalizedStringKey(fluent("search_filter_songs"))
+        case .favorites: LocalizedStringKey(fluent("favorites"))
+        case .playlists: LocalizedStringKey(fluent("playlists"))
+        case .discover: LocalizedStringKey(fluent("discover"))
+        case .radio: LocalizedStringKey(fluent("radio"))
         case .genres: "Genres"
         case .stats: "Listening"
-        case .downloads: "Downloads"
+        case .downloads: LocalizedStringKey(fluent("downloads"))
         case .folders: "Folders"
-        case .playlist: "Playlist"
+        case .playlist: LocalizedStringKey(fluent("pinned_playlist"))
         }
     }
 

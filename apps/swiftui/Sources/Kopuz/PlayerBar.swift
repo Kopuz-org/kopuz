@@ -252,7 +252,7 @@ private struct Extras: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            if daemon.capabilities.externalDevices && volume {
+            if daemon.deviceSource != nil && volume {
                 ExternalDevicesMenu()
             }
             paneButton(.lyrics)

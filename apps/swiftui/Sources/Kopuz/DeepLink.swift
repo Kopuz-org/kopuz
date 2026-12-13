@@ -106,7 +106,7 @@ struct LinkHandler: ViewModifier {
             case .page(let destination): shell.select(destination)
             case .detail(let route): shell.open(route)
             case .settings(let tab):
-                if let tab, ["general", "playback", "sound", "lyrics", "sources", "account", "integrations",
+                if let tab, ["general", "appearance", "playback", "sound", "lyrics", "sources", "account", "integrations",
                              "plugins", "shortcuts", "advanced"].contains(tab) {
                     UserDefaults.standard.set(tab, forKey: "settings.tab")
                 }

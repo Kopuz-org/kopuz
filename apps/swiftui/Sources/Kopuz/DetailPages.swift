@@ -581,6 +581,7 @@ struct PlaylistPage: View {
                 ) { tracks in
                     TrackRows(
                         tracks: tracks,
+                        playlistID: id,
                         remove: editable ? { remove(at: $0) } : nil,
                         move: daemon.capabilities.playlists == .reorder ? { move(from: $0, to: $1) } : nil,
                         deletable: true

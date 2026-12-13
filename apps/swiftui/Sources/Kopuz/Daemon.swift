@@ -167,6 +167,9 @@ final class Daemon {
         case .libraryInvalidated(let invalidated):
             generations[invalidated.table, default: 0] += 1
             switch invalidated.table {
+            case .hub: await Hub.shared.load()
+            case .servers: await loadSources()
+            case .plugins: await Plugins.shared.load()
             case .favorites: await loadFavorites()
             case .playlists: await loadPlaylists()
             default: break
@@ -305,21 +308,23 @@ final class Daemon {
         folders = answer.folders
     }
 
-    /// `KOPUZD`, else a kopuzd beside this binary, the way `client::launch` looks; then the one the
-    /// installed Kopuz app ships, so this app runs on a Mac that has Kopuz; else the one on `PATH`.
+    nonisolated static func bundledDaemon(in directory: URL) -> URL? {
+        let helper = directory.deletingLastPathComponent()
+            .appendingPathComponent("Helpers/Kopuz.app/Contents/MacOS/kopuzd")
+        return [helper, directory.appendingPathComponent("kopuzd")].first {
+            FileManager.default.isExecutableFile(atPath: $0.path)
+        }
+    }
+
     private nonisolated static func startDaemon() {
-        let environment = ProcessInfo.processInfo.environment
         let process = Process()
-        let beside = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("kopuzd")
+        let local = Bundle.main.executableURL?.deletingLastPathComponent()
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "moe.kopuz.kopuz")?
-            .appendingPathComponent("Contents/MacOS/kopuzd")
-        let executable = { (url: URL?) in url.map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false }
-        if let program = environment["KOPUZD"], !program.isEmpty {
+            .appendingPathComponent("Contents/MacOS")
+        if let program = ProcessInfo.processInfo.environment["KOPUZD"], !program.isEmpty {
             process.executableURL = URL(fileURLWithPath: program)
-        } else if executable(beside) {
-            process.executableURL = beside
-        } else if executable(installed) {
-            process.executableURL = installed
+        } else if let program = local.flatMap(bundledDaemon) ?? installed.flatMap(bundledDaemon) {
+            process.executableURL = program
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["kopuzd"]
@@ -330,6 +335,8 @@ final class Daemon {
         process.standardError = nil
         try? process.run()
     }
+
+    func stop() { send { try await $0.stop(.init()) } }
 
     func toggle() {
         if track != nil { playing.toggle() }
@@ -349,6 +356,11 @@ final class Daemon {
     func skip(by seconds: TimeInterval) {
         guard let track, track.seekable, duration > 0 else { return }
         seek(to: min(max(0, position() + seconds), duration))
+    }
+
+    func setVersion(_ version: Kopuz_V1_TrackVersion) {
+        guard capabilities.musicVideos, track?.counterpart.version == version else { return }
+        send { try await $0.setVersion(.with { $0.version = version }) }
     }
 
     func setSpeed(_ speed: Double) {

@@ -38,15 +38,34 @@ func localLibraryRoundTrip() async throws {
     let api = try #require(player.api)
     let song = music.appendingPathComponent("Silence.wav")
     try silentWave().write(to: song)
-    let source = try await api.upsertSource(.with {
+    let draft = Kopuz_V1_SourceDraft.with {
         $0.service = "folders"
         $0.name = "Tests"
         $0.values = [.with { $0.key = "directories"; $0.value = "[\"\(music.path)\"]" }]
-    })
+    }
+    let probe = try await api.probeSourceDraft(draft)
+    let folder = try #require(probe.folders.folders.first)
+    #expect(folder.exists && folder.readable)
+    #expect(folder.audioFiles == 1)
+    let source = try await api.upsertSource(draft)
     _ = try await api.selectSource(.with { $0.id = source.id })
     _ = try await api.startJob(.with { $0.kind = .scan })
     try await eventually { try await api.getTracks(.init()).total == 1 }
     let track = try #require(try await api.getTracks(.init()).items.first)
+    _ = try await api.getAlbumLetters(.init())
+    _ = try await api.getArtistLetters(.init())
+    _ = try await api.getStats(.init())
+    _ = try await api.getTopGenre(.init())
+    let report = try await api.editConfig(.with {
+        $0.edits = [
+            .with { $0.language = "tr" },
+            .with { $0.customThemes.put.name = "custom-test"; $0.customThemes.put.theme.name = "Test"; $0.customThemes.put.theme.vars = ThemeColors.builtIns[0].vars },
+            .with { $0.theme = "custom-test" },
+        ]
+    })
+    #expect(report.view.config.language == "tr")
+    #expect(report.view.config.customThemes["custom-test"]?.name == "Test")
+    #expect(report.view.config.theme == "custom-test")
     let input = PlaylistInput(url: music.appendingPathComponent("List.m3u8"), data: Data("Silence.wav\n".utf8))
     let result = try await input.send(to: api)
     #expect(result.matched == 1)
@@ -55,6 +74,8 @@ func localLibraryRoundTrip() async throws {
     try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
     player.play(.playlist(result.id))
     try await eventually { player.track?.key == track.key }
+    let queue = try await api.getQueueSnapshot(.init())
+    #expect(queue.matches(.playlist(result.id), tracks: [track]))
     player.setSpeed(1.25)
     try await eventually { player.speed == 1.25 }
     player.toggleMute()
@@ -63,6 +84,11 @@ func localLibraryRoundTrip() async throws {
     try await eventually { try await api.getPlayerState(.init()).volume == 0.25 }
     _ = try await api.pause(.init())
     try await eventually { !player.playing }
+    player.stop()
+    try await eventually {
+        if case .stopped = player.state.intent.kind { return player.position() == 0 }
+        return false
+    }
 }
 
 private func silentWave() -> Data {

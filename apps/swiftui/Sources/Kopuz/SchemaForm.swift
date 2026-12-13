@@ -45,13 +45,14 @@ struct SchemaFields: View {
     let fields: [FieldSpec]
     @Binding var answers: FormAnswers
     var problems: [String: String] = [:]
+    var remote: Source?
 
     var body: some View {
         let shown = fields.filter(answers.visible)
         ForEach(sections(shown), id: \.title) { section in
             Section {
                 ForEach(section.fields, id: \.key) { field in
-                    SchemaField(field: field, value: $answers[field.key], problem: problems[field.key])
+                    SchemaField(field: field, value: $answers[field.key], problem: problems[field.key], remote: remote)
                 }
             } header: {
                 if !section.title.isEmpty { Text(section.title) }
@@ -75,6 +76,7 @@ private struct SchemaField: View {
     let field: FieldSpec
     @Binding var value: String
     let problem: String?
+    let remote: Source?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -128,7 +130,7 @@ private struct SchemaField: View {
                 }
             }
         case .directories:
-            FolderListField(label: label, value: $value)
+            FolderListField(label: label, value: $value, remote: remote)
         case .choice where field.kind.custom:
             LabeledContent(label) {
                 HStack(spacing: 6) {
@@ -179,6 +181,8 @@ private struct SchemaField: View {
 private struct FolderListField: View {
     let label: String
     @Binding var value: String
+    let remote: Source?
+    @State private var browsing = false
     @State private var selection: String?
 
     private var paths: [String] {
@@ -202,9 +206,19 @@ private struct FolderListField: View {
             }
             HStack(spacing: 0) {
                 Button {
+                    if remote != nil { browsing = true; return }
                     store(paths + chooseFolders(multiple: true).filter { !paths.contains($0) })
                 } label: {
                     Image(systemName: "plus").frame(width: 22, height: 18)
+                }
+                .accessibilityLabel("Add Folder")
+                .disabled(remote.map { !$0.active || !$0.authenticated } ?? false)
+                .sheet(isPresented: $browsing) {
+                    if let remote {
+                        SourceFolderBrowser(source: remote.id) { path in
+                            if !paths.contains(path) { store(paths + [path]) }
+                        }
+                    }
                 }
                 Button {
                     store(paths.filter { $0 != selection })
@@ -212,6 +226,7 @@ private struct FolderListField: View {
                 } label: {
                     Image(systemName: "minus").frame(width: 22, height: 18)
                 }
+                .accessibilityLabel("Remove Folder")
                 .disabled(selection == nil)
             }
             .buttonStyle(.borderless)

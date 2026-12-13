@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import KopuzProto
 
 /// The daemon names labels by their key in the shared Fluent catalogs (`apps/common/i18n`), so
@@ -16,7 +18,65 @@ func fluentIfKey(_ text: String) -> String {
 }
 
 enum Strings {
-    private static let table: [String: String] = load()
+    private final class Catalog: Observable, Sendable {
+        private let registrar = ObservationRegistrar()
+        private let messages = Mutex(parse(catalog("en") ?? ""))
+        var table: [String: String] {
+            get {
+                registrar.access(self, keyPath: \.table)
+                return messages.withLock { $0 }
+            }
+            set {
+                registrar.withMutation(of: self, keyPath: \.table) {
+                    messages.withLock { $0 = newValue }
+                }
+            }
+        }
+    }
+    private static let current = Catalog()
+    private static var table: [String: String] { current.table }
+
+    static let directory: URL = {
+        if let url = Bundle.main.url(forResource: "locales", withExtension: nil) { return url }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../common/i18n/locales").standardizedFileURL
+    }()
+
+    static let languages: [String: String] = {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var names: [String: String] = [:]
+        for file in files where file.pathExtension == "ftl" {
+            let code = file.deletingPathExtension().lastPathComponent
+            let line = catalog(code)?.split(separator: "\n").first { $0.hasPrefix("language-name = ") }
+            names[code] = line.map { String($0.dropFirst("language-name = ".count)) } ?? code
+        }
+        return names
+    }()
+
+    static func language(for locale: String) -> String? {
+        let bare = locale.prefix { $0 != "." && $0 != "@" }.lowercased()
+        let parts = bare.split { $0 == "-" || $0 == "_" }
+        guard let first = parts.first else { return nil }
+        let code = first == "el" ? "gr" : String(first)
+        let codes = languages.keys.sorted()
+        if let region = parts.dropFirst().last,
+           let match = codes.first(where: { $0.lowercased() == "\(code)-\(region)" }) { return match }
+        if codes.contains(code) { return code }
+        return parts.count == 1 ? codes.first { $0.hasPrefix(code + "-") } : nil
+    }
+
+    @MainActor private(set) static var selected = "en"
+
+    @MainActor static func useLanguage(_ saved: String) {
+        let code = (saved.isEmpty || saved == "auto"
+            ? Locale.preferredLanguages.lazy.compactMap(language(for:)).first
+            : language(for: saved)) ?? "en"
+        guard code != selected else { return }
+        selected = code
+        var merged = parse(catalog("en") ?? "")
+        if code != "en" { merged.merge(parse(catalog(code) ?? "")) { _, localized in localized } }
+        current.table = merged
+    }
 
     static func contains(_ key: String) -> Bool { table[key] != nil }
 
@@ -25,32 +85,8 @@ enum Strings {
         return render(pattern, arguments)
     }
 
-    private static func load() -> [String: String] {
-        var merged = parse(catalog("en") ?? "")
-        for language in Locale.preferredLanguages {
-            let tag = Locale(identifier: language)
-            let code = tag.language.languageCode?.identifier ?? language
-            let regional = [code, tag.region?.identifier].compactMap { $0 }.joined(separator: "-")
-            let candidates: [String] = [language, regional, code]
-            if let text = candidates.lazy.compactMap({ (name: String) in catalog(name) }).first {
-                merged.merge(parse(text)) { _, localized in localized }
-                break
-            }
-        }
-        return merged
-    }
-
-    /// The bundled catalog, or the repository's own when running from a build directory.
     private static func catalog(_ language: String) -> String? {
-        if let url = Bundle.main.url(forResource: language, withExtension: "ftl", subdirectory: "locales"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
-            return text
-        }
-        let repository = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .appendingPathComponent("../../../common/i18n/locales/\(language).ftl")
-            .standardizedFileURL
-        return try? String(contentsOf: repository, encoding: .utf8)
+        try? String(contentsOf: directory.appendingPathComponent(language + ".ftl"), encoding: .utf8)
     }
 
     private static func parse(_ text: String) -> [String: String] {

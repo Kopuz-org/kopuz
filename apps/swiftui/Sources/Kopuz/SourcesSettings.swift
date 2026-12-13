@@ -148,6 +148,11 @@ private struct SourceDetail: View {
     @State private var signingIn = false
     @State private var testing = false
     @State private var report: [String]?
+    @State private var browserAvailable = true
+
+    private var signInKind: Kopuz_V1_SignInKind {
+        source.signIn == .none || source.state == .authExpired ? source.reauth : source.signIn
+    }
 
     init(source: Source) {
         self.source = source
@@ -175,12 +180,18 @@ private struct SourceDetail: View {
                         Text(line).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if source.signIn != .none, source.signIn != .unspecified {
+                if signInKind != .none, signInKind != .unspecified {
                     LabeledContent("Account") {
                         if source.authenticated && source.state != .authExpired {
                             Button("Sign Out") { signOut() }
                         } else {
                             Button("Sign In…") { signIn() }
+                                .disabled(signInKind == .browser && !browserAvailable)
+                                .task(id: signInKind) {
+                                    guard signInKind == .browser else { return }
+                                    browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+                                }
+                            if signInKind == .browser && !browserAvailable { Text("Browser unavailable") }
                         }
                     }
                 }
@@ -192,7 +203,8 @@ private struct SourceDetail: View {
                 SourceStorage(source: source)
             }
             if !source.settings.isEmpty {
-                SchemaFields(fields: source.settings, answers: $answers)
+                SchemaFields(fields: source.settings, answers: $answers,
+                             remote: source.capabilities.browseFolders ? source : nil)
                 Section {
                     HStack {
                         Spacer()
@@ -226,8 +238,7 @@ private struct SourceDetail: View {
     }
 
     private func signIn() {
-        let kind = source.state == .authExpired && source.reauth != .unspecified ? source.reauth : source.signIn
-        if kind == .password {
+        if signInKind == .password {
             signingIn = true
         } else {
             Task {
@@ -264,6 +275,9 @@ private struct SourceDetail: View {
                     }
                     return "\(mark) \(step)\(check.detail.isEmpty ? "" : ": \(check.detail)")"
                 }
+            }
+            if await daemon.perform({ try await $0.validateSource(.with { $0.id = source.id }) }) != nil {
+                await daemon.loadSources()
             }
             testing = false
         }
@@ -342,6 +356,7 @@ struct AddSourceSheet: View {
     @State private var answers = FormAnswers()
     @State private var problems: [Kopuz_V1_Problem] = []
     @State private var signIn: Kopuz_V1_SignInKind = .none
+    @State private var browserAvailable = true
     /// Problems wait until the form is edited, so an untouched form doesn't open in red.
     @State private var touched = false
     @State private var busy = false
@@ -372,7 +387,7 @@ struct AddSourceSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if service != nil {
-                    Button(signIn == .browser ? "Add and Sign In" : "Add") { submit() }
+                    Button(signIn == .browser && browserAvailable ? "Add and Sign In" : "Add") { submit() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(busy || (touched && !problems.isEmpty))
                 }
@@ -456,6 +471,10 @@ struct AddSourceSheet: View {
                 TextField("Name", text: $name, prompt: Text(service.name.string))
             }
             SchemaFields(fields: service.fields, answers: $answers, problems: touched ? fieldProblems : [:])
+            if signIn == .browser && !browserAvailable {
+                Text("The music service can’t open a browser to sign in.")
+            }
+            DraftTest(draft: draft).id(draft).disabled(!problems.isEmpty)
             let general = problems.filter { !$0.hasField }
             if touched, !general.isEmpty {
                 Section {
@@ -467,11 +486,15 @@ struct AddSourceSheet: View {
             }
         }
         .formStyle(.grouped)
-        .task(id: answers) {
+        .task {
+            browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+        }
+        .task(id: draft) {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             if answers != FormAnswers(service.fields) { touched = true }
             if let check = await daemon.perform({ [draft] in try await $0.checkSourceDraft(draft) }) {
+                guard !Task.isCancelled else { return }
                 problems = check.problems
                 signIn = check.signIn
             }
@@ -506,7 +529,7 @@ struct AddSourceSheet: View {
         busy = true
         error = nil
         let draft = draft
-        let signIn = signIn
+        let signIn = browserAvailable ? signIn : .none
         Task {
             defer { busy = false }
             guard let api = daemon.api else { return }

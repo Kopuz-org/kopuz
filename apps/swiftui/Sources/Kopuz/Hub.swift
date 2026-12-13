@@ -2,6 +2,41 @@ import AppKit
 import KopuzProto
 import SwiftUI
 
+extension Kopuz_V1_Config {
+    /// Keep in step with config::is_public_hub, including its empty URL default.
+    var usesPublicHub: Bool {
+        let value = hubURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return true }
+        guard var host = URL(string: value)?.host?.lowercased() else { return false }
+        while host.last == "." { host.removeLast() }
+        return host == "public-sync.kopuz.moe"
+    }
+
+    var allowsRemoteControl: Bool {
+        usesPublicHub ? hubPublicRemoteControlEnabled : (!hasHubRemoteControlEnabled || hubRemoteControlEnabled)
+    }
+}
+
+struct HubControls: View {
+    private var preferences: Preferences { .shared }
+
+    var body: some View {
+        let config = preferences.config
+        Toggle(fluent("hub_sync_enabled"), isOn: preferences.binding(\.hubSyncEnabled) { .hubSyncEnabled($0) })
+            .setting(.hubSyncEnabled)
+        if config.usesPublicHub {
+            Toggle(fluent("hub_remote_control_enabled"),
+                   isOn: preferences.binding(\.hubPublicRemoteControlEnabled) { .hubPublicRemoteControlEnabled($0) })
+                .setting(.hubPublicRemoteControlEnabled)
+                .disabled(!config.hasHubPublicRemoteControlEnabled)
+        } else {
+            Toggle(fluent("hub_remote_control_enabled"),
+                   isOn: preferences.binding(\.hubRemoteControlEnabled) { .hubRemoteControlEnabled($0) })
+                .setting(.hubRemoteControlEnabled)
+        }
+    }
+}
+
 /// The Kopuz Hub account and the Jam room this device is in, kept where menus can see them.
 @MainActor
 @Observable
@@ -21,7 +56,7 @@ final class Hub {
     }
 
     func loadJam() async {
-        guard signedIn, let api = Daemon.shared.api else {
+        guard signedIn, !Preferences.shared.config.usesPublicHub, let api = Daemon.shared.api else {
             jam = .init()
             return
         }
@@ -77,10 +112,21 @@ struct AccountSettings: View {
 
     var body: some View {
         SettingsForm {
+            let central = Preferences.shared.config.usesPublicHub
+            Section {
+                HubControls()
+            } header: {
+                Text(central ? fluent("hub_public_title") : "Kopuz Hub")
+            } footer: {
+                if central { Text(fluent("hub_public_description")) }
+            }
             if let status = hub.status {
                 if status.signedIn {
                     SignedInSections(status: status)
-                    JamSection()
+                    if !central {
+                        HubPasskeys()
+                        JamSection()
+                    }
                 } else {
                     HubSignIn()
                 }
@@ -134,19 +180,23 @@ private struct HubSignIn: View {
         } header: {
             Text("Kopuz Hub")
         } footer: {
-            Text("An account syncs your favorites, playlists and history between devices, and lets you listen together in a Jam.")
-                .foregroundStyle(.secondary)
+            if !Preferences.shared.config.usesPublicHub {
+                Text("An account syncs your favorites, playlists and history between devices, and lets you listen together in a Jam.")
+                    .foregroundStyle(.secondary)
+            }
         }
-        Section("Or Continue With") {
-            HStack {
-                ForEach([Kopuz_V1_HubOauthProvider.apple, .google, .facebook], id: \.self) { provider in
-                    Button {
-                        oauth(provider)
-                    } label: {
-                        Label(provider.title, systemImage: provider.symbol)
-                            .frame(maxWidth: .infinity)
+        if !Preferences.shared.config.usesPublicHub {
+            Section("Or Continue With") {
+                HStack {
+                    ForEach([Kopuz_V1_HubOauthProvider.apple, .google, .facebook], id: \.self) { provider in
+                        Button {
+                            oauth(provider)
+                        } label: {
+                            Label(provider.title, systemImage: provider.symbol)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(working)
                     }
-                    .disabled(working)
                 }
             }
         }
@@ -225,7 +275,7 @@ private struct SignedInSections: View {
                 Spacer()
                 Button("Sign Out", action: signOut)
             }
-            if !status.user.linkedIdentities.isEmpty {
+            if !Preferences.shared.config.usesPublicHub, !status.user.linkedIdentities.isEmpty {
                 LabeledContent("Linked", value: status.user.linkedIdentities.map(\.provider.title).joined(separator: ", "))
             }
             LabeledContent("Server", value: status.hubURL)
@@ -283,7 +333,8 @@ private struct SignedInSections: View {
                     }
                 }
             } else {
-                Text("Your account key encrypts what syncs. Create one on your first device, then import its recovery code on the others.")
+                Text(Preferences.shared.config.usesPublicHub ? fluent("hub_public_key_missing")
+                     : "Your account key encrypts what syncs. Create one on your first device, then import its recovery code on the others.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -350,7 +401,13 @@ private struct SignedInSections: View {
             .padding(20)
             .frame(width: 380)
         }
-        .task { await load() }
+        .task(id: Preferences.shared.config.hubURL) {
+            await load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                if let updated = try? await daemon.api?.getHubSyncStatus(.init()) { sync = updated }
+            }
+        }
     }
 
     private func syncState(_ sync: Kopuz_V1_HubSyncStatus) -> String {
@@ -542,5 +599,47 @@ private struct JamSection: View {
             _ = await daemon.perform { try await $0.jamRemoveTrack(.with { $0.entryID = id }) }
             await hub.loadJam()
         }
+    }
+}
+
+private struct HubPasskeys: View {
+    @State private var keys: [Kopuz_V1_HubPasskeyInfo] = []
+    @State private var removing: Kopuz_V1_HubPasskeyInfo?
+    @State private var error: String?
+
+    var body: some View {
+        Section(fluent("hub_passkeys")) {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+            } else if keys.isEmpty {
+                Text(fluent("hub_no_passkeys")).foregroundStyle(.secondary)
+            }
+            ForEach(keys, id: \.id) { key in
+                LabeledContent(key.name) {
+                    Button("Remove…", role: .destructive) { removing = key }
+                }
+            }
+        }
+        .task(id: Hub.shared.status?.hubURL) { await load() }
+        .confirmationDialog("Remove this passkey?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }
+        ), presenting: removing) { key in
+            Button("Remove", role: .destructive) {
+                Task {
+                    do {
+                        _ = try await Daemon.shared.api?.hubDeletePasskey(.with { $0.passkeyID = key.id })
+                        await load()
+                    } catch { self.error = Daemon.describe(error) }
+                }
+            }
+        } message: { key in Text(key.name) }
+    }
+
+    private func load() async {
+        guard let api = Daemon.shared.api else { return }
+        do {
+            keys = try await api.hubListPasskeys(.init()).passkeys
+            error = nil
+        } catch { self.error = Daemon.describe(error) }
     }
 }

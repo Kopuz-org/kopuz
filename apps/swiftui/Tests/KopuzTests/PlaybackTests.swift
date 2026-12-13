@@ -97,3 +97,128 @@ import Testing
     shell.open(.playlist("3"))
     #expect(!shell.canGoForward)
 }
+
+@Test func publicHubRemoteControlRequiresOptIn() {
+    var config = Kopuz_V1_Config()
+    #expect(config.usesPublicHub)
+    config.hubRemoteControlEnabled = true
+    #expect(!config.allowsRemoteControl)
+    config.hubURL = " https://PUBLIC-SYNC.KOPUZ.MOE.:443/hub "
+    #expect(config.usesPublicHub)
+    config.hubPublicRemoteControlEnabled = true
+    #expect(config.allowsRemoteControl)
+    config.hubURL = "https://public-sync.kopuz.moe.example.org"
+    config.hubRemoteControlEnabled = false
+    #expect(!config.usesPublicHub)
+    #expect(!config.allowsRemoteControl)
+}
+
+@Test func shuffledPlaylistMatchesBothIdentityAndOrder() {
+    let songs = ["one", "two", "one"].map { key in Track.with { $0.key = key } }
+    var queue = Kopuz_V1_QueueSnapshot.with {
+        $0.context = .playlist("first")
+        $0.items = [songs[2], songs[0], songs[1]]
+        $0.shuffleOrder = [2, 0, 1]
+        $0.position = 0
+    }
+    #expect(queue.matches(.playlist("first"), tracks: songs))
+    #expect(!queue.matches(.playlist("second"), tracks: songs))
+    #expect(!queue.matches(.playlist("first"), tracks: queue.items))
+    #expect(queue.physicalIndex == 2)
+    queue.shuffleOrder[0] = 4
+    #expect(queue.physicalIndex == nil)
+    #expect(!queue.matches(.playlist("first"), tracks: songs))
+}
+
+@Test func bundledDaemonPrefersTheAppHelper() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let macOS = root.appendingPathComponent("MacOS")
+    let sibling = macOS.appendingPathComponent("kopuzd")
+    let helper = root.appendingPathComponent("Helpers/Kopuz.app/Contents/MacOS/kopuzd")
+    #expect(Daemon.bundledDaemon(in: macOS) == nil)
+    for file in [sibling, helper] {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        #expect(Daemon.bundledDaemon(in: macOS) == file)
+    }
+}
+
+@Test @MainActor func songAndVideoVersionsAndReadLimits() {
+    var track = Track()
+    #expect(track.cut == nil)
+    track.counterpart.version = .video
+    #expect(track.cut == .song)
+    track.counterpart.version = .song
+    #expect(track.cut == .video)
+    #expect(VideoFeed.length(at: 0, end: .max) == 2 * 1024 * 1024)
+    #expect(VideoFeed.length(at: 50, end: 75) == 25)
+    #expect(VideoFeed.length(at: 76, end: 75) == 0)
+}
+
+@Test @MainActor func languageSelectionUsesSharedCatalogs() {
+    let original = Strings.selected
+    defer { Strings.useLanguage(original) }
+    #expect(Strings.language(for: "pt_BR.UTF-8") == "pt-BR")
+    #expect(Strings.language(for: "el-GR") == "gr")
+    #expect(Strings.language(for: "vi") == "vi-VN")
+    #expect(Strings.language(for: "C") == nil)
+    Strings.useLanguage("tr")
+    #expect(fluent("home") == "Ana Sayfa")
+    Strings.useLanguage("en")
+    #expect(fluent("home") == "Home")
+}
+
+@Test func themesReadKopuzAndWallpaperColors() throws {
+    for item in ThemeColors.builtIns {
+        #expect(Set(item.vars.keys) == Set(ThemeColors.keys))
+    }
+    let flat = try ThemeColors.parse(Data(##"{"bg":"#202020","accent":"#1255ee","danger":"oops","unknown":"#ff0000"}"##.utf8))
+    #expect(flat == ["bg": "#202020", "accent": "#1255ee"])
+    let wal = try ThemeColors.parse(Data(##"{"special":{"background":"#010203"},"colors":{"color4":"#ff1122"}}"##.utf8))
+    #expect(wal["bg"] == "#010203")
+    #expect(wal["accent"] == "#ff1122")
+    #expect(throws: CocoaError.self) { try ThemeColors.parse(Data("{}".utf8)) }
+}
+
+@Test func defaultWindowFollowsMacAppearance() {
+    var config = Kopuz_V1_Config()
+    for id in ["", "default", "system", "album-art", "unknown", "live"] {
+        config.theme = id
+        #expect(ThemeColors.background(for: config, live: [:]) == nil)
+    }
+    config.theme = "amoled"
+    #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
+    config.theme = "live"
+    #expect(ThemeColors.background(for: config, live: ["bg": "#123456"]) == "#123456")
+}
+
+@Test func fragmentedVideoFindsThePictureAtTheAudioClock() throws {
+    var bytes = Data()
+    func word(_ value: UInt32) {
+        withUnsafeBytes(of: value.bigEndian) { bytes.append(contentsOf: $0) }
+    }
+    word(8)
+    bytes.append(Data("moov".utf8))
+    word(56)
+    bytes.append(Data("sidx".utf8))
+    for value: UInt32 in [0, 1, 1000, 0, 5, 2, 3000, 5000, 0x90000000, 1000, 2500, 0x90000000] {
+        word(value)
+    }
+    let index = try #require(VideoIndex(bytes, total: 4069))
+    #expect(index.initialization.count == 8)
+    #expect(index.segments.count == 2)
+    #expect(index.segments[0].offset == 69)
+    #expect(index.segments[1].offset == 3069)
+    #expect(index.segments[1].duration == 2.5)
+    #expect(index.index(at: 4.99) == 0)
+    #expect(index.index(at: 5) == 1)
+    #expect(index.index(at: 7.5) == 1)
+    #expect(VideoIndex(bytes, total: 4068) == nil)
+    for count in bytes.indices {
+        #expect(VideoIndex(bytes.prefix(count), total: 4069) == nil)
+    }
+    bytes[52] = 0x80
+    #expect(VideoIndex(bytes, total: 4069) == nil)
+}

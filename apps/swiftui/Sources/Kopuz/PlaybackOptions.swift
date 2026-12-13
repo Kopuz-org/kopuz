@@ -48,6 +48,13 @@ struct PlaybackOptions: View {
 
     var body: some View {
         let timer = daemon.sleepTimer
+        if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
+            Button(cut == .song ? "Switch to Video" : "Switch to Song") {
+                daemon.setVersion(cut == .song ? .video : .song)
+                if cut == .song { Shell.shared.fullPlayer = true }
+            }
+            .disabled(daemon.loading)
+        }
         Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
         Menu("Playback Speed", systemImage: "speedometer") {
             Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: daemon.setSpeed)) {
