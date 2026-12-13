@@ -1,0 +1,169 @@
+import QtQuick
+import QtQuick.Layouts
+
+Item {
+    id: tile
+    property string title
+    property string subtitle
+    property var artwork: null
+    property string icon: "album"
+    property bool round: false
+    property bool playable: true
+    property bool asRow: false
+    readonly property bool showArt: !asRow || Store.config.showRowImages !== false
+
+    signal open
+    signal play
+    signal menu(real x, real y)
+
+    implicitWidth: 168
+    implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
+
+    readonly property bool hovered: area.containsMouse || playArea.containsMouse || moreButton.containsMouse
+    Accessible.role: Accessible.ListItem
+    Accessible.name: subtitle ? title + ", " + subtitle : title
+
+    StateLayer {
+        id: rowArea
+        visible: tile.asRow
+        radius: Theme.rounding.small
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: mouse => mouse.button === Qt.RightButton ? tile.menu(mouse.x, mouse.y) : tile.open()
+    }
+
+    IconButton {
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        visible: tile.asRow && tile.playable
+        icon: "play"
+        tip: qsTr("Play")
+        onClicked: tile.play()
+    }
+
+    Cover {
+        id: cover
+        visible: tile.showArt
+        y: tile.asRow ? 6 : 0
+        width: tile.asRow ? tile.height - 12 : tile.width
+        height: width
+        artwork: tile.artwork
+        icon: tile.icon
+        radius: tile.round ? width / 2 : Theme.material ? Theme.rounding.large : Theme.rounding.normal
+        scale: !Theme.material ? 1 : area.pressed ? 0.97 : tile.hovered ? 1.03 : 1
+
+        Behavior on scale {
+            NumberAnimation {
+                duration: Theme.anim.defaultSpatial
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.defaultSpatial
+            }
+        }
+
+        MouseArea {
+            id: area
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: mouse => {
+                if (mouse.button === Qt.RightButton)
+                    tile.menu(mouse.x, mouse.y)
+                else
+                    tile.open()
+            }
+        }
+
+        Rectangle {
+            id: playButton
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 10
+            width: 48
+            height: 48
+            radius: playArea.pressed ? 14 : 24
+            color: Theme.primaryContainer
+            visible: tile.playable && !tile.round && !tile.asRow
+            opacity: tile.hovered ? 1 : 0
+            scale: tile.hovered ? 1 : 0.6
+
+            Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+            Behavior on scale {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+            Behavior on radius {
+                NumberAnimation {
+                    duration: Theme.anim.fastSpatial
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.curve.fastSpatial
+                }
+            }
+
+            Icon {
+                anchors.centerIn: parent
+                name: "play"
+                size: 24
+                color: Theme.m3onPrimaryContainer
+            }
+            MouseArea {
+                id: playArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: tile.play()
+            }
+        }
+    }
+
+    IconButton {
+        id: moreButton
+        anchors.top: cover.top
+        anchors.right: cover.right
+        anchors.margins: 8
+        size: 32
+        kind: "tonal"
+        icon: "more_horiz"
+        tip: qsTr("More")
+        focusable: false
+        opacity: tile.hovered ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+        onClicked: {
+            const at = moreButton.mapToItem(tile, 0, moreButton.height + 4)
+            tile.menu(at.x, at.y)
+        }
+    }
+
+    ColumnLayout {
+        anchors.top: tile.asRow ? undefined : cover.bottom
+        anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
+        anchors.topMargin: tile.asRow ? 0 : 10
+        anchors.leftMargin: tile.asRow && tile.showArt ? cover.width + 12 : 0
+        anchors.rightMargin: tile.asRow ? 50 : 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        spacing: 2
+
+        AppText {
+            Layout.fillWidth: true
+            text: tile.title
+            color: Theme.m3onSurface
+            font.pixelSize: Theme.font.larger
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            horizontalAlignment: tile.round && !tile.asRow ? Text.AlignHCenter : Text.AlignLeft
+        }
+        AppText {
+            Layout.fillWidth: true
+            visible: tile.subtitle.length > 0
+            text: tile.subtitle
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.normal
+            elide: Text.ElideRight
+            horizontalAlignment: tile.round && !tile.asRow ? Text.AlignHCenter : Text.AlignLeft
+        }
+    }
+}
