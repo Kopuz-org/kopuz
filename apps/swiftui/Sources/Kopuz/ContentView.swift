@@ -55,7 +55,6 @@ struct ContentView: View {
                     Spacer()
                     InspectorToggle()
                 }
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
@@ -284,9 +283,6 @@ private struct ShellChrome: ViewModifier {
                         .help("Forward")
                 }
             }
-            // An open inspector gives the page's section of the toolbar an opaque backing that
-            // cuts a header wash and the theme off at its lower edge.
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 }
 
