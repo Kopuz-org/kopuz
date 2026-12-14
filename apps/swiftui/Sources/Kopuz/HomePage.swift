@@ -288,7 +288,7 @@ private struct NowPlayingCard: View {
                     .blur(radius: 50, opaque: true)
                     .saturation(1.3)
                     .drawingGroup()
-                    .opacity(0.35)
+                    .opacity(0.20)
                     .mask {
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                     }

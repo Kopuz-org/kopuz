@@ -385,8 +385,7 @@ private struct ThemedSelection: ViewModifier {
         if let accent = colors["accent"], Shell.shared.section == destination {
             let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
             if active {
-                // White, as on the system's own accent, unless the accent is too pale to carry it.
-                let label: Color = ThemeColors.luminance(accent) > 0.5 ? .black : .white
+                let label: Color = ThemeColors.scheme(accent) == .light ? .black : .white
                 content
                     .fontWeight(.semibold)
                     .foregroundStyle(label)
