@@ -438,6 +438,12 @@ internal fun AppearancePage(viewModel: KopuzViewModel, padding: PaddingValues, o
             }
         }
         item {
+            val showTimer by viewModel.showSleepTimer.enabled.collectAsStateWithLifecycle()
+            SettingsGroup(t("now_playing")) {
+                toggle(t("show_sleep_timer_button"), showTimer, onChange = viewModel.showSleepTimer::set)
+            }
+        }
+        item {
             val snow by viewModel.christmasSnow.enabled.collectAsStateWithLifecycle()
             SettingsGroup {
                 setting(

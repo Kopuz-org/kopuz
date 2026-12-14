@@ -224,6 +224,8 @@ internal fun KopuzNowPlaying(
                     haptics.tick()
                     pane = if (pane == Pane.Queue) null else Pane.Queue
                 }, glyph = 20.dp, lit = pane == Pane.Queue, toggleable = true)
+                // Video, queue and lyrics replace the artwork and its action row.
+                if (track.isVideo || pane != null) SleepTimerButton(viewModel)
                 QuietButton(Icons.Rounded.Lyrics, t("lyrics"), onClick = {
                     haptics.tick()
                     pane = if (pane == Pane.Lyrics) null else Pane.Lyrics
@@ -233,7 +235,7 @@ internal fun KopuzNowPlaying(
     }
 }
 
-/** The cover as large as the room allows, the title centred under it and the favorite beside nothing else. */
+/** The cover as large as the room allows, the title centred under it and the track actions. */
 @Composable
 private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewModel: KopuzViewModel, modifier: Modifier, onClose: () -> Unit) {
     val haptics = rememberHaptics()
@@ -256,16 +258,19 @@ private fun Stage(track: TrackInfo, cover: CoverLoader, favorite: Boolean, viewM
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 )
                 Text(track.artist, fontSize = 17.sp, color = wash(0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                QuietButton(
-                    if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
-                    onClick = { haptics.toggle(!favorite); viewModel.toggleFavorite(track.key) },
-                    glyph = 20.dp,
-                    tone = Tone.Soft,
-                    lit = favorite,
-                    dot = false,
-                    toggleable = true,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuietButton(
+                        if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
+                        onClick = { haptics.toggle(!favorite); viewModel.toggleFavorite(track.key) },
+                        glyph = 20.dp,
+                        tone = Tone.Soft,
+                        lit = favorite,
+                        dot = false,
+                        toggleable = true,
+                    )
+                    SleepTimerButton(viewModel)
+                }
             }
         }
     }
