@@ -325,8 +325,22 @@ impl TargetLink {
         self.id
     }
 
-    pub(crate) fn is_lost(&self) -> bool {
+    /// A link to no engine, for a target sink's own tests; what it reports goes nowhere but [`Self::is_lost`].
+    pub fn detached() -> Self {
+        let (tx, _) = std::sync::mpsc::channel();
+        Self::new(u64::MAX, tx)
+    }
+
+    pub fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    /// The target was paused (`true`) or resumed from its own controls; the player follows.
+    pub fn held(&self, held: bool) {
+        let _ = self.tx.send(ActorMsg::TargetHeld {
+            target: self.id,
+            held,
+        });
     }
 
     pub fn lost(&self, message: impl Into<String>) {
