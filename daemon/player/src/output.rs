@@ -311,6 +311,15 @@ pub(crate) fn resolve<D>(
     }
 }
 
+/// Where a stream the backend rerouted plays now: the current default when the stream was opened following it,
+/// whatever the preferred device does meanwhile, and nothing new for a stream pinned to its device.
+pub(crate) fn rerouted<D>(opened: Pick, default: impl FnOnce() -> Option<D>) -> Option<(D, Pick)> {
+    if !opened.follows_default() {
+        return None;
+    }
+    default().map(|device| (device, opened))
+}
+
 /// The device the setting names on the default host, with how it was picked; `exclusive` swaps in its raw hardware device.
 pub(crate) fn pick_device(
     preferred: Option<&str>,
@@ -389,6 +398,29 @@ mod tests {
                 || Some("default"),
             );
             assert_eq!(picked, Some(("default", Pick::Fallback)), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_reroute_follows_the_default_even_once_the_preferred_device_is_back() {
+        // Opened on the default because the preferred device was missing; the stream moved to B since.
+        assert_eq!(
+            rerouted(Pick::Fallback, || Some("B")),
+            Some(("B", Pick::Fallback))
+        );
+        assert_eq!(
+            rerouted(Pick::Default, || Some("B")),
+            Some(("B", Pick::Default))
+        );
+    }
+
+    #[test]
+    fn a_reroute_leaves_a_pinned_stream_described_as_it_was() {
+        for pick in [Pick::Chosen, Pick::Exclusive] {
+            let moved = rerouted(pick, || -> Option<&str> {
+                panic!("the default is not asked")
+            });
+            assert_eq!(moved, None);
         }
     }
 
