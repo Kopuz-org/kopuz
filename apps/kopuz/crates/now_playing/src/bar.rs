@@ -456,6 +456,7 @@ impl NowPlaying {
                     .map(|(quick, _)| quick.clone())
                     .filter(|quick| quick.read(cx).any()),
             )
+            .children(self.output_button(accent, cx))
             .children(self.devices_button(accent, cx))
             .when(wanted.folds.level, |row| {
                 row.child(self.volume_control(plan.shown.level, cx))

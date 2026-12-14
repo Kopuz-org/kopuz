@@ -212,6 +212,10 @@ impl Session {
             speed: self.speed,
             sleep: self.sleep.as_ref().map(Sleep::timer),
             output_latency_ms: Some(self.player.output_latency().as_millis() as u64),
+            output: match self.external {
+                Some(_) => None,
+                None => self.player.output_route().map(crate::wire::output_route),
+            },
             buffered: self.buffered.clone(),
             fading,
             external: self

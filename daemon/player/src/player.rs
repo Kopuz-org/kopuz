@@ -358,6 +358,11 @@ impl Player {
         self.status().output_latency()
     }
 
+    /// The device audio goes to now; [`crate::engine::Event::OutputChanged`] marks a move.
+    pub fn output_route(&self) -> Option<crate::output::OutputRoute> {
+        self.status().output().cloned()
+    }
+
     /// The outgoing (fading) session's live position during a crossfade, if one
     /// is in progress. Lets the UI show the track it is still displaying.
     pub fn fading_position(&self) -> Option<Duration> {

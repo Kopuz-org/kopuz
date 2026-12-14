@@ -10,9 +10,167 @@ use cpal::traits::{DeviceTrait, HostTrait};
 pub struct OutputDevice {
     pub id: String,
     pub name: String,
+    pub kind: OutputKind,
     pub is_default: bool,
     /// Its card's raw `hw:` device is listed, so exclusive output can hold it.
     pub exclusive: bool,
+}
+
+/// How an output reaches the listener, whatever the platform calls it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputKind {
+    #[default]
+    Unknown,
+    BuiltIn,
+    /// USB, PCI, FireWire, Thunderbolt, line or S/PDIF.
+    Wired,
+    /// HDMI or DisplayPort, usually a monitor or TV.
+    Display,
+    Bluetooth,
+    AirPlay,
+    /// Any other network audio, such as AVB or Dante.
+    Network,
+    Virtual,
+    Aggregate,
+}
+
+/// The device the sink plays through now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputRoute {
+    pub id: String,
+    pub name: String,
+    pub kind: OutputKind,
+    /// The system's default output, not one `Playback::output_device` named.
+    pub system_default: bool,
+}
+
+impl OutputRoute {
+    pub(crate) fn of(device: &cpal::Device, pick: Pick) -> Self {
+        let id = device.id().map(|id| id.to_string()).unwrap_or_default();
+        Self {
+            name: device_name(device).unwrap_or_else(|| id.clone()),
+            kind: kind_of(device),
+            system_default: pick.follows_default(),
+            id,
+        }
+    }
+}
+
+fn device_name(device: &cpal::Device) -> Option<String> {
+    device
+        .description()
+        .ok()
+        // ALSA leaves "card, " when a PCM has no name of its own.
+        .map(|description| description.name().trim_end_matches([',', ' ']).to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn kind_of(device: &cpal::Device) -> OutputKind {
+    // cpal's CoreAudio host reports no interface type beyond aggregates, so read the transport itself.
+    device
+        .id()
+        .ok()
+        .and_then(|id| coreaudio::transport_type(id.id()))
+        .map_or(OutputKind::Unknown, transport_kind)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn kind_of(device: &cpal::Device) -> OutputKind {
+    device
+        .description()
+        .map_or(OutputKind::Unknown, |description| {
+            interface_kind(description.interface_type())
+        })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn interface_kind(interface: cpal::InterfaceType) -> OutputKind {
+    use cpal::InterfaceType as I;
+    match interface {
+        I::BuiltIn => OutputKind::BuiltIn,
+        I::Usb | I::Pci | I::FireWire | I::Thunderbolt | I::Line | I::Spdif => OutputKind::Wired,
+        I::Hdmi | I::DisplayPort => OutputKind::Display,
+        I::Bluetooth => OutputKind::Bluetooth,
+        I::Network => OutputKind::Network,
+        I::Virtual => OutputKind::Virtual,
+        I::Aggregate => OutputKind::Aggregate,
+        _ => OutputKind::Unknown,
+    }
+}
+
+/// A CoreAudio `kAudioDevicePropertyTransportType` value.
+#[cfg(any(target_os = "macos", test))]
+fn transport_kind(transport: u32) -> OutputKind {
+    match &transport.to_be_bytes() {
+        b"bltn" => OutputKind::BuiltIn,
+        b"usb " | b"pci " | b"1394" | b"thun" => OutputKind::Wired,
+        b"hdmi" | b"dprt" => OutputKind::Display,
+        b"blue" | b"blea" => OutputKind::Bluetooth,
+        b"airp" => OutputKind::AirPlay,
+        b"eavb" => OutputKind::Network,
+        b"virt" => OutputKind::Virtual,
+        b"grup" => OutputKind::Aggregate,
+        _ => OutputKind::Unknown,
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod coreaudio {
+    use std::ptr::NonNull;
+
+    use objc2_core_audio::{
+        AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
+        kAudioDevicePropertyTransportType, kAudioHardwarePropertyTranslateUIDToDevice,
+        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
+    };
+    use objc2_core_foundation::CFString;
+
+    /// The transport of the device whose `kAudioDevicePropertyDeviceUID` is `uid`, the id cpal gives it.
+    pub(super) fn transport_type(uid: &str) -> Option<u32> {
+        let uid = CFString::from_str(uid);
+        let uid_ref: *const CFString = &*uid;
+        let device: AudioObjectID = read(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyTranslateUIDToDevice,
+            Some(&uid_ref),
+        )?;
+        // An unknown UID translates to kAudioObjectUnknown rather than an error.
+        if device == 0 {
+            return None;
+        }
+        read(device, kAudioDevicePropertyTransportType, None::<&()>)
+    }
+
+    fn read<T: Default, Q>(
+        object: AudioObjectID,
+        selector: u32,
+        qualifier: Option<&Q>,
+    ) -> Option<T> {
+        let address = AudioObjectPropertyAddress {
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain,
+        };
+        let mut value = T::default();
+        let mut size = size_of::<T>() as u32;
+        let (qualifier_size, qualifier) = match qualifier {
+            Some(qualifier) => (size_of::<Q>() as u32, std::ptr::from_ref(qualifier).cast()),
+            None => (0, std::ptr::null()),
+        };
+        // SAFETY: both selectors write a plain `u32` (an AudioObjectID or a transport type)
+        // into `value`, whose size is passed alongside it; the qualifier outlives the call.
+        let status = unsafe {
+            AudioObjectGetPropertyData(
+                object,
+                NonNull::from(&address),
+                qualifier_size,
+                qualifier,
+                NonNull::from(&mut size),
+                NonNull::from(&mut value).cast(),
+            )
+        };
+        (status == 0).then_some(value)
+    }
 }
 
 /// Every output the default host offers. On ALSA this includes the raw
@@ -34,15 +192,11 @@ pub fn output_devices() -> Vec<OutputDevice> {
     let listed = devices
         .filter_map(|device| {
             let id = device.id().ok()?;
-            let name = device
-                .description()
-                // ALSA leaves "card, " when a PCM has no name of its own.
-                .map(|description| description.name().trim_end_matches([',', ' ']).to_string())
-                .unwrap_or_else(|_| id.id().to_string());
             Some(Listed {
+                name: device_name(&device).unwrap_or_else(|| id.id().to_string()),
+                kind: kind_of(&device),
                 id: id.to_string(),
                 backend_id: id.id().to_string(),
-                name,
             })
         })
         .collect();
@@ -53,6 +207,7 @@ struct Listed {
     id: String,
     backend_id: String,
     name: String,
+    kind: OutputKind,
 }
 
 /// ALSA's `null` PCM, which throws every sample away; a stored choice of it still opens, it is just never offered.
@@ -73,6 +228,7 @@ fn labelled(mut listed: Vec<Listed>, default: Option<&str>) -> Vec<OutputDevice>
         .into_iter()
         .map(|device| OutputDevice {
             is_default: default == Some(device.id.as_str()),
+            kind: device.kind,
             exclusive: exclusive_target(&device.id).is_some_and(|target| ids.contains(&target)),
             name: if shared.contains(&device.name) {
                 format!("{} ({})", device.name, device.backend_id)
@@ -248,6 +404,7 @@ mod tests {
             id: format!("alsa:{id}"),
             backend_id: id.to_string(),
             name: name.to_string(),
+            kind: OutputKind::Unknown,
         };
         let devices = labelled(
             vec![
@@ -281,11 +438,13 @@ mod tests {
                     backend_id: "null".into(),
                     name: "Discard all samples (playback) or generate zero samples (capture)"
                         .into(),
+                    kind: OutputKind::Unknown,
                 },
                 Listed {
                     id: "alsa:pipewire".into(),
                     backend_id: "pipewire".into(),
                     name: "PipeWire Sound Server".into(),
+                    kind: OutputKind::Unknown,
                 },
             ],
             Some("alsa:pipewire"),
@@ -322,5 +481,21 @@ mod tests {
         assert!(Pick::Fallback.follows_default());
         assert!(!Pick::Chosen.follows_default());
         assert!(!Pick::Exclusive.follows_default());
+    }
+
+    #[test]
+    fn coreaudio_transports_name_their_route() {
+        let kind = |code: &[u8; 4]| transport_kind(u32::from_be_bytes(*code));
+        assert_eq!(kind(b"airp"), OutputKind::AirPlay);
+        assert_eq!(kind(b"bltn"), OutputKind::BuiltIn);
+        assert_eq!(kind(b"blue"), OutputKind::Bluetooth);
+        assert_eq!(kind(b"blea"), OutputKind::Bluetooth);
+        assert_eq!(kind(b"usb "), OutputKind::Wired);
+        assert_eq!(kind(b"hdmi"), OutputKind::Display);
+        assert_eq!(kind(b"dprt"), OutputKind::Display);
+        assert_eq!(kind(b"virt"), OutputKind::Virtual);
+        assert_eq!(kind(b"grup"), OutputKind::Aggregate);
+        assert_eq!(kind(b"eavb"), OutputKind::Network);
+        assert_eq!(transport_kind(0), OutputKind::Unknown);
     }
 }

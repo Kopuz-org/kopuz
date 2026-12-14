@@ -52,6 +52,7 @@ pub fn output_device_to_proto(value: &api::OutputDevice) -> OutputDevice {
     OutputDevice {
         id: value.id.clone(),
         name: value.name.clone(),
+        kind: output_kind_to_proto(value.kind) as i32,
         is_default: value.is_default,
         exclusive: value.exclusive,
     }
@@ -61,8 +62,55 @@ pub fn output_device_from_proto(value: &OutputDevice) -> api::OutputDevice {
     api::OutputDevice {
         id: value.id.clone(),
         name: value.name.clone(),
+        kind: output_kind_from_proto(value.kind),
         is_default: value.is_default,
         exclusive: value.exclusive,
+    }
+}
+
+pub fn output_kind_to_proto(value: api::OutputKind) -> OutputKind {
+    match value {
+        api::OutputKind::Unknown => OutputKind::Unspecified,
+        api::OutputKind::BuiltIn => OutputKind::BuiltIn,
+        api::OutputKind::Wired => OutputKind::Wired,
+        api::OutputKind::Display => OutputKind::Display,
+        api::OutputKind::Bluetooth => OutputKind::Bluetooth,
+        api::OutputKind::AirPlay => OutputKind::AirPlay,
+        api::OutputKind::Network => OutputKind::Network,
+        api::OutputKind::Virtual => OutputKind::Virtual,
+        api::OutputKind::Aggregate => OutputKind::Aggregate,
+    }
+}
+
+pub fn output_kind_from_proto(value: i32) -> api::OutputKind {
+    match OutputKind::try_from(value).unwrap_or(OutputKind::Unspecified) {
+        OutputKind::Unspecified => api::OutputKind::Unknown,
+        OutputKind::BuiltIn => api::OutputKind::BuiltIn,
+        OutputKind::Wired => api::OutputKind::Wired,
+        OutputKind::Display => api::OutputKind::Display,
+        OutputKind::Bluetooth => api::OutputKind::Bluetooth,
+        OutputKind::AirPlay => api::OutputKind::AirPlay,
+        OutputKind::Network => api::OutputKind::Network,
+        OutputKind::Virtual => api::OutputKind::Virtual,
+        OutputKind::Aggregate => api::OutputKind::Aggregate,
+    }
+}
+
+pub fn output_route_to_proto(value: &api::OutputRoute) -> OutputRoute {
+    OutputRoute {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        kind: output_kind_to_proto(value.kind) as i32,
+        system_default: value.system_default,
+    }
+}
+
+pub fn output_route_from_proto(value: &OutputRoute) -> api::OutputRoute {
+    api::OutputRoute {
+        id: value.id.clone(),
+        name: value.name.clone(),
+        kind: output_kind_from_proto(value.kind),
+        system_default: value.system_default,
     }
 }
 
@@ -151,6 +199,7 @@ pub fn player_state_to_proto(value: &api::PlayerState) -> PlayerState {
                 api::SleepTimer::EndOfTrack => sleep_timer::Kind::EndOfTrack(Unit {}),
             }),
         }),
+        output: value.output.as_ref().map(output_route_to_proto),
         speed: value.speed,
     }
 }
@@ -193,6 +242,7 @@ pub fn player_state_from_proto(value: &PlayerState) -> api::PlayerState {
                 }),
                 sleep_timer::Kind::EndOfTrack(_) => Some(api::SleepTimer::EndOfTrack),
             }),
+        output: value.output.as_ref().map(output_route_from_proto),
         speed: value.speed,
     }
 }
@@ -224,6 +274,7 @@ mod tests {
         let device = api::OutputDevice {
             id: "alsa:hw:CARD=0,DEV=0".into(),
             name: "HDA Intel PCH, ALC892 Analog".into(),
+            kind: api::OutputKind::BuiltIn,
             is_default: true,
             exclusive: true,
         };
@@ -231,6 +282,26 @@ mod tests {
             device,
             output_device_from_proto(&output_device_to_proto(&device))
         );
+    }
+
+    #[test]
+    fn every_output_kind_round_trips() {
+        for kind in [
+            api::OutputKind::Unknown,
+            api::OutputKind::BuiltIn,
+            api::OutputKind::Wired,
+            api::OutputKind::Display,
+            api::OutputKind::Bluetooth,
+            api::OutputKind::AirPlay,
+            api::OutputKind::Network,
+            api::OutputKind::Virtual,
+            api::OutputKind::Aggregate,
+        ] {
+            assert_eq!(
+                output_kind_from_proto(output_kind_to_proto(kind) as i32),
+                kind
+            );
+        }
     }
 
     #[test]

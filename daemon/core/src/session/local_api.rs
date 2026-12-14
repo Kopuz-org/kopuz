@@ -629,6 +629,7 @@ impl api::PlayerApi for LocalApi {
             .map(|device| api::OutputDevice {
                 id: device.id,
                 name: device.name,
+                kind: crate::wire::output_kind(device.kind),
                 is_default: device.is_default,
                 exclusive: device.exclusive,
             })

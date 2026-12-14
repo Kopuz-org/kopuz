@@ -69,6 +69,12 @@ pub(super) fn sample_state() -> api::PlayerState {
             reason: None,
         }),
         output_latency_ms: Some(120),
+        output: Some(api::OutputRoute {
+            id: "coreaudio:491e7c1f-Audio".into(),
+            name: "AirPlay".into(),
+            kind: api::OutputKind::AirPlay,
+            system_default: true,
+        }),
         speed: 1.25,
         sleep: None,
     }

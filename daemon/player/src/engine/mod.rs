@@ -270,6 +270,8 @@ pub enum Event {
         token: u64,
         message: Failure,
     },
+    /// The sink moved to another device, or the one it holds was described anew.
+    OutputChanged,
 }
 
 /// The outgoing session during a crossfade. Exposed so the UI can render the
@@ -305,6 +307,7 @@ pub struct EngineStatus {
     pub(crate) sample_rate: u32,
     pub(crate) speed_permille: u32,
     pub(crate) output_latency_micros: Arc<AtomicU64>,
+    pub(crate) output: Option<Arc<crate::output::OutputRoute>>,
 }
 
 pub(crate) const SPEED_NORMAL: u32 = 1_000;
@@ -354,7 +357,13 @@ impl EngineStatus {
             sample_rate: 0,
             speed_permille: SPEED_NORMAL,
             output_latency_micros: Arc::new(AtomicU64::new(0)),
+            output: None,
         }
+    }
+
+    /// Where the sink plays now; `None` until it first resolves a device.
+    pub fn output(&self) -> Option<&crate::output::OutputRoute> {
+        self.output.as_deref()
     }
 
     /// Output buffer plus device latency, zero when the backend won't say.
