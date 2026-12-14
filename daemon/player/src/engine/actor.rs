@@ -66,6 +66,11 @@ pub(crate) enum ActorMsg {
         target: u64,
         message: String,
     },
+    /// See [`super::TargetLink::held`].
+    TargetHeld {
+        target: u64,
+        held: bool,
+    },
 }
 
 pub struct EngineHandle {
@@ -478,6 +483,14 @@ impl Actor {
             ActorMsg::Rerouted => {
                 self.sink.refresh_route();
                 self.publish();
+            }
+            ActorMsg::TargetHeld { target, held } => {
+                if self.target == Some(target) && self.current.is_some() {
+                    self.handle_command(match held {
+                        true => Command::Pause,
+                        false => Command::Resume,
+                    });
+                }
             }
             ActorMsg::TargetLost { target, message } => {
                 if self.target == Some(target) {

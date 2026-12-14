@@ -47,6 +47,11 @@ tonic-reflection = "0.12"
 prost = "0.13"
 tonic-build = "0.12"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+ring = "0.17"
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+x509-cert = { version = "0.2.5", default-features = false }
+mdns-sd = "0.23"
 protox = "0.7"
 tokio-stream = "0.1"
 libc = "0.2"
@@ -176,6 +181,7 @@ client = { package = "kopuz-client", version = "1.2.1", path = "./apps/common/cl
 server = { package = "kopuz-server", version = "1.2.1", path = "./daemon/server" }
 discord-presence = { package = "kopuz-discord-presence", version = "1.2.1", path = "./daemon/discord-presence" }
 scrobble = { package = "kopuz-scrobble", version = "1.2.1", path = "./daemon/scrobble" }
+cast = { package = "kopuz-cast", version = "1.2.1", path = "./daemon/cast" }
 radio = { package = "kopuz-radio", version = "1.2.1", path = "./daemon/radio" }
 plugin-host = { package = "kopuz-plugin-host", version = "1.2.1", path = "./daemon/plugin-host" }
 bundled-plugins = { package = "kopuz-bundled-plugins", version = "1.2.1", path = "./daemon/bundled-plugins" }
