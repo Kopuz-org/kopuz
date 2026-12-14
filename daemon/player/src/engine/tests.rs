@@ -158,6 +158,11 @@ impl AudioSink for FakeSink {
         self.0.0.lock().unwrap().exclusive
     }
 
+    fn refresh_route(&mut self) {
+        let mut shared = self.0.0.lock().unwrap();
+        shared.opened_on = shared.device.clone();
+    }
+
     fn route(&self) -> Option<crate::output::OutputRoute> {
         let opened_on = self.0.0.lock().unwrap().opened_on.clone();
         Some(crate::output::OutputRoute {
@@ -3429,5 +3434,32 @@ fn a_plan_cancelled_late_in_a_short_track_keeps_the_position() {
     // Recovery resumes where playback was, not at the guard's 4 s.
     let position = engine.status().position();
     assert!(position >= Duration::from_millis(5_100), "{position:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_backend_reroute_refreshes_the_route_without_reopening() {
+    let (sink, engine, tx) = spawn_engine_with_tx();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let opens = sink.open_calls();
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    seen.clear();
+
+    sink.0.lock().unwrap().device = Some("coreaudio:homepod".into());
+    let _ = tx.send(super::actor::ActorMsg::Rerouted);
+
+    wait_until("the reroute is announced", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::OutputChanged))
+    });
+    let route = engine.status().output().cloned().expect("a route");
+    assert_eq!(route.id, "coreaudio:homepod");
+    assert_eq!(sink.open_calls(), opens, "the stream is not rebuilt");
     engine.shutdown();
 }

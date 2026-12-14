@@ -55,6 +55,8 @@ pub(crate) enum ActorMsg {
     /// The OS default output changed; migrate unless that would kill a live
     /// (non-seekable) stream.
     DefaultDeviceChanged,
+    /// The backend already moved the stream; only the route it reports is stale.
+    Rerouted,
 }
 
 pub struct EngineHandle {
@@ -408,6 +410,10 @@ impl Actor {
             ActorMsg::Cmd(cmd) => self.handle_command(cmd),
             ActorMsg::Worker(msg) => self.handle_worker(msg),
             ActorMsg::DeviceError { device_lost } => self.handle_device_error(device_lost),
+            ActorMsg::Rerouted => {
+                self.sink.refresh_route();
+                self.publish();
+            }
             ActorMsg::DefaultDeviceChanged => {
                 // Radio can't re-seek onto a rebuilt stream; playing on the old
                 // (still-working) device beats stopping.

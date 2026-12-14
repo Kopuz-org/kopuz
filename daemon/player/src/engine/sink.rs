@@ -50,6 +50,8 @@ pub trait AudioSink: Send {
     fn route(&self) -> Option<crate::output::OutputRoute> {
         None
     }
+    /// Describe anew the device a stream the backend rerouted on its own now plays on.
+    fn refresh_route(&mut self) {}
 }
 
 /// Discards audio: opens successfully, never pulls samples. Lets the full
@@ -115,6 +117,8 @@ pub enum SinkEvent {
     /// The OS default output device changed while our stream kept playing on
     /// the old one.
     DefaultDeviceChanged,
+    /// The backend moved our default-following stream to the new default itself.
+    Rerouted,
 }
 
 /// How often the watcher compares the OS default output device. Enumeration is
@@ -231,10 +235,10 @@ impl CpalSink {
     }
 
     /// Re-resolve the device and read its caps afresh, letting go of our own stream first if it holds the device.
-    fn reacquire(&mut self) -> Result<DeviceCaps, String> {
+    fn reacquire(&mut self) -> Result<(DeviceCaps, crate::output::OutputRoute), String> {
         let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
             .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
-        self.route = crate::output::OutputRoute::of(&device, pick);
+        let route = crate::output::OutputRoute::of(&device, pick);
         self.device = device;
         self.caps = None;
         self.follow_default
@@ -252,7 +256,7 @@ impl CpalSink {
             Err(e) => return Err(PlayerInitError::OutputStream(e).to_string()),
         };
         self.caps = Some(caps.clone());
-        Ok(caps)
+        Ok((caps, route))
     }
 }
 
@@ -377,6 +381,21 @@ impl AudioSink for CpalSink {
         Some(self.route.clone())
     }
 
+    fn refresh_route(&mut self) {
+        if !self
+            .follow_default
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        if let Some((device, pick)) =
+            crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
+            && pick.follows_default()
+        {
+            self.route = crate::output::OutputRoute::of(&device, pick);
+        }
+    }
+
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
         let caps = self.caps()?;
         let supported = choose_config(&caps, desired_sample_rate)?;
@@ -392,7 +411,7 @@ impl AudioSink for CpalSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
-        let caps = self.reacquire()?;
+        let (caps, route) = self.reacquire()?;
         let supported = choose_config(&caps, desired_sample_rate)?;
         let sample_format = supported.sample_format();
         let stream_config = Self::preferred_stream_config(&supported);
@@ -448,6 +467,7 @@ impl AudioSink for CpalSink {
 
                         cpal::ErrorKind::DeviceChanged => {
                             tracing::info!("audio stream rerouted by the backend");
+                            on_event(SinkEvent::Rerouted);
                             return;
                         }
 
@@ -466,6 +486,7 @@ impl AudioSink for CpalSink {
         self.stream = Some(stream);
         self.running = true;
         self.config = Some(config);
+        self.route = route;
         Ok(config)
     }
 

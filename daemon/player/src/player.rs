@@ -107,6 +107,7 @@ impl Player {
                     SinkEvent::DeviceLost => ActorMsg::DeviceError { device_lost: true },
                     SinkEvent::StreamStalled => ActorMsg::DeviceError { device_lost: false },
                     SinkEvent::DefaultDeviceChanged => ActorMsg::DefaultDeviceChanged,
+                    SinkEvent::Rerouted => ActorMsg::Rerouted,
                 };
                 let _ = tx.send(msg);
             })
