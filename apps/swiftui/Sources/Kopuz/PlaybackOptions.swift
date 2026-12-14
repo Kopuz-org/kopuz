@@ -39,7 +39,7 @@ struct PlaybackOptions: View {
         }
         Button("Integration Controls…", systemImage: "switch.2") { Shell.shared.quickControls = true }
         Menu("Playback Speed", systemImage: "speedometer") {
-            Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: daemon.setSpeed)) {
+            Picker("Playback Speed", selection: Binding(get: { daemon.speed }, set: { daemon.setSpeed($0) })) {
                 ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
                     Text("\(speed.formatted())×").tag(speed)
                 }
@@ -53,7 +53,7 @@ struct PlaybackOptions: View {
                 Divider()
             }
             Picker("Sleep Timer", selection: Binding(
-                get: { timer.choice }, set: daemon.setSleepTimer
+                get: { timer.choice }, set: { daemon.setSleepTimer($0) }
             )) {
                 Text("Off").tag(nil as SleepAfter?)
                 ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
