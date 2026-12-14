@@ -545,7 +545,7 @@ extension View {
     /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
         playerBarClearance()
-            .modifier(FullScreenToolbar())
+            .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
@@ -643,11 +643,12 @@ extension View {
     }
 }
 
-/// Full-screen AppKit can put an opaque toolbar above the scroll view. Keep the
-/// native controls and draw the glass only inside the toolbar's own safe area.
-private struct FullScreenToolbar: ViewModifier {
+/// A split toolbar gives each column its own title bar material. Keep the page wash
+/// visible through it and let the scroll view supply the soft edge.
+private struct PageToolbar: ViewModifier {
     @Environment(\.windowIsFullScreen) private var fullScreen
     @State private var top: CGFloat = 0
+    @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -661,11 +662,18 @@ private struct FullScreenToolbar: ViewModifier {
                             .glassEffect(.regular, in: .rect)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
+                    } else if scrolled {
+                        // SwiftUI needs content in the bar to form a scroll edge. The window
+                        // toolbar already reserves its height.
+                        Text(verbatim: " ").frame(height: 0).accessibilityHidden(true)
                     }
                 }
                 .ignoresSafeArea(.container, edges: extend ? .top : [])
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
-                .toolbarBackgroundVisibility(extend ? .hidden : .automatic, for: .windowToolbar)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top > 0
+                } action: { _, value in scrolled = value }
+                .toolbarBackground(.clear, for: .windowToolbar)
         } else {
             content
         }
