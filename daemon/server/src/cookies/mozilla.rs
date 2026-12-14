@@ -64,8 +64,19 @@ impl Snapshot {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
         ));
-        tokio::fs::create_dir_all(&dir)
-            .await
+        // The name is guessable, so a directory already there may be someone
+        // else's: create it, never reuse it. On Windows the temp dir is the
+        // user's own and its ACL keeps others out; elsewhere it is shared.
+        #[cfg(unix)]
+        let builder = {
+            let mut builder = std::fs::DirBuilder::new();
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = std::fs::DirBuilder::new();
+        builder
+            .create(&dir)
             .map_err(|e| format!("snapshot dir: {e}"))?;
         let snapshot = Self { dir };
 
@@ -189,6 +200,22 @@ mod tests {
         names.sort_unstable();
         assert_eq!(names, ["SAPISID", "SID"]);
         assert!(cookies.iter().all(|c| c.value != "no"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_snapshot_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let profile = tempfile::tempdir().expect("tempdir");
+        let store = profile.path().join("cookies.sqlite");
+        std::fs::write(&store, "").expect("store");
+        let snapshot = Snapshot::of(&store).await.expect("snapshot");
+        let mode = std::fs::metadata(&snapshot.dir)
+            .expect("dir")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        assert!(snapshot.db().is_file());
     }
 
     #[tokio::test]

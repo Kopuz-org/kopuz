@@ -797,7 +797,7 @@ mod tests {
             .expect("resumed on the same source");
         assert_eq!(entries(a.clone(), on_a).await, ["/2.flac", "/3.flac"]);
 
-        session.set_sources(on(&b));
+        session.adopt_sources(on(&b)).await.expect("source adopted");
         let on_b = service
             .active_source()
             .create_playlist("Mix", &[])
