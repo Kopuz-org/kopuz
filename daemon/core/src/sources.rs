@@ -55,6 +55,9 @@ pub struct SourceService {
     removable: tokio::sync::Mutex<HashMap<String, config::MusicServer>>,
     /// Serializes Soloist key/profile writes with source deletion.
     soloist_keys: tokio::sync::Mutex<()>,
+    /// Held by every write of a source's credentials, so a refresh that read
+    /// them before a sign-out or sign-in cannot write them back after it.
+    credentials: tokio::sync::Mutex<()>,
 }
 
 struct HeldSources {
@@ -119,7 +122,11 @@ impl Upstream for Network {
         #[cfg(not(target_os = "android"))]
         {
             let browser = server::cookies::resolve_browser(server.yt_browser).await;
-            resume_from_profiles(browser, id, server.yt_profile.as_deref()).await
+            let account = ytmusic_account(server);
+            resume_from_profiles(browser, id, server.yt_profile.as_deref(), |cookies| {
+                server::ytmusic::same_account(&account, cookies)
+            })
+            .await
         }
     }
 }
@@ -437,6 +444,7 @@ impl SourceService {
             rechecking: AtomicBool::new(false),
             removable: tokio::sync::Mutex::new(HashMap::new()),
             soloist_keys: tokio::sync::Mutex::new(()),
+            credentials: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -1232,6 +1240,7 @@ impl SourceService {
     }
 
     async fn delete_server(&self, id: &str) -> Result<(), ApiError> {
+        let _credentials = self.credentials.lock().await;
         let _soloist_lock = self.soloist_keys.lock().await;
         let current = self.snapshot().await;
         let service = current
@@ -1289,23 +1298,33 @@ impl SourceService {
     }
 
     /// Update a source's stored secret in place during background cookie
-    /// rotation or session recovery. Never treats rotated session cookies
-    /// (such as YouTube's `SAPISID`) as an account switch that clears playback.
+    /// rotation or session recovery. Never treats renewed session cookies as
+    /// an account switch that clears playback.
+    /// `from` is the secret the refresh started from; one changed or cleared
+    /// meanwhile is kept, and the refresh answered with a conflict.
     async fn refresh_credentials(
         &self,
         server_id: &str,
+        from: &str,
         secret: String,
         fallback_user_id: Option<String>,
     ) -> Result<SourceInfo, ApiError> {
         if secret.is_empty() {
             return Err(ApiError::invalid_input("the credential is empty"));
         }
+        let _credentials = self.credentials.lock().await;
         let mut server = self
             .db
             .load_server(server_id)
             .await
             .map_err(db_error)?
             .ok_or_else(|| ApiError::not_found("no such server"))?;
+        if server.access_token.as_deref() != Some(from) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "the credential changed while it was being refreshed",
+            ));
+        }
         server.access_token = Some(secret);
         if server.user_id.is_none() {
             server.user_id = fallback_user_id;
@@ -1349,6 +1368,7 @@ impl SourceService {
         if provision.secret.is_empty() {
             return Err(ApiError::invalid_input("the credential is empty"));
         }
+        let _credentials = self.credentials.lock().await;
         let mut server = self
             .db
             .load_server(&provision.server_id)
@@ -1450,6 +1470,7 @@ impl SourceService {
     }
 
     pub async fn clear_credentials(&self, id: &str) -> Result<(), ApiError> {
+        let _credentials = self.credentials.lock().await;
         let mut server = self
             .db
             .load_server(id)
@@ -1889,9 +1910,7 @@ impl SourceService {
     where
         A: Future<Output = Result<T, ApiError>>,
     {
-        let seen = self.recovery.epoch();
-        self.recovering_with(attempt, || self.recover_active(seen))
-            .await
+        self.recovering_with(attempt, None).await
     }
 
     /// [`Self::recovering`] for a request that names its source: recovery repairs
@@ -1904,23 +1923,34 @@ impl SourceService {
     where
         A: Future<Output = Result<T, ApiError>>,
     {
-        let seen = self.recovery.epoch();
-        self.recovering_with(attempt, || async move {
-            self.snapshot().await.active.as_str() == id && self.recover_source(id, seen).await
-        })
-        .await
+        self.recovering_with(attempt, Some(id)).await
     }
 
-    async fn recovering_with<T, A, R>(
+    /// The first attempt runs pinned to the sources it is served from, and only
+    /// that source is repaired. The replay runs pinned to the repaired sources,
+    /// and only when they still name the same source and account; otherwise
+    /// the first answer stands.
+    async fn recovering_with<T, A>(
         &self,
-        attempt: impl FnMut() -> A,
-        repair: impl FnOnce() -> R,
+        mut attempt: impl FnMut() -> A,
+        named: Option<&str>,
     ) -> Result<T, ApiError>
     where
         A: Future<Output = Result<T, ApiError>>,
-        R: Future<Output = bool>,
     {
-        let result = once_more(attempt, auth_expired, repair).await;
+        let seen = self.recovery.epoch();
+        let served = match crate::recovery::pinned() {
+            Some(pinned) => pinned,
+            None => self.snapshot().await,
+        };
+        let first = crate::recovery::pinned_to(served.clone(), &mut attempt).await;
+        let result = if auth_expired(&first)
+            && let Some(repaired) = self.repair(&served, named, seen).await
+        {
+            crate::recovery::pinned_to(repaired, &mut attempt).await
+        } else {
+            first
+        };
         if self.network_status().internet_down {
             self.check_network_soon();
         } else if matches!(&result, Err(error) if error.code == ErrorCode::SourceUnreachable)
@@ -2190,11 +2220,27 @@ impl SourceService {
         });
     }
 
-    async fn recover_active(&self, seen: u64) -> bool {
-        let Some(id) = self.snapshot().await.active.server_id().map(str::to_string) else {
-            return false;
-        };
-        self.recover_source(&id, seen).await
+    /// Repair the source that answered expired, and hand back the sources a
+    /// replay may run on: the live ones, when they still name that source and
+    /// account. A request that names its source is repaired only when that
+    /// source served it.
+    async fn repair(
+        &self,
+        served: &Sources,
+        named: Option<&str>,
+        seen: u64,
+    ) -> Option<Arc<Sources>> {
+        let id = served.active.server_id()?;
+        if named.is_some_and(|named| named != served.active.as_str())
+            || self.snapshot().await.active != served.active
+        {
+            return None;
+        }
+        if !self.recover_source(id, seen).await {
+            return None;
+        }
+        let now = self.snapshot().await;
+        replays_on(served, &now).then_some(now)
     }
 
     async fn recover_source(&self, id: &str, seen: u64) -> bool {
@@ -2238,21 +2284,32 @@ impl SourceService {
             tracing::warn!(source = %id, "the YouTube Music session expired and could not be recovered");
             return false;
         };
+        // A browser profile signed in to another account would hand over that
+        // account, and the retried write would land on it.
+        let account = ytmusic_account(&server);
+        if !server::ytmusic::same_account(&account, &cookies) {
+            tracing::warn!(source = %id, "the recovered YouTube Music session belongs to another account; not taking it");
+            return false;
+        }
+        let user = server.user_id.clone().or_else(|| account.first().cloned());
+        let Some(from) = server.access_token.as_deref() else {
+            return false;
+        };
         // The stored session still stands, so the retry is all there is to do.
         // Storing it again would invalidate the servers table, and a read that
         // table re-runs would then recover on every answer.
-        let user = server
-            .user_id
-            .clone()
-            .or_else(|| server::ytmusic::derive_user_id(&cookies));
-        if server.access_token.as_deref() == Some(cookies.as_str()) && user == server.user_id {
+        if from == cookies && user == server.user_id {
             return true;
         }
-        match self.refresh_credentials(id, cookies, user).await {
+        match self.refresh_credentials(id, from, cookies, user).await {
             Ok(_) => {
                 tracing::info!(source = %id, "recovered the YouTube Music session");
                 true
             }
+            // Whatever replaced the session meanwhile is the source's now, so
+            // it is not marked expired; whether a replay may use it is for
+            // `replays_on` to say.
+            Err(error) if error.code == ErrorCode::Conflict => true,
             Err(error) => {
                 tracing::warn!(%error, source = %id, "storing the recovered YouTube Music session failed");
                 false
@@ -2348,7 +2405,7 @@ impl SourceService {
         match server::ytmusic::verify_session_keepalive::tick(&cookies).await {
             Ok(Some(rotated)) => {
                 let user = server::ytmusic::derive_user_id(&rotated);
-                if let Err(error) = self.refresh_credentials(&id, rotated, user).await {
+                if let Err(error) = self.refresh_credentials(&id, &cookies, rotated, user).await {
                     tracing::warn!(%error, "storing rotated YouTube Music cookies failed");
                 }
             }
@@ -2374,13 +2431,40 @@ impl SourceService {
         };
         match server::spotify::auth::refresh_packed(&packed, server.url.clone()).await {
             Ok(refreshed) if refreshed != packed => {
-                if let Err(error) = self.refresh_credentials(&id, refreshed, None).await {
+                if let Err(error) = self
+                    .refresh_credentials(&id, &packed, refreshed, None)
+                    .await
+                {
                     tracing::warn!(%error, "storing the refreshed Spotify token failed");
                 }
             }
             Ok(_) => {}
             Err(error) => tracing::debug!(%error, "Spotify token refresh failed"),
         }
+    }
+}
+
+/// Whether a replay on `now` lands where the first attempt on `served` did:
+/// the same source and brand account, signed in to the same Google account.
+/// The session may have been renewed in between, by the repair or by upkeep.
+fn replays_on(served: &Sources, now: &Sources) -> bool {
+    let (Some(before), Some(after)) = (served.server.as_ref(), now.server.as_ref()) else {
+        return false;
+    };
+    if served.active != now.active
+        || before.id != after.id
+        || before.service != after.service
+        || before.account != after.account
+        || before.yt_anonymous != after.yt_anonymous
+    {
+        return false;
+    }
+    match (before.service, after.access_token.as_deref()) {
+        (config::MusicService::YtMusic, Some(token)) => {
+            server::ytmusic::same_account(&ytmusic_account(before), token)
+        }
+        (config::MusicService::YtMusic, None) => false,
+        _ => before.access_token == after.access_token,
     }
 }
 
@@ -2426,7 +2510,7 @@ async fn ensure_ytmusic_signed_in(
     if let Some(cookies) = try_resume_ytmusic(stored).await {
         return Ok((cookies, false));
     }
-    if let Some(cookies) = resume_from_profiles(browser, server_id, imported).await {
+    if let Some(cookies) = resume_from_profiles(browser, server_id, imported, |_| true).await {
         return Ok((cookies, false));
     }
     let cookies = server::ytmusic::isolated_profile::launch_signin_and_extract(
@@ -2450,17 +2534,21 @@ async fn ensure_ytmusic_signed_in(
 }
 
 /// The isolated sign-in profile first, else the imported browser profile.
+/// Cookies `accept` turns down are never sent, so a profile signed in to
+/// another account is not even asked whether its session works.
 #[cfg(not(target_os = "android"))]
 async fn resume_from_profiles(
     browser: config::Browser,
     server_id: &str,
     imported: Option<&str>,
+    accept: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let isolated = server::ytmusic::isolated_profile::profile_dir(server_id);
     if isolated.is_dir() {
         let from_profile = server::ytmusic::cookies::extract_from(browser, &isolated)
             .await
-            .ok();
+            .ok()
+            .filter(|cookies| accept(cookies));
         if let Some(cookies) = try_resume_ytmusic(from_profile).await {
             return Some(cookies);
         }
@@ -2469,7 +2557,28 @@ async fn resume_from_profiles(
     let (_, cookies) = server::ytmusic::browser_sessions::import(imported?, &scratch)
         .await
         .ok()?;
-    try_resume_ytmusic(Some(cookies)).await
+    try_resume_ytmusic(Some(cookies).filter(|cookies| accept(cookies))).await
+}
+
+/// The account a YouTube Music source is signed in to, as
+/// [`server::ytmusic::account_ids`] gives it: the ids its stored cookies name,
+/// else a stored id of the same shape. A source saved with a pasted secret
+/// stores the placeholder `me`, which names no account.
+fn ytmusic_account(server: &config::MusicServer) -> Vec<String> {
+    let from_cookies = server
+        .access_token
+        .as_deref()
+        .map(server::ytmusic::account_ids)
+        .unwrap_or_default();
+    if !from_cookies.is_empty() {
+        return from_cookies;
+    }
+    server
+        .user_id
+        .clone()
+        .filter(|id| server::ytmusic::is_derived_user_id(id))
+        .into_iter()
+        .collect()
 }
 
 /// Opens the page a plugin's sign-in sends the person to.
@@ -2481,6 +2590,9 @@ pub(crate) fn plugin_browser() -> plugin_host::Opener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The seeded `SAPISID=leftover` session after Google rotated it.
+    const RENEWED: &str = "SAPISID=leftover; __Secure-1PSIDTS=fresh";
 
     /// Local source ids live in their own namespace; a server that claimed
     /// one would shadow a library.
@@ -2521,6 +2633,8 @@ mod tests {
     #[derive(Default)]
     struct FakeUpstream {
         recovered: Option<String>,
+        /// What happens while a recovery is out reading the browser.
+        meanwhile: Mutex<Option<(std::sync::Weak<SourceService>, Meanwhile)>>,
         recoveries: std::sync::atomic::AtomicUsize,
         validations: Mutex<std::collections::VecDeque<AuthOutcome>>,
         /// What each connectivity check finds, in turn; up once the script runs out.
@@ -2548,8 +2662,13 @@ mod tests {
             script.pop_front().unwrap_or(AuthOutcome::Valid)
         }
 
-        async fn recover_ytmusic(&self, _: &config::MusicServer, _: &str) -> Option<String> {
+        async fn recover_ytmusic(&self, _: &config::MusicServer, id: &str) -> Option<String> {
             tokio::task::yield_now().await;
+            let meanwhile = self.meanwhile.lock().expect("script").take();
+            if let Some((sources, what)) = meanwhile {
+                let sources = sources.upgrade().expect("sources");
+                what.happen(&sources, id).await;
+            }
             self.recoveries.fetch_add(1, Ordering::SeqCst);
             self.recovered.clone()
         }
@@ -2558,6 +2677,46 @@ mod tests {
             self.internet_asks.fetch_add(1, Ordering::SeqCst);
             let mut script = self.internet.lock().expect("script");
             script.pop_front().unwrap_or(Verdict::Up)
+        }
+    }
+
+    enum Meanwhile {
+        /// Someone signs the source in to this session.
+        SignIn(String),
+        /// Upkeep stores this renewal of the stored session.
+        Renew(String),
+        /// Someone picks another source.
+        Pick(config::Source),
+    }
+
+    impl Meanwhile {
+        async fn happen(self, sources: &SourceService, id: &str) {
+            match self {
+                Meanwhile::SignIn(secret) => {
+                    let user_id = server::ytmusic::derive_user_id(&secret);
+                    sources
+                        .provision_credentials(CredentialProvision {
+                            server_id: id.to_string(),
+                            secret,
+                            user_id,
+                            browser: None,
+                        })
+                        .await
+                        .expect("sign in");
+                }
+                Meanwhile::Renew(secret) => {
+                    sources
+                        .refresh_credentials(id, "SAPISID=leftover", secret, None)
+                        .await
+                        .expect("renew");
+                }
+                Meanwhile::Pick(source) => {
+                    sources
+                        .mutate(|sources| sources.set_active_local(source))
+                        .await
+                        .expect("pick");
+                }
+            }
         }
     }
 
@@ -2688,7 +2847,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_expired_request_recovers_the_session_and_runs_once_more() {
-        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
         let fixture = signed_in(upstream.clone()).await;
         let attempts = std::sync::atomic::AtomicUsize::new(0);
 
@@ -2696,17 +2855,17 @@ mod tests {
 
         assert_eq!(
             answer.as_deref(),
-            Some("SAPISID=fresh"),
+            Some(RENEWED),
             "the retry saw the recovered session"
         );
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
-        assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=fresh"));
+        assert_eq!(fixture.token().await.as_deref(), Some(RENEWED));
     }
 
     #[tokio::test]
     async fn a_background_sync_repairs_the_session_through_its_attached_sources() {
-        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
         let fixture = signed_in(upstream.clone()).await;
         let repair = SessionRepair::new();
         let _ = repair.set(Arc::downgrade(&fixture.sources));
@@ -2721,7 +2880,7 @@ mod tests {
         .await
         .expect("retried");
 
-        assert_eq!(answer.as_deref(), Some("SAPISID=fresh"));
+        assert_eq!(answer.as_deref(), Some(RENEWED));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         assert_eq!(upstream.recoveries(), 1);
     }
@@ -2767,6 +2926,300 @@ mod tests {
             1,
             "the re-probe owns the next attempt"
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_recovered_for_another_account_is_not_taken() {
+        for recovered in ["SAPISID=someone-else", "__Secure-1PSIDTS=no-account"] {
+            let upstream = Arc::new(FakeUpstream::recovering_to(Some(recovered)));
+            let fixture = signed_in(upstream.clone()).await;
+            let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+            let error = request(&fixture, &attempts)
+                .await
+                .expect_err("not recovered");
+
+            assert_eq!(error.code, ErrorCode::SourceAuthExpired, "{recovered}");
+            assert_eq!(
+                attempts.load(Ordering::SeqCst),
+                1,
+                "no retry on {recovered}"
+            );
+            assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=leftover"));
+            let stored = fixture.db.load_server("yt").await.expect("load");
+            assert!(stored.is_some_and(|server| server.user_id.is_none()));
+        }
+    }
+
+    /// A source saved with a pasted secret, which stores the `me` placeholder.
+    async fn saved_with_a_secret(recovered: &str) -> Fixture {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(Some(recovered)))).await;
+        fixture
+            .db
+            .set_server_credentials("yt", Some("SAPISID=leftover"), Some("me"))
+            .await
+            .expect("seed credentials");
+        fixture
+    }
+
+    async fn stored_user(fixture: &Fixture) -> Option<String> {
+        let server = fixture.db.load_server("yt").await.expect("load");
+        server.and_then(|server| server.user_id)
+    }
+
+    #[tokio::test]
+    async fn a_placeholder_account_recovers_its_unchanged_session_without_storing_it() {
+        let fixture = saved_with_a_secret("SAPISID=leftover").await;
+        let mut events = fixture.sources.session.subscribe();
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        request(&fixture, &attempts).await.expect("retried");
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(stored_user(&fixture).await.as_deref(), Some("me"));
+        fixture
+            .sources
+            .session
+            .emit_event(ApiEvent::NetworkStatus(NetworkStatus::default()));
+        loop {
+            match events.recv().await.expect("an event") {
+                ApiEvent::LibraryInvalidated { table } => {
+                    assert_ne!(table, Table::Servers, "nothing was stored");
+                }
+                ApiEvent::NetworkStatus(_) => break,
+                _ => continue,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_placeholder_account_takes_its_rotated_session() {
+        let fixture = saved_with_a_secret(RENEWED).await;
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = request(&fixture, &attempts).await.expect("retried");
+
+        assert_eq!(answer.as_deref(), Some(RENEWED));
+        assert_eq!(fixture.token().await.as_deref(), Some(RENEWED));
+        assert_eq!(stored_user(&fixture).await.as_deref(), Some("me"));
+    }
+
+    #[tokio::test]
+    async fn a_placeholder_account_refuses_another_accounts_session() {
+        let fixture = saved_with_a_secret("SAPISID=someone-else").await;
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let error = request(&fixture, &attempts)
+            .await
+            .expect_err("not recovered");
+
+        assert_eq!(error.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=leftover"));
+        assert_eq!(stored_user(&fixture).await.as_deref(), Some("me"));
+    }
+
+    fn meanwhile(upstream: &FakeUpstream, fixture: &Fixture, what: Meanwhile) {
+        *upstream.meanwhile.lock().expect("script") =
+            Some((Arc::downgrade(&fixture.sources), what));
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_while_recovering_is_not_overwritten() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
+        let fixture = signed_in(upstream.clone()).await;
+        meanwhile(
+            &upstream,
+            &fixture,
+            Meanwhile::SignIn("SAPISID=someone-else".into()),
+        );
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let error = request(&fixture, &attempts)
+            .await
+            .expect_err("not retried on the other account");
+
+        assert_eq!(error.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            fixture.token().await.as_deref(),
+            Some("SAPISID=someone-else")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_renewed_while_recovering_is_what_the_retry_uses() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
+        let fixture = signed_in(upstream.clone()).await;
+        let renewed_meanwhile = "SAPISID=leftover; __Secure-1PSIDTS=newer";
+        meanwhile(
+            &upstream,
+            &fixture,
+            Meanwhile::Renew(renewed_meanwhile.into()),
+        );
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = request(&fixture, &attempts).await.expect("retried");
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(answer.as_deref(), Some(renewed_meanwhile));
+        assert_eq!(fixture.token().await.as_deref(), Some(renewed_meanwhile));
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_session_recovered_during_a_sign_in_is_not_replayed() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=leftover")));
+        let fixture = signed_in(upstream.clone()).await;
+        meanwhile(
+            &upstream,
+            &fixture,
+            Meanwhile::SignIn("SAPISID=someone-else".into()),
+        );
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let error = request(&fixture, &attempts)
+            .await
+            .expect_err("not replayed on the other account");
+
+        assert_eq!(error.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(upstream.recoveries(), 1);
+        assert_ne!(fixture.sources.status("yt"), Some(SourceState::AuthExpired));
+    }
+
+    #[tokio::test]
+    async fn a_source_picked_while_recovering_is_not_replayed_on() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
+        let fixture = signed_in(upstream.clone()).await;
+        meanwhile(
+            &upstream,
+            &fixture,
+            Meanwhile::Pick(config::Source::LocalLibrary("local:a".into())),
+        );
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let error = request(&fixture, &attempts)
+            .await
+            .expect_err("not replayed on the other source");
+
+        assert_eq!(error.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_source_picked_before_the_repair_is_not_repaired() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
+        let fixture = signed_in(upstream.clone()).await;
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let error = fixture
+            .sources
+            .recovering(|| async {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                fixture
+                    .sources
+                    .mutate(|sources| {
+                        sources.set_active_local(config::Source::LocalLibrary("local:a".into()))
+                    })
+                    .await?;
+                Err::<(), _>(expired())
+            })
+            .await
+            .expect_err("still expired");
+
+        assert_eq!(error.code, ErrorCode::SourceAuthExpired);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(upstream.recoveries(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_replay_keeps_the_session_it_was_checked_against() {
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
+        let fixture = signed_in(upstream.clone()).await;
+        let attempts = std::sync::atomic::AtomicUsize::new(0);
+
+        let answer = fixture
+            .sources
+            .recovering(|| async {
+                if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(expired());
+                }
+                let sources = fixture.sources.clone();
+                tokio::spawn(async move {
+                    Meanwhile::SignIn("SAPISID=someone-else".into())
+                        .happen(&sources, "yt")
+                        .await;
+                })
+                .await
+                .expect("signed in");
+                let served = fixture.sources.session.sources();
+                Ok(served.server.as_ref().and_then(|s| s.access_token.clone()))
+            })
+            .await
+            .expect("replayed");
+
+        assert_eq!(
+            answer.as_deref(),
+            Some(RENEWED),
+            "the replay stayed on its session"
+        );
+        assert_eq!(
+            fixture.token().await.as_deref(),
+            Some("SAPISID=someone-else")
+        );
+    }
+
+    #[test]
+    fn a_replay_needs_the_same_source_and_account() {
+        let served = youtube_music(false);
+        let with = |change: &dyn Fn(&mut config::MusicServer)| {
+            let mut now = served.clone();
+            change(now.server.as_mut().expect("server"));
+            replays_on(&served, &now)
+        };
+
+        assert!(with(&|_| {}));
+        assert!(with(&|server| server.access_token = Some(RENEWED.into())));
+        assert!(!with(
+            &|server| server.access_token = Some("SAPISID=someone-else".into())
+        ));
+        assert!(!with(&|server| server.access_token = None));
+        assert!(!with(&|server| server.account = Some("brand".into())));
+        assert!(!with(&|server| server.yt_anonymous = true));
+        let mut elsewhere = served.clone();
+        elsewhere.set_active_local(config::Source::LocalLibrary("local:a".into()));
+        assert!(!replays_on(&served, &elsewhere));
+    }
+
+    #[tokio::test]
+    async fn a_refresh_read_before_a_sign_out_does_not_sign_back_in() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        fixture
+            .sources
+            .clear_credentials("yt")
+            .await
+            .expect("sign out");
+
+        let stale = fixture
+            .sources
+            .refresh_credentials("yt", "SAPISID=leftover", "SAPISID=renewed".into(), None)
+            .await;
+
+        assert_eq!(stale.expect_err("stale").code, ErrorCode::Conflict);
+        assert_eq!(fixture.token().await, None, "still signed out");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_from_the_stored_secret_is_stored() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+
+        fixture
+            .sources
+            .refresh_credentials("yt", "SAPISID=leftover", "SAPISID=renewed".into(), None)
+            .await
+            .expect("stored");
+
+        assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=renewed"));
     }
 
     #[tokio::test]
@@ -2822,7 +3275,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_expired_requests_share_one_recovery() {
-        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
         let fixture = signed_in(upstream.clone()).await;
         let counters: Vec<_> = (0..8)
             .map(|_| std::sync::atomic::AtomicUsize::new(0))
@@ -2834,7 +3287,7 @@ mod tests {
         .await;
 
         for answer in answers {
-            assert_eq!(answer.expect("retried").as_deref(), Some("SAPISID=fresh"));
+            assert_eq!(answer.expect("retried").as_deref(), Some(RENEWED));
         }
         assert_eq!(upstream.recoveries(), 1);
         for attempts in &counters {
@@ -2844,7 +3297,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_probe_that_finds_the_session_expired_recovers_it_and_probes_again() {
-        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=fresh")));
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(RENEWED)));
         upstream
             .validations
             .lock()
@@ -2858,7 +3311,7 @@ mod tests {
         assert_eq!(fixture.sources.status("yt"), Some(SourceState::Online));
         assert_eq!(upstream.recoveries(), 1);
         assert!(upstream.validations.lock().expect("script").is_empty());
-        assert_eq!(fixture.token().await.as_deref(), Some("SAPISID=fresh"));
+        assert_eq!(fixture.token().await.as_deref(), Some(RENEWED));
     }
 
     #[tokio::test]
@@ -2951,17 +3404,24 @@ mod tests {
 
     #[tokio::test]
     async fn recovering_rotated_ytmusic_cookies_preserves_playback_and_queue() {
-        let upstream = Arc::new(FakeUpstream::recovering_to(Some("SAPISID=rotated-cookie")));
+        let rotated = "SAPISID=initial-cookie; __Secure-1PSIDTS=rotated";
+        let upstream = Arc::new(FakeUpstream::recovering_to(Some(rotated)));
         let fixture = signed_in(upstream).await;
+        let account = server::ytmusic::derive_user_id("SAPISID=initial-cookie");
+        fixture
+            .sources
+            .refresh_credentials(
+                "yt",
+                "SAPISID=leftover",
+                "SAPISID=initial-cookie".into(),
+                account.clone(),
+            )
+            .await
+            .expect("seed credentials");
         fixture
             .sources
             .session
             .set_sources(fixture.sources.snapshot().await);
-        fixture
-            .db
-            .set_server_credentials("yt", Some("SAPISID=initial-cookie"), Some("yt-initial"))
-            .await
-            .expect("seed credentials");
         let track = reader::Track {
             id: reader::TrackId::Server {
                 service: config::MusicService::YtMusic,
@@ -3020,11 +3480,8 @@ mod tests {
             .await
             .expect("load")
             .expect("server");
-        assert_eq!(
-            stored.access_token.as_deref(),
-            Some("SAPISID=rotated-cookie")
-        );
-        assert_eq!(stored.user_id.as_deref(), Some("yt-initial"));
+        assert_eq!(stored.access_token.as_deref(), Some(rotated));
+        assert_eq!(stored.user_id, account);
         let state = session.state();
         assert_eq!(state.phase, api::Phase::Playing);
         assert_eq!(

@@ -515,9 +515,10 @@ impl SessionHandle {
         self.sources_rx.clone()
     }
 
-    /// The sources as the session last adopted them.
+    /// The sources as the session last adopted them, or the ones a recovering
+    /// attempt is pinned to.
     pub fn sources(&self) -> Arc<server::sources::Sources> {
-        self.sources_rx.borrow().clone()
+        crate::recovery::pinned().unwrap_or_else(|| self.sources_rx.borrow().clone())
     }
 
     /// The downloaded copies every wire row and offline playback reads.

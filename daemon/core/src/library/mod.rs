@@ -344,6 +344,9 @@ impl LibraryService {
 
     /// The live sources once the session is attached, the construction-time source before that.
     fn current_sources(&self) -> Arc<server::sources::Sources> {
+        if let Some(pinned) = crate::recovery::pinned() {
+            return pinned;
+        }
         match self.sources_rx.get() {
             Some(rx) => rx.borrow().clone(),
             None => Arc::new(server::sources::Sources {

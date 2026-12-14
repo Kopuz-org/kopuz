@@ -11,6 +11,7 @@
 //! caller's.
 
 use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
 use api::{
     ApiError, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistInfo, PlaylistPrivacy,
@@ -297,13 +298,34 @@ impl PlaylistService {
         Ok(())
     }
 
-    pub async fn add_tracks(&self, id: &str, keys: &[String]) -> Result<(), ApiError> {
-        self.active_source()
-            .add_to_playlist(id, keys)
-            .await
-            .map_err(source_error)?;
+    /// `state` outlives a retry, so one that resumes after a recovered session
+    /// adds no track twice. A switch to another source while the session was
+    /// recovered ends the add: the rest is not the new source's to take.
+    pub async fn add_tracks(
+        &self,
+        id: &str,
+        keys: &[String],
+        state: &Mutex<TrackAdd>,
+    ) -> Result<(), ApiError> {
+        let source = self.active_source();
+        let mut add = std::mem::take(&mut *state.lock().unwrap_or_else(PoisonError::into_inner));
+        if add
+            .source
+            .as_ref()
+            .is_some_and(|started| started != source.source())
+        {
+            return Err(ApiError::new(
+                api::ErrorCode::Conflict,
+                "the source changed before every track was added",
+            ));
+        }
+        add.source = Some(source.source().clone());
+        let result = source
+            .add_to_playlist_from(id, keys, &mut add.progress)
+            .await;
+        *state.lock().unwrap_or_else(PoisonError::into_inner) = add;
         self.session.invalidate(Table::Playlists);
-        Ok(())
+        result.map(|_| ()).map_err(source_error)
     }
 
     pub async fn remove_track(&self, id: &str, index: u32) -> Result<(), ApiError> {
@@ -605,6 +627,13 @@ async fn sync_entries(
     Ok(())
 }
 
+/// An add of tracks to a playlist, as far as it got and on which source.
+#[derive(Debug, Default)]
+pub struct TrackAdd {
+    source: Option<config::Source>,
+    progress: server::source::AddProgress,
+}
+
 #[cfg(test)]
 mod tests {
     use super::sync_entries;
@@ -691,6 +720,95 @@ mod tests {
                 _ => self.inner.upsert_tracks(tracks).await,
             }
         }
+    }
+
+    struct NoTracks;
+
+    #[async_trait::async_trait]
+    impl crate::session::QueueMaterializer for NoTracks {
+        async fn materialize(
+            &self,
+            _: &api::QueueContext,
+        ) -> Result<Vec<reader::Track>, api::ApiError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn on(source: &config::Source) -> std::sync::Arc<server::sources::Sources> {
+        std::sync::Arc::new(server::sources::Sources {
+            active: source.clone(),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_resumed_add_continues_on_its_source_and_stops_on_another() {
+        use super::{PlaylistService, TrackAdd};
+        use server::source::AddProgress;
+        use std::sync::Mutex;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = db::init(&dir.path().join("playlist.db")).await.expect("db");
+        let a = config::Source::LocalLibrary("local:a".into());
+        let b = config::Source::LocalLibrary("local:b".into());
+        let player =
+            player::player::Player::try_with_sink(Box::new(player::engine::NullSink::new()))
+                .expect("headless player starts");
+        let session = crate::session::SessionHandle::spawn_with_player(
+            std::sync::Arc::new(NoTracks),
+            player,
+            crate::PlaybackServices {
+                sources: on(&a),
+                ..Default::default()
+            },
+        );
+        let service = PlaylistService::new(database.clone(), session.clone());
+        let keys: Vec<String> = ["/1.flac", "/2.flac", "/3.flac"].map(String::from).to_vec();
+        let stopped_after_one = || {
+            Mutex::new(TrackAdd {
+                source: Some(a.clone()),
+                progress: AddProgress {
+                    done: 1,
+                    unmirrored: Vec::new(),
+                },
+            })
+        };
+        let entries = |source: config::Source, id: String| {
+            let database = database.clone();
+            async move {
+                database
+                    .playlist_entries(&source, &id)
+                    .await
+                    .expect("entries")
+                    .into_iter()
+                    .map(|entry| entry.key)
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let on_a = service
+            .active_source()
+            .create_playlist("Mix", &[])
+            .await
+            .expect("playlist");
+        service
+            .add_tracks(&on_a, &keys, &stopped_after_one())
+            .await
+            .expect("resumed on the same source");
+        assert_eq!(entries(a.clone(), on_a).await, ["/2.flac", "/3.flac"]);
+
+        session.set_sources(on(&b));
+        let on_b = service
+            .active_source()
+            .create_playlist("Mix", &[])
+            .await
+            .expect("playlist");
+        let error = service
+            .add_tracks(&on_b, &keys, &stopped_after_one())
+            .await
+            .expect_err("another source");
+        assert_eq!(error.code, api::ErrorCode::Conflict);
+        assert!(entries(b, on_b).await.is_empty());
     }
 
     #[tokio::test]
