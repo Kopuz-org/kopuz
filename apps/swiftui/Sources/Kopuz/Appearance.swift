@@ -29,6 +29,7 @@ enum ThemeColors {
         ("everforest", "272e33 2d353b 414b50 d3c6aa 949f97 7fbbb3 7fbbb3 83c092 1e2326 d699b6 c48da6 a7c080 e67e80"),
         ("rosepine", "191724 1f1d2e 403d52 e0def4 908caa 31748f c4a7e7 c4a7e7 110f1c c4a7e7 31748f 9ccfd8 eb6f92"),
         ("kettek16", "090909 1d1f21 bbbbbb fef638 dddddd 33bbee 66ccee 0077bb 1d1f21 ee3377 aa3377 009988 ee6677"),
+        ("flexoki", "100f0f 1c1b1a 575653 cecdc3 878580 3aa99f 5abdac 4385be 100f0f 8b7ec8 5e409d 879a39 d14d41"),
         ("default-light", "f8fafc f1f5f9 cbd5e1 1e293b 475569 4f46e5 6366f1 4338ca e8eaf0 7c3aed 6d28d9 16a34a ef4444"),
         ("catppuccin-latte", "eff1f5 e6e9ef bcc0cc 4c4f69 65687d 1e66f5 209fb5 1e66f5 dce0e8 8839ef 7c2ee0 40a02b d20f39"),
         ("rosepine-dawn", "faf4ed fffaf3 cecacd 575279 6e6a86 286983 286983 9076c4 f2e9e1 9076c4 7c5ead 569486 b4637a"),
@@ -36,6 +37,7 @@ enum ThemeColors {
         ("ayu-light", "fafafa f3f3f3 d8d8d8 5c6166 697079 399ee6 55b4d4 399ee6 f0f0f0 a37acc 9063b8 86b300 f07171"),
         ("one-light", "fafafa f0f0f0 d3d5db 383a42 696c77 4078f2 0184bc 4078f2 ecedf0 a626a4 9118a1 50a14f e45649"),
         ("gruvbox-light", "f2e5bc f9f5d7 d5c4a1 3c3836 665c54 458588 076678 458588 ebdbb2 8f3f71 b16286 79740e cc241d"),
+        ("flexoki-light", "fffcf0 f2f0e5 cecdc3 100f0f 575653 24837b 3aa99f 205ea6 e6e4d9 5e409d 4f3685 66800b af3029"),
     ].map { id, colors in
         (id, Dictionary(uniqueKeysWithValues: zip(keys, colors.split(separator: " ").map { "#" + $0 })))
     }
@@ -132,6 +134,10 @@ extension EnvironmentValues {
     @Entry var themeColors: [String: Color] = [:]
     @Entry var playerAccent: Color? = nil
     @Entry var artworkAccent: Color? = nil
+    /// What the theme lays over Liquid Glass and over the sidebar and inspector materials. Nil
+    /// leaves the system's own.
+    @Entry var glassTint: Color? = nil
+    @Entry var columnTint: Color? = nil
 }
 
 struct AppAppearance: ViewModifier {
@@ -149,17 +155,15 @@ struct AppAppearance: ViewModifier {
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
         let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
         let colors = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
+        let surface: Color? = colors["bg"]
+        let glassTint: Color? = surface?.opacity(0.85) ?? coverAccent?.opacity(0.3)
+        let columnTint: Color? = surface?.opacity(0.82) ?? coverAccent?.opacity(0.12)
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
             .background(bg ?? Color.clear)
-            // From a background, so turning a theme on or off does not rebuild the window's content;
-            // the toolbar preference still reaches the window from there.
-            .background {
-                if let bg {
-                    Color.clear.toolbarBackground(bg, for: .windowToolbar)
-                }
-            }
+            .environment(\.glassTint, glassTint)
+            .environment(\.columnTint, columnTint)
             .environment(\.artworkAccent, coverAccent)
             .environment(\.themeColors, colors)
             .environment(\.playerAccent, colors["accent"])
@@ -195,12 +199,12 @@ extension View {
 }
 
 private struct ThemedColumn: ViewModifier {
-    @Environment(\.themeColors) private var colors
+    @Environment(\.columnTint) private var tint
 
     func body(content: Content) -> some View {
         content.background {
-            if let surface = colors["raised"] {
-                surface.opacity(0.82).ignoresSafeArea()
+            if let tint {
+                tint.ignoresSafeArea()
             }
         }
     }
@@ -208,23 +212,21 @@ private struct ThemedColumn: ViewModifier {
 
 @available(macOS 26.0, *)
 extension Glass {
-    /// The glass tinted with the theme's background, so floating glass reads as part of the
-    /// theme. Without a theme the glass is returned untouched.
-    func themed(_ colors: [String: Color]) -> Glass {
-        colors["bg"].map { tint($0.opacity(glassTint)) } ?? self
+    /// The glass tinted with the theme's background or the playing cover's color, so floating
+    /// glass reads as part of the theme. Without a theme the glass is returned untouched.
+    func themed(_ color: Color?) -> Glass {
+        color.map { tint($0) } ?? self
     }
 }
-
-private let glassTint = 0.85
 
 @available(macOS 26.0, *)
 struct ThemedGlass<S: Shape>: ViewModifier {
     var glass: Glass = .regular
     let shape: S
-    @Environment(\.themeColors) private var colors
+    @Environment(\.glassTint) private var tint
 
     func body(content: Content) -> some View {
-        content.glassEffect(glass.themed(colors), in: shape)
+        content.glassEffect(glass.themed(tint), in: shape)
     }
 }
 
@@ -236,11 +238,12 @@ struct ThemedGlass<S: Shape>: ViewModifier {
 struct ThemedGlassButton: ViewModifier {
     let prominent: Bool
     @Environment(\.themeColors) private var colors
+    @Environment(\.glassTint) private var tint
     @Environment(\.appearsActive) private var active
 
     func body(content: Content) -> some View {
         if !prominent {
-            content.buttonStyle(.glass).tint(colors["bg"]?.opacity(glassTint))
+            content.buttonStyle(.glass).tint(tint)
         } else if active, let accent = colors["accent"] {
             content.buttonStyle(.glassProminent)
                 .foregroundStyle(ThemeColors.scheme(accent) == .light ? Color.black : Color.white)

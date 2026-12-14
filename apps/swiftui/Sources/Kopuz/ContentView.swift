@@ -46,6 +46,17 @@ struct ContentView: View {
         .onChange(of: shell.focusSearch) { searchFocused = true }
         .searchSuggestions { SearchSuggestionList() }
         .task(id: shell.query) { await shell.loadSuggestions() }
+        .inspector(isPresented: $shell.inspector) {
+            InspectorPane()
+                .themedColumn()
+                // Toolbar content of its own gives the inspector its section of the window
+                // toolbar, and with it the full height of the window.
+                .toolbar {
+                    Spacer()
+                    InspectorToggle()
+                }
+                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
+        }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .clearToolbar()
         .overlayScrollers()
@@ -242,43 +253,51 @@ struct Sidebar: View {
 }
 
 private extension View {
-    /// A pushed page replaces everything in the detail column, whatever is attached to the stack
-    /// included, so each page carries the toast, the inspector and the toolbar itself.
-    func shellChrome() -> some View {
-        @Bindable var shell = Shell.shared
-        return overlay(alignment: .bottom) {
-            if let notice = Daemon.shared.notice {
-                NoticeToast(notice: notice)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, PlayerBar.clearance + 4)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { Daemon.shared.notice = nil }
-            }
-        }
-        // Inside the detail column the inspector sits under the window toolbar, which then
-        // keeps its items in one row instead of squeezing search into the inspector's width.
-        // After the toast, which centres over the page and not over page plus inspector.
-        .inspector(isPresented: $shell.inspector) {
-            InspectorPane()
-                .themedColumn()
-                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button("Back", systemImage: "chevron.left") { Command.back.run() }
-                    .disabled(shell.path.isEmpty)
-                    .help("Back")
-                Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
-                    .disabled(!shell.canGoForward)
-                    .help("Forward")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
-                    shell.inspector.toggle()
+    func shellChrome() -> some View { modifier(ShellChrome()) }
+}
+
+/// A pushed page replaces everything in the detail column, whatever is attached to the stack
+/// included, so each page carries the toast and the toolbar itself.
+private struct ShellChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        let shell = Shell.shared
+        content
+            .overlay(alignment: .bottom) {
+                if let notice = Daemon.shared.notice {
+                    NoticeToast(notice: notice)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, PlayerBar.clearance + 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onTapGesture { Daemon.shared.notice = nil }
                 }
-                .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
             }
+            .toolbar {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                        .disabled(shell.path.isEmpty)
+                        .help("Back")
+                    Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                        .disabled(!shell.canGoForward)
+                        .help("Forward")
+                }
+                if !shell.inspector {
+                    ToolbarItem(placement: .primaryAction) { InspectorToggle() }
+                }
+            }
+            // An open inspector gives the page's section of the toolbar an opaque backing that
+            // cuts a header wash and the theme off at its lower edge.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+}
+
+/// In the page's toolbar while the inspector is closed, in the inspector's own once it is open.
+private struct InspectorToggle: View {
+    var body: some View {
+        let shell = Shell.shared
+        Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
+            shell.inspector.toggle()
         }
+        .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
     }
 }
 
