@@ -393,6 +393,7 @@ import SwiftUI
 @Test func outputKindsDrawTheirOwnGlyph() {
     #expect(Kopuz_V1_OutputKind.airPlay.symbol == "airplayaudio")
     #expect(Kopuz_V1_OutputKind.bluetooth.symbol == "headphones")
+    #expect(Kopuz_V1_OutputKind.cast.symbol == "tv.and.mediabox")
     #expect(Kopuz_V1_OutputKind.builtIn.symbol == "hifispeaker")
     #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
 }
