@@ -517,6 +517,8 @@ private struct SidebarStatus: View {
                 openSettings()
             } label: {
                 Label("Settings", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
             }
             .help("Settings (\u{2318},)")
         }
