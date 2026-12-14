@@ -10,6 +10,12 @@ struct PlayerBar: View {
     static let bottomInset: CGFloat = 12
     /// How much room scrolling content leaves under itself so its last rows clear the bar.
     static let clearance: CGFloat = height + bottomInset + 14
+    /// The cover's gap to the capsule above and below it.
+    fileprivate static let coverInset: CGFloat = 10
+    /// The square cover sits a little further in than `coverInset`, clear of the round end.
+    fileprivate static let leadingInset: CGFloat = 13
+    /// Keeps the volume slider's end out of the capsule's round end.
+    fileprivate static let trailingInset: CGFloat = 24
 
     private var daemon: Daemon { .shared }
 
@@ -40,16 +46,37 @@ struct PlayerBar: View {
         return BarZones(spacing: compact ? 10 : 16) {
             NowPlaying()
                 .frame(minWidth: compact ? 130 : 180, idealWidth: compact ? 130 : 180, maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: 2) {
+            BarRows {
                 Transport(modes: full)
+            } lower: {
                 SeekRow(times: full)
             }
             .frame(minWidth: full ? 260 : compact ? 150 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
             Extras(slider: density == .full, volume: !compact)
                 .frame(minWidth: compact ? 0 : 180, maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 16)
+        .padding(.leading, Self.leadingInset)
+        .padding(.trailing, Self.trailingInset)
+    }
+}
+
+/// The bar's grid: an upper row for the title and the buttons over a lower row for the artist
+/// and the scrubbers, shared by all three zones so their lines meet across the bar. The pair is
+/// padded so the midpoint between the two rows' centres, not the middle of their frames, lands
+/// on the capsule's centre line.
+private struct BarRows<Upper: View, Lower: View>: View {
+    private static var upperHeight: CGFloat { 32 }
+    private static var lowerHeight: CGFloat { 12 }
+    var alignment: HorizontalAlignment = .center
+    @ViewBuilder var upper: Upper
+    @ViewBuilder var lower: Lower
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 0) {
+            upper.frame(height: Self.upperHeight)
+            lower.frame(height: Self.lowerHeight)
+        }
+        .padding(.bottom, (Self.upperHeight - Self.lowerHeight) / 2)
     }
 }
 
@@ -87,7 +114,7 @@ private struct BarZones: Layout {
     }
 }
 
-/// The cover, then the title over the artist, then the favorite button.
+/// The cover, then the title and its favorite button over the artist.
 private struct NowPlaying: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -97,13 +124,18 @@ private struct NowPlaying: View {
         HStack(spacing: 10) {
             BarCover(track: track)
             if let track {
-                VStack(alignment: .leading, spacing: 1) {
-                    Button(track.title) { shell.openAlbum(of: track) }
-                        .buttonStyle(.plain)
-                        .allowsHitTesting(!track.albumID.isEmpty)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .help(track.title)
+                BarRows(alignment: .leading) {
+                    HStack(spacing: 4) {
+                        Button(track.title) { shell.openAlbum(of: track) }
+                            .buttonStyle(.plain)
+                            .allowsHitTesting(!track.albumID.isEmpty)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .help(track.title)
+                        FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                } lower: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Button(track.artist) { shell.openArtist(of: track) }
                             .buttonStyle(.plain)
@@ -125,8 +157,6 @@ private struct NowPlaying: View {
                         }
                     }
                 }
-                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                    .font(.system(size: 13, weight: .medium))
             } else {
                 Text("Not Playing")
                     .font(.system(size: 13, weight: .medium))
@@ -151,8 +181,10 @@ private struct BarCover: View {
 
     var body: some View {
         let open = track != nil
+        let size = PlayerBar.height - PlayerBar.coverInset * 2
         Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
-            .cover(44, radius: 6)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(width: size, height: size)
             .overlay {
                 if open && hovering {
                     ZStack {
@@ -161,12 +193,11 @@ private struct BarCover: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                     }
-                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
                     .transition(.opacity)
                 }
             }
+            .barCover()
             .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-            .contentShape(.rect(cornerRadius: 6, style: .continuous))
             .onTapGesture { if open { Shell.shared.fullPlayer = true } }
             .onHover { hovering = $0 }
             .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
@@ -179,6 +210,20 @@ private struct BarCover: View {
             .accessibilityLabel("Open full player")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if open { Shell.shared.fullPlayer = true } }
+    }
+}
+
+extension View {
+    /// A plain rounded square, as music apps show covers; following the capsule's round end
+    /// made it lopsided.
+    fileprivate func barCover() -> some View {
+        coverClip(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func coverClip(_ shape: some Shape) -> some View {
+        clipShape(shape)
+            .overlay { shape.stroke(.primary.opacity(0.08), lineWidth: 1).clipShape(shape) }
+            .contentShape(shape)
     }
 }
 
@@ -212,7 +257,7 @@ private struct SeekRow: View {
                         scrub = nil
                     }
                 )
-                .frame(height: 14)
+                .frame(height: 12)
                 .disabled(duration <= 0 || daemon.track?.seekable == false)
                 if times {
                     Text(duration > 0 ? Duration.seconds(duration).clock : "")
@@ -266,20 +311,20 @@ struct Transport: View {
                     .help("Shuffle")
                     .padding(.trailing, 2)
             }
-            Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
+            Button("Previous", systemImage: "backward.fill") { daemon.previous() }
                 .buttonStyle(BarButton(size: 30, primary: true))
-                .font(.system(size: 13))
+                .font(.system(size: 14))
                 .help("Previous")
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") {
                 daemon.toggle()
             }
             .buttonStyle(BarButton(size: 32, primary: true, filled: true))
-            .font(.system(size: 14))
+            .font(.system(size: 17))
             .contentTransition(.symbolEffect(.replace))
             .help(daemon.playing ? "Pause" : "Play")
-            Button("Next", systemImage: "forward.end.fill") { daemon.next() }
+            Button("Next", systemImage: "forward.fill") { daemon.next() }
                 .buttonStyle(BarButton(size: 30, primary: true))
-                .font(.system(size: 13))
+                .font(.system(size: 14))
                 .help("Next")
             if modes {
                 Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
@@ -303,19 +348,23 @@ private struct Extras: View {
     var volume = true
 
     var body: some View {
-        HStack(spacing: 4) {
-            if daemon.deviceSource != nil && volume {
-                ExternalDevicesMenu()
+        BarRows(alignment: .trailing) {
+            HStack(spacing: 4) {
+                if daemon.deviceSource != nil && volume {
+                    ExternalDevicesMenu()
+                }
+                paneButton(.lyrics)
+                paneButton(.queue)
+                if volume {
+                    Button(daemon.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }
+                        .buttonStyle(BarButton(size: 28))
+                        .contentTransition(.symbolEffect(.replace))
+                        .help(daemon.muted ? "Unmute" : "Mute")
+                }
             }
-            paneButton(.lyrics)
-            paneButton(.queue)
-            if volume {
-                Button(daemon.muted ? "Unmute" : "Mute", systemImage: volumeSymbol) { daemon.toggleMute() }
-                    .buttonStyle(BarButton(size: 28))
-                    .contentTransition(.symbolEffect(.replace))
-                    .help(daemon.muted ? "Unmute" : "Mute")
-            }
+        } lower: {
             if slider {
+                // Inset by the knob's radius, so the knob stays within the buttons above.
                 Scrubber(
                     label: "Volume",
                     value: Double(daemon.muted ? 0 : daemon.volume),
@@ -323,12 +372,14 @@ private struct Extras: View {
                     change: { daemon.setVolume(Float($0)) },
                     commit: { daemon.setVolume(Float($0)) }
                 )
-                .frame(width: 90, height: 14)
-                .padding(.leading, 4)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 5)
             }
         }
+        // Sized by the buttons, so the slider under them spans exactly their row.
+        .fixedSize(horizontal: true, vertical: false)
         .labelStyle(.iconOnly)
-        .font(.system(size: 13, weight: .medium))
+        .font(.system(size: 12, weight: .medium))
     }
 
     private func paneButton(_ pane: Pane) -> some View {
@@ -338,7 +389,7 @@ private struct Extras: View {
             .help(pane.title)
     }
 
-    /// The same glyph width at every level, so the slider beside it does not shift.
+    /// The same glyph width at every level, so the buttons beside it do not shift.
     private var volumeSymbol: String {
         daemon.muted || daemon.volume == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill"
     }
@@ -509,7 +560,7 @@ extension View {
     @ViewBuilder
     func glassCapsule() -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(in: .capsule)
+            modifier(ThemedGlass(shape: .capsule))
         } else {
             background(.bar, in: .capsule)
                 .overlay { Capsule().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
@@ -533,7 +584,7 @@ extension View {
     @ViewBuilder
     func glassPanel(radius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(in: .rect(cornerRadius: radius, style: .continuous))
+            modifier(ThemedGlass(shape: .rect(cornerRadius: radius, style: .continuous)))
         } else {
             background(.bar, in: .rect(cornerRadius: radius, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
@@ -544,7 +595,7 @@ extension View {
     @ViewBuilder
     func glassButton(prominent: Bool = false) -> some View {
         if #available(macOS 26.0, *) {
-            if prominent { buttonStyle(.glassProminent) } else { buttonStyle(.glass) }
+            modifier(ThemedGlassButton(prominent: prominent))
         } else {
             if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
         }
@@ -560,11 +611,22 @@ extension View {
         }
     }
 
+    /// Content pinned over a scroll view, which on macOS 26 fades what scrolls beneath it all the
+    /// way up to the window's edge.
+    @ViewBuilder
+    func topBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(macOS 26.0, *) {
+            safeAreaBar(edge: .top, spacing: 0, content: bar)
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
+        }
+    }
+
     /// A round glass backing for an icon button that floats over content.
     @ViewBuilder
     func glassCircle() -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular.interactive(), in: .circle)
+            modifier(ThemedGlass(glass: .regular.interactive(), shape: .circle))
         } else {
             background(.regularMaterial, in: .circle)
         }
@@ -574,7 +636,7 @@ extension View {
     @ViewBuilder
     func glassCard(radius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular.interactive(), in: .rect(cornerRadius: radius, style: .continuous))
+            modifier(ThemedGlass(glass: .regular.interactive(), shape: .rect(cornerRadius: radius, style: .continuous)))
         } else {
             background(.quaternary.opacity(0.6), in: .rect(cornerRadius: radius, style: .continuous))
         }

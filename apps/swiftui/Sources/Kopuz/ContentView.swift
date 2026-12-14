@@ -11,11 +11,13 @@ struct ContentView: View {
         @Bindable var shell = shell
         NavigationSplitView {
             Sidebar()
+                .themedColumn()
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
         } detail: {
             NavigationStack(path: $shell.path) {
                 page
                     .withPlayerBar()
+                    .shellChrome()
                     .navigationDestination(for: Route.self) { route in
                         Group {
                             switch route {
@@ -28,43 +30,13 @@ struct ContentView: View {
                             }
                         }
                         .withPlayerBar()
+                        .shellChrome()
                         .navigationBarBackButtonHidden()
                     }
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .navigation) {
-                    Button("Back", systemImage: "chevron.left") { Command.back.run() }
-                        .disabled(shell.path.isEmpty)
-                        .help("Back")
-                    Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
-                        .disabled(!shell.canGoForward)
-                        .help("Forward")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
-                        shell.inspector.toggle()
-                    }
-                    .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
-                }
-            }
-            // Inside the detail column the inspector sits under the window toolbar, which then
-            // keeps its items in one row instead of squeezing search into the inspector's width.
-            .inspector(isPresented: $shell.inspector) {
-                InspectorPane()
-                    .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
             }
             // Search swaps the whole stack, results for the pages that were open; sliding those
             // off as a pop would show the page under them for a moment.
             .transaction(value: shell.searching) { $0.disablesAnimations = true }
-            .overlay(alignment: .bottom) {
-                if let notice = daemon.notice {
-                    NoticeToast(notice: notice)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, PlayerBar.clearance + 4)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onTapGesture { daemon.notice = nil }
-                }
-            }
         }
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
@@ -233,6 +205,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .background(Reselection())
         // The native list can reserve a second gutter even with overlay scrollers preferred.
         .scrollIndicators(.never, axes: .vertical)
         .bottomBar { SidebarStatus() }
@@ -243,7 +216,6 @@ struct Sidebar: View {
             Label { Text(destination.title) } icon: { SidebarIcon(symbol: destination.symbol) }
                 .lineLimit(1)
                 .tag(destination)
-                .reselectable(destination)
         }
     }
 
@@ -270,10 +242,81 @@ struct Sidebar: View {
 }
 
 private extension View {
-    /// The list only reports a selection that changed, so a click on the row already selected
-    /// would not take it back to its root without this.
-    func reselectable(_ destination: Destination) -> some View {
-        simultaneousGesture(TapGesture().onEnded { Shell.shared.select(destination) })
+    /// A pushed page replaces everything in the detail column, whatever is attached to the stack
+    /// included, so each page carries the toast, the inspector and the toolbar itself.
+    func shellChrome() -> some View {
+        @Bindable var shell = Shell.shared
+        return overlay(alignment: .bottom) {
+            if let notice = Daemon.shared.notice {
+                NoticeToast(notice: notice)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, PlayerBar.clearance + 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onTapGesture { Daemon.shared.notice = nil }
+            }
+        }
+        // Inside the detail column the inspector sits under the window toolbar, which then
+        // keeps its items in one row instead of squeezing search into the inspector's width.
+        // After the toast, which centres over the page and not over page plus inspector.
+        .inspector(isPresented: $shell.inspector) {
+            InspectorPane()
+                .themedColumn()
+                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                    .disabled(shell.path.isEmpty)
+                    .help("Back")
+                Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                    .disabled(!shell.canGoForward)
+                    .help("Forward")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
+                    shell.inspector.toggle()
+                }
+                .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
+            }
+        }
+    }
+}
+
+/// A click on the sidebar row already selected takes its destination back to its root. The list
+/// reports only a selection that changed, and the row's table tracks the click itself, so a
+/// SwiftUI gesture on the row is not told about it; the window's mouse-down is the one place that
+/// sees it. Sits behind the sidebar to know its bounds and passes every event on.
+private struct Reselection: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.mouseDownSeen(event) }
+                return event
+            }
+        }
+
+        private func mouseDownSeen(_ event: NSEvent) {
+            guard let window, event.window === window, !event.modifierFlags.contains(.control),
+                  bounds.contains(convert(event.locationInWindow, from: nil)),
+                  let section = Shell.shared.section else { return }
+            var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
+            while let view = hit, !(view is NSTableView) { hit = view.superview }
+            guard let table = hit as? NSTableView else { return }
+            let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+            guard row >= 0, table.isRowSelected(row) else { return }
+            Shell.shared.select(section)
+        }
     }
 }
 
@@ -327,7 +370,6 @@ private struct PlaylistRow: View {
             }
         }
         .tag(Destination.playlist(playlist.id))
-        .reselectable(.playlist(playlist.id))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
         .dropDestination(for: String.self) { keys, _ in
