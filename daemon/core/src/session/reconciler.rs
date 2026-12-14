@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use api::{Phase as ApiPhase, PlayerState};
+use api::{ApiEvent, Phase as ApiPhase, PlayerState};
 use player::engine::{Event as EngineEvent, Phase as EnginePhase};
 use tokio::sync::watch;
 
@@ -144,6 +144,24 @@ impl Session {
                 self.publish(state_tx, false);
                 self.publish_position_anchor(state_tx, Some(token), None, playing);
             }
+            // A seek back into the outgoing track reached the engine after the fade
+            // it undid had finished (an output move finishes a fade at once), so the
+            // engine dropped the seek and plays the incoming track. The session shows
+            // the outgoing one: load it again where the seek asked.
+            EngineEvent::TrackSwitched { token, from_token }
+                if from_token == self.intent.token()
+                    && self.pending_transition.is_none()
+                    && self.player.session_token() == token =>
+            {
+                if let (Some(track), Some(position)) = (self.model.current_track(), self.position) {
+                    self.pending_resume = Some(super::PendingResumeState {
+                        track_key: track.id.uid(),
+                        position_ms: position.ms,
+                    });
+                }
+                self.start_load(self.model.current_position(), false);
+                self.publish(state_tx, false);
+            }
             EngineEvent::Loaded { token }
                 if token != self.intent.token()
                     && self.player.session_token() == token
@@ -192,6 +210,61 @@ impl Session {
                 self.publish(state_tx, false);
             }
             EngineEvent::OutputChanged => {
+                self.publish(state_tx, false);
+            }
+            // A live stream starts over on the new output, unless a pause got in
+            // first; a paused one reloads when it resumes, as radio always does.
+            // Its load may still be landing, and the engine dropped any track
+            // queued behind it, so the reload replaces both.
+            EngineEvent::Interrupted { token, resume }
+                if token == self.intent.token() || self.waiting_from(token) =>
+            {
+                if token != self.intent.token() {
+                    let _ = self.revert_transition();
+                }
+                if resume && matches!(self.phase, ApiPhase::Playing | ApiPhase::Ended) {
+                    self.start_load(self.model.current_position(), false);
+                }
+                self.publish(state_tx, false);
+            }
+            // The output moved and the engine let go of the queued gapless track:
+            // the current one is intended again, so a pause the move applied
+            // shows, and the next track arms anew.
+            EngineEvent::Unqueued { token }
+                if self.pending_transition.as_ref().is_some_and(|pending| {
+                    pending.stage == TransitionStage::Queued && pending.to_token == token
+                }) =>
+            {
+                let _ = self.revert_transition();
+                self.publish(state_tx, false);
+            }
+            EngineEvent::TargetLost { target, message } => {
+                tracing::warn!(%message, "playback target lost");
+                if self.target_route.lost(target) {
+                    // The engine settled the fallback before reporting the loss.
+                    let code = if self.intent.is_loading() || self.phase == ApiPhase::Playing {
+                        "output_target_lost"
+                    } else if self.phase == ApiPhase::Paused {
+                        "output_target_lost_paused"
+                    } else {
+                        "output_target_lost_stopped"
+                    };
+                    self.relay(ApiEvent::Notice {
+                        level: api::NoticeLevel::Error,
+                        code: code.to_string(),
+                        message: None,
+                    });
+                }
+                self.publish(state_tx, false);
+            }
+            EngineEvent::TargetRefused { target, staying } => {
+                if self.target_route.refused(target, staying) {
+                    self.relay(ApiEvent::Notice {
+                        level: api::NoticeLevel::Error,
+                        code: "output_target_refused".to_string(),
+                        message: None,
+                    });
+                }
                 self.publish(state_tx, false);
             }
             EngineEvent::MixMissed { token } => {

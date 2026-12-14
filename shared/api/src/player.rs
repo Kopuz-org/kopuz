@@ -92,6 +92,8 @@ pub struct ExternalDevice {
     /// one service's device vocabulary.
     pub icon: crate::schema::Icon,
     pub active: bool,
+    /// Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
+    pub output: Option<OutputKind>,
 }
 
 /// An audio output the daemon's own player can open.
@@ -123,6 +125,8 @@ pub enum OutputKind {
     Network,
     Virtual,
     Aggregate,
+    /// A Google Cast receiver.
+    Cast,
 }
 
 /// The device the daemon's own player sends audio to now.

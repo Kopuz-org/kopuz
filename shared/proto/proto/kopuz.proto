@@ -540,6 +540,8 @@ message ExternalDevice {
   // A glyph for that kind, so a client need not know its vocabulary.
   Icon icon = 5;
   bool active = 4;
+  // Set on a target the daemon's own player sends its output to, rather than a device a service plays on.
+  optional OutputKind output = 6;
 }
 
 message ExternalDeviceList {
@@ -572,6 +574,8 @@ enum OutputKind {
   OUTPUT_KIND_NETWORK = 6;
   OUTPUT_KIND_VIRTUAL = 7;
   OUTPUT_KIND_AGGREGATE = 8;
+  // A Google Cast receiver.
+  OUTPUT_KIND_CAST = 9;
 }
 
 // The device the daemon's own player sends audio to now.

@@ -35,6 +35,7 @@ pub fn external_device_to_proto(value: &api::ExternalDevice) -> ExternalDevice {
         kind: value.kind.clone(),
         icon: Some(icon_to_proto(&value.icon)),
         active: value.active,
+        output: value.output.map(|kind| output_kind_to_proto(kind) as i32),
     }
 }
 
@@ -45,6 +46,7 @@ pub fn external_device_from_proto(value: &ExternalDevice) -> api::ExternalDevice
         kind: value.kind.clone(),
         icon: value.icon.as_ref().map(icon_from_proto).unwrap_or_default(),
         active: value.active,
+        output: value.output.map(output_kind_from_proto),
     }
 }
 
@@ -79,6 +81,7 @@ pub fn output_kind_to_proto(value: api::OutputKind) -> OutputKind {
         api::OutputKind::Network => OutputKind::Network,
         api::OutputKind::Virtual => OutputKind::Virtual,
         api::OutputKind::Aggregate => OutputKind::Aggregate,
+        api::OutputKind::Cast => OutputKind::Cast,
     }
 }
 
@@ -93,6 +96,7 @@ pub fn output_kind_from_proto(value: i32) -> api::OutputKind {
         OutputKind::Network => api::OutputKind::Network,
         OutputKind::Virtual => api::OutputKind::Virtual,
         OutputKind::Aggregate => api::OutputKind::Aggregate,
+        OutputKind::Cast => api::OutputKind::Cast,
     }
 }
 
@@ -268,6 +272,7 @@ mod tests {
             api::OutputKind::Network,
             api::OutputKind::Virtual,
             api::OutputKind::Aggregate,
+            api::OutputKind::Cast,
         ] {
             assert_eq!(
                 output_kind_from_proto(output_kind_to_proto(kind) as i32),
@@ -284,6 +289,23 @@ mod tests {
             kind: "Speaker".into(),
             icon: api::Icon::Class("ph-speaker-high".into()),
             active: true,
+            output: None,
+        };
+        assert_eq!(
+            device,
+            external_device_from_proto(&external_device_to_proto(&device))
+        );
+    }
+
+    #[test]
+    fn a_playback_target_keeps_its_output_kind() {
+        let device = api::ExternalDevice {
+            id: "cast:tv".into(),
+            name: "Living Room TV".into(),
+            kind: "Google Cast".into(),
+            icon: api::Icon::default(),
+            active: false,
+            output: Some(api::OutputKind::Cast),
         };
         assert_eq!(
             device,

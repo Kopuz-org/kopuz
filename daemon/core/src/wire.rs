@@ -130,6 +130,7 @@ pub(crate) fn output_kind(kind: player::OutputKind) -> api::OutputKind {
         player::OutputKind::Network => api::OutputKind::Network,
         player::OutputKind::Virtual => api::OutputKind::Virtual,
         player::OutputKind::Aggregate => api::OutputKind::Aggregate,
+        player::OutputKind::Cast => api::OutputKind::Cast,
     }
 }
 

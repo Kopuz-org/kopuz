@@ -16,7 +16,7 @@ use gpui_kit::{
     rems,
 };
 use store::layout::SheetTab;
-use store::{Chrome, ConfigModel, PlayerModel, SidePanel, SourcesModel, actions};
+use store::{Chrome, ConfigModel, SidePanel, SourcesModel, actions};
 
 use crate::{BarRows, NowPlaying};
 
@@ -302,17 +302,11 @@ impl NowPlaying {
             .quick
             .as_ref()
             .is_some_and(|(quick, _)| quick.read(cx).any());
-        let devices = crate::devices::device_source(cx).is_some();
-        let output = PlayerModel::global(cx).read(cx).state().output.is_some();
         Wanted {
             inline,
             stacks: self.presentation == crate::Presentation::Bar,
             overflow: self.presentation == crate::Presentation::Bar,
-            fixed: 1
-                + usize::from(plugins)
-                + usize::from(devices)
-                + usize::from(output)
-                + usize::from(prefs.volume),
+            fixed: 2 + usize::from(plugins) + usize::from(prefs.volume),
             marks: usize::from(prefs.favorite),
             folds: Folds {
                 lyrics: prefs.lyrics,
@@ -461,8 +455,7 @@ impl NowPlaying {
                     .map(|(quick, _)| quick.clone())
                     .filter(|quick| quick.read(cx).any()),
             )
-            .children(self.output_button(accent, cx))
-            .children(self.devices_button(accent, cx))
+            .child(self.output_button(accent, cx))
             .when(wanted.folds.level, |row| {
                 row.child(self.volume_control(plan.shown.level, cx))
             })

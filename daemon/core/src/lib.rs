@@ -55,6 +55,7 @@ pub mod session;
 pub mod sources;
 mod sponsorblock;
 pub mod spotify;
+pub mod targets;
 pub mod themes;
 pub mod transition;
 pub mod url_download;

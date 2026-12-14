@@ -8,8 +8,8 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, App, Context, Hsla, IntoElement, ParentElement as _, SharedString, Styled, WeakEntity,
-    Window, div, px,
+    Anchor, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 use store::{Chrome, ConfigModel, Link, PlayerModel};
 
@@ -17,11 +17,14 @@ use crate::NowPlaying;
 use crate::bar::utility;
 
 const PANEL_WIDTH: gpui_kit::Pixels = px(280.);
+/// The share of the window the popover may take before it scrolls.
+const PANEL_SHARE: f32 = 0.6;
 
 /// The glyph for a kind of output, shared by the bar button and the list.
 pub(crate) fn output_glyph(kind: OutputKind) -> &'static str {
     match kind {
         OutputKind::AirPlay => icons::AIRPLAY,
+        OutputKind::Cast => icons::CAST,
         OutputKind::Bluetooth => icons::BLUETOOTH,
         OutputKind::Wired => icons::CABLE,
         OutputKind::Display => icons::MONITOR_SPEAKER,
@@ -35,8 +38,37 @@ pub(crate) fn output_glyph(kind: OutputKind) -> &'static str {
 fn leaves_the_computer(kind: OutputKind) -> bool {
     matches!(
         kind,
-        OutputKind::AirPlay | OutputKind::Bluetooth | OutputKind::Network
+        OutputKind::AirPlay | OutputKind::Bluetooth | OutputKind::Network | OutputKind::Cast
     )
+}
+
+/// What the output button shows.
+#[derive(Debug, PartialEq)]
+struct Face {
+    glyph: &'static str,
+    playing_on: Option<String>,
+    lit: bool,
+}
+
+/// An integration playing on a device of its own outranks the route, which then carries no audio.
+fn face(route: Option<&OutputRoute>, elsewhere: Option<&str>) -> Face {
+    match (elsewhere, route) {
+        (Some(device), _) => Face {
+            glyph: icons::SPEAKER,
+            playing_on: Some(device.to_string()),
+            lit: true,
+        },
+        (None, Some(route)) => Face {
+            glyph: output_glyph(route.kind),
+            playing_on: Some(route.name.clone()),
+            lit: leaves_the_computer(route.kind),
+        },
+        (None, None) => Face {
+            glyph: icons::SPEAKER,
+            playing_on: None,
+            lit: false,
+        },
+    }
 }
 
 impl NowPlaying {
@@ -44,8 +76,12 @@ impl NowPlaying {
         &self,
         accent: Hsla,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let route = PlayerModel::global(cx).read(cx).state().output.clone()?;
+    ) -> impl IntoElement + use<> {
+        let player = PlayerModel::global(cx).read(cx);
+        let route = player.state().output.clone();
+        let elsewhere = player
+            .external()
+            .and_then(|external| external.device.clone());
         let chosen = ConfigModel::global(cx)
             .read(cx)
             .config()
@@ -55,40 +91,63 @@ impl NowPlaying {
         let outputs = self.outputs.clone();
         let failure = self.outputs_error.clone();
         let loading = self.outputs_loading;
+        let devices = self.devices.clone();
+        let devices_failure = self.devices_error.clone();
+        let devices_loading = self.devices_loading;
+        let selecting = self.selecting.clone();
         let owner = cx.entity().downgrade();
         let open = self.outputs_open;
         let changed = cx.listener(|this, open: &bool, _, cx| this.set_outputs_open(*open, cx));
-        let glyph = output_glyph(route.kind);
-        let tooltip = t_with(
-            "output_route_playing_on",
-            &[("device", route.name.clone().into())],
-        );
+        let face = face(route.as_ref(), elsewhere.as_deref());
+        let tooltip = match face.playing_on {
+            Some(device) => t_with("output_route_playing_on", &[("device", device.into())]),
+            None => t("output_device"),
+        };
 
-        Some(
-            utility("output-route", glyph, self.scale(cx))
-                .toggled(leaves_the_computer(route.kind))
-                .accent(accent)
-                .tooltip(tooltip)
-                .host(move |button| {
-                    Popover::new("output-route")
-                        .anchor(Anchor::BottomRight)
-                        .open(open)
-                        .on_open_change(changed)
-                        .trigger(button)
-                        .content(move |_, _, cx| {
-                            output_list(
-                                &route,
+        utility("output-route", face.glyph, self.scale(cx))
+            .toggled(face.lit)
+            .accent(accent)
+            .tooltip(tooltip)
+            .host(move |button| {
+                Popover::new("output-route")
+                    .anchor(Anchor::BottomRight)
+                    .open(open)
+                    .on_open_change(changed)
+                    .trigger(button)
+                    .content(move |_, window, cx| {
+                        v_flex()
+                            .id("output-route-lists")
+                            .max_h(window.viewport_size().height * PANEL_SHARE)
+                            .overflow_y_scroll()
+                            .gap_3()
+                            .child(output_list(
+                                route.as_ref(),
                                 chosen.clone(),
                                 outputs.clone(),
                                 failure.clone(),
                                 loading,
+                                // Choosing an output here leaves the target the devices list shows active or connecting.
+                                devices.iter().any(|device| {
+                                    device.output.is_some()
+                                        && (device.active
+                                            || selecting.as_ref().is_some_and(|pick| {
+                                                pick.as_ref() == Some(&device.id)
+                                            }))
+                                }),
                                 owner.clone(),
                                 cx,
-                            )
-                        })
-                        .into_any_element()
-                }),
-        )
+                            ))
+                            .child(crate::devices::device_list(
+                                devices.clone(),
+                                devices_failure.clone(),
+                                devices_loading,
+                                selecting.clone(),
+                                owner.clone(),
+                                cx,
+                            ))
+                    })
+                    .into_any_element()
+            })
     }
 
     fn set_outputs_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -96,6 +155,7 @@ impl NowPlaying {
         if open {
             Chrome::global(cx).update(cx, |chrome, cx| chrome.set_panel(None, cx));
             self.refresh_outputs(cx);
+            self.refresh_devices(cx);
         }
         cx.notify();
     }
@@ -125,35 +185,58 @@ impl NowPlaying {
     }
 }
 
+/// The route is not one of this machine's outputs: a target, even one discovery no longer lists.
+fn route_off_this_machine(route: Option<&OutputRoute>, outputs: &[OutputDevice]) -> bool {
+    route.is_some_and(|route| {
+        !route.system_default && !outputs.iter().any(|output| output.id == route.id)
+    })
+}
+
+/// An unchanged setting reaches no one, so a target is left by name instead.
+fn leaves_by_name(changed: bool, elsewhere: bool) -> bool {
+    elsewhere && !changed
+}
+
+#[allow(clippy::too_many_arguments)]
 fn output_list(
-    route: &OutputRoute,
+    route: Option<&OutputRoute>,
     chosen: Option<String>,
     outputs: Vec<OutputDevice>,
     failure: Option<SharedString>,
     loading: bool,
+    away: bool,
     owner: WeakEntity<NowPlaying>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
+    let elsewhere = away || route_off_this_machine(route, &outputs);
     let pick = |target: Option<String>| {
         let owner = owner.clone();
+        let changed = target != chosen;
         move |_: &mut Window, cx: &mut App| {
-            ConfigModel::edit(
-                cx,
-                SettingsEdit::Playback(PlaybackEdit::OutputDevice(target.clone())),
-            );
+            // A new output brings playback home on it once the edit lands;
+            // leaving by name first would play through the old output meanwhile.
+            if changed {
+                ConfigModel::edit(
+                    cx,
+                    SettingsEdit::Playback(PlaybackEdit::OutputDevice(target.clone())),
+                );
+            }
             owner
                 .update(cx, |this, cx| {
+                    if leaves_by_name(changed, elsewhere) {
+                        this.select_device(None, cx);
+                    }
                     this.outputs_open = false;
                     cx.notify();
                 })
                 .ok();
         }
     };
-    let system = match route.system_default {
-        true => DeviceRow::new("output-system-default", t("output_device_system_default"))
+    let system = match route.filter(|route| route.system_default) {
+        Some(route) => DeviceRow::new("output-system-default", t("output_device_system_default"))
             .glyph(output_glyph(route.kind))
             .subtitle(Some(route.name.clone().into())),
-        false => DeviceRow::new("output-system-default", t("output_device_system_default"))
+        None => DeviceRow::new("output-system-default", t("output_device_system_default"))
             .glyph(icons::SPEAKER),
     };
     let rows: Vec<_> = outputs
@@ -198,4 +281,74 @@ fn output_list(
                     }),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route(kind: OutputKind) -> OutputRoute {
+        OutputRoute {
+            id: "cast:tv".into(),
+            name: "Living Room TV".into(),
+            kind,
+            system_default: false,
+        }
+    }
+
+    #[test]
+    fn a_target_discovery_lost_still_counts_as_elsewhere() {
+        let headphones = OutputDevice {
+            id: "coreaudio:headphones".into(),
+            name: "Headphones".into(),
+            ..Default::default()
+        };
+        assert!(route_off_this_machine(
+            Some(&route(OutputKind::Cast)),
+            std::slice::from_ref(&headphones)
+        ));
+        let here = OutputRoute {
+            id: headphones.id.clone(),
+            ..route(OutputKind::Wired)
+        };
+        assert!(!route_off_this_machine(Some(&here), &[headphones]));
+        assert!(!route_off_this_machine(None, &[]));
+    }
+
+    #[test]
+    fn a_new_output_leaves_through_the_setting_alone() {
+        assert!(
+            !leaves_by_name(true, true),
+            "the setting brings it home there"
+        );
+        assert!(leaves_by_name(false, true));
+        assert!(!leaves_by_name(false, false));
+    }
+
+    #[test]
+    fn the_button_names_the_route() {
+        let face = face(Some(&route(OutputKind::Cast)), None);
+        assert_eq!(face.glyph, icons::CAST);
+        assert_eq!(face.playing_on.as_deref(), Some("Living Room TV"));
+        assert!(face.lit);
+    }
+
+    #[test]
+    fn the_button_stays_while_an_integration_plays_elsewhere() {
+        let face = face(None, Some("Kitchen"));
+        assert_eq!(face.playing_on.as_deref(), Some("Kitchen"));
+        assert!(face.lit);
+    }
+
+    #[test]
+    fn the_button_stays_without_a_route() {
+        assert_eq!(
+            face(None, None),
+            Face {
+                glyph: icons::SPEAKER,
+                playing_on: None,
+                lit: false,
+            }
+        );
+    }
 }

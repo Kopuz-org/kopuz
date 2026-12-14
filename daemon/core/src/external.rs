@@ -100,4 +100,10 @@ pub type SharedExternalPlayer = Arc<dyn ExternalPlayer>;
 pub trait ExternalDeviceController: Send + Sync {
     async fn devices(&self) -> Result<Vec<api::ExternalDevice>, ApiError>;
     async fn select_device(&self, device_id: Option<String>) -> Result<(), ApiError>;
+
+    /// Stop playing for Kopuz and let go, as when the output moves to a
+    /// playback target. Only where "no device" means stop, not "this computer".
+    async fn release(&self) -> Result<(), ApiError> {
+        self.select_device(None).await
+    }
 }

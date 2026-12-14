@@ -6483,3 +6483,362 @@ async fn a_refused_replace_keeps_the_held_queue() {
     api.queue_edit(QueueEdit::UndoReplace).await.expect("undo");
     assert_eq!(queue_keys(api).await, a);
 }
+
+/// A target sink that reports where it plays.
+/// A target's sink; `cast:slowopen` holds its open until the test lets it through.
+struct RouteSink(FakeSink, String, Arc<Gate>);
+
+impl AudioSink for RouteSink {
+    fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {
+        self.0.probe_config(desired_sample_rate)
+    }
+
+    fn open(
+        &mut self,
+        desired_sample_rate: Option<u32>,
+        make_callback: DataCallbackFactory,
+    ) -> Result<SinkConfig, String> {
+        if self.1 == "cast:slowopen" {
+            let gate = &self.2.opening;
+            let mut released = gate.0.lock().expect("opening lock");
+            released.0 = true;
+            gate.1.notify_all();
+            while !released.1 {
+                released = gate.1.wait(released).expect("opening lock");
+            }
+        }
+        self.0.open(desired_sample_rate, make_callback)
+    }
+
+    fn config(&self) -> Option<SinkConfig> {
+        self.0.config()
+    }
+
+    fn play(&mut self) -> Result<(), String> {
+        self.0.play()
+    }
+
+    fn pause(&mut self) {
+        self.0.pause();
+    }
+
+    fn close(&mut self) {
+        self.0.close();
+    }
+
+    fn route(&self) -> Option<player::OutputRoute> {
+        Some(player::OutputRoute {
+            id: self.1.clone(),
+            name: self.1.clone(),
+            kind: player::OutputKind::Cast,
+            system_default: false,
+        })
+    }
+}
+
+/// `cast:slow` connects once the test opens the gate, `cast:fast` at once. Every
+/// target plays into `sink`, and `links` holds how each one reports a loss.
+#[derive(Default)]
+struct Gate {
+    connecting: tokio::sync::Notify,
+    open: tokio::sync::Notify,
+    sink: FakeSinkHandle,
+    links: Mutex<Vec<player::engine::TargetLink>>,
+    /// (the engine is inside the open, the test let it finish)
+    opening: (Mutex<(bool, bool)>, Condvar),
+}
+
+impl Gate {
+    fn wait_for_open(&self) {
+        let mut state = self.opening.0.lock().expect("opening lock");
+        while !state.0 {
+            state = self
+                .opening
+                .1
+                .wait_timeout(state, Duration::from_secs(10))
+                .expect("opening lock")
+                .0;
+        }
+    }
+
+    fn finish_open(&self) {
+        self.opening.0.lock().expect("opening lock").1 = true;
+        self.opening.1.notify_all();
+    }
+}
+
+struct Speakers(Arc<Gate>);
+
+#[async_trait::async_trait]
+impl crate::targets::TargetBackend for Speakers {
+    fn prefix(&self) -> &'static str {
+        "cast:"
+    }
+
+    fn label(&self) -> &'static str {
+        "Google Cast"
+    }
+
+    fn targets(&self) -> Vec<crate::targets::Target> {
+        Vec::new()
+    }
+
+    async fn connect(
+        &self,
+        id: &str,
+        link: player::engine::TargetLink,
+    ) -> Result<Box<dyn AudioSink>, ApiError> {
+        if id == "cast:slow" {
+            self.0.connecting.notify_one();
+            self.0.open.notified().await;
+        }
+        self.0.links.lock().expect("links lock").push(link);
+        Ok(Box::new(RouteSink(
+            FakeSink(self.0.sink.clone()),
+            id.to_string(),
+            self.0.clone(),
+        )))
+    }
+}
+
+fn harness_with_speakers() -> (Harness, Arc<Gate>) {
+    harness_with_speakers_and(|_| {})
+}
+
+fn harness_with_speakers_and(
+    configure: impl FnOnce(&mut config::Settings),
+) -> (Harness, Arc<Gate>) {
+    let mut harness = harness(configure);
+    let gate = Arc::new(Gate::default());
+    harness.api.targets = crate::targets::Targets::new(vec![Arc::new(Speakers(gate.clone()))]);
+    (harness, gate)
+}
+
+/// Lets an overtaken pick's play-on, already sent, reach the engine if it was going to.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+async fn output_id(api: &LocalApi) -> Option<String> {
+    api.player_state()
+        .await
+        .expect("player state")
+        .output
+        .map(|route| route.id)
+}
+
+#[tokio::test]
+async fn a_slow_target_pick_does_not_override_a_later_one() {
+    let (harness, gate) = harness_with_speakers();
+    let api = &harness.api;
+    let (slow, fast) = tokio::join!(
+        api.select_external_device("local".into(), Some("cast:slow".into())),
+        async {
+            gate.connecting.notified().await;
+            let fast = api
+                .select_external_device("local".into(), Some("cast:fast".into()))
+                .await;
+            gate.open.notify_one();
+            fast
+        }
+    );
+    slow.unwrap();
+    fast.unwrap();
+    wait_state(api, "the later pick plays", |state| {
+        state
+            .output
+            .as_ref()
+            .is_some_and(|route| route.id == "cast:fast")
+    })
+    .await;
+    settle().await;
+    assert_eq!(output_id(api).await.as_deref(), Some("cast:fast"));
+}
+
+#[tokio::test]
+async fn going_home_cancels_a_target_pick_still_connecting() {
+    let (harness, gate) = harness_with_speakers();
+    let api = &harness.api;
+    let (slow, home) = tokio::join!(
+        api.select_external_device("local".into(), Some("cast:slow".into())),
+        async {
+            gate.connecting.notified().await;
+            let home = api.select_external_device("local".into(), None).await;
+            gate.open.notify_one();
+            home
+        }
+    );
+    slow.unwrap();
+    home.unwrap();
+    settle().await;
+    assert_ne!(output_id(api).await.as_deref(), Some("cast:slow"));
+}
+
+#[tokio::test]
+async fn losing_a_target_with_the_next_track_queued_shows_the_pause_and_queues_it_again() {
+    let (harness, gate) = harness_with_speakers();
+    let api = &harness.api;
+    api.set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("set queue");
+    wait_committed(api).await;
+    api.select_external_device("local".into(), Some("cast:fast".into()))
+        .await
+        .expect("play on the target");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        gate.sink.pull(2048);
+        let state = api.player_state().await.expect("player state");
+        let on_target = state
+            .output
+            .as_ref()
+            .is_some_and(|route| route.id == "cast:fast");
+        // Committed to the next token while the first still plays: queued in the engine.
+        if on_target
+            && state.queue.index == Some(0)
+            && matches!(state.intent, Intent::Committed { token } if token != 1)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the next track was never queued on the target: {state:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let link = gate
+        .links
+        .lock()
+        .expect("links lock")
+        .pop()
+        .expect("a link");
+    link.lost("the receiver went away");
+    let state = wait_state(api, "the pause the loss applied", |state| {
+        state.phase == ApiPhase::Paused
+    })
+    .await;
+    assert!(
+        matches!(state.intent, Intent::Committed { token: 1 }),
+        "the first track is intended again: {state:?}"
+    );
+    assert_eq!(state.queue.index, Some(0));
+
+    api.player_command(PlayerCommand::Play)
+        .await
+        .expect("resume");
+    drive_until(&harness, "the next track after the resume", |state| {
+        state.queue.index == Some(1) && state.phase == ApiPhase::Playing
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_seek_back_into_the_outgoing_track_while_a_target_opens_plays_it() {
+    let (harness, gate) = harness_with_speakers_and(|config| config.playback.crossfade_seconds = 1);
+    let api = &harness.api;
+    api.set_queue(replace(&["track-0", "track-1"]))
+        .await
+        .expect("set queue");
+    wait_committed(api).await;
+    drive_until(&harness, "running crossfade", |state| {
+        state.fading.is_some() && matches!(state.intent, Intent::Committed { token: 2 })
+    })
+    .await;
+
+    let moving = api.select_external_device("local".into(), Some("cast:slowopen".into()));
+    let seeking = async {
+        let waiting = gate.clone();
+        tokio::task::spawn_blocking(move || waiting.wait_for_open())
+            .await
+            .expect("open wait");
+        api.player_command(PlayerCommand::Seek { position_ms: 1_500 })
+            .await
+            .expect("seek the visible track");
+        let state = api.player_state().await.expect("player state");
+        gate.finish_open();
+        state
+    };
+    let (moved, seeked) = tokio::join!(moving, seeking);
+    moved.expect("play on the target");
+    assert_eq!(seeked.queue.index, Some(0), "the seek undid the fade");
+
+    // The move finished the fade and the engine dropped the seek, so the
+    // outgoing track loads again where the seek asked.
+    let reloaded = wait_state(api, "the outgoing track loaded again", |state| {
+        state.queue.index == Some(0)
+            && matches!(state.intent, Intent::Committed { token } if token > 2)
+    })
+    .await;
+    let at = reloaded.position.expect("anchor").ms;
+    assert!((1_500..3_000).contains(&at), "resumed at {at} ms");
+
+    // It plays on from there, then hands over to the next.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        gate.sink.pull(2048);
+        let state = api.player_state().await.expect("player state");
+        if state.queue.index == Some(1) && state.phase == ApiPhase::Playing {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the session never moved past the track it showed: {state:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_source_without_devices_lists_only_targets() {
+    let harness = harness(|_| {});
+    let devices = harness
+        .api
+        .external_devices("local".into())
+        .await
+        .expect("no error for a source with no devices of its own");
+    assert!(devices.is_empty());
+}
+
+#[tokio::test]
+async fn choosing_a_local_output_cancels_a_target_pick_still_connecting() {
+    let (mut harness, gate) = harness_with_speakers();
+    let dir = tempfile::tempdir().unwrap();
+    let database = db::init(&dir.path().join("test.db")).await.unwrap();
+    let config = harness.api.session.settings_rx.borrow().clone();
+    let service = Arc::new(crate::config_service::ConfigService::new(
+        database,
+        dir.path().join("settings.toml"),
+        config,
+    ));
+    service.attach_session(harness.api.session.clone());
+    harness.api = harness.api.with_config(service);
+    let api = &harness.api;
+    let (slow, local) = tokio::join!(
+        api.select_external_device("local".into(), Some("cast:slow".into())),
+        async {
+            gate.connecting.notified().await;
+            let local = api
+                .edit_config(vec![config::SettingsEdit::Playback(
+                    config::PlaybackEdit::OutputDevice(Some("fake:elsewhere".into())),
+                )])
+                .await;
+            gate.open.notify_one();
+            local
+        }
+    );
+    slow.unwrap();
+    local.unwrap();
+    settle().await;
+    assert_ne!(output_id(api).await.as_deref(), Some("cast:slow"));
+}
+
+#[tokio::test]
+async fn leaving_devices_with_nothing_to_leave_is_no_error() {
+    let harness = harness(|_| {});
+    harness
+        .api
+        .select_external_device("local".into(), None)
+        .await
+        .expect("going home from home is fine");
+}

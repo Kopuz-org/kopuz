@@ -32,6 +32,8 @@ pub enum OutputKind {
     Network,
     Virtual,
     Aggregate,
+    /// A Google Cast receiver.
+    Cast,
 }
 
 /// The device the sink plays through now.
