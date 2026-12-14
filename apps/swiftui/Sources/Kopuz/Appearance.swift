@@ -98,8 +98,19 @@ enum ThemeColors {
         let colors = samples.compactMap { NSColor($0).usingColorSpace(.sRGB) }
         guard let vivid = colors.max(by: { $0.saturationComponent * $0.brightnessComponent < $1.saturationComponent * $1.brightnessComponent }),
               vivid.saturationComponent > 0.08 else { return nil }
-        return Color(hue: vivid.hueComponent, saturation: min(vivid.saturationComponent, scheme == .dark ? 0.66 : 0.94),
-                     brightness: scheme == .dark ? 0.96 : 0.55)
+        let accent = Color(hue: vivid.hueComponent, saturation: min(vivid.saturationComponent, scheme == .dark ? 0.66 : 0.94),
+                           brightness: scheme == .dark ? 0.96 : 0.55)
+        // Equal HSB brightness can give blue and yellow very different contrast.
+        // Mix in linear light so small labels stay legible over the cover wash.
+        let level = luminance(accent)
+        let target = scheme == .dark ? max(level, 0.42) : min(level, 0.13)
+        guard level != target else { return accent }
+        let rgb = accent.resolve(in: EnvironmentValues())
+        func channel(_ component: Float) -> Double {
+            if target < level { return Double(component) * target / level }
+            return 1 - (1 - Double(component)) * (1 - target) / (1 - level)
+        }
+        return Color(.sRGBLinear, red: channel(rgb.linearRed), green: channel(rgb.linearGreen), blue: channel(rgb.linearBlue))
     }
 
     static func surface(of accent: Color, scheme: ColorScheme) -> Color? {
@@ -166,7 +177,7 @@ struct AppAppearance: ViewModifier {
         let palette: [String: Color] = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
         // The album-art theme has no palette: the cover gives it an accent, and a deep shade of
         // the same hue for glass and the columns, where the accent itself would wash them out.
-        let colors: [String: Color] = palette.isEmpty ? (coverAccent.map { ["accent": $0] } ?? [:]) : palette
+        let colors: [String: Color] = coverAccent.map { ["accent": $0, "accent-soft": $0] } ?? palette
         let coverSurface: Color? = coverAccent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
         let surface: Color? = colors["bg"]
         let glassTint: Color? = surface?.opacity(0.85) ?? coverSurface?.opacity(0.55)
@@ -174,7 +185,7 @@ struct AppAppearance: ViewModifier {
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
-            .background(bg ?? Color.clear)
+            .background(bg ?? Color(nsColor: .windowBackgroundColor))
             .environment(\.glassTint, glassTint)
             .environment(\.columnTint, columnTint)
             .environment(\.artworkAccent, coverAccent)
@@ -272,7 +283,7 @@ struct ArtworkBackground: View {
 
     var body: some View {
         let color = accent ?? .clear
-        LinearGradient(colors: [color.opacity(0.23), color.opacity(0.04)],
+        LinearGradient(colors: [color.opacity(0.15), color.opacity(0.03)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
             .animation(reduceMotion || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.5), value: accent)
             .allowsHitTesting(false)

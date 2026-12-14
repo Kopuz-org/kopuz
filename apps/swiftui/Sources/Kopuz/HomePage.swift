@@ -259,6 +259,8 @@ private struct NowPlayingCard: View {
     private static let coverWidth: CGFloat = 440
     // The same plus the full buttons and the Up Next column.
     private static let upNextWidth: CGFloat = 760
+    // The symbols have different heights, which otherwise size the glass capsules a point apart.
+    private static let labelHeight: CGFloat = 18
 
     var body: some View {
         let ref = banner.artwork
@@ -286,7 +288,7 @@ private struct NowPlayingCard: View {
                     .blur(radius: 50, opaque: true)
                     .saturation(1.3)
                     .drawingGroup()
-                    .opacity(0.35)
+                    .opacity(0.20)
                     .mask {
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                     }
@@ -384,13 +386,13 @@ private struct NowPlayingCard: View {
         case .song(let track, _):
             HStack(spacing: 8) {
                 if !track.albumID.isEmpty {
-                    Button("Open Album", systemImage: "square.stack") { shell.openAlbum(of: track) }
-                        .glassButton(prominent: true)
+                    Button { shell.openAlbum(of: track) } label: {
+                        Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
+                    }
+                    .glassButton(prominent: true)
                 }
                 if daemon.capabilities.trackRadio {
-                    Button("Start Mix", systemImage: "sparkles") { Playback.shared.playSong(track, radio: true) }
-                        .glassButton()
-                        .foregroundStyle(.primary)
+                    startMix { Playback.shared.playSong(track, radio: true) }
                 }
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                     .frame(width: 28, height: 28)
@@ -401,6 +403,14 @@ private struct NowPlayingCard: View {
         }
     }
 
+    private func startMix(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label("Start Mix", systemImage: "sparkles").frame(height: Self.labelHeight)
+        }
+        .glassButton()
+        .foregroundStyle(.primary)
+    }
+
     private func albumButtons(_ album: Album) -> some View {
         let target = PlayTarget.album(album.id)
         let state = Playback.shared.state(of: target)
@@ -409,7 +419,7 @@ private struct NowPlayingCard: View {
             Button {
                 Playback.shared.press(target) { Playback.shared.play(target) }
             } label: {
-                PlayLabel(state: state)
+                PlayLabel(state: state).frame(height: Self.labelHeight)
             }
             .glassButton(prominent: true)
             .help(state.help)
@@ -421,14 +431,13 @@ private struct NowPlayingCard: View {
                 } icon: {
                     if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
                 }
+                .frame(height: Self.labelHeight)
             }
             .glassButton()
             .foregroundStyle(.primary)
             .help("Shuffle")
             if daemon.capabilities.albumRadio {
-                Button("Start Mix", systemImage: "sparkles") { daemon.play(.albumRadio(album.id)) }
-                    .glassButton()
-                    .foregroundStyle(.primary)
+                startMix { daemon.play(.albumRadio(album.id)) }
             }
         }
     }

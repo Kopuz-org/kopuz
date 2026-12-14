@@ -299,6 +299,16 @@ import SwiftUI
     #expect(ThemeColors.hex(dark) != ThemeColors.hex(try #require(ThemeColors.artworkAccent([.blue], scheme: .dark))))
 }
 
+@Test func coverAccentsKeepContrastAcrossHues() throws {
+    for hue in stride(from: 0.0, to: 1, by: 1.0 / 12) {
+        let sample = Color(hue: hue, saturation: 1, brightness: 1)
+        let dark = try #require(ThemeColors.artworkAccent([sample], scheme: .dark))
+        let light = try #require(ThemeColors.artworkAccent([sample], scheme: .light))
+        #expect(ThemeColors.luminance(dark) >= 0.419)
+        #expect(ThemeColors.luminance(light) <= 0.131)
+    }
+}
+
 @Test func attributesAndCardinalCategories() {
     let catalog = Strings.parse("""
         greeting = Hello

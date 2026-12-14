@@ -5,14 +5,18 @@ struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
+    @State private var width: CGFloat = 1280
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
         @Bindable var shell = shell
+        // The sidebar and inspector belong to separate split views. Reserve at
+        // least 375 points between them for the header actions and transport.
+        let extra = max(0, width - 900)
         NavigationSplitView {
             Sidebar()
                 .themedColumn()
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: shell.inspector ? min(300, 225 + extra * 0.4) : 300)
         } detail: {
             NavigationStack(path: $shell.path) {
                 page
@@ -55,10 +59,10 @@ struct ContentView: View {
                     Spacer()
                     InspectorToggle()
                 }
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
+                .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + extra * 0.6))
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .clearToolbar()
         .overlayScrollers()
         .allowsHitTesting(!shell.fullPlayer)
@@ -283,17 +287,12 @@ private struct ShellChrome: ViewModifier {
                         .disabled(!shell.canGoForward)
                         .help("Forward")
                 }
-                if !shell.inspector {
-                    ToolbarItem(placement: .primaryAction) { InspectorToggle() }
-                }
             }
-            // An open inspector gives the page's section of the toolbar an opaque backing that
-            // cuts a header wash and the theme off at its lower edge.
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 }
 
-/// In the page's toolbar while the inspector is closed, in the inspector's own once it is open.
+/// The inspector contributes its toolbar even when closed. The toggle then sits
+/// beside the collapsed search field at the trailing edge of the page.
 private struct InspectorToggle: View {
     var body: some View {
         let shell = Shell.shared
@@ -391,8 +390,7 @@ private struct ThemedSelection: ViewModifier {
         if let accent = colors["accent"], Shell.shared.section == destination {
             let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
             if active {
-                // White, as on the system's own accent, unless the accent is too pale to carry it.
-                let label: Color = ThemeColors.luminance(accent) > 0.5 ? .black : .white
+                let label: Color = ThemeColors.scheme(accent) == .light ? .black : .white
                 content
                     .fontWeight(.semibold)
                     .foregroundStyle(label)

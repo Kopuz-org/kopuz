@@ -45,13 +45,13 @@ struct PlayerBar: View {
         let full = density == .full || density == .noSlider
         return BarZones(spacing: compact ? 10 : 16) {
             NowPlaying()
-                .frame(minWidth: compact ? 130 : 180, idealWidth: compact ? 130 : 180, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: compact ? 0 : 180, idealWidth: compact ? 130 : 180, maxWidth: .infinity, alignment: .leading)
             BarRows {
                 Transport(modes: full)
             } lower: {
                 SeekRow(times: full)
             }
-            .frame(minWidth: full ? 260 : compact ? 150 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
+            .frame(minWidth: full ? 260 : compact ? 104 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
             Extras(slider: density == .full, volume: !compact)
                 .frame(minWidth: compact ? 0 : 180, maxWidth: .infinity, alignment: .trailing)
         }
@@ -80,10 +80,8 @@ private struct BarRows<Upper: View, Lower: View>: View {
     }
 }
 
-/// The bar's three zones, the middle one centred: each side takes a quarter of the width, or
-/// more once the middle reaches its cap, and never less than the wider side's ideal width, so
-/// both sides stay equal. Its ideal width is the narrowest that fits every zone, which is what
-/// `ViewThatFits` compares against the window.
+/// `ViewThatFits` compares the window with the width needed to keep the transport
+/// centred between two equal sides. Its last choice can get less than that width.
 private struct BarZones: Layout {
     static let centreMax: CGFloat = 520
     var spacing: CGFloat
@@ -101,16 +99,22 @@ private struct BarZones: Layout {
         guard subviews.count == 3 else { return }
         let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
         let gaps = spacing * 2
-        var side = max(ideal[0], ideal[2], bounds.width / 4, (bounds.width - Self.centreMax - gaps) / 2)
+        let side = max(ideal[0], ideal[2], bounds.width / 4, (bounds.width - Self.centreMax - gaps) / 2)
+        var leading = side
         var centre = bounds.width - side * 2 - gaps
         if centre < ideal[1] {
-            centre = ideal[1]
-            side = max(0, (bounds.width - centre - gaps) / 2)
+            // The compact bar can run out of room for equal sides. Use the space
+            // beside the pane buttons before truncating the song or the scrubber.
+            let minimum = subviews[1].sizeThatFits(.zero).width
+            let available = max(minimum, bounds.width - gaps - ideal[2])
+            leading = min(ideal[0], available - minimum)
+            centre = min(ideal[1], available - leading)
         }
+        let trailing = max(0, bounds.width - gaps - leading - centre)
         let height = bounds.height
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: side, height: height))
-        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(width: centre, height: height))
-        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: ProposedViewSize(width: side, height: height))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: leading, height: height))
+        subviews[1].place(at: CGPoint(x: bounds.minX + leading + spacing, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: centre, height: height))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: ProposedViewSize(width: trailing, height: height))
     }
 }
 
@@ -545,7 +549,7 @@ extension View {
     /// its height is what gives the system's bottom scroll edge effect its extent on macOS 26.
     func withPlayerBar() -> some View {
         playerBarClearance()
-            .modifier(FullScreenToolbar())
+            .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
@@ -643,11 +647,12 @@ extension View {
     }
 }
 
-/// Full-screen AppKit can put an opaque toolbar above the scroll view. Keep the
-/// native controls and draw the glass only inside the toolbar's own safe area.
-private struct FullScreenToolbar: ViewModifier {
+/// A split toolbar gives each column its own title bar material. Keep the page wash
+/// visible through it and let the scroll view supply the soft edge.
+private struct PageToolbar: ViewModifier {
     @Environment(\.windowIsFullScreen) private var fullScreen
     @State private var top: CGFloat = 0
+    @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -661,11 +666,18 @@ private struct FullScreenToolbar: ViewModifier {
                             .glassEffect(.regular, in: .rect)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
+                    } else if scrolled {
+                        // SwiftUI needs content in the bar to form a scroll edge. The window
+                        // toolbar already reserves its height.
+                        Text(verbatim: " ").frame(height: 0).accessibilityHidden(true)
                     }
                 }
                 .ignoresSafeArea(.container, edges: extend ? .top : [])
                 .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
-                .toolbarBackgroundVisibility(extend ? .hidden : .automatic, for: .windowToolbar)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top > 0
+                } action: { _, value in scrolled = value }
+                .toolbarBackground(.clear, for: .windowToolbar)
         } else {
             content
         }

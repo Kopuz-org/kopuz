@@ -908,11 +908,19 @@ struct CatalogMarkButton: View {
 
     var body: some View {
         let on = marks.isOn(mark, actions)
+        ViewThatFits(in: .horizontal) {
+            button(on: on, compact: false)
+            button(on: on, compact: true)
+        }
+    }
+
+    private func button(on: Bool, compact: Bool) -> some View {
         Button { marks.toggle(mark, actions) } label: {
             Label(title, systemImage: on ? "checkmark" : "plus")
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(ActionButtonStyle())
+        .buttonStyle(ActionButtonStyle(circle: compact))
+        .accessibilityLabel(help)
         .help(help)
     }
 

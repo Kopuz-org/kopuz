@@ -64,9 +64,9 @@ private struct HeaderWash: View {
     static let rise: CGFloat = 140
 }
 
-/// The cover edge for a header `width` points wide: 270 on wide windows, down to 170 on narrow.
+/// Leave room for four icon buttons beside the cover when the inspector is open.
 private func headerCoverSize(_ width: CGFloat) -> CGFloat {
-    min(270, max(170, (width - 56) * 0.26))
+    min(270, max(170, (width - 56) * 0.26), max(130, width - 236))
 }
 
 /// Cover left, then title, byline, a small line of facts and the actions, the way Music heads an
@@ -121,6 +121,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         }
         .padding(.horizontal, 28)
         .padding(.top, 24)
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
@@ -173,6 +174,7 @@ struct ArtistHeader<Actions: View>: View {
         }
         .padding(.horizontal, 28)
         .padding(.top, 24)
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, symbol: "music.microphone")

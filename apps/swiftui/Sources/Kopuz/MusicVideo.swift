@@ -19,7 +19,7 @@ struct CutPicker: View {
 
     var body: some View {
         if daemon.capabilities.musicVideos, let cut = daemon.track?.cut {
-            Picker("Version", selection: Binding(get: { cut }, set: daemon.setVersion)) {
+            Picker("Version", selection: Binding(get: { cut }, set: { daemon.setVersion($0) })) {
                 Text(fluent("track_version_song")).tag(Kopuz_V1_TrackVersion.song)
                 Text(fluent("track_version_video")).tag(Kopuz_V1_TrackVersion.video)
             }
