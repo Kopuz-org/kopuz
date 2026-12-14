@@ -63,16 +63,42 @@ struct QueuePane: View {
         let upcoming = items.filter { current == nil ? true : $0.index > position }
         let history = current == nil ? [] : items.filter { $0.index < position }
         let remaining = current.map { daemon.queueLength > $0 + 1 ? daemon.queueLength - $0 - 1 : 0 } ?? daemon.queueLength
+        VStack(spacing: 0) {
+            // Above the list, not an inset of it: the scroll edge effect blurs the first rows'
+            // covers into whatever a top inset holds.
+            if !history.isEmpty {
+                historyHeader(played: position)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+            }
+            queue(upcoming: upcoming, history: history, position: position, remaining: remaining)
+        }
+        .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")-\(limit)") {
+            guard let api = daemon.api else { return }
+            let start = current ?? 0
+            let from = start > Self.historyWindow ? start - Self.historyWindow : 0
+            if let window = try? await api.getQueue(.with {
+                $0.offset = from
+                $0.limit = limit + (start - from)
+            }) {
+                items = window.items
+            }
+        }
+    }
+
+    private func queue(upcoming: [Kopuz_V1_QueueItem], history: [Kopuz_V1_QueueItem], position: UInt32, remaining: UInt32) -> some View {
         List(selection: $selection) {
-            if showsHistory, !history.isEmpty {
-                Section {
-                    ForEach(history, id: \.index) { item in
-                        QueueRow(track: item.track)
-                            .opacity(0.6)
-                    }
+            if showsHistory {
+                ForEach(history, id: \.index) { item in
+                    QueueRow(track: item.track)
+                        .opacity(0.6)
                 }
             }
-            Section {
+            // A row, not a section header: a pinned header blurs the covers scrolling under it.
+            upcomingHeader(upcoming, remaining: remaining)
+                .listRowSeparator(.hidden)
+                .selectionDisabled()
+            Group {
                 if upcoming.isEmpty {
                     Text("No Songs Up Next")
                         .font(.system(size: 13))
@@ -88,21 +114,10 @@ struct QueuePane: View {
                 .dropDestination(for: String.self) { keys, offset in
                     insert(keys, at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
                 }
-            } header: {
-                upcomingHeader(upcoming, remaining: remaining)
             }
-            .listSectionSeparator(.hidden)
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        // Outside the list: an empty section still takes its spacing while history is folded.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if !history.isEmpty {
-                historyHeader(played: position)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-            }
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if remaining > upcoming.count {
                 footer(shown: upcoming.count, of: remaining)
@@ -126,17 +141,6 @@ struct QueuePane: View {
         .dropDestination(for: String.self) { keys, _ in
             insert(keys, at: (upcoming.last?.index ?? position) + 1)
             return !keys.isEmpty
-        }
-        .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")-\(limit)") {
-            guard let api = daemon.api else { return }
-            let start = current ?? 0
-            let from = start > Self.historyWindow ? start - Self.historyWindow : 0
-            if let window = try? await api.getQueue(.with {
-                $0.offset = from
-                $0.limit = limit + (start - from)
-            }) {
-                items = window.items
-            }
         }
     }
 
