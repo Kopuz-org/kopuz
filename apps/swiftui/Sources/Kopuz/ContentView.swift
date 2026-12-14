@@ -55,6 +55,7 @@ struct ContentView: View {
                     Spacer()
                     InspectorToggle()
                 }
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
@@ -390,10 +391,12 @@ private struct ThemedSelection: ViewModifier {
         if let accent = colors["accent"], Shell.shared.section == destination {
             let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
             if active {
+                // White, as on the system's own accent, unless the accent is too pale to carry it.
+                let label: Color = ThemeColors.luminance(accent) > 0.5 ? .black : .white
                 content
                     .fontWeight(.semibold)
-                    .foregroundStyle(.white)
-                    .environment(\.themedSelection, .white)
+                    .foregroundStyle(label)
+                    .environment(\.themedSelection, label)
                     .listRowBackground(pill.fill(accent).padding(.horizontal, 10))
             } else {
                 content.listRowBackground(pill.fill(.primary.opacity(0.1)).padding(.horizontal, 10))

@@ -102,14 +102,23 @@ enum ThemeColors {
                      brightness: scheme == .dark ? 0.96 : 0.55)
     }
 
+    static func surface(of accent: Color, scheme: ColorScheme) -> Color? {
+        guard let rgb = NSColor(accent).usingColorSpace(.sRGB) else { return nil }
+        return Color(hue: rgb.hueComponent, saturation: min(rgb.saturationComponent, 0.45),
+                     brightness: scheme == .dark ? 0.3 : 0.92)
+    }
+
     static func scheme(_ color: Color) -> ColorScheme {
-        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return .dark }
+        luminance(color) > 0.179 ? .light : .dark
+    }
+
+    static func luminance(_ color: Color) -> CGFloat {
+        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return 0 }
         func linear(_ value: CGFloat) -> CGFloat {
             value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
-        let luminance = 0.2126 * linear(rgb.redComponent)
+        return 0.2126 * linear(rgb.redComponent)
             + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
-        return luminance > 0.179 ? .light : .dark
     }
 
     static func hex(_ color: Color) -> String {
@@ -154,10 +163,14 @@ struct AppAppearance: ViewModifier {
         let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
         let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
         let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
-        let colors = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
+        let palette: [String: Color] = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
+        // The album-art theme has no palette: the cover gives it an accent, and a deep shade of
+        // the same hue for glass and the columns, where the accent itself would wash them out.
+        let colors: [String: Color] = palette.isEmpty ? (coverAccent.map { ["accent": $0] } ?? [:]) : palette
+        let coverSurface: Color? = coverAccent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
         let surface: Color? = colors["bg"]
-        let glassTint: Color? = surface?.opacity(0.85) ?? coverAccent?.opacity(0.3)
-        let columnTint: Color? = surface?.opacity(0.82) ?? coverAccent?.opacity(0.12)
+        let glassTint: Color? = surface?.opacity(0.85) ?? coverSurface?.opacity(0.55)
+        let columnTint: Color? = surface?.opacity(0.82) ?? coverSurface?.opacity(0.35)
         content
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
