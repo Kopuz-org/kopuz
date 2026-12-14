@@ -21,7 +21,8 @@ pub use actor::EngineHandle;
 pub(crate) use mix::MixDrift;
 pub use mix::{DeckMix, IncomingMix, MixCurves, MixError, MixFilters};
 pub use sink::{
-    AudioSink, CpalSink, DataCallback, DataCallbackFactory, NullSink, SinkConfig, SinkEvent,
+    AudioSink, CallbackOutput, CpalSink, DataCallback, DataCallbackFactory, FreezeResult, NullSink,
+    SinkConfig, SinkEvent,
 };
 
 use std::sync::Arc;
@@ -335,6 +336,16 @@ impl TargetLink {
             message: message.into(),
         });
     }
+
+    /// The target now plays on other speakers; the engine publishes its route again.
+    pub fn rerouted(&self) {
+        let _ = self.tx.send(ActorMsg::Rerouted);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn gapless_boundary_reached(&self) {
+        let _ = self.tx.send(ActorMsg::GaplessProgress);
+    }
 }
 
 /// The outgoing session during a crossfade. Exposed so the UI can render the
@@ -380,14 +391,13 @@ pub(crate) const SPEED_NORMAL: u32 = 1_000;
 /// current and fading sessions.
 fn position_from(
     base_micros: u64,
-    played_samples: &AtomicU64,
+    played: u64,
     drift: &MixDrift,
     channels: u32,
     sample_rate: u32,
     speed_permille: u32,
     duration: Duration,
 ) -> Duration {
-    let played = played_samples.load(Ordering::Relaxed);
     let micros = if channels > 0 && sample_rate > 0 {
         base_micros
             + (played * 1_000 * u64::from(speed_permille.max(1)))
@@ -395,7 +405,9 @@ fn position_from(
     } else {
         base_micros
     };
-    let micros = micros.saturating_add_signed(drift.at(played));
+    // Keep checkpoints behind the submitted cursor for sinks that buffer PCM ahead.
+    let history = u64::from(channels) * u64::from(sample_rate) * 3;
+    let micros = micros.saturating_add_signed(drift.at(played, history));
     let raw = Duration::from_micros(micros);
     if duration > Duration::ZERO && raw > duration {
         duration
@@ -446,7 +458,7 @@ impl EngineStatus {
         }
         position_from(
             self.base_micros,
-            &self.played_samples,
+            self.played_samples.load(Ordering::Relaxed),
             &self.drift_micros,
             self.channels,
             self.sample_rate,
@@ -462,7 +474,7 @@ impl EngineStatus {
         let fading = self.fading.as_ref()?;
         Some(position_from(
             fading.base_micros,
-            &fading.played_samples,
+            fading.played_samples.load(Ordering::Relaxed),
             &fading.drift_micros,
             self.channels,
             self.sample_rate,
