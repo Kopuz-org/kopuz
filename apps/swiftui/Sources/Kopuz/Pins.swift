@@ -132,11 +132,12 @@ struct PinnedSection: View {
     private var pins: Pins { .shared }
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
+    @AppStorage("sidebar.pinned") private var expanded = true
 
     var body: some View {
         Group {
             if pins.shown, !pins.pins.isEmpty {
-                Section("Pinned") {
+                Section("Pinned", isExpanded: $expanded) {
                     ForEach(pins.pins) { pin in
                         row(pin)
                     }

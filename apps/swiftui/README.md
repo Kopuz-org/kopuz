@@ -72,7 +72,7 @@ apps/swiftui/
     Shell.swift         window state: sidebar selection, navigation path, search, prompts
     Strings.swift       reads the shared Fluent catalogs, for the labels the daemon sends as keys
     ContentView.swift   NavigationSplitView, sidebar, source menu, inspector, overlays
-    PlayerBar.swift     the floating glass player bar
+    PlayerBar.swift     the floating glass player bar across the detail column
     NowPlaying.swift    the full-window player, the playlist prompt, the tag editor, the toast
     HomePage.swift, LibraryPage.swift, DetailPages.swift, SearchPage.swift, InspectorPane.swift
     CatalogPages.swift  a source's own feed, pages, albums, playlists and artists; Discover
@@ -89,7 +89,7 @@ apps/swiftui/
 ## Look
 
 The information architecture is the GPUI app's: a sidebar with Home, Library, Favorites and
-Playlists, search in the toolbar, the source switcher at the top right, and a three-part player
+Playlists, search in the toolbar, the source switcher at the top of the sidebar, and a three-part player
 bar. The chrome is the system's own: `NavigationSplitView`, a unified toolbar with `.searchable`,
 a `Table` for songs, an `.inspector` for Up Next and Lyrics, SF Symbols, the accent color, and
 Liquid Glass on the player bar from macOS 26 (a material panel before it).
@@ -147,8 +147,8 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
 ## macOS controls
 
-- Settings → Appearance selects a language and theme. System follows the Mac’s appearance.
-  Default uses the dark Kopuz palette. AMOLED uses pure black. Album Artwork uses the cover for button accents.
+- Settings → Appearance selects a language and theme. System follows the Mac’s appearance,
+  and so does the daemon's untouched default. AMOLED uses pure black. Album Artwork uses the cover for button accents.
   Settings keeps native control colors in every theme. Live Theme reads a flat palette
   or a pywal colors file. You can import, edit, export and share custom themes.
 - On supported sources, use the Song and Video switch in Now Playing. The daemon provides

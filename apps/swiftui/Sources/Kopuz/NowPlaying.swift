@@ -411,7 +411,7 @@ private struct LargeTransport: View {
                 .font(.system(size: 14, weight: .semibold))
                 .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
             Spacer(minLength: 4)
-            Button("Previous", systemImage: "backward.fill") { daemon.previous() }
+            Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
                 .buttonStyle(GlyphButton(size: 52))
                 .font(.system(size: 26))
             Spacer(minLength: 4)
@@ -420,7 +420,7 @@ private struct LargeTransport: View {
                 .font(.system(size: 38))
                 .contentTransition(.symbolEffect(.replace))
             Spacer(minLength: 4)
-            Button("Next", systemImage: "forward.fill") { daemon.next() }
+            Button("Next", systemImage: "forward.end.fill") { daemon.next() }
                 .buttonStyle(GlyphButton(size: 52))
                 .font(.system(size: 26))
             Spacer(minLength: 4)

@@ -1,15 +1,15 @@
 import KopuzProto
 import SwiftUI
 
-/// A floating glass capsule: transport on the left, the playing song with its scrubber in the
-/// middle, the panes and volume on the right. It sheds the volume slider, then shuffle and
-/// repeat, as the window narrows.
+/// A floating glass capsule across the detail column: the playing song on the left, transport
+/// over the seek bar in the middle, the panes and volume on the right. It sheds the volume
+/// slider, then shuffle, repeat and the times, then the device and mute buttons as the window
+/// narrows.
 struct PlayerBar: View {
-    static let height: CGFloat = 56
-    static let bottomInset: CGFloat = 14
+    static let height: CGFloat = 64
+    static let bottomInset: CGFloat = 12
     /// How much room scrolling content leaves under itself so its last rows clear the bar.
     static let clearance: CGFloat = height + bottomInset + 14
-    static let maxWidth: CGFloat = 1040
 
     private var daemon: Daemon { .shared }
 
@@ -21,7 +21,6 @@ struct PlayerBar: View {
             layout(.compact)
         }
         .frame(height: Self.height)
-        .frame(maxWidth: Self.maxWidth)
         .glassCapsule()
         .padding(.horizontal, 16)
         .padding(.bottom, Self.bottomInset)
@@ -36,40 +35,76 @@ struct PlayerBar: View {
     }
 
     private func layout(_ density: Density) -> some View {
-        HStack(spacing: density == .compact ? 8 : 14) {
-            Transport(modes: density == .full || density == .noSlider)
+        let compact = density == .compact
+        let full = density == .full || density == .noSlider
+        return BarZones(spacing: compact ? 10 : 16) {
             NowPlaying()
-                .frame(minWidth: density == .compact ? 90 : 170, idealWidth: 280, maxWidth: .infinity)
-            Extras(slider: density == .full, volume: density != .compact)
+                .frame(minWidth: compact ? 130 : 180, idealWidth: compact ? 130 : 180, maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 2) {
+                Transport(modes: full)
+                SeekRow(times: full)
+            }
+            .frame(minWidth: full ? 260 : compact ? 150 : 200, idealWidth: full ? 260 : compact ? 150 : 200, maxWidth: BarZones.centreMax)
+            Extras(slider: density == .full, volume: !compact)
+                .frame(minWidth: compact ? 0 : 180, maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.leading, 10)
-        .padding(.trailing, density == .full ? 18 : 10)
+        .padding(.trailing, 16)
     }
 }
 
-/// The cover, the title over the artist, and a hairline scrubber under them. The clock and the
-/// thicker track show while the pointer is over the song, the way Music keeps its bar quiet.
+/// The bar's three zones, the middle one centred: each side takes a quarter of the width, or
+/// more once the middle reaches its cap, and never less than the wider side's ideal width, so
+/// both sides stay equal. Its ideal width is the narrowest that fits every zone, which is what
+/// `ViewThatFits` compares against the window.
+private struct BarZones: Layout {
+    static let centreMax: CGFloat = 520
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let height = ideal.map(\.height).max() ?? 0
+        guard ideal.count == 3 else { return CGSize(width: proposal.width ?? 0, height: height) }
+        let minimum = max(ideal[0].width, ideal[2].width) * 2 + ideal[1].width + spacing * 2
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimum
+        return CGSize(width: width, height: proposal.height ?? height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let gaps = spacing * 2
+        var side = max(ideal[0], ideal[2], bounds.width / 4, (bounds.width - Self.centreMax - gaps) / 2)
+        var centre = bounds.width - side * 2 - gaps
+        if centre < ideal[1] {
+            centre = ideal[1]
+            side = max(0, (bounds.width - centre - gaps) / 2)
+        }
+        let height = bounds.height
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: side, height: height))
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(width: centre, height: height))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: ProposedViewSize(width: side, height: height))
+    }
+}
+
+/// The cover, then the title over the artist, then the favorite button.
 private struct NowPlaying: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    @State private var hovering = false
-    @State private var scrub: Double?
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
         let track = daemon.track
         HStack(spacing: 10) {
             BarCover(track: track)
             if let track {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     Button(track.title) { shell.openAlbum(of: track) }
                         .buttonStyle(.plain)
                         .allowsHitTesting(!track.albumID.isEmpty)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .help(track.title)
-                    // The clock shares the artist's line so a long title keeps the full width.
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Button(track.artist) { shell.openArtist(of: track) }
                             .buttonStyle(.plain)
                             .font(.system(size: 12))
@@ -88,12 +123,7 @@ private struct NowPlaying: View {
                                 .lineLimit(1)
                                 .help("\(fluent("playing_from")) \(from.name)")
                         }
-                        Spacer(minLength: 0)
-                        Clock(scrub: scrub, visible: hovering || scrub != nil)
-                            .opacity(hovering || scrub != nil ? 1 : 0)
                     }
-                    SeekLine(scrub: $scrub, expanded: hovering)
-                        .padding(.top, 3)
                 }
                 FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                     .font(.system(size: 13, weight: .medium))
@@ -101,8 +131,8 @@ private struct NowPlaying: View {
                 Text("Not Playing")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Spacer(minLength: 0)
         }
         .contentShape(.rect)
         .contextMenu {
@@ -110,12 +140,6 @@ private struct NowPlaying: View {
             Divider()
             PlaybackOptions()
         }
-        .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
-    }
-
-    private var reduceMotion: Bool {
-        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
     }
 }
 
@@ -128,21 +152,21 @@ private struct BarCover: View {
     var body: some View {
         let open = track != nil
         Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
-            .cover(40, radius: 5)
+            .cover(44, radius: 6)
             .overlay {
                 if open && hovering {
                     ZStack {
                         Color.black.opacity(0.35)
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                     }
-                    .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
                     .transition(.opacity)
                 }
             }
             .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-            .contentShape(.rect(cornerRadius: 5, style: .continuous))
+            .contentShape(.rect(cornerRadius: 6, style: .continuous))
             .onTapGesture { if open { Shell.shared.fullPlayer = true } }
             .onHover { hovering = $0 }
             .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
@@ -158,23 +182,47 @@ private struct BarCover: View {
     }
 }
 
-/// Elapsed and total time, redrawn four times a second while playing.
-private struct Clock: View {
+/// The elapsed time, the seek bar with its thumb and the total time, redrawn twice a second
+/// while playing and the bar is on screen. The thumb has to move with the clock, so the fill
+/// sits at the playhead too rather than advancing on its own in Core Animation.
+private struct SeekRow: View {
     private var daemon: Daemon { .shared }
-    let scrub: Double?
-    /// Hidden until the pointer is over the song, and only ticking while shown.
-    let visible: Bool
+    let times: Bool
+    @State private var scrub: Double?
 
     var body: some View {
-        TimelineView(.playhead(every: 0.5, paused: !visible || !daemon.playing || !Shell.shared.barInView)) { _ in
-            let duration = daemon.duration
+        let duration = daemon.duration
+        let playing = daemon.track != nil
+        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.barInView)) { _ in
             let position = scrub ?? daemon.position()
-            Text(duration > 0
-                ? "\(Duration.seconds(position).clock) / \(Duration.seconds(duration).clock)"
-                : Duration.seconds(position).clock)
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .fixedSize()
+            HStack(spacing: 8) {
+                if times {
+                    Text(Duration.seconds(position).clock)
+                        .frame(minWidth: 32, alignment: .trailing)
+                        .opacity(playing ? 1 : 0)
+                }
+                Scrubber(
+                    label: "Position",
+                    value: duration > 0 ? position / duration : 0,
+                    rate: 0,
+                    thumb: true,
+                    change: { scrub = $0 * duration },
+                    commit: {
+                        daemon.seek(to: $0 * duration)
+                        scrub = nil
+                    }
+                )
+                .frame(height: 14)
+                .disabled(duration <= 0 || daemon.track?.seekable == false)
+                if times {
+                    Text(duration > 0 ? Duration.seconds(duration).clock : "")
+                        .frame(minWidth: 32, alignment: .leading)
+                        .opacity(playing ? 1 : 0)
+                }
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
     }
 }
@@ -209,7 +257,7 @@ struct Transport: View {
     let modes: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 6) {
             if modes {
                 Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
                     .buttonStyle(BarButton(size: 28, lit: daemon.shuffle))
@@ -218,20 +266,20 @@ struct Transport: View {
                     .help("Shuffle")
                     .padding(.trailing, 2)
             }
-            Button("Previous", systemImage: "backward.fill") { daemon.previous() }
-                .buttonStyle(BarButton(size: 32, primary: true))
-                .font(.system(size: 14))
+            Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
+                .buttonStyle(BarButton(size: 30, primary: true))
+                .font(.system(size: 13))
                 .help("Previous")
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") {
                 daemon.toggle()
             }
-            .buttonStyle(BarButton(size: 36, primary: true))
-            .font(.system(size: 20))
+            .buttonStyle(BarButton(size: 32, primary: true, filled: true))
+            .font(.system(size: 14))
             .contentTransition(.symbolEffect(.replace))
             .help(daemon.playing ? "Pause" : "Play")
-            Button("Next", systemImage: "forward.fill") { daemon.next() }
-                .buttonStyle(BarButton(size: 32, primary: true))
-                .font(.system(size: 14))
+            Button("Next", systemImage: "forward.end.fill") { daemon.next() }
+                .buttonStyle(BarButton(size: 30, primary: true))
+                .font(.system(size: 13))
                 .help("Next")
             if modes {
                 Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
@@ -255,7 +303,7 @@ private struct Extras: View {
     var volume = true
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             if daemon.deviceSource != nil && volume {
                 ExternalDevicesMenu()
             }
@@ -271,12 +319,12 @@ private struct Extras: View {
                 Scrubber(
                     label: "Volume",
                     value: Double(daemon.muted ? 0 : daemon.volume),
-                    thickness: 3,
+                    thumb: true,
                     change: { daemon.setVolume(Float($0)) },
                     commit: { daemon.setVolume(Float($0)) }
                 )
-                .frame(width: 76, height: 14)
-                .padding(.leading, 2)
+                .frame(width: 90, height: 14)
+                .padding(.leading, 4)
             }
         }
         .labelStyle(.iconOnly)
@@ -307,12 +355,14 @@ private struct TrailingEdge: Shape {
 }
 
 /// A borderless symbol button for the bar: secondary until hovered or pressed, the accent when
-/// it is on, with the hover highlight the system gives toolbar items.
+/// it is on, with the hover highlight the system gives toolbar items. A filled one sits on a
+/// solid circle, for the main action.
 private struct BarButton: ButtonStyle {
     @Environment(\.themeColors) private var colors
     var size: CGFloat
     var lit = false
     var primary = false
+    var filled = false
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
@@ -320,14 +370,17 @@ private struct BarButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let motion: Animation? = Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
             ? nil : .snappy(duration: 0.15)
+        let highlight = (colors["highlight-dark"] ?? Color.primary).opacity(configuration.isPressed ? 0.25 : hovering && enabled ? 0.12 : 0)
         configuration.label
-            .foregroundStyle(lit ? AnyShapeStyle(colors["accent-soft"] ?? .accentColor) : primary || hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .foregroundStyle(lit ? AnyShapeStyle(.tint) : primary || hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             .frame(width: size, height: size)
             .background {
-                Circle()
-                    .fill(lit
-                        ? AnyShapeStyle(colors["accent-deep"] ?? Color.accentColor.opacity(0.15))
-                        : AnyShapeStyle((colors["highlight-dark"] ?? Color.primary).opacity(configuration.isPressed ? 0.25 : hovering && enabled ? 0.12 : 0)))
+                if filled {
+                    Circle().fill(.quaternary)
+                } else if lit {
+                    Circle().fill(.tint.opacity(0.14))
+                }
+                Circle().fill(highlight)
             }
             .contentShape(.circle)
             .scaleEffect(configuration.isPressed && motion != nil ? 0.9 : 1)
@@ -369,6 +422,9 @@ struct Scrubber: View {
     var thickness: CGFloat = 4
     /// Thicken as if hovered, for a scrubber whose whole surrounding area counts as over it.
     var expanded = false
+    /// A round knob at `value`. It does not follow a nonzero `rate`, so a playhead with a knob
+    /// passes a `rate` of 0 and redraws with its clock.
+    var thumb = false
     var change: (Double) -> Void
     var commit: (Double) -> Void
     @State private var hovering = false
@@ -394,6 +450,17 @@ struct Scrubber: View {
                 }
             }
             .frame(height: active ? (thickness * 1.7).rounded() : thickness)
+            .overlay(alignment: .leading) {
+                if thumb && enabled {
+                    let diameter: CGFloat = active ? 12 : 10
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                        .frame(width: diameter, height: diameter)
+                        .offset(x: width * min(max(value, 0), 1) - diameter / 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .frame(maxHeight: .infinity)
             .contentShape(.rect)
             .gesture(

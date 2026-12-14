@@ -28,7 +28,30 @@ struct ContentView: View {
                             }
                         }
                         .withPlayerBar()
+                        .navigationBarBackButtonHidden()
                     }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                        .disabled(shell.path.isEmpty)
+                        .help("Back")
+                    Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                        .disabled(!shell.canGoForward)
+                        .help("Forward")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(shell.inspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing") {
+                        shell.inspector.toggle()
+                    }
+                    .help(shell.inspector ? "Hide Inspector" : "Show Inspector")
+                }
+            }
+            // Inside the detail column the inspector sits under the window toolbar, which then
+            // keeps its items in one row instead of squeezing search into the inspector's width.
+            .inspector(isPresented: $shell.inspector) {
+                InspectorPane()
+                    .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
             }
             // Search swaps the whole stack, results for the pages that were open; sliding those
             // off as a pop would show the page under them for a moment.
@@ -46,15 +69,11 @@ struct ContentView: View {
         .toolbar(removing: .title)
         .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
         .windowToolbarFullScreenVisibility(shell.fullPlayer ? .onHover : .visible)
-        .searchable(text: $shell.query, placement: .toolbar, prompt: "Artists, albums or tracks")
+        .searchable(text: $shell.query, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
         .onChange(of: shell.focusSearch) { searchFocused = true }
         .searchSuggestions { SearchSuggestionList() }
         .task(id: shell.query) { await shell.loadSuggestions() }
-        .inspector(isPresented: $shell.inspector) {
-            InspectorPane()
-                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
-        }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .clearToolbar()
         .overlayScrollers()
@@ -135,42 +154,30 @@ struct ContentView: View {
     }
 }
 
-/// Home, Discover and Radio, then the library and the playlists, each of those two folding
-/// away. A source's own pages are not listed here: Discover leads with them.
+/// Home, Discover and Radio, then the library, activity, pinned and playlist sections, each
+/// folding away. A source's own pages are not listed here: Discover leads with them.
 struct Sidebar: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @AppStorage("sidebar.library") private var libraryExpanded = true
+    @AppStorage("sidebar.activity") private var activityExpanded = true
     @AppStorage("sidebar.playlists") private var playlistsExpanded = true
     @State private var expandedFolders: Set<String> = []
-    @State private var iconInset: CGFloat = 18
-    @State private var titleInset: CGFloat = 45
 
     var body: some View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
-            SourceMenu()
-            rows(listen)
-            sectionToggle(fluent("library"), expanded: $libraryExpanded)
-            if libraryExpanded { rows(library) }
-            PinnedSection()
-            HStack(spacing: 8) {
-                sectionToggle(fluent("playlists"), expanded: $playlistsExpanded)
-                if daemon.capabilities.folders {
-                    Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("New Folder")
-                }
-                if daemon.capabilities.playlists != .none {
-                    Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("New Playlist")
-                }
+            Section {
+                rows(listen)
             }
-            .selectionDisabled()
-            if playlistsExpanded {
+            Section(fluent("library"), isExpanded: $libraryExpanded) {
+                rows(library.filter { !Self.activity.contains($0) })
+            }
+            Section(fluent("activity"), isExpanded: $activityExpanded) {
+                rows(Self.activity)
+            }
+            PinnedSection()
+            Section(isExpanded: $playlistsExpanded) {
                 rows([.playlists])
                 let filed = Set(daemon.folders.flatMap(\.playlistIds))
                 ForEach(daemon.folders, id: \.id) { folder in
@@ -207,53 +214,41 @@ struct Sidebar: View {
                 ForEach(daemon.playlists.filter { !filed.contains($0.id) }, id: \.id) { playlist in
                     PlaylistRow(playlist: playlist)
                 }
+            } header: {
+                HStack(spacing: 8) {
+                    Text(fluent("playlists"))
+                    Spacer()
+                    if daemon.capabilities.folders {
+                        Button("New Folder", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                            .help("New Folder")
+                    }
+                    if daemon.capabilities.playlists != .none {
+                        Button("New Playlist", systemImage: "plus") { shell.prompt = .newPlaylist([]) }
+                            .help("New Playlist")
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
             }
         }
         .listStyle(.sidebar)
         // The native list can reserve a second gutter even with overlay scrollers preferred.
         .scrollIndicators(.never, axes: .vertical)
-        .bottomBar {
-            SidebarStatus()
-                .labelStyle(FooterLabelStyle(iconInset: iconInset, titleInset: titleInset))
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SourceMenu()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
         }
-        .coordinateSpace(name: "sidebar")
-    }
-
-    // Native macOS sidebar sections insert a fixed gap above every header.
-    private func sectionToggle(_ title: String, expanded: Binding<Bool>) -> some View {
-        Button { expanded.wrappedValue.toggle() } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.forward")
-                    .font(.system(size: 9, weight: .semibold))
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .selectionDisabled()
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
+        .bottomBar { SidebarStatus() }
     }
 
     private func rows(_ destinations: [Destination]) -> some View {
         ForEach(destinations, id: \.self) { destination in
-            Label {
-                Text(destination.title)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar")).minX } action: { x in
-                        if destination == .home, x > 0 { titleInset = x }
-                    }
-            } icon: {
-                SidebarIcon(symbol: destination.symbol)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar")).minX } action: { x in
-                        if destination == .home, x > 0 { iconInset = x }
-                    }
-            }
-            .lineLimit(1)
-            .tag(destination)
-            .reselectable(destination)
+            Label { Text(destination.title) } icon: { SidebarIcon(symbol: destination.symbol) }
+                .lineLimit(1)
+                .tag(destination)
+                .reselectable(destination)
         }
     }
 
@@ -268,12 +263,15 @@ struct Sidebar: View {
         return destinations
     }
 
+    /// Every library page, the Activity section's included, as the command palette lists them.
     static func library(_ capabilities: Kopuz_V1_SourceCapabilities) -> [Destination] {
         var destinations: [Destination] = [.artists, .albums, .library, .favorites, .genres]
         if capabilities.scanFolders { destinations.append(.folders) }
-        destinations += [.downloads, .stats]
+        destinations += activity
         return destinations
     }
+
+    static let activity: [Destination] = [.downloads, .stats]
 }
 
 private extension View {
@@ -313,6 +311,8 @@ private struct PlaylistRow: View {
                 if Playback.shared.isCurrent(.playlist(playlist.id)) {
                     Spacer(minLength: 0)
                     Image(systemName: daemon.playing ? "waveform" : "pause.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tint)
                         .accessibilityLabel(daemon.playing ? "Playing" : "Paused")
                 }
             }
@@ -369,17 +369,14 @@ private struct SidebarStatus: View {
             if !daemon.network.internetDown, daemon.network.hasLeftSource,
                let source = daemon.sources.first(where: { $0.id == daemon.network.leftSource && !$0.active }) {
                 Button("Return to \(source.name)", systemImage: "wifi") { daemon.selectSource(source.id) }
-                    .buttonStyle(FooterRowStyle())
             } else if !daemon.network.internetDown, daemon.network.offlineMode == .automatic {
                 Button("Go Back Online", systemImage: "wifi") { daemon.setOffline(false) }
-                    .buttonStyle(FooterRowStyle())
             } else if daemon.network.offlineMode != .off || daemon.network.internetDown {
                 Button {
                     daemon.setOffline(false)
                 } label: {
                     Label(daemon.network.offlineMode == .requested ? "Working Offline" : "No Internet", systemImage: "wifi.slash")
                 }
-                .buttonStyle(FooterRowStyle())
                 .help(daemon.network.offlineMode == .requested ? "Click to go back online" : "Kopuz plays what it has offline until the connection is back")
                 .disabled(daemon.network.offlineMode != .requested)
             }
@@ -388,47 +385,13 @@ private struct SidebarStatus: View {
             } label: {
                 Label("Settings", systemImage: "gearshape")
             }
-            .buttonStyle(FooterRowStyle())
             .help("Settings (\u{2318},)")
         }
+        .buttonStyle(.accessoryBar)
+        .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-    }
-}
-
-/// A quiet sidebar row for the footer: secondary until hovered, a grey fill while pressed.
-private struct FooterRowStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .lineLimit(1)
-            .foregroundStyle(enabled && hovering ? .primary : .secondary)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.trailing, 8)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(.quaternary.opacity(configuration.isPressed ? 1 : enabled && hovering ? 0.6 : 0))
-            }
-            .contentShape(.rect(cornerRadius: 8, style: .continuous))
-            .onHover { hovering = $0 }
-    }
-}
-
-private struct FooterLabelStyle: LabelStyle {
-    // Native sidebar rows change their indentation with the system sidebar icon size.
-    let iconInset: CGFloat
-    let titleInset: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: titleInset - iconInset - 20) {
-            configuration.icon
-                .frame(width: 20)
-            configuration.title
-        }
-        .padding(.leading, iconInset - 10)
     }
 }
 
@@ -487,27 +450,16 @@ struct SourceMenu: View {
             }
             Button("Settings…") { openSettings() }
         } label: {
-            Label {
-                HStack(spacing: 6) {
-                    Text(daemon.activeSource?.name ?? String(localized: "No Source"))
-                        .font(.headline)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            } icon: {
+            HStack(spacing: 6) {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(stateColor)
-                    .frame(width: 20)
+                Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .contentShape(.rect)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
+        .controlSize(.large)
         .help("Music source")
     }
 
