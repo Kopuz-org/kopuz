@@ -168,6 +168,7 @@ struct Sidebar: View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
             Section {
+                SourceMenu()
                 rows(listen)
             }
             Section(fluent("library"), isExpanded: $libraryExpanded) {
@@ -234,12 +235,6 @@ struct Sidebar: View {
         .listStyle(.sidebar)
         // The native list can reserve a second gutter even with overlay scrollers preferred.
         .scrollIndicators(.never, axes: .vertical)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SourceMenu()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
-        }
         .bottomBar { SidebarStatus() }
     }
 
@@ -450,16 +445,27 @@ struct SourceMenu: View {
             }
             Button("Settings…") { openSettings() }
         } label: {
-            HStack(spacing: 6) {
+            Label {
+                HStack(spacing: 6) {
+                    Text(daemon.activeSource?.name ?? String(localized: "No Source"))
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(stateColor)
-                Text(daemon.activeSource?.name ?? String(localized: "No Source"))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+                    .frame(width: 20)
             }
+            .contentShape(.rect)
         }
-        .controlSize(.large)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .help("Music source")
     }
 
