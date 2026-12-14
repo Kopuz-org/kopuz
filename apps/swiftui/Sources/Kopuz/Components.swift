@@ -367,6 +367,146 @@ struct Tile: View {
     }
 }
 
+/// A cover beside a title and a subtitle on a card, for grids of recent items. A click runs
+/// `open`; the round button at the trailing edge plays `target`, and stays while it starts or plays.
+struct RowCard: View {
+    let title: String
+    let subtitle: String
+    let artwork: Kopuz_V1_ArtworkRef?
+    var symbol = "square.stack"
+    var coverSize: CGFloat = 44
+    let target: PlayTarget
+    let play: () -> Void
+    let open: () -> Void
+    var menu: AnyView?
+    /// The song key a drag carries, for a card that stands for one song.
+    var drag: String?
+    @State private var hovering = false
+    @Environment(\.themeColors) private var colors
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private static let glyph: CGFloat = 30
+
+    var body: some View {
+        let state = Playback.shared.state(of: target)
+        let current = state == .playing || state == .paused
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Artwork(ref: artwork, symbol: symbol)
+                    .cover(coverSize, radius: 5)
+                    .pictureMenu(artwork, name: title) { menu }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(current ? colors["accent-soft"] ?? .accentColor : colors["text"] ?? .primary)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundStyle(colors["text-muted"] ?? .secondary)
+                    }
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Room for the play button, so the title does not reflow when it appears.
+                Color.clear.frame(width: Self.glyph, height: Self.glyph)
+            }
+            .padding(4)
+            .padding(.trailing, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.quaternary.opacity(0.5)))
+            }
+            .contentShape(.rect(cornerRadius: 10, style: .continuous))
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(TilePressStyle())
+        .overlay(alignment: .trailing) {
+            if hovering || state == .loading || state == .playing {
+                Button {
+                    Playback.shared.press(target, start: play)
+                } label: {
+                    CoverGlyph { PlayGlyph(state: state) }
+                }
+                .buttonStyle(CoverGlyphStyle())
+                .help(state.help)
+                .accessibilityLabel(state.help)
+                .padding(.trailing, 10)
+                .transition(.opacity)
+            }
+        }
+        .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
+        .onDisappear { hovering = false }
+        .modifier(TileMenu(menu: menu))
+        .modifier(SongDrag(key: drag))
+        .accessibilityAction(named: "Play") { Playback.shared.press(target, start: play) }
+        .help(title)
+    }
+}
+
+private struct SongDrag: ViewModifier {
+    let key: String?
+
+    func body(content: Content) -> some View {
+        if let key {
+            content.draggable(key)
+        } else {
+            content
+        }
+    }
+}
+
+/// A section's title, with optional controls and a "See All" link at its trailing edge.
+struct SectionHeader<Trailing: View>: View {
+    let title: Text
+    var seeAll: (() -> Void)?
+    @ViewBuilder var trailing: Trailing
+
+    init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title: Text(title), seeAll: seeAll, trailing: trailing)
+    }
+
+    init(title: Text, seeAll: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.seeAll = seeAll
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            title
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing
+            if let seeAll {
+                Button(action: seeAll) {
+                    HStack(spacing: 3) {
+                        Text("See All")
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+extension SectionHeader where Trailing == EmptyView {
+    init(title: LocalizedStringKey, seeAll: (() -> Void)? = nil) {
+        self.init(title: title, seeAll: seeAll) { EmptyView() }
+    }
+
+    init(title: Text, seeAll: (() -> Void)? = nil) {
+        self.init(title: title, seeAll: seeAll) { EmptyView() }
+    }
+}
+
 /// A white glyph on a dark translucent disc, legible over any cover.
 private struct CoverGlyph<Glyph: View>: View {
     @ViewBuilder var glyph: Glyph
@@ -452,16 +592,16 @@ private struct ShelfMargins: ViewModifier {
     }
 }
 
-/// A titled, horizontally scrolling row of content, the way Music lays out its shelves.
+/// A titled, horizontally scrolling row of content, the way Music lays out its shelves. The
+/// header carries the paging arrows while the row overflows, and a "See All" link.
 struct Shelf<Content: View>: View {
     let title: LocalizedStringKey
     var tileWidth: CGFloat = 170
-    /// Opens the shelf's full page; the title then shows a chevron and becomes a link.
+    /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var metrics = Metrics()
-    @State private var hovering = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -477,8 +617,10 @@ struct Shelf<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
-                .padding(.horizontal, Self.margin)
+            SectionHeader(title: title, seeAll: seeAll) {
+                if maxOffset > 1 { pager }
+            }
+            .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: metrics.visible, tile: tileWidth) : 18) {
                     content
@@ -501,30 +643,6 @@ struct Shelf<Content: View>: View {
                 metrics = new
             }
             .shelfOverflow()
-            .overlay { pager }
-            .scrollQuietHover($hovering)
-        }
-    }
-
-    @ViewBuilder
-    private var header: some View {
-        if let seeAll {
-            Button(action: seeAll) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(title)
-                    Image(systemName: "chevron.forward")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .font(.title2.bold())
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isHeader)
-        } else {
-            Text(title)
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -533,35 +651,28 @@ struct Shelf<Content: View>: View {
     private var canPageBack: Bool { metrics.offset > 1 }
     private var canPageForward: Bool { metrics.offset < maxOffset - 1 }
 
-    /// Paging arrows at the shelf's edges, centred on the covers rather than the captions.
     private var pager: some View {
-        HStack {
-            pageButton("chevron.backward", label: "Previous Page", shown: canPageBack) { page(by: -1) }
-            Spacer()
-            pageButton("chevron.forward", label: "Next Page", shown: canPageForward) { page(by: 1) }
+        HStack(spacing: 2) {
+            pageButton("chevron.backward", label: "Previous Page", enabled: canPageBack) { page(by: -1) }
+            pageButton("chevron.forward", label: "Next Page", enabled: canPageForward) { page(by: 1) }
         }
-        .padding(.horizontal, 6)
-        .padding(.bottom, 40)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: canPageBack)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: canPageForward)
     }
 
     private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
 
-    private func pageButton(_ symbol: String, label: LocalizedStringKey, shown: Bool, action: @escaping () -> Void) -> some View {
+    private func pageButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 30, height: 30)
-                .contentShape(.circle)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassCircle()
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
         .help(label)
         .accessibilityLabel(label)
-        .opacity(hovering && shown ? 1 : 0)
-        .allowsHitTesting(hovering && shown)
     }
 
     private func page(by direction: CGFloat) {
@@ -581,7 +692,7 @@ func shelfSpacing(width: CGFloat, tile: CGFloat) -> CGFloat {
     return gap <= 34 ? gap : 18
 }
 
-/// A large page title with optional trailing controls, for pages without a header image.
+/// A page title with optional trailing controls, for pages without a header image.
 struct PageHeader<Trailing: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
@@ -589,7 +700,7 @@ struct PageHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center) {
             Text(title)
-                .font(.largeTitle.bold())
+                .font(.system(size: 24, weight: .bold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing

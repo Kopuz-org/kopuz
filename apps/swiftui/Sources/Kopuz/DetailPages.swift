@@ -180,7 +180,7 @@ struct ArtistHeader<Actions: View>: View {
     }
 }
 
-/// A section title in the shelf style, with a chevron when it opens more.
+/// A section title in the shelf style, with a See All link when it opens more.
 struct SectionHeading: View {
     let title: Text
     var more: (() -> Void)?
@@ -196,24 +196,7 @@ struct SectionHeading: View {
     }
 
     var body: some View {
-        if let more {
-            Button(action: more) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    title
-                    Image(systemName: "chevron.forward")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .font(.title2.bold())
-            .accessibilityAddTraits(.isHeader)
-        } else {
-            title
-                .font(.title2.bold())
-                .accessibilityAddTraits(.isHeader)
-        }
+        SectionHeader(title: title, seeAll: more)
     }
 }
 

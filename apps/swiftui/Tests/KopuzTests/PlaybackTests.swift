@@ -184,14 +184,12 @@ import SwiftUI
     #expect(throws: CocoaError.self) { try ThemeColors.parse(Data("{}".utf8)) }
 }
 
-@Test func systemFollowsMacAppearanceAndDefaultUsesTheKopuzPalette() {
+@Test func systemAndTheDaemonDefaultFollowMacAppearance() {
     var config = Kopuz_V1_Config()
-    for id in ["", "system", "album-art", "unknown", "live"] {
+    for id in ["", "system", "default", "album-art", "unknown", "live"] {
         config.theme = id
         #expect(ThemeColors.background(for: config, live: [:]) == nil)
     }
-    config.theme = "default"
-    #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "amoled"
     #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "live"

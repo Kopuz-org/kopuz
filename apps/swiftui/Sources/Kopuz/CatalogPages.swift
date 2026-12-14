@@ -98,7 +98,7 @@ struct CatalogShelfView: View {
                     LazyHStack(alignment: .top, spacing: 18) {
                         ForEach(Array(shelf.items.enumerated()), id: \.offset) { index, item in
                             tile(item, index: index, tracks: tracks)
-                                .frame(width: shelf.layout == .hero ? 300 : 170)
+                                .frame(width: shelf.layout == .hero ? 300 : 150)
                         }
                     }
                     .padding(.bottom, 6)

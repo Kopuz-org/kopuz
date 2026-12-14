@@ -42,7 +42,9 @@ enum ThemeColors {
 
     static func background(for config: Kopuz_V1_Config, live: Variables) -> String? {
         switch config.theme {
-        case "", "system", "album-art": return nil
+        // "default" is what the daemon reports before anyone picks a theme, and its GPUI palette
+        // is pure black: here it means the Mac's own appearance.
+        case "", "system", "default", "album-art": return nil
         case "live": return live["bg"]
         default:
             return config.customThemes[config.theme]?.vars["bg"]
@@ -213,11 +215,11 @@ struct AppearanceSettings: View {
             }
             Section("Theme") {
                 Picker("Colors", selection: prefs.binding(\.theme) { .theme($0) }) {
-                    Text("System").tag("system")
+                    Text("System").tag(config.theme == "default" ? "default" : "system")
                     Text("Album Artwork").tag("album-art")
                     Text("Live Theme").tag("live")
                     Divider()
-                    ForEach(ThemeColors.builtIns, id: \.id) { item in
+                    ForEach(ThemeColors.builtIns.dropFirst(), id: \.id) { item in
                         Text(item.id == "amoled" ? "AMOLED" : item.id.replacingOccurrences(of: "-", with: " ").capitalized).tag(item.id)
                     }
                     if !config.customThemes.isEmpty {
