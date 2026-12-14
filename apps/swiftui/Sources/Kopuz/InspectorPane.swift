@@ -6,25 +6,12 @@ struct InspectorPane: View {
     @Environment(\.windowIsFullScreen) private var fullScreen
 
     var body: some View {
-        @Bindable var shell = shell
-        VStack(spacing: 0) {
-            Picker("Pane", selection: $shell.pane) {
-                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
-                    Text(pane.title).tag(pane)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.regular)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .padding(.top, fullScreen ? 16 : 0)
-            Group {
-                switch shell.pane {
-                case .queue: QueuePane()
-                case .lyrics: LyricsPane()
-                case .panels:
+        Group {
+            switch shell.pane {
+            case .queue: QueuePane { switcher }
+            case .lyrics: LyricsPane().topBar { switcher }
+            case .panels:
+                Group {
                     if let key = Daemon.shared.track?.key {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 18) {
@@ -36,16 +23,38 @@ struct InspectorPane: View {
                         ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
                     }
                 }
+                .topBar { switcher }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var switcher: some View {
+        @Bindable var shell = shell
+        return Picker("Pane", selection: $shell.pane) {
+            ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                Text(pane.title).tag(pane)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.regular)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .padding(.top, fullScreen ? 16 : 0)
+        // A bar holding only the segmented control, an AppKit view, gets no scroll edge effect:
+        // the system forms one only under a bar with SwiftUI text in it.
+        .background { Text(verbatim: " ").accessibilityHidden(true) }
     }
 }
 
 /// The played songs behind a disclosure row, then what comes next: drag to reorder, delete or the
 /// context menu to remove, and the header saves, shuffles or clears everything after the current
-/// song. The pane reads a window of the queue and the footer grows it.
-struct QueuePane: View {
+/// song. The pane reads a window of the queue and the footer grows it. `header` sits above the
+/// History row in the same bar.
+struct QueuePane<Header: View>: View {
+    @ViewBuilder var header: Header
     private var daemon: Daemon { .shared }
     @State private var items: [Kopuz_V1_QueueItem] = []
     @State private var selection: Set<UInt32> = []
@@ -54,25 +63,26 @@ struct QueuePane: View {
 
     private var current: UInt32? { daemon.queueIndex }
     /// How many played songs the pane reads back.
-    private static let historyWindow: UInt32 = 100
+    private static var historyWindow: UInt32 { 100 }
     /// How many upcoming songs the pane reads at first, and how many more each Load More adds.
-    private static let page: UInt32 = 200
+    private static var page: UInt32 { 200 }
 
     var body: some View {
         let position = current ?? 0
         let upcoming = items.filter { current == nil ? true : $0.index > position }
         let history = current == nil ? [] : items.filter { $0.index < position }
         let remaining = current.map { daemon.queueLength > $0 + 1 ? daemon.queueLength - $0 - 1 : 0 } ?? daemon.queueLength
-        VStack(spacing: 0) {
-            // Above the list, not an inset of it: the scroll edge effect blurs the first rows'
-            // covers into whatever a top inset holds.
-            if !history.isEmpty {
-                historyHeader(played: position)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
+        queue(upcoming: upcoming, history: history, position: position, remaining: remaining)
+            .topBar {
+                VStack(spacing: 0) {
+                    header
+                    if !history.isEmpty {
+                        historyHeader(played: position)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                    }
+                }
             }
-            queue(upcoming: upcoming, history: history, position: position, remaining: remaining)
-        }
         .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")-\(limit)") {
             guard let api = daemon.api else { return }
             let start = current ?? 0
@@ -94,7 +104,8 @@ struct QueuePane: View {
                         .opacity(0.6)
                 }
             }
-            // A row, not a section header: a pinned header blurs the covers scrolling under it.
+            // A row, not a section header: the list pins a header on a band of its own, which
+            // cuts the fade under the bars above it short.
             upcomingHeader(upcoming, remaining: remaining)
                 .listRowSeparator(.hidden)
                 .selectionDisabled()
@@ -118,7 +129,7 @@ struct QueuePane: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .bottomBar {
             if remaining > upcoming.count {
                 footer(shown: upcoming.count, of: remaining)
             }
@@ -228,7 +239,6 @@ struct QueuePane: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 36)
-        .background(.bar)
     }
 
     @ViewBuilder
@@ -323,6 +333,10 @@ struct QueuePane: View {
         reordered.move(fromOffsets: offsets, toOffset: destination)
         items = items.filter { $0.index <= (current ?? 0) && current != nil } + reordered
     }
+}
+
+extension QueuePane where Header == EmptyView {
+    init() { header = EmptyView() }
 }
 
 private struct QueueRow: View {

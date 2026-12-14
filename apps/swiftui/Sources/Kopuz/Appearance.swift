@@ -153,9 +153,17 @@ struct AppAppearance: ViewModifier {
             .modifier(AppLanguage())
             .preferredColorScheme(bg.map(ThemeColors.scheme))
             .background(bg ?? Color.clear)
+            // From a background, so turning a theme on or off does not rebuild the window's content;
+            // the toolbar preference still reaches the window from there.
+            .background {
+                if let bg {
+                    Color.clear.toolbarBackground(bg, for: .windowToolbar)
+                }
+            }
             .environment(\.artworkAccent, coverAccent)
             .environment(\.themeColors, colors)
             .environment(\.playerAccent, colors["accent"])
+            .tint(colors["accent"])
             .task(id: art) {
                 guard let art else { samples = []; return }
                 let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
@@ -175,6 +183,70 @@ struct AppAppearance: ViewModifier {
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 }
             }
+    }
+}
+
+extension View {
+    /// The theme's surface over a split view column's own material. Without a theme the column
+    /// keeps the bare system material.
+    func themedColumn() -> some View {
+        modifier(ThemedColumn())
+    }
+}
+
+private struct ThemedColumn: ViewModifier {
+    @Environment(\.themeColors) private var colors
+
+    func body(content: Content) -> some View {
+        content.background {
+            if let surface = colors["raised"] {
+                surface.opacity(0.82).ignoresSafeArea()
+            }
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+extension Glass {
+    /// The glass tinted with the theme's background, so floating glass reads as part of the
+    /// theme. Without a theme the glass is returned untouched.
+    func themed(_ colors: [String: Color]) -> Glass {
+        colors["bg"].map { tint($0.opacity(glassTint)) } ?? self
+    }
+}
+
+private let glassTint = 0.85
+
+@available(macOS 26.0, *)
+struct ThemedGlass<S: Shape>: ViewModifier {
+    var glass: Glass = .regular
+    let shape: S
+    @Environment(\.themeColors) private var colors
+
+    func body(content: Content) -> some View {
+        content.glassEffect(glass.themed(colors), in: shape)
+    }
+}
+
+/// The glass button styles with the theme. Both take their color from the tint: the plain one the
+/// theme's background like `ThemedGlass`, the prominent one the window's tint, the theme's accent,
+/// with a label dark or light enough to read on it. An inactive window draws the prominent one as
+/// plain glass, where the system's own label is the one that reads.
+@available(macOS 26.0, *)
+struct ThemedGlassButton: ViewModifier {
+    let prominent: Bool
+    @Environment(\.themeColors) private var colors
+    @Environment(\.appearsActive) private var active
+
+    func body(content: Content) -> some View {
+        if !prominent {
+            content.buttonStyle(.glass).tint(colors["bg"]?.opacity(glassTint))
+        } else if active, let accent = colors["accent"] {
+            content.buttonStyle(.glassProminent)
+                .foregroundStyle(ThemeColors.scheme(accent) == .light ? Color.black : Color.white)
+        } else {
+            content.buttonStyle(.glassProminent)
+        }
     }
 }
 
