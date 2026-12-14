@@ -350,8 +350,8 @@ private struct Extras: View {
     var body: some View {
         BarRows(alignment: .trailing) {
             HStack(spacing: 4) {
-                if daemon.deviceSource != nil && volume {
-                    ExternalDevicesMenu()
+                if volume {
+                    AudioOutputMenu(named: true)
                 }
                 paneButton(.lyrics)
                 paneButton(.queue)

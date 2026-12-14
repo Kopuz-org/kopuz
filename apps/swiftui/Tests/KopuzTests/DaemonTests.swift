@@ -84,6 +84,11 @@ func localLibraryRoundTrip() async throws {
     try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
     player.play(.playlist(result.id))
     try await eventually { player.track?.key == track.key }
+    try await eventually { player.output != nil }
+    let output = try #require(player.output)
+    #expect(output.systemDefault)
+    let outputs = try await api.getOutputDevices(.init()).devices
+    #expect(outputs.contains { $0.id == output.id && $0.kind == output.kind })
     let queue = try await api.getQueueSnapshot(.init())
     #expect(queue.matches(.playlist(result.id), tracks: [track]))
     #expect(Int(player.queueLength) == queue.items.count)
