@@ -14,7 +14,9 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use config::{ChannelMode, EqualizerSettings};
 
+use super::actor::ActorMsg;
 use super::mix::MixStart;
+use super::sink::CallbackOutput;
 use crate::eq::Equalizer;
 use crate::meter::{AudioMeter, MeterTap};
 
@@ -38,6 +40,13 @@ pub(crate) struct RtSession {
     /// this moving, since `quiet` may be back above zero by its next poll.
     pub loud_blocks: Arc<AtomicU64>,
     pub applied_gain: GainRamp,
+}
+
+impl RtSession {
+    fn drained(&self) -> bool {
+        // Read EOF first so a write before EOF cannot be mistaken for an empty ring.
+        self.eof.load(Ordering::Acquire) && self.consumer.is_empty()
+    }
 }
 
 /// A step change of gain mid-stream is an audible click.
@@ -102,14 +111,16 @@ pub(crate) enum RtCmd {
         session: RtSession,
         fade: Option<Blend>,
     },
-    /// Takes over on the same block the active one plays its last sample.
+    /// Takes over when the active one plays its last sample.
     Queue {
         session: RtSession,
         id: u64,
+        confirm_advance: bool,
     },
-    /// Drop the queued session `id`. If it already took over, drop the active
-    /// session instead: the actor never adopted it, and the outgoing session's
-    /// drain then ends the track the usual way.
+    ConfirmAdvance(u64),
+    /// The buffered track has become audible. Its outgoing ring can retire.
+    FinalizeAdvance(u64),
+    /// Cancel a queued track or a buffered handoff that has not become audible.
     Unqueue(u64),
     DropAll,
     SetEqualizer(EqualizerSettings),
@@ -124,6 +135,29 @@ pub(crate) enum Retired {
     /// tearing down the fading worker and emitting `TrackSwitched`.
     FadeComplete(#[allow(dead_code)] rtrb::Consumer<f32>, u64),
     Advanced(#[allow(dead_code)] rtrb::Consumer<f32>, u64),
+    /// The outgoing ring drained. No sample of the queued session will be
+    /// read until the actor admits the handoff.
+    AdvanceReady(u64),
+}
+
+#[derive(PartialEq, Eq)]
+enum Advance {
+    Immediate,
+    NeedsConfirmation,
+    WaitingForActor,
+}
+
+struct Queued {
+    session: RtSession,
+    id: u64,
+    advance: Advance,
+}
+
+struct Promoted {
+    id: u64,
+    /// The drained ring remains the active track if the renderer never
+    /// reaches the successor. Retire it only once the successor is audible.
+    outgoing: Option<RtSession>,
 }
 
 struct Fade {
@@ -144,13 +178,14 @@ const SCRATCH_FRAMES: usize = 4096;
 pub(crate) struct RtState {
     cmd_rx: Receiver<RtCmd>,
     retire_tx: Sender<Retired>,
+    wake_advance: Option<Sender<ActorMsg>>,
     active: Option<RtSession>,
     fading: Option<RtSession>,
     fade: Option<Fade>,
     overlay: Option<Overlay>,
-    next: Option<(RtSession, u64)>,
+    next: Option<Queued>,
     /// Kept so a late `Unqueue` can still find a promoted session.
-    promoted: Option<u64>,
+    promoted: Option<Promoted>,
     eq: Equalizer,
     channel_mode: ChannelMode,
     volume: Arc<AtomicU32>,
@@ -186,6 +221,7 @@ impl RtState {
         Self {
             cmd_rx,
             retire_tx,
+            wake_advance: None,
             active: None,
             fading: None,
             fade: None,
@@ -205,20 +241,27 @@ impl RtState {
         }
     }
 
-    pub(crate) fn process(&mut self, data: &mut [f32]) {
+    pub(crate) fn set_advance_wake(&mut self, tx: Option<Sender<ActorMsg>>) {
+        self.wake_advance = tx;
+    }
+
+    pub(crate) fn process(&mut self, data: &mut [f32]) -> CallbackOutput {
         #[cfg(target_os = "android")]
         let ducked = super::DUCKING.load(Ordering::Relaxed);
         #[cfg(not(target_os = "android"))]
         let ducked = false;
-        self.process_with_focus(data, ducked);
+        self.process_with_focus(data, ducked)
     }
 
-    fn process_with_focus(&mut self, data: &mut [f32], ducked: bool) {
-        self.drain_commands();
+    fn process_with_focus(&mut self, data: &mut [f32], ducked: bool) -> CallbackOutput {
+        let commands = self.drain_commands();
 
-        if self.paused.load(Ordering::Relaxed) {
+        if data.is_empty() || self.paused.load(Ordering::Relaxed) {
             data.fill(0.0);
-            return;
+            return CallbackOutput {
+                eof: self.eof(),
+                ..commands
+            };
         }
 
         let channels = self.channels;
@@ -267,41 +310,88 @@ impl RtState {
             }
         }
         data[read..].fill(0.0);
+        let next = self.next.as_ref();
+        CallbackOutput {
+            samples: read,
+            gapless_boundary: next
+                .filter(|next| next.advance == Advance::WaitingForActor)
+                .map(|next| next.id),
+            gapless_pcm: self
+                .promoted
+                .as_ref()
+                .filter(|promoted| promoted.outgoing.is_some() && read > 0)
+                .map(|promoted| promoted.id),
+            eof: self.eof(),
+            ..commands
+        }
     }
 
-    /// The flag is read before the ring, so samples written before the worker's
-    /// EOF are never mistaken for the end.
+    fn eof(&self) -> bool {
+        self.active.as_ref().is_some_and(RtSession::drained)
+            && self.fading.as_ref().is_none_or(RtSession::drained)
+    }
+
     fn advance_to_next(&mut self) -> bool {
-        let drained = self.active.as_ref().is_some_and(|session| {
-            session.eof.load(Ordering::Acquire) && session.consumer.is_empty()
-        });
-        if !drained {
+        if !self.active.as_ref().is_some_and(RtSession::drained) {
             return false;
         }
-        let Some((next, id)) = self.next.take() else {
+        let Some(next) = self.next.as_mut() else {
             return false;
         };
-        if let Some(outgoing) = self.active.replace(next) {
-            let _ = self
-                .retire_tx
-                .send(Retired::Advanced(outgoing.consumer, id));
+        match next.advance {
+            Advance::Immediate => {
+                self.promote_next();
+                true
+            }
+            Advance::NeedsConfirmation => {
+                next.advance = Advance::WaitingForActor;
+                let _ = self.retire_tx.send(Retired::AdvanceReady(next.id));
+                if let Some(tx) = &self.wake_advance {
+                    let _ = tx.send(ActorMsg::GaplessProgress);
+                }
+                false
+            }
+            Advance::WaitingForActor => false,
         }
-        self.promoted = Some(id);
-        true
+    }
+
+    fn promote_next(&mut self) {
+        if let Some(next) = self.next.take() {
+            let mut outgoing = self.active.replace(next.session);
+            if next.advance != Advance::WaitingForActor
+                && let Some(previous) = outgoing.take()
+            {
+                let _ = self
+                    .retire_tx
+                    .send(Retired::Advanced(previous.consumer, next.id));
+            }
+            self.promoted = Some(Promoted {
+                id: next.id,
+                outgoing,
+            });
+        }
+    }
+
+    fn drop_promoted(&mut self) {
+        if let Some(outgoing) = self.promoted.take().and_then(|promoted| promoted.outgoing) {
+            let _ = self.retire_tx.send(Retired::Ring(outgoing.consumer));
+        }
     }
 
     fn drop_next(&mut self) {
-        if let Some((next, _)) = self.next.take() {
-            let _ = self.retire_tx.send(Retired::Ring(next.consumer));
+        if let Some(next) = self.next.take() {
+            let _ = self.retire_tx.send(Retired::Ring(next.session.consumer));
         }
     }
 
-    fn drain_commands(&mut self) {
+    fn drain_commands(&mut self) -> CallbackOutput {
+        let mut output = CallbackOutput::default();
         while let Ok(cmd) = self.cmd_rx.try_recv() {
             match cmd {
                 RtCmd::Swap { session, fade } => {
+                    output.flush |= fade.is_none();
                     self.drop_next();
-                    self.promoted = None;
+                    self.drop_promoted();
                     if let Some(old_fading) = self.fading.take() {
                         let _ = self.retire_tx.send(Retired::Ring(old_fading.consumer));
                     }
@@ -328,27 +418,60 @@ impl RtState {
                     }
                     self.active = Some(session);
                 }
-                RtCmd::Queue { session, id } => {
+                RtCmd::Queue {
+                    session,
+                    id,
+                    confirm_advance,
+                } => {
                     self.drop_next();
-                    self.next = Some((session, id));
+                    self.next = Some(Queued {
+                        session,
+                        id,
+                        advance: if confirm_advance {
+                            Advance::NeedsConfirmation
+                        } else {
+                            Advance::Immediate
+                        },
+                    });
+                }
+                RtCmd::ConfirmAdvance(id) => {
+                    if self.next.as_ref().is_some_and(|next| {
+                        next.id == id && next.advance == Advance::WaitingForActor
+                    }) {
+                        self.promote_next();
+                    }
+                }
+                RtCmd::FinalizeAdvance(id) => {
+                    if self
+                        .promoted
+                        .as_ref()
+                        .is_some_and(|promoted| promoted.id == id)
+                    {
+                        self.drop_promoted();
+                    }
                 }
                 RtCmd::Unqueue(id) => {
-                    if self
-                        .next
-                        .as_ref()
-                        .is_some_and(|(_, next_id)| *next_id == id)
-                    {
+                    if let Some(next) = self.next.as_ref().filter(|next| next.id == id) {
+                        if next.advance == Advance::WaitingForActor {
+                            output.cancelled_gapless.get_or_insert(id);
+                        }
                         self.drop_next();
-                    } else if self.promoted == Some(id) {
-                        self.promoted = None;
-                        if let Some(active) = self.active.take() {
+                    } else if let Some(promoted) =
+                        self.promoted.take_if(|promoted| promoted.id == id)
+                    {
+                        if promoted.outgoing.is_some() {
+                            output.cancelled_gapless.get_or_insert(id);
+                        }
+                        if let Some(active) = std::mem::replace(&mut self.active, promoted.outgoing)
+                        {
                             let _ = self.retire_tx.send(Retired::Ring(active.consumer));
                         }
                     }
                 }
                 RtCmd::DropAll => {
+                    output.flush = true;
                     self.drop_next();
-                    self.promoted = None;
+                    self.drop_promoted();
                     if let Some(fading) = self.fading.take() {
                         let _ = self.retire_tx.send(Retired::Ring(fading.consumer));
                     }
@@ -362,6 +485,7 @@ impl RtState {
                 RtCmd::SetChannelMode(mode) => self.channel_mode = mode,
             }
         }
+        output
     }
 
     /// Cross-mix active and fading into `data`, chunked by scratch capacity.
@@ -388,7 +512,7 @@ impl RtState {
                 .map(|s| {
                     let read = read_into(&mut s.consumer, active_scratch);
                     track_quiet(s, &active_scratch[..read]);
-                    s.played.fetch_add(read as u64, Ordering::Relaxed);
+                    s.played.fetch_add(read as u64, Ordering::Release);
                     apply_session_gain(s, &mut active_scratch[..read], channels, ramp_frames);
                     read
                 })
@@ -398,7 +522,7 @@ impl RtState {
                 .as_mut()
                 .map(|s| {
                     let read = read_into(&mut s.consumer, fading_scratch);
-                    s.played.fetch_add(read as u64, Ordering::Relaxed);
+                    s.played.fetch_add(read as u64, Ordering::Release);
                     apply_session_gain(s, &mut fading_scratch[..read], channels, ramp_frames);
                     read
                 })
@@ -584,7 +708,7 @@ fn read_plain(
     ramp_frames: f32,
 ) -> usize {
     let read = read_into(&mut session.consumer, out);
-    session.played.fetch_add(read as u64, Ordering::Relaxed);
+    session.played.fetch_add(read as u64, Ordering::Release);
     apply_session_gain(session, &mut out[..read], channels, ramp_frames);
     read
 }
@@ -616,7 +740,7 @@ fn read_session(
 ) -> usize {
     let read = read_into(&mut session.consumer, out);
     track_quiet(session, &out[..read]);
-    session.played.fetch_add(read as u64, Ordering::Relaxed);
+    session.played.fetch_add(read as u64, Ordering::Release);
     apply_session_gain(session, &mut out[..read], channels, ramp_frames);
     read
 }
@@ -807,6 +931,300 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_signals_the_flush_with_its_own_samples() {
+        let (tx, _retired, mut state) = unity_state();
+        tx.send(RtCmd::Swap {
+            session: filled(0.25, 16),
+            fade: None,
+        })
+        .unwrap();
+        let mut samples = [0.0; 4];
+        state.process(&mut samples);
+        assert_eq!(samples, [0.25; 4]);
+
+        tx.send(RtCmd::Swap {
+            session: filled(0.5, 6),
+            fade: None,
+        })
+        .unwrap();
+        let replacement = state.process(&mut samples);
+        assert!(replacement.flush);
+        assert_eq!(replacement.samples, 4);
+        assert_eq!(samples, [0.5; 4]);
+
+        let tail = state.process(&mut samples);
+        assert!(!tail.flush);
+        assert_eq!(tail.samples, 2);
+        assert_eq!(samples, [0.5, 0.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_empty_callback_applies_the_swap_without_consuming_the_replacement() {
+        let (tx, _retired, mut state) = unity_state();
+        let replacement = filled(0.5, 4);
+        let played = Arc::clone(&replacement.played);
+        tx.send(RtCmd::Swap {
+            session: replacement,
+            fade: None,
+        })
+        .unwrap();
+        let swap = state.process(&mut []);
+        assert!(swap.flush);
+        assert_eq!(swap.samples, 0);
+        assert_eq!(played.load(Ordering::Relaxed), 0);
+
+        let mut samples = [0.0; 4];
+        assert!(!state.process(&mut samples).flush);
+        assert_eq!(samples, [0.5; 4]);
+    }
+
+    #[test]
+    fn dropping_the_rings_flushes_audio_the_renderer_already_holds() {
+        let (tx, _retired, mut state) = unity_state();
+        tx.send(RtCmd::Swap {
+            session: filled(0.5, 16),
+            fade: None,
+        })
+        .unwrap();
+        let mut samples = [0.0; 4];
+        state.process(&mut samples);
+        assert_eq!(samples, [0.5; 4]);
+
+        tx.send(RtCmd::DropAll).unwrap();
+        let dropped = state.process(&mut []);
+        assert!(dropped.flush);
+        assert_eq!(dropped.samples, 0);
+        assert_eq!(state.process(&mut samples).samples, 0);
+        assert_eq!(samples, [0.0; 4]);
+    }
+
+    #[test]
+    fn buffered_gapless_waits_for_the_actor_before_consuming_the_next_ring() {
+        for confirm in [false, true] {
+            let (tx, retired, mut state) = unity_state();
+            let (wake, wakes) = mpsc::channel();
+            state.set_advance_wake(Some(wake));
+            let next = filled(0.5, 6);
+            let played = Arc::clone(&next.played);
+            tx.send(RtCmd::Swap {
+                session: filled(0.25, 4),
+                fade: None,
+            })
+            .unwrap();
+            tx.send(RtCmd::Queue {
+                session: next,
+                id: 2,
+                confirm_advance: true,
+            })
+            .unwrap();
+
+            let mut samples = [0.0; 6];
+            let tail = state.process(&mut samples);
+            assert_eq!(tail.gapless_boundary, Some(2));
+            assert_eq!(tail.samples, 4);
+            assert_eq!(samples, [0.25, 0.25, 0.25, 0.25, 0.0, 0.0]);
+            assert_eq!(played.load(Ordering::Relaxed), 0);
+            assert!(matches!(retired.try_recv(), Ok(Retired::AdvanceReady(2))));
+            assert!(matches!(
+                wakes.try_recv(),
+                Ok(super::ActorMsg::GaplessProgress)
+            ));
+
+            let waiting = state.process(&mut samples);
+            assert_eq!(waiting.gapless_boundary, Some(2));
+            assert_eq!(waiting.samples, 0);
+            assert_eq!(played.load(Ordering::Relaxed), 0);
+            assert!(retired.try_recv().is_err(), "readiness is reported once");
+            assert!(wakes.try_recv().is_err(), "the actor is woken once");
+
+            if confirm {
+                tx.send(RtCmd::ConfirmAdvance(2)).unwrap();
+                let next = state.process(&mut samples);
+                assert!(!next.flush);
+                assert_eq!(next.gapless_boundary, None);
+                assert_eq!(next.samples, 6);
+                assert_eq!(samples, [0.5; 6]);
+                assert_eq!(played.load(Ordering::Relaxed), 6);
+                assert!(
+                    retired.try_recv().is_err(),
+                    "A remains available until B is audible"
+                );
+                tx.send(RtCmd::FinalizeAdvance(2)).unwrap();
+                state.process(&mut []);
+                assert!(matches!(retired.try_recv(), Ok(Retired::Ring(_))));
+            } else {
+                tx.send(RtCmd::Unqueue(2)).unwrap();
+                let cancelled = state.process(&mut samples);
+                assert!(!cancelled.flush, "leave the submitted tail playing");
+                assert_eq!(cancelled.cancelled_gapless, Some(2));
+                assert_eq!(cancelled.gapless_boundary, None);
+                assert_eq!(cancelled.samples, 0);
+                assert_eq!(played.load(Ordering::Relaxed), 0);
+                assert!(matches!(retired.try_recv(), Ok(Retired::Ring(_))));
+            }
+        }
+    }
+
+    #[test]
+    fn cancelling_an_admitted_successor_preserves_the_outgoing_boundary_for_the_replacement() {
+        for supplied_pcm in [false, true] {
+            let (tx, retired, mut state) = unity_state();
+            let mut successor = filled(0.5, 2);
+            if !supplied_pcm {
+                let (_, consumer) = rtrb::RingBuffer::new(4);
+                successor.consumer = consumer;
+                successor.eof.store(false, Ordering::Relaxed);
+            }
+            tx.send(RtCmd::Swap {
+                session: filled(0.25, 2),
+                fade: None,
+            })
+            .unwrap();
+            tx.send(RtCmd::Queue {
+                session: successor,
+                id: 2,
+                confirm_advance: true,
+            })
+            .unwrap();
+            let mut samples = [0.0; 4];
+            let tail = state.process(&mut samples);
+            assert_eq!(tail.samples, 2);
+            assert_eq!(tail.gapless_boundary, Some(2));
+            assert!(matches!(retired.try_recv(), Ok(Retired::AdvanceReady(2))));
+
+            tx.send(RtCmd::ConfirmAdvance(2)).unwrap();
+            let admitted = state.process(&mut samples);
+            assert_eq!(admitted.gapless_pcm, supplied_pcm.then_some(2));
+
+            tx.send(RtCmd::Unqueue(2)).unwrap();
+            tx.send(RtCmd::Queue {
+                session: filled(0.1, 2),
+                id: 4,
+                confirm_advance: true,
+            })
+            .unwrap();
+            tx.send(RtCmd::Unqueue(4)).unwrap();
+            tx.send(RtCmd::Queue {
+                session: filled(0.75, 2),
+                id: 3,
+                confirm_advance: true,
+            })
+            .unwrap();
+            let replaced = state.process(&mut samples);
+            assert!(!replaced.flush);
+            assert_eq!(replaced.cancelled_gapless, Some(2));
+            assert_eq!(replaced.gapless_boundary, Some(3));
+            assert_eq!(replaced.samples, 0);
+            assert!(matches!(retired.try_recv(), Ok(Retired::Ring(_))));
+            assert!(matches!(retired.try_recv(), Ok(Retired::Ring(_))));
+            assert!(matches!(retired.try_recv(), Ok(Retired::AdvanceReady(3))));
+
+            tx.send(RtCmd::ConfirmAdvance(3)).unwrap();
+            let incoming = state.process(&mut samples);
+            assert_eq!(incoming.gapless_pcm, Some(3));
+            assert_eq!(samples, [0.75, 0.75, 0.0, 0.0]);
+            tx.send(RtCmd::FinalizeAdvance(3)).unwrap();
+            state.process(&mut []);
+            assert!(matches!(retired.try_recv(), Ok(Retired::Ring(_))));
+            assert!(retired.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_short_gapless_tail_is_reported_before_eof_in_a_buffered_sink() {
+        let (tx, retired, mut state) = unity_state();
+        let outgoing = filled(0.25, 4);
+        let eof = outgoing.eof.clone();
+        eof.store(false, Ordering::Relaxed);
+        tx.send(RtCmd::Swap {
+            session: outgoing,
+            fade: None,
+        })
+        .unwrap();
+        tx.send(RtCmd::Queue {
+            session: filled(0.5, 6),
+            id: 2,
+            confirm_advance: true,
+        })
+        .unwrap();
+
+        let mut samples = [0.0; 6];
+        let tail = state.process(&mut samples);
+        assert_eq!(tail.samples, 4);
+        assert_eq!(tail.gapless_boundary, None);
+        assert!(retired.try_recv().is_err(), "EOF still pending");
+
+        eof.store(true, Ordering::Release);
+        let boundary = state.process(&mut samples);
+        assert_eq!(boundary.samples, 0);
+        assert_eq!(boundary.gapless_boundary, Some(2));
+    }
+
+    #[test]
+    fn a_buffered_successor_tags_only_callbacks_with_its_pcm() {
+        let (tx, _retired, mut state) = unity_state();
+        let mut incoming = filled(0.0, 4);
+        let (mut decoder, consumer) = rtrb::RingBuffer::new(4);
+        incoming.consumer = consumer;
+        incoming.eof.store(false, Ordering::Relaxed);
+        tx.send(RtCmd::Swap {
+            session: filled(0.25, 2),
+            fade: None,
+        })
+        .unwrap();
+        tx.send(RtCmd::Queue {
+            session: incoming,
+            id: 2,
+            confirm_advance: true,
+        })
+        .unwrap();
+
+        let mut samples = [0.0; 4];
+        let tail = state.process(&mut samples);
+        assert!(tail.eof);
+        assert_eq!(tail.gapless_boundary, Some(2));
+        assert_eq!(tail.gapless_pcm, None);
+
+        tx.send(RtCmd::ConfirmAdvance(2)).unwrap();
+        let pending = state.process(&mut samples);
+        assert_eq!(pending.samples, 0);
+        assert_eq!(pending.gapless_pcm, None);
+        assert!(!pending.eof);
+
+        for _ in 0..2 {
+            decoder.push(0.5).unwrap();
+            decoder.push(0.5).unwrap();
+            let ready = state.process(&mut samples);
+            assert_eq!(ready.samples, 2);
+            assert_eq!(ready.gapless_pcm, Some(2));
+            assert_eq!(samples, [0.5, 0.5, 0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn a_short_track_can_report_eof_in_a_callback_after_its_pcm() {
+        let (tx, _retired, mut state) = unity_state();
+        let short = filled(0.5, 2);
+        let eof = short.eof.clone();
+        eof.store(false, Ordering::Relaxed);
+        tx.send(RtCmd::Swap {
+            session: short,
+            fade: None,
+        })
+        .unwrap();
+
+        let mut samples = [0.0; 4];
+        let underrun = state.process(&mut samples);
+        assert_eq!(underrun.samples, 2);
+        assert!(!underrun.eof);
+
+        eof.store(true, Ordering::Release);
+        let drained = state.process(&mut []);
+        assert_eq!(drained.samples, 0);
+        assert!(drained.eof);
+    }
+
+    #[test]
     fn ducking_keeps_draining_and_restores_the_latest_volume() {
         let (tx, _retired, mut state) = unity_state();
         tx.send(RtCmd::Swap {
@@ -980,6 +1398,7 @@ mod tests {
             .send(RtCmd::Queue {
                 session: incoming,
                 id: 2,
+                confirm_advance: false,
             })
             .unwrap();
 
