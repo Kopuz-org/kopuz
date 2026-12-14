@@ -160,9 +160,9 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
 - Settings → Advanced validates new radio registries. Settings → Sources can test a draft
   and browse remote music folders on supported signed-in sources.
 - The output button in the player bar and Now Playing shows where the daemon plays and switches
-  its output. While audio goes over AirPlay it lights and shows the speaker as macOS names the
-  route. macOS assigns AirPlay speakers to the whole system, so pick one in Control Center or
-  from the menu's link to Sound settings and the daemon follows it as the system output.
+  its output. Under Play On it lists AirPlay and the Cast receivers on the network. AirPlay opens
+  the system speaker list for Kopuz alone, so the rest of the Mac's sound stays where it is. While
+  music plays on a speaker or receiver the button lights and shows its name.
 - The View menu opens a floating Mini Player and a separate Now Playing window.
   Back and Forward navigate the current stack with Command-[ and Command-].
 - The Controls menu offers playback speed, a sleep timer and quick controls
