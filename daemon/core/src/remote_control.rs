@@ -117,6 +117,7 @@ fn jellyfin_report(
         completed,
         device: Some(session.display_name()),
         cover_url,
+        route: None,
     }
 }
 
@@ -728,6 +729,7 @@ fn jukebox_report(
         completed,
         device: Some("Server Jukebox".to_string()),
         cover_url,
+        route: None,
     }
 }
 

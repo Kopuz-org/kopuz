@@ -114,10 +114,8 @@ Kopuz with a [`kopuz://` link](docs/protocol.md).
   like/unlike. Added via a one-time browser sign-in in an isolated profile. See
   [SoundCloud Setup](#soundcloud-setup).
 - **Spotify**: Your saved tracks, albums, and playlists, a **Discover** page,
-  search, and scrobbling, with playback through Spotify's official Web Playback
-  SDK or any **Spotify Connect** device you own. Needs Premium and a one-time
-  app setup, or the Spotify Premium plugin with a browser sign-in. See
-  [Spotify Setup](#spotify-setup).
+  search, and scrobbling, with playback through **Spotify Soloist**, a browser,
+  or a **Spotify Connect** device. See [Spotify Setup](#spotify-setup).
 - **SMB / NAS**: Add an SMB 2/3 share or subfolder as a music library, with
   embedded tags, cover art, and seekable playback without mounting the share.
   See [SMB setup and validation](docs/smb.md).
@@ -235,10 +233,28 @@ The one-time browser sign-in is on the
 
 ## Spotify Setup
 
-There are two ways to bring Spotify into Kopuz, the built-in source and the
-Spotify Premium plugin, both needing Premium. Both, and Spotify's November 2025
-sign-in change, are on the
-[Spotify](https://github.com/Kopuz-org/kopuz/wiki/Spotify) wiki page.
+Spotify playback requires Premium. You can set up Soloist to play music on your
+desktop without keeping a browser tab open.
+
+1. Create a [Spotify developer app](https://developer.spotify.com/dashboard)
+   with `http://127.0.0.1:8898/callback` as its redirect URI. Add Spotify as a
+   source and enter the Client ID. If you already signed in, open the source
+   settings.
+2. Enter your
+   [personal Soloist API key](https://developer.spotify.com/dashboard/soloist).
+   Kopuz saves it locally. On first play Kopuz looks for `soloist` on PATH. If
+   needed, it downloads and verifies Spotify's build for Apple Silicon, Linux
+   (x86-64, ARM32 or ARM64) or Windows x86-64.
+3. Play a track. When prompted, open Spotify on the same network and choose
+   **Kopuz** from the device list. The latest track you picked starts
+   automatically. Soloist remembers the pairing for this source.
+
+Choose **Browser only** in Spotify source settings to use the browser player. In
+automatic mode, if neither a saved key nor `SOLOIST_API_KEY` is available, Kopuz
+checks for a running Soloist at `127.0.0.1:9090` before opening a browser. Keep
+the WebSocket on loopback. For playback on another device or from Android,
+choose a Spotify Connect device. Soloist outputs audio directly, so Kopuz's
+equalizer and effects do not apply.
 
 ## Logs & Debugging
 

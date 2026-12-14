@@ -311,6 +311,7 @@ fn idle_report(device_name: String) -> ExternalReport {
         completed: false,
         device: Some(device_name),
         cover_url: None,
+        route: None,
     }
 }
 
@@ -334,6 +335,7 @@ fn snapshot_to_report(
         completed,
         device: Some(device_name),
         cover_url,
+        route: None,
     }
 }
 

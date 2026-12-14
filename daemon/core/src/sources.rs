@@ -53,6 +53,8 @@ pub struct SourceService {
     checker: network::Checker,
     rechecking: AtomicBool,
     removable: tokio::sync::Mutex<HashMap<String, config::MusicServer>>,
+    /// Serializes Soloist key/profile writes with source deletion.
+    soloist_keys: tokio::sync::Mutex<()>,
 }
 
 struct HeldSources {
@@ -434,6 +436,7 @@ impl SourceService {
             checker: network::Checker::default(),
             rechecking: AtomicBool::new(false),
             removable: tokio::sync::Mutex::new(HashMap::new()),
+            soloist_keys: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -660,6 +663,22 @@ impl SourceService {
                 info.anonymous = server.yt_anonymous;
                 if !info.temporary {
                     info.settings = crate::services::settings(&view, &current);
+                    if let Some(field) = info
+                        .settings
+                        .iter_mut()
+                        .find(|f| f.key == crate::services::SOLOIST_KEY)
+                        && self
+                            .soloist_key(id)
+                            .await
+                            .map_err(|error| {
+                                tracing::warn!(%error, source = id, "could not check saved Soloist key");
+                            })
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    {
+                        field.placeholder = Some(api::schema::Text::key("secret_saved"));
+                    }
                 }
                 let signed_in = server
                     .access_token
@@ -985,6 +1004,29 @@ impl SourceService {
         Ok(())
     }
 
+    pub(crate) async fn soloist_key(&self, id: &str) -> Result<Option<String>, ApiError> {
+        let mut credentials = self
+            .db
+            .integration_credentials()
+            .await
+            .map_err(|_| ApiError::internal("Could not read the Soloist key"))?;
+        Ok(credentials.remove(&format!("spotify/soloist/{id}")))
+    }
+
+    async fn save_soloist_key(&self, id: &str, key: &str) -> Result<(), ApiError> {
+        let key = key.trim();
+        if key.is_empty() {
+            server::spotify::soloist::delete_profile(id)
+                .await
+                .map_err(|_| ApiError::internal("Could not remove the Soloist profile"))?;
+        }
+        self.db
+            .set_integration_credential(&format!("spotify/soloist/{id}"), key)
+            .await
+            .map_err(|_| ApiError::internal("Could not save the Soloist key"))?;
+        Ok(())
+    }
+
     async fn upsert_server(&self, draft: SourceDraft) -> Result<SourceInfo, ApiError> {
         let service = Self::drafted_service(&draft)?;
         let (_, problems) = crate::services::check(service, &draft);
@@ -1008,6 +1050,16 @@ impl SourceService {
             .filter(|secret| !secret.is_empty())
             .map(str::to_string);
         let current = self.snapshot().await;
+        let creating = current.find_saved_server(&id).is_none();
+        // Complete Soloist cleanup before changing the saved service so a failed
+        // cleanup remains detectable and retryable on the next save.
+        if service != config::MusicService::Spotify
+            && current
+                .find_saved_server(&id)
+                .is_some_and(|old| old.service == config::MusicService::Spotify)
+        {
+            self.save_soloist_key(&id, "").await?;
+        }
         // Changing where the active server points invalidates whatever is
         // loaded from it, so playback stops rather than carrying on against
         // the old backend.
@@ -1058,6 +1110,25 @@ impl SourceService {
             }
         })
         .await?;
+        if service == config::MusicService::Spotify
+            && let Some(key) = api::schema::value_of(&draft.secrets, crate::services::SOLOIST_KEY)
+            && !key.trim().is_empty()
+            && let Err(error) = self.save_soloist_key(&id, key).await
+        {
+            if creating {
+                let rollback_id = id.clone();
+                let _ = self
+                    .mutate(move |sources| {
+                        let selected = sources.active.server_id() == Some(rollback_id.as_str());
+                        sources.remove_saved_server(&rollback_id);
+                        if selected {
+                            sources.clear_active();
+                        }
+                    })
+                    .await;
+            }
+            return Err(error);
+        }
         if backend_changed {
             self.session.reset_playback().await?;
         }
@@ -1105,6 +1176,21 @@ impl SourceService {
             );
         }
         self.config.ensure_unlocked(&config_keys).await?;
+        if service == config::MusicService::Spotify
+            && let Some(key) = api::schema::value_of(&values, crate::services::SOLOIST_KEY)
+            && !key.trim().is_empty()
+        {
+            let _lock = self.soloist_keys.lock().await;
+            if !self
+                .snapshot()
+                .await
+                .find_saved_server(id)
+                .is_some_and(|server| server.service == config::MusicService::Spotify)
+            {
+                return Err(ApiError::not_found("no such server"));
+            }
+            self.save_soloist_key(id, key).await?;
+        }
         if !config_keys.is_empty() {
             let answers = values.clone();
             self.config
@@ -1146,6 +1232,7 @@ impl SourceService {
     }
 
     async fn delete_server(&self, id: &str) -> Result<(), ApiError> {
+        let _soloist_lock = self.soloist_keys.lock().await;
         let current = self.snapshot().await;
         let service = current
             .servers
@@ -1153,6 +1240,11 @@ impl SourceService {
             .find(|server| server.id == id)
             .map(|server| server.service);
         let was_active = current.active.server_id() == Some(id);
+        // Complete Soloist credential and profile cleanup before removing the
+        // source row so a cleanup failure stays retryable.
+        if service == Some(config::MusicService::Spotify) {
+            self.save_soloist_key(id, "").await?;
+        }
         let id_owned = id.to_string();
         self.mutate(move |sources| {
             let selected = sources.active.server_id() == Some(id_owned.as_str());
@@ -1162,6 +1254,7 @@ impl SourceService {
             }
         })
         .await?;
+        drop(_soloist_lock);
         if was_active {
             self.finish_source_change();
         } else {
@@ -2549,6 +2642,48 @@ mod tests {
                     .and_then(|server| server.access_token))
             })
             .await
+    }
+
+    #[tokio::test]
+    async fn soloist_key_stays_local_to_the_source() {
+        let fixture = signed_in(Arc::new(FakeUpstream::recovering_to(None))).await;
+        let sources = fixture.sources;
+        let source = sources
+            .upsert_source(api::SourceDraft {
+                name: "Spotify".into(),
+                service: "spotify".into(),
+                values: vec![api::FieldValue::new(crate::services::CLIENT_ID, "client")],
+                secrets: vec![api::FieldValue::new(crate::services::SOLOIST_KEY, "first")],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let id = &source.id;
+        assert_eq!(
+            sources.soloist_key(id).await.unwrap().as_deref(),
+            Some("first")
+        );
+        assert_eq!(sources.soloist_key("other").await.unwrap(), None);
+        let field = source
+            .settings
+            .iter()
+            .find(|f| f.key == crate::services::SOLOIST_KEY)
+            .unwrap();
+        assert_eq!(field.kind, api::schema::FieldKind::Secret);
+        assert!(field.value.is_none());
+        sources
+            .set_source_settings(
+                id,
+                vec![api::FieldValue::new(crate::services::SOLOIST_KEY, "second")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            sources.soloist_key(id).await.unwrap().as_deref(),
+            Some("second")
+        );
+        sources.delete_source(id).await.unwrap();
+        assert_eq!(sources.soloist_key(id).await.unwrap(), None);
     }
 
     #[tokio::test]

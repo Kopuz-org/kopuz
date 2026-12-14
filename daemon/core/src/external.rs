@@ -67,6 +67,13 @@ pub trait ExternalPlayer: Send + Sync {
 
     /// Give up playback: the queue moved to something the engine plays.
     async fn stop(&self) -> Result<(), ApiError>;
+
+    /// Whether `report` belongs to the player's current route; untagged reports
+    /// are accepted by default, while tagged reports must be claimed by their
+    /// originating attachment so a replacement cannot apply stale reports.
+    fn accepts_report(&self, route: Option<u64>) -> bool {
+        route.is_none()
+    }
 }
 
 /// What the integration is playing, pushed by the integration as it learns it.
@@ -81,6 +88,8 @@ pub struct ExternalReport {
     pub device: Option<String>,
     /// Cover for the reported track, which the library may not hold.
     pub cover_url: Option<String>,
+    /// Optional route generation checked against [`ExternalPlayer::accepts_report`].
+    pub route: Option<u64>,
 }
 
 pub type SharedExternalPlayer = Arc<dyn ExternalPlayer>;
