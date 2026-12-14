@@ -25,10 +25,11 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         title: qsTr("Listening")
         Segmented {
-            Layout.preferredWidth: 380
+            Layout.preferredWidth: 480
             options: [
-                { value: 7, label: qsTr("Week") },
-                { value: 30, label: qsTr("Month") },
+                { value: 1, label: Api.t("listening_day") },
+                { value: 7, label: Api.t("listening_week") },
+                { value: 30, label: Api.t("listening_month") },
                 { value: 365, label: Api.t("listening_year") },
                 { value: 0, label: Api.t("listening_all_time") }
             ]
