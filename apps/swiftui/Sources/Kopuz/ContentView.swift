@@ -5,14 +5,18 @@ struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
+    @State private var width: CGFloat = 1280
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
         @Bindable var shell = shell
+        // The sidebar and inspector belong to separate split views. Reserve at
+        // least 375 points between them for the header actions and transport.
+        let extra = max(0, width - 900)
         NavigationSplitView {
             Sidebar()
                 .themedColumn()
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: shell.inspector ? min(300, 225 + extra * 0.4) : 300)
         } detail: {
             NavigationStack(path: $shell.path) {
                 page
@@ -55,9 +59,10 @@ struct ContentView: View {
                     Spacer()
                     InspectorToggle()
                 }
-                .inspectorColumnWidth(min: 260, ideal: 290, max: 420)
+                .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + extra * 0.6))
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .clearToolbar()
         .overlayScrollers()
         .allowsHitTesting(!shell.fullPlayer)
