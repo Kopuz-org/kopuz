@@ -207,6 +207,7 @@ struct SongsTable: View {
                 }
             }
             .alternatingRowBackgrounds()
+            .scrollContentBackground(.hidden)
         }
         .onChange(of: order) { offset = 0 }
         .safeAreaInset(edge: .top, spacing: 0) {
