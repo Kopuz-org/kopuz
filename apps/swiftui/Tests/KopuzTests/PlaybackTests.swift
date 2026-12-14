@@ -340,14 +340,19 @@ import SwiftUI
     #expect(values == ["kind": "folder", "id": "1", "name": "F"])
 }
 
-@Test func wordTimingKeepsProviderSpacingAndHighlightsOnlyElapsedChunks() {
+@Test func wordTimingKeepsProviderSpacingAndFillsEachChunkUntilTheNext() {
     let line = Kopuz_V1_LyricLine.with {
+        $0.endMs = 900
         $0.chunks = [.with { $0.text = "one "; $0.startMs = 100 }, .with { $0.text = "two"; $0.startMs = 500 }]
     }
-    let first = line.highlighted(at: 100)
-    #expect(String(first.characters) == "one two")
-    #expect(first.runs.count == 2)
-    #expect(line.highlighted(at: 500).runs.count == 1)
+    let spans = line.sungSpans
+    #expect(spans.map(\.text).joined() == "one two")
+    #expect(spans.map(\.span) == [SungSpan(start: 100, end: 500), SungSpan(start: 500, end: 900)])
+    #expect(SungFill.progress(spans[0].span, at: 50) == 0)
+    #expect(SungFill.progress(spans[0].span, at: 300) == 0.5)
+    #expect(SungFill.progress(spans[0].span, at: 700) == 1)
+    let held = Kopuz_V1_LyricLine.with { $0.chunks = [.with { $0.text = "la"; $0.startMs = 0 }, .with { $0.text = "la"; $0.startMs = 9000 }] }
+    #expect(held.sungSpans.map(\.span.end) == [2000, 9600])
 }
 
 @Test func videoIndexReadsLargeBoxesAndPresentationTime() throws {
