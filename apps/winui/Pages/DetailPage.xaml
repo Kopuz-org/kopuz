@@ -13,22 +13,13 @@
             <ListView.Header>
                 <StackPanel>
                     <Grid x:Name="Hero" MinHeight="300">
-                        <Grid x:Name="Wash" Opacity="0.55" VerticalAlignment="Top" Height="300">
-                            <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="64" VerticalAlignment="Center" />
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <AcrylicBrush TintColor="{ThemeResource SolidBackgroundFillColorBase}" TintOpacity="0.4"
-                                                  FallbackColor="{ThemeResource SolidBackgroundFillColorBase}" />
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="Transparent" Offset="0.3" />
-                                        <GradientStop Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="1" />
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
+                        <Grid x:Name="Wash" VerticalAlignment="Stretch" IsHitTestVisible="False">
+                            <Grid Opacity="0">
+                                <Grid x:Name="WashSource">
+                                    <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" />
+                                </Grid>
+                            </Grid>
+                            <Border x:Name="WashHost" />
                         </Grid>
                         <Grid x:Name="HeroContent" Padding="36,36,36,24" ColumnSpacing="28">
                             <Grid.ColumnDefinitions>
@@ -67,10 +58,10 @@
                                             <TextBlock Text="Shuffle" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="QueueButton" Click="OnQueue" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
+                                    <Button x:Name="QueueButton" Click="OnQueue" VerticalAlignment="Stretch" AutomationProperties.Name="Add to queue" ToolTipService.ToolTip="Add to queue">
                                         <FontIcon Glyph="&#xE710;" FontSize="14" />
                                     </Button>
-                                    <Button x:Name="MoreButton" Click="OnMore" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                                    <Button x:Name="MoreButton" Click="OnMore" VerticalAlignment="Stretch" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
                                         <FontIcon Glyph="&#xE712;" FontSize="14" />
                                     </Button>
                                 </StackPanel>

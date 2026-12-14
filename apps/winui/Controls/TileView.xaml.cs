@@ -14,7 +14,6 @@ public sealed partial class TileView : UserControl
     public TileView()
     {
         InitializeComponent();
-        _frameBackground = CoverFrame.Background;
         DataContextChanged += (_, _) => Apply();
     }
 
@@ -23,8 +22,6 @@ public sealed partial class TileView : UserControl
         get => (double)GetValue(SizeProperty);
         set => SetValue(SizeProperty, value);
     }
-
-    private readonly Brush _frameBackground;
 
     private Tile? Tile => DataContext as Tile;
 
@@ -63,7 +60,7 @@ public sealed partial class TileView : UserControl
         }
         else
         {
-            CoverFrame.Background = _frameBackground;
+            CoverFrame.ClearValue(Border.BackgroundProperty);
             CoverFrame.BorderThickness = new Thickness(1);
             Placeholder.Visibility = Visibility.Visible;
             WashTitle.Visibility = Visibility.Collapsed;

@@ -37,7 +37,7 @@
                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
             </Button>
             <StackPanel x:Name="Identity" Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Kopuz.png" Width="16" Height="16" />
+                <Image Source="ms-appx:///Kopuz.png" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock x:Name="AppTitle" Text="Kopuz" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                 <Border x:Name="OfflineBadge" Visibility="Collapsed" CornerRadius="4" Padding="6,1"
                         Background="{ThemeResource SystemFillColorCautionBackgroundBrush}">
@@ -186,9 +186,9 @@
                     </StackPanel>
                 </Grid>
 
-                <StackPanel x:Name="TopBars" Grid.Row="1" Grid.Column="1" Spacing="8" Padding="0,0,0,4">
-                    <StackPanel x:Name="LibraryFacets" Orientation="Horizontal" Spacing="6" Margin="36,14,36,0" Visibility="Collapsed" />
-                    <InfoBar x:Name="ConnectionBar" Margin="24,8,24,0" IsClosable="False" Severity="Warning" IsOpen="False"
+                <StackPanel x:Name="TopBars" Grid.Row="1" Grid.Column="1" Spacing="8">
+                    <StackPanel x:Name="LibraryFacets" Orientation="Horizontal" Spacing="6" Margin="36,14,36,4" Visibility="Collapsed" />
+                    <InfoBar x:Name="ConnectionBar" Margin="24,8,24,4" IsClosable="False" Severity="Warning" IsOpen="False"
                              Title="Connecting to Kopuz" Message="Starting the Kopuz service…">
                         <InfoBar.Content>
                             <ProgressBar IsIndeterminate="True" Margin="0,0,0,12" />
@@ -253,7 +253,7 @@
                         </Frame.ContentTransitions>
                     </Frame>
                 </Border>
-                <Border x:Name="PaneHost" Grid.Column="2" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed"
+                <Border x:Name="PaneHost" Grid.Column="2" Grid.Row="2" Visibility="Collapsed"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
                     <controls:SidePanel x:Name="Side" />

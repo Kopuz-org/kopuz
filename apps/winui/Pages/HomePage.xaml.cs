@@ -186,15 +186,21 @@ public sealed partial class HomePage : KopuzPage
         start.Click += (_, _) => Session.Daemon.Play(new QueueContext { Album = new QueueContext.Types.Id { Id_ = track.AlbumId } });
         var open = new Button { Content = "Open album" };
         open.Click += (_, _) => Session.Navigate(typeof(DetailPage), new Detail.Album(track.AlbumId));
+        var heading = new TextBlock
+        {
+            Text = track.Album.Length > 0 ? track.Album : track.Title,
+            Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(heading, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
         var text = new StackPanel
         {
             Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Opacity = .8 },
-                new TextBlock { Text = track.Album.Length > 0 ? track.Album : track.Title, Style = (Style)Application.Current.Resources["TitleLargeTextBlockStyle"],
-                    FontWeight = Microsoft.UI.Text.FontWeights.Bold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Opacity = .85 },
+                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
+                heading,
+                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), Children = { start, open } },
             },
         };
@@ -204,6 +210,14 @@ public sealed partial class HomePage : KopuzPage
         Grid.SetColumn(text, 1);
         content.Children.Add(coverFrame);
         content.Children.Add(text);
+        var blur = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Fill = new AcrylicBrush
+            {
+                TintColor = Windows.UI.Color.FromArgb(255, 16, 16, 16), TintOpacity = 0.45,
+                FallbackColor = Windows.UI.Color.FromArgb(224, 16, 16, 16),
+            },
+        };
         var wash = new Microsoft.UI.Xaml.Shapes.Rectangle
         {
             Fill = new LinearGradientBrush
@@ -212,8 +226,16 @@ public sealed partial class HomePage : KopuzPage
                 GradientStops = { new GradientStop { Color = Windows.UI.Color.FromArgb(200, 0, 0, 0), Offset = 0 }, new GradientStop { Color = Windows.UI.Color.FromArgb(60, 0, 0, 0), Offset = 1 } },
             },
         };
-        var hero = new Grid { Height = height, Children = { backdrop, wash, content }, RequestedTheme = ElementTheme.Dark };
-        return new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(36, 0, 36, 0), Child = hero };
+        var hero = new Grid
+        {
+            Height = height, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 24)),
+            Children = { backdrop, blur, wash, content }, RequestedTheme = ElementTheme.Dark,
+        };
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8), Margin = new Thickness(36, 0, 36, 0),
+            BorderBrush = global::Kopuz.Theme.Brush("CardStrokeColorDefaultBrush"), BorderThickness = new Thickness(1), Child = hero,
+        };
     }
 
     /// <summary>The source's moods and genres as chips over the first row, each opening its own page, as GPUI's home does.</summary>

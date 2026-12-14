@@ -84,6 +84,8 @@ public class GridPage : KopuzPage
         Cards.ItemClick += (_, args) => (args.ClickedItem as Tile)?.Open?.Invoke();
         _sort.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new FontIcon { Glyph = "", FontSize = 14 }, _sortLabel } };
         _sort.Flyout = _sortMenu;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_filter, "Filter");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_sort, "Sort");
 
         var top = new Grid { Padding = new Thickness(36, 28, 36, 0), ColumnSpacing = 16 };
         top.ColumnDefinitions.Add(new ColumnDefinition());

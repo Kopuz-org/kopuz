@@ -6,11 +6,11 @@
 
     <StackPanel Spacing="0">
         <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="6">
-            <ToggleButton x:Name="ShuffleButton" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnShuffle"
+            <ToggleButton x:Name="ShuffleButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnShuffle"
                           AutomationProperties.Name="Shuffle" ToolTipService.ToolTip="Shuffle">
                 <FontIcon Glyph="&#xE8B1;" FontSize="16" />
             </ToggleButton>
-            <Button x:Name="PreviousButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnPrevious"
+            <Button x:Name="PreviousButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnPrevious"
                     AutomationProperties.Name="Previous" ToolTipService.ToolTip="Previous (Ctrl+B)">
                 <FontIcon Glyph="&#xE892;" FontSize="16" />
             </Button>
@@ -18,11 +18,11 @@
                     AutomationProperties.Name="Play" ToolTipService.ToolTip="Play (Ctrl+P)">
                 <FontIcon x:Name="ToggleGlyph" Glyph="&#xE768;" FontSize="16" />
             </Button>
-            <Button x:Name="NextButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnNext"
+            <Button x:Name="NextButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnNext"
                     AutomationProperties.Name="Next" ToolTipService.ToolTip="Next (Ctrl+F)">
                 <FontIcon Glyph="&#xE893;" FontSize="16" />
             </Button>
-            <ToggleButton x:Name="RepeatButton" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnRepeat"
+            <ToggleButton x:Name="RepeatButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnRepeat"
                           AutomationProperties.Name="Repeat" ToolTipService.ToolTip="Repeat">
                 <FontIcon x:Name="RepeatGlyph" Glyph="&#xE8EE;" FontSize="16" />
             </ToggleButton>

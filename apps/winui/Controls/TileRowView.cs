@@ -8,12 +8,14 @@ namespace Kopuz.Controls;
 /// <summary>A card shown as a list row: cover, title and subtitle, and a play button on hover, for the list view of a grid page.</summary>
 public sealed class TileRowView : Grid
 {
-    private readonly Border _frame = new() { Width = 48, Height = 48, CornerRadius = new CornerRadius(6) };
+    private readonly Border _frame = new() { Width = 48, Height = 48, CornerRadius = new CornerRadius(4) };
     private readonly Image _cover = new() { Stretch = Stretch.UniformToFill };
     private readonly FontIcon _glyph = new() { FontSize = 18 };
     private readonly TextBlock _title = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-    private readonly TextBlock _subtitle = new() { TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 };
+    private readonly TextBlock _subtitle = new() { TextTrimming = TextTrimming.CharacterEllipsis, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
     private readonly Button _play = new() { Opacity = 0, Padding = new Thickness(8), Content = new FontIcon { Glyph = "", FontSize = 12 } };
+    private bool _hover;
+    private bool _focused;
 
     public TileRowView()
     {
@@ -35,8 +37,10 @@ public sealed class TileRowView : Grid
         Children.Add(_frame);
         Children.Add(text);
         Children.Add(_play);
-        PointerEntered += (_, _) => _play.Opacity = 1;
-        PointerExited += (_, _) => _play.Opacity = 0;
+        PointerEntered += (_, _) => { _hover = true; _play.Opacity = 1; };
+        PointerExited += (_, _) => { _hover = false; _play.Opacity = _focused ? 1 : 0; };
+        _play.GotFocus += (_, _) => { _focused = true; _play.Opacity = 1; };
+        _play.LostFocus += (_, _) => { _focused = false; _play.Opacity = _hover ? 1 : 0; };
         DataContextChanged += (_, _) => Apply();
         ContextRequested += OnContextRequested;
     }
@@ -44,7 +48,7 @@ public sealed class TileRowView : Grid
     private void Apply()
     {
         if (DataContext is not Tile tile) return;
-        _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 6);
+        _frame.CornerRadius = new CornerRadius(tile.Round ? 24 : 4);
         _frame.Background = global::Kopuz.Theme.Brush("CardBackgroundFillColorSecondaryBrush");
         _glyph.Glyph = tile.Glyph;
         _glyph.Foreground = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");

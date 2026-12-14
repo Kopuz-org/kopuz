@@ -21,6 +21,8 @@ public sealed partial class DownloaderPage : KopuzPage
     public DownloaderPage()
     {
         _download.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_url, "Media URL");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_format, "Download format");
         _download.Click += (_, _) => _ = StartAsync(_url.Text.Trim());
         _url.KeyDown += (_, args) =>
         {

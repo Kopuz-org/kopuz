@@ -45,7 +45,7 @@ internal sealed class CommandPalette : Grid
         Visibility = Visibility.Collapsed;
         Canvas.SetZIndex(this, 20);
 
-        var scrim = new Rectangle { Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 0, 0, 0)) };
+        var scrim = new Rectangle { Fill = global::Kopuz.Theme.Brush("SmokeFillColorDefaultBrush") };
         scrim.Tapped += (_, _) => Close();
         Children.Add(scrim);
 
@@ -88,7 +88,7 @@ internal sealed class CommandPalette : Grid
         _panel = new Border
         {
             Child = layout, Width = PanelWidth, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
-            CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
             Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 32),
         };
         Children.Add(_panel);
@@ -264,7 +264,7 @@ internal sealed class CommandPalette : Grid
             grid.Children.Add(keycap);
         }
 
-        var row = new Border { Child = grid, Padding = new Thickness(8, 5, 10, 5), CornerRadius = new CornerRadius(6), Background = Transparent };
+        var row = new Border { Child = grid, Padding = new Thickness(8, 5, 10, 5), CornerRadius = new CornerRadius(4), Background = Transparent };
         row.PointerMoved += (_, _) => { if (_selected != index) Select(index, scroll: false); };
         row.Tapped += (_, args) =>
         {

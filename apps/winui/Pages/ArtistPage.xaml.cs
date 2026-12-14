@@ -37,6 +37,7 @@ public sealed partial class ArtistPage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         if (Artist is not { } artist) return;
+        KindText.Text = global::Kopuz.Theme.Windows ? "Artist" : "ARTIST";
         var key = artist.Key;
         NameText.Text = artist.Name;
         Art.SetKey(PortraitBrush, key.Length > 0 ? $"artist:{key}" : null);

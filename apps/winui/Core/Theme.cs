@@ -128,16 +128,27 @@ internal static class Theme
 
     /// <summary>Fills <paramref name="resources"/> with the brushes for one look; the caller re-themes the tree after.</summary>
     private static ResourceDictionary? Overrides;
+    private static bool _dark;
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
 
-    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the app's own.</summary>
-    public static Brush Brush(string key) =>
-        Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush ? brush : (Brush)Application.Current.Resources[key];
+    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the active theme dictionary.</summary>
+    public static Brush Brush(string key)
+    {
+        if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush) return brush;
+        if (!Accessibility.HighContrast
+            && Application.Current.Resources.ThemeDictionaries.TryGetValue(_dark ? "Dark" : "Light", out var dict)
+            && dict is ResourceDictionary themed
+            && themed.TryGetValue(key, out var themedValue) && themedValue is Brush themedBrush)
+            return themedBrush;
+        return (Brush)Application.Current.Resources[key];
+    }
 
     public static void Fill(ResourceDictionary resources, Palette? palette, bool dark)
     {
+        _dark = dark;
         resources.ThemeDictionaries.Clear();
         var themed = new ResourceDictionary();
-        Toggles(themed, palette, dark);
+        if (palette is not null || !Accessibility.HighContrast) Toggles(themed, palette, dark);
         if (palette is not null) Kopuz(themed, palette);
         resources.ThemeDictionaries[dark ? "Dark" : "Light"] = themed;
         Overrides = themed;
@@ -160,14 +171,6 @@ internal static class Theme
         themed["ToggleButtonForegroundCheckedPointerOver"] = Brush(lit);
         themed["ToggleButtonForegroundCheckedPressed"] = Brush(Alpha(lit, .8));
         foreach (var key in new[] { "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed" })
-            themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
-        // No accent bar beside the selected sidebar item: the soft highlight behind it marks it.
-        // No underline under the selected tab either; a soft highlight marks it.
-        themed["SelectorBarItemPillFill"] = Brush(Color.FromArgb(0, 0, 0, 0));
-        themed["SelectorBarItemBackgroundSelected"] = Brush(Alpha(ink, .06));
-        themed["SelectorBarItemBackgroundPointerOver"] = Brush(Alpha(ink, .04));
-        themed["SelectorBarItemBackgroundPressed"] = Brush(Alpha(ink, .03));
-        foreach (var key in new[] { "NavigationViewSelectionIndicatorForeground", "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush", "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush" })
             themed[key] = Brush(Color.FromArgb(0, 0, 0, 0));
     }
 
@@ -209,7 +212,10 @@ internal static class Theme
             "ToggleSwitchFillOnPointerOver", "ToggleSwitchFillOnPressed",
             "ProgressBarForeground", "ProgressRingForegroundThemeBrush",
             "AccentControlElevationBorderBrush", "SystemControlHighlightAccentBrush", "TextControlBorderBrushFocused",
-            "RadioButtonOuterEllipseCheckedFill", "CheckBoxCheckBackgroundFillChecked", "InfoBadgeBackground");
+            "RadioButtonOuterEllipseCheckedFill", "CheckBoxCheckBackgroundFillChecked", "InfoBadgeBackground",
+            "NavigationViewSelectionIndicatorForeground", "SelectorBarItemPillFill",
+            "ListViewItemSelectionIndicatorBrush", "ListViewItemSelectionIndicatorPointerOverBrush",
+            "ListViewItemSelectionIndicatorPressedBrush", "GridViewItemSelectionIndicatorBrush");
         Set(Alpha(accent, .9), "AccentFillColorSecondaryBrush", "RadioButtonOuterEllipseCheckedFillPointerOver",
             "CheckBoxCheckBackgroundFillCheckedPointerOver");
         Set(Alpha(accent, .8), "AccentFillColorTertiaryBrush", "RadioButtonOuterEllipseCheckedFillPressed", "CheckBoxCheckBackgroundFillCheckedPressed");
@@ -233,6 +239,7 @@ internal static class Theme
         Set(Alpha(Palette.Parse(palette.Progress), .15), "SystemFillColorSuccessBackgroundBrush");
         Set(Alpha(accent, .12), "SystemFillColorAttentionBackgroundBrush");
         Set(accent, "SystemFillColorAttentionBrush");
+        themed["SolidBackgroundFillColorBase"] = bg;
         themed["SystemAccentColor"] = accent;
         themed["SystemAccentColorLight1"] = soft;
         themed["SystemAccentColorLight2"] = soft;

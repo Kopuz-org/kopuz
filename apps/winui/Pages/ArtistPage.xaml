@@ -25,7 +25,7 @@
                         </Ellipse>
                     </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
-                        <TextBlock Text="ARTIST" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
+                        <TextBlock x:Name="KindText" Text="Artist" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="NameText" Style="{StaticResource TitleLargeTextBlockStyle}" FontWeight="Bold" TextWrapping="Wrap"
                                    MaxLines="2" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1" />
@@ -49,7 +49,7 @@
                                     <TextBlock Text="Artist radio" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="MoreButton" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                            <Button x:Name="MoreButton" VerticalAlignment="Stretch" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
                                 <FontIcon Glyph="&#xE712;" FontSize="14" />
                                 <Button.Flyout>
                                     <MenuFlyout x:Name="MoreMenu" Opening="OnMoreOpening" />
@@ -58,9 +58,9 @@
                         </StackPanel>
                     </StackPanel>
                 </Grid>
-                <Border x:Name="AboutCard" Style="{StaticResource Card}" Margin="36,0,36,0" Visibility="Collapsed">
+                <Border x:Name="AboutCard" Style="{StaticResource Card}" Margin="36,0,36,0" MaxWidth="720" HorizontalAlignment="Left" Visibility="Collapsed">
                     <StackPanel Spacing="8">
-                        <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <TextBlock Text="About" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" />
                         <TextBlock x:Name="AboutText" TextWrapping="Wrap" MaxLines="5" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True" />
                         <HyperlinkButton x:Name="AboutMore" Content="Read more" Padding="0" Click="OnAboutMore" />

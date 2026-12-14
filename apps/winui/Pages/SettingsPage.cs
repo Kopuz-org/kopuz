@@ -80,10 +80,15 @@ public sealed partial class SettingsPage : KopuzPage
 
     private static Style Res(string key) => (Style)Application.Current.Resources[key];
 
-    private void Header(string text) => _body.Children.Add(new TextBlock
+    private void Header(string text)
     {
-        Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(1, 30, 0, 6),
-    });
+        var header = new TextBlock
+        {
+            Text = text, Style = Res("BodyStrongTextBlockStyle"), Margin = new Thickness(0, 28, 0, 8),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHeadingLevel(header, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+        _body.Children.Add(header);
+    }
 
     private Border Card(string glyph, string title, string? description, FrameworkElement? control, SettingKey? key = null)
     {
@@ -117,7 +122,10 @@ public sealed partial class SettingsPage : KopuzPage
             control.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(control, 2);
             grid.Children.Add(control);
-            if (control is not ToggleSwitch) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, title);
+            if (control is StackPanel panel && panel.Children.OfType<Slider>().FirstOrDefault() is { } innerSlider)
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(innerSlider, title);
+            else
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, title);
         }
         var card = new Border { Style = Res("Card"), Padding = new Thickness(16, 12, 16, 12), Child = grid, CornerRadius = new CornerRadius(4) };
         _body.Children.Add(card);
@@ -528,7 +536,12 @@ public sealed partial class SettingsPage : KopuzPage
             bands.Children.Add(column);
         }
         _body.Children.Add(new Border { Style = Res("Card"), CornerRadius = new CornerRadius(4), Child = bands });
-        void Gate() => bands.Opacity = preset.Opacity = preamp.Opacity = enabled.IsOn ? 1 : .5;
+        void Gate()
+        {
+            preset.IsEnabled = enabled.IsOn;
+            preamp.IsEnabled = enabled.IsOn;
+            foreach (var bandSlider in sliders) bandSlider.IsEnabled = enabled.IsOn;
+        }
         enabled.Toggled += (_, _) =>
         {
             eq.Enabled = enabled.IsOn;
@@ -548,11 +561,16 @@ public sealed partial class SettingsPage : KopuzPage
         Card("", "Prefer word-by-word lyrics", null,
             Toggle(config.PreferWordSyncedLyrics, value => new ConfigEdit { PreferWordSyncedLyrics = value }), SettingKey.PreferWordSyncedLyrics);
         var latency = Session.Daemon.State is { HasOutputLatencyMs: true } state ? $" (now {state.OutputLatencyMs} ms)" : "";
+        var autoOffset = Toggle(config.LyricsOffsetAuto, value => new ConfigEdit { LyricsOffsetAuto = value });
         Card("", "Match the audio device's delay", $"Shift lyrics by the output latency Kopuz measures{latency}.",
-            Toggle(config.LyricsOffsetAuto, value => new ConfigEdit { LyricsOffsetAuto = value }), SettingKey.LyricsOffsetAuto);
+            autoOffset, SettingKey.LyricsOffsetAuto);
         var offset = Slide(-2000, 2000, 50, config.LyricsOffsetMs, value => $"{value:+0;-0;0} ms", value => new ConfigEdit { LyricsOffsetMs = (int)Math.Round(value) });
-        offset.IsHitTestVisible = !config.LyricsOffsetAuto;
-        offset.Opacity = config.LyricsOffsetAuto ? .5 : 1;
+        var offsetSlider = offset.Children.OfType<Slider>().FirstOrDefault();
+        if (offsetSlider is not null)
+        {
+            offsetSlider.IsEnabled = !config.LyricsOffsetAuto;
+            autoOffset.Toggled += (_, _) => offsetSlider.IsEnabled = !autoOffset.IsOn;
+        }
         Card("", "Lyrics offset", "Positive shows lines later.", offset, SettingKey.LyricsOffsetMs);
     }
 

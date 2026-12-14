@@ -50,8 +50,8 @@
                 <FontIcon x:Name="OfflineGlyph" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" ToolTipService.ToolTip="Downloaded" />
             </StackPanel>
-            <TextBlock x:Name="SubtitleText" Text="{x:Bind Item.Artist, Mode=OneWay}" Style="{StaticResource Secondary}"
-                       FontSize="12" Visibility="Collapsed" />
+            <TextBlock x:Name="SubtitleText" Text="{x:Bind Item.Artist, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
         </StackPanel>
 
         <HyperlinkButton x:Name="ArtistLink" Grid.Column="3" Padding="0" VerticalAlignment="Center" Click="OnArtist"
@@ -64,7 +64,8 @@
         </HyperlinkButton>
 
         <ToggleButton x:Name="FavoriteButton" Grid.Column="5" Style="{StaticResource SubtleToggle}" Padding="6"
-                      Click="OnFavorite" Opacity="0" AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
+                      Click="OnFavorite" Opacity="0" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                      AutomationProperties.Name="Favorite" ToolTipService.ToolTip="Favorite">
             <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="14" />
         </ToggleButton>
 
@@ -72,7 +73,8 @@
                    VerticalAlignment="Center" HorizontalAlignment="Right" />
 
         <Button x:Name="MoreButton" Grid.Column="7" Style="{StaticResource SubtleButton}" Padding="6" Opacity="0"
-                Click="OnMore" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                Click="OnMore" GotFocus="OnActionFocus" LostFocus="OnActionBlur"
+                AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
             <FontIcon Glyph="&#xE712;" FontSize="14" />
         </Button>
     </Grid>

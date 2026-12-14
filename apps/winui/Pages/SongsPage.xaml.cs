@@ -78,8 +78,7 @@ public sealed partial class SongsPage : KopuzPage
         {
             CountText.Text = feed.Total is { } total ? Format.Count(total, "song") : "";
             State.Content = feed.Count > 0 ? null : Empty();
-            PlayCommands.Opacity = feed.Count > 0 ? 1 : .5;
-            PlayAllButton.IsEnabled = feed.Count > 0;
+            PlayAllButton.IsEnabled = ShuffleAllButton.IsEnabled = SortButton.IsEnabled = feed.Count > 0;
         };
         feed.Failed += error => State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
         State.Content = new ProgressRing { IsActive = true };

@@ -198,9 +198,16 @@ public sealed partial class MainWindow : Window
         if (_closed) return;
         var bar = AppWindow.TitleBar;
         var immersive = NowPlayingHost.Visibility == Visibility.Visible || MiniPlayer.Visibility == Visibility.Visible;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        if (!immersive && _look == Look.Windows)
+        {
+            bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null;
+            bar.ButtonHoverBackgroundColor = bar.ButtonHoverForegroundColor = null;
+            bar.ButtonPressedBackgroundColor = bar.ButtonPressedForegroundColor = null;
+            return;
+        }
         var dark = immersive || Root.ActualTheme == ElementTheme.Dark;
         var foreground = dark ? Colors.White : Colors.Black;
-        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
         bar.ButtonForegroundColor = foreground;
         bar.ButtonInactiveForegroundColor = dark ? Color.FromArgb(255, 150, 150, 150) : Color.FromArgb(255, 110, 110, 110);
         bar.ButtonHoverBackgroundColor = dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0);
@@ -301,11 +308,19 @@ public sealed partial class MainWindow : Window
             if (!force && key == _appliedKey) return;
             _appliedKey = key;
             global::Kopuz.Theme.Fill(Root.Resources, palette, dark);
-            SystemBackdrop = palette is null ? new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base } : null;
+            if (palette is null)
+            {
+                if (SystemBackdrop is not Microsoft.UI.Xaml.Media.MicaBackdrop)
+                    SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
+            }
+            else
+            {
+                SystemBackdrop = null;
+            }
             Root.Background = palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
             // Theme resources re-resolve only on a theme change, so flip through the other theme.
             Root.RequestedTheme = dark ? ElementTheme.Light : ElementTheme.Dark;
-            Root.RequestedTheme = requested == ElementTheme.Default ? (dark ? ElementTheme.Dark : ElementTheme.Light) : requested;
+            Root.RequestedTheme = requested;
             UpdateCaptionColors();
             ApplyShell();
         }
@@ -600,13 +615,13 @@ public sealed partial class MainWindow : Window
             Grid.SetRowSpan(NowPlayingHost, 3);
             NowPlayingHost.Visibility = Visibility.Visible;
             Canvas.SetZIndex(AppTitleBar, 3);
-            SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Collapsed;
-            BackButton.IsEnabled = true;
+            BackButton.Visibility = SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Collapsed;
             _nowPlaying.Activate();
         }
         else
         {
             NowPlayingHost.Visibility = Visibility.Collapsed;
+            BackButton.Visibility = _look == Look.Kopuz ? Visibility.Collapsed : Visibility.Visible;
             SearchBox.Visibility = SourceButton.Visibility = Identity.Visibility = Visibility.Visible;
             BackButton.IsEnabled = ContentFrame.CanGoBack;
             _nowPlaying?.Deactivate();

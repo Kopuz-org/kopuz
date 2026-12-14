@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
     <StackPanel Orientation="Horizontal" Spacing="2">
-        <Button x:Name="MuteButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnMute"
+        <Button x:Name="MuteButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMute"
                 AutomationProperties.Name="Mute" ToolTipService.ToolTip="Mute">
             <FontIcon x:Name="VolumeGlyph" Glyph="&#xE767;" FontSize="16" />
         </Button>

@@ -44,12 +44,12 @@
                 </HyperlinkButton>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="9"
+            <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="8"
                           VerticalAlignment="Center" Click="OnFavorite"
                           AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
                 <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="16" />
             </ToggleButton>
-            <Button x:Name="MoreButton" Style="{StaticResource SubtleButton}" Padding="9" VerticalAlignment="Center" IsEnabled="False"
+            <Button x:Name="MoreButton" Style="{StaticResource SubtleButton}" Padding="8" VerticalAlignment="Center" IsEnabled="False"
                     AutomationProperties.Name="More options for this song" ToolTipService.ToolTip="More options">
                 <FontIcon Glyph="&#xE712;" FontSize="16" />
                 <Button.Flyout>
@@ -62,7 +62,7 @@
         <controls:Transport x:Name="TransportBar" Grid.Column="1" VerticalAlignment="Center" />
 
         <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
-            <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="9" Visibility="Collapsed"
+            <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="8" Visibility="Collapsed"
                     AutomationProperties.Name="Play on another device" ToolTipService.ToolTip="Play on another device">
                 <FontIcon x:Name="DevicesGlyph" Glyph="&#xE8B5;" FontSize="16" />
                 <Button.Flyout>
@@ -71,19 +71,19 @@
             </Button>
             <controls:VolumeControl x:Name="Volume" />
             <AppBarSeparator Padding="0" Margin="2,0" />
-            <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnLyrics"
+            <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnLyrics"
                           AutomationProperties.Name="Lyrics" ToolTipService.ToolTip="Lyrics">
                 <FontIcon Glyph="&#xE8BD;" FontSize="16" />
             </ToggleButton>
-            <ToggleButton x:Name="QueueToggle" Style="{StaticResource SubtleToggle}" Padding="9" Click="OnQueue"
+            <ToggleButton x:Name="QueueToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnQueue"
                           AutomationProperties.Name="Up next" ToolTipService.ToolTip="Up next">
                 <FontIcon Glyph="&#xE90B;" FontSize="16" />
             </ToggleButton>
-            <Button x:Name="MiniButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnMini"
+            <Button x:Name="MiniButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMini"
                     AutomationProperties.Name="Mini player" ToolTipService.ToolTip="Mini player">
                 <FontIcon Glyph="&#xE944;" FontSize="16" />
             </Button>
-            <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="9" Click="OnOpenNowPlaying"
+            <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnOpenNowPlaying"
                     AutomationProperties.Name="Full screen player" ToolTipService.ToolTip="Now playing">
                 <FontIcon Glyph="&#xE740;" FontSize="16" />
             </Button>

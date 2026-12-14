@@ -33,9 +33,9 @@
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPointerOver" Color="Transparent" />
                     <SolidColorBrush x:Key="ToggleButtonBorderBrushCheckedPressed" Color="Transparent" />
                 </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast" />
             </ResourceDictionary.ThemeDictionaries>
 
-            <x:Double Key="PageGutter">36</x:Double>
             <Thickness x:Key="PagePadding">36,0,36,0</Thickness>
             <CornerRadius x:Key="CoverRadius">8</CornerRadius>
             <CornerRadius x:Key="SmallCoverRadius">4</CornerRadius>
