@@ -80,7 +80,7 @@ apps/swiftui/
     Downloads.swift     downloads from a link or a search, kept songs, history, downloader options
     Plugins.swift       plugin actions in menus, plugin panels, the plugin catalog
     Hub.swift           the Hub account (sign-in, sync, account key, devices) and Jam
-    Extras.swift        folders, account switching, external devices, ratings, artist info
+    Extras.swift        folders, account switching, audio output, external devices, ratings, artist info
     Settings.swift      the Settings scene: every daemon setting as a typed ConfigEdit
     SourcesSettings.swift, SchemaForm.swift   sources and integrations from the daemon's FieldSpecs
     Artwork.swift, Components.swift   covers, track rows, tiles, shelves, menus
@@ -159,6 +159,10 @@ Liquid Glass on the player bar from macOS 26 (a material panel before it).
   exposes ratings through listening statistics. It may take longer on large libraries.
 - Settings → Advanced validates new radio registries. Settings → Sources can test a draft
   and browse remote music folders on supported signed-in sources.
+- The output button in the player bar and Now Playing shows where the daemon plays and switches
+  its output. While audio goes over AirPlay it lights and shows the speaker as macOS names the
+  route. macOS assigns AirPlay speakers to the whole system, so pick one in Control Center or
+  from the menu's link to Sound settings and the daemon follows it as the system output.
 - The View menu opens a floating Mini Player and a separate Now Playing window.
   Back and Forward navigate the current stack with Command-[ and Command-].
 - The Controls menu offers playback speed, a sleep timer and quick controls

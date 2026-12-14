@@ -28,6 +28,8 @@ final class Daemon {
     @ObservationIgnored private(set) var state = Kopuz_V1_PlayerState()
     private(set) var track: Track?
     private(set) var external: Kopuz_V1_ExternalPlayback?
+    /// Where the daemon's own player sends audio now; nil while it plays elsewhere through `external`.
+    private(set) var output: Kopuz_V1_OutputRoute?
     /// Optimistic, like the other frontends: a track that is loading already shows the pause glyph.
     private(set) var playing = false
     /// The daemon is fetching or opening the current song and no sound has started yet.
@@ -267,6 +269,8 @@ final class Daemon {
         }
         let external = state.hasExternal ? state.external : nil
         if external != self.external { self.external = external }
+        let output = state.hasOutput ? state.output : nil
+        if output != self.output { self.output = output }
         self.state = state
         let speed = state.speed > 0 ? Double(state.speed) : 1
         if speed != self.speed { self.speed = speed }

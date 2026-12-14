@@ -245,6 +245,105 @@ struct ExternalDevicesMenu: View {
     }
 }
 
+extension Kopuz_V1_OutputKind {
+    /// How a menu draws an output of this kind.
+    var symbol: String {
+        switch self {
+        case .airPlay: "airplayaudio"
+        case .bluetooth: "headphones"
+        case .wired: "cable.connector"
+        case .display: "tv"
+        case .network: "network"
+        case .virtual, .aggregate: "waveform"
+        default: "hifispeaker"
+        }
+    }
+}
+
+/// Where this Mac's music goes: the daemon's output now, the outputs it can switch to, and the
+/// source's own devices. macOS gives AirPlay speakers to the whole system, not to one process,
+/// so the daemon reaches them by following the system output picked in Sound settings.
+struct AudioOutputMenu: View {
+    private var daemon: Daemon { .shared }
+    var height: CGFloat = 30
+    /// Shows the speaker's name beside the glyph while audio goes over AirPlay.
+    var named = false
+    var idle: HierarchicalShapeStyle = .secondary
+    @State private var outputs: [Kopuz_V1_OutputDevice] = []
+
+    static let soundSettings = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")
+
+    var body: some View {
+        let prefs = Preferences.shared
+        Menu {
+            Picker("Audio Output", selection: prefs.outputDeviceBinding) {
+                systemDefault.tag("")
+                ForEach(outputs, id: \.id) { output in
+                    Label(output.name, systemImage: output.kind.symbol).tag(output.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .disabled(prefs.lock(.outputDevice) != nil)
+            if let url = Self.soundSettings {
+                Button("AirPlay and Sound Settings…", systemImage: "airplayaudio") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            if daemon.deviceSource != nil {
+                Divider()
+                ExternalDevicesMenu()
+            }
+        } label: {
+            label
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help(help)
+        .accessibilityLabel("Audio Output")
+        .accessibilityValue(daemon.output?.name ?? "")
+        .task(id: daemon.output) { await load() }
+    }
+
+    private var airPlay: Kopuz_V1_OutputRoute? {
+        daemon.output.flatMap { $0.kind == .airPlay ? $0 : nil }
+    }
+
+    private var label: some View {
+        HStack(spacing: 4) {
+            Image(systemName: daemon.external != nil ? "hifispeaker.fill" : "airplayaudio")
+            if named, let airPlay {
+                Text(airPlay.name)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .frame(maxWidth: 110)
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(airPlay != nil || daemon.external != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(idle))
+        .frame(minWidth: 30, minHeight: height)
+        .contentShape(.rect)
+    }
+
+    private var systemDefault: some View {
+        let route = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
+        return Label(
+            route.map { "System Default (\($0.name))" } ?? "System Default",
+            systemImage: route?.kind.symbol ?? "hifispeaker"
+        )
+    }
+
+    private var help: String {
+        if let output = daemon.output { return "Playing on \(output.name)" }
+        return "Audio Output"
+    }
+
+    private func load() async {
+        guard daemon.connected else { return }
+        outputs = (try? await daemon.api?.getOutputDevices(.init()).devices) ?? outputs
+    }
+}
+
 /// An artist's biography and the artists like them, where the source knows them.
 struct ArtistAboutView: View {
     private var daemon: Daemon { .shared }

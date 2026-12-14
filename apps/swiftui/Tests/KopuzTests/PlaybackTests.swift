@@ -389,3 +389,10 @@ import SwiftUI
     bytes[8] = 0xff
     #expect(VideoIndex(bytes, total: .max) == nil)
 }
+
+@Test func outputKindsDrawTheirOwnGlyph() {
+    #expect(Kopuz_V1_OutputKind.airPlay.symbol == "airplayaudio")
+    #expect(Kopuz_V1_OutputKind.bluetooth.symbol == "headphones")
+    #expect(Kopuz_V1_OutputKind.builtIn.symbol == "hifispeaker")
+    #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
+}

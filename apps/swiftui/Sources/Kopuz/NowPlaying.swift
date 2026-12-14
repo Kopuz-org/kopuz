@@ -230,7 +230,6 @@ private struct NowPlayingControls: View {
     let separateWindow: Bool
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
-    @State private var devices: [Kopuz_V1_OutputDevice] = []
     @State private var windowButtonInset: CGFloat = 0
     @Environment(\.layoutDirection) private var direction
 
@@ -281,34 +280,10 @@ private struct NowPlayingControls: View {
         .labelStyle(.iconOnly)
         .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.primary)
-        .task(id: daemon.connected) {
-            guard daemon.connected else { return }
-            devices = (try? await daemon.api?.getOutputDevices(.init()).devices) ?? []
-        }
     }
 
     private var output: some View {
-        let prefs = Preferences.shared
-        return Menu {
-            Picker("Audio Output", selection: prefs.outputDeviceBinding) {
-                Text("System Default").tag("")
-                ForEach(devices, id: \.id) { device in Text(device.name).tag(device.id) }
-            }
-            .pickerStyle(.inline)
-            .disabled(prefs.lock(.outputDevice) != nil)
-            if daemon.deviceSource != nil {
-                Divider()
-                ExternalDevicesMenu()
-            }
-        } label: {
-            Label("Audio Output", systemImage: "airplayaudio")
-                .frame(width: 30, height: 32)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .help("Audio Output")
+        AudioOutputMenu(height: 32, idle: .primary)
     }
 
     private func close() {
