@@ -4448,3 +4448,31 @@ fn a_paused_tail_waits_for_the_resume_to_end() {
     assert!(seen.contains(&Event::Ended { token: 1 }));
     engine.shutdown();
 }
+
+#[test]
+fn a_target_paused_from_its_own_controls_pauses_the_player() {
+    let (_local, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (target, link) = send_to_target(&engine, "cast:tv");
+
+    link.held(true);
+    wait_until("paused", || {
+        target.pull(4096);
+        engine.status().phase == Phase::Paused
+    });
+    engine.target_link().held(false);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        engine.status().phase,
+        Phase::Paused,
+        "a link that holds no output is ignored"
+    );
+    link.held(false);
+    wait_until("playing again", || {
+        target.pull(4096);
+        engine.status().phase == Phase::Playing
+    });
+    engine.shutdown();
+}

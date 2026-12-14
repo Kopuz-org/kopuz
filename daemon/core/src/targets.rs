@@ -17,10 +17,11 @@ use crate::session::SessionHandle;
 
 #[cfg(target_os = "macos")]
 mod airplay;
+mod google_cast;
 
 /// The backends this platform offers.
 pub fn local() -> Targets {
-    Targets::new(airplay().into_iter().collect())
+    Targets::new(airplay().into_iter().chain(cast()).collect())
 }
 
 #[cfg(target_os = "macos")]
@@ -35,6 +36,16 @@ fn airplay() -> Option<Arc<dyn TargetBackend>> {
 #[cfg(not(target_os = "macos"))]
 fn airplay() -> Option<Arc<dyn TargetBackend>> {
     None
+}
+
+fn cast() -> Option<Arc<dyn TargetBackend>> {
+    match google_cast::Cast::start() {
+        Ok(cast) => Some(Arc::new(cast)),
+        Err(error) => {
+            tracing::warn!(%error, "could not browse for Cast receivers");
+            None
+        }
+    }
 }
 
 /// One device a backend found.
