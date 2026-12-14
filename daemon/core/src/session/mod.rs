@@ -33,6 +33,7 @@ mod radio_feed;
 mod reconciler;
 mod smart_fade;
 mod stations;
+mod target_route;
 mod versions;
 pub(crate) use stations::has_unrecorded_station;
 
@@ -296,6 +297,12 @@ enum SessionCmd {
     SetExternalSink(crate::external::SharedExternalPlayer),
     DetachExternal,
     DetachExternalIf(crate::external::SharedExternalPlayer),
+    TargetLink(oneshot::Sender<Result<player::engine::TargetLink, ApiError>>),
+    PlayOn(
+        player::engine::TargetLink,
+        Box<dyn player::engine::AudioSink>,
+    ),
+    PlayHere,
     ExternalReport(Box<crate::external::ExternalReport>),
     ExternalArtworkFetched(String),
     SetStationRegistry(Arc<radio::registry::StationRegistry>),
@@ -404,6 +411,7 @@ impl SessionHandle {
             pending_resume: None,
             replaced: None,
             engine_released: false,
+            target_route: target_route::TargetRoute::default(),
             pending_transition: None,
             armed_transition: None,
             load_task: None,
@@ -561,6 +569,24 @@ impl SessionHandle {
 
     pub fn detach_external(&self) {
         let _ = self.cmd_tx.send(SessionCmd::DetachExternal);
+    }
+
+    /// The link a target sink reports its loss through; see [`crate::targets`].
+    pub async fn target_link(&self) -> Result<player::engine::TargetLink, ApiError> {
+        self.request(SessionCmd::TargetLink).await
+    }
+
+    /// Send what the player plays to a target instead of this machine's output.
+    pub fn play_on(
+        &self,
+        link: player::engine::TargetLink,
+        sink: Box<dyn player::engine::AudioSink>,
+    ) {
+        let _ = self.cmd_tx.send(SessionCmd::PlayOn(link, sink));
+    }
+
+    pub fn play_here(&self) {
+        let _ = self.cmd_tx.send(SessionCmd::PlayHere);
     }
 
     pub fn detach_external_if(&self, player: crate::external::SharedExternalPlayer) {
@@ -852,6 +878,7 @@ struct Session {
     /// A paused version switch stopped the engine for good: whatever session
     /// it still reports is the old cut, so resuming loads the swapped one.
     engine_released: bool,
+    target_route: target_route::TargetRoute,
     pending_transition: Option<PendingTransition>,
     armed_transition: Option<u64>,
     load_task: Option<(u64, JoinHandle<()>)>,
@@ -1043,6 +1070,22 @@ impl Session {
                 self.publish(state_tx, false);
             }
             SessionCmd::SetExternalSink(player) => self.sink = Some(player),
+            SessionCmd::TargetLink(reply) => {
+                let link = self.player.target_link();
+                self.target_route.pick(link.id());
+                let _ = reply.send(Ok(link));
+            }
+            SessionCmd::PlayOn(link, sink) => {
+                if self.target_route.connected(link.id()) {
+                    self.player.play_on(&link, sink);
+                } else {
+                    tracing::debug!("a newer output pick overtook this target; dropping it");
+                }
+            }
+            SessionCmd::PlayHere => {
+                self.target_route.home();
+                self.player.play_here();
+            }
             SessionCmd::DetachExternal => {
                 if self.external.take().is_some() {
                     self.stop_playback();
@@ -2103,9 +2146,12 @@ impl Session {
                 SettingKey::Playback(PlaybackKey::SampleRateMode) => self
                     .player
                     .set_sample_rate_mode(settings.playback.sample_rate_mode),
-                SettingKey::Playback(PlaybackKey::OutputDevice) => self
-                    .player
-                    .set_output_device(settings.playback.output_device.clone()),
+                SettingKey::Playback(PlaybackKey::OutputDevice) => {
+                    // A local output brings the output home, which a pick still connecting must not undo.
+                    self.target_route.home();
+                    self.player
+                        .set_output_device(settings.playback.output_device.clone());
+                }
                 SettingKey::Playback(PlaybackKey::ExclusiveOutput) => self
                     .player
                     .set_exclusive_output(settings.playback.exclusive_output),

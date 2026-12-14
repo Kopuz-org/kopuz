@@ -57,6 +57,7 @@ pub const PANEL_RIGHT: &str = "icons/panel-right.svg";
 pub const THUMBS_DOWN: &str = "icons/thumbs-down.svg";
 pub const SPEAKER: &str = "icons/speaker.svg";
 pub const AIRPLAY: &str = "icons/airplay.svg";
+pub const CAST: &str = "icons/cast.svg";
 pub const BLUETOOTH: &str = "icons/bluetooth.svg";
 pub const CABLE: &str = "icons/cable.svg";
 pub const MONITOR_SPEAKER: &str = "icons/monitor-speaker.svg";

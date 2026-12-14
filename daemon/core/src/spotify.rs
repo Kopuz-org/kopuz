@@ -151,6 +151,7 @@ impl SpotifySink {
                 name: device.name,
                 icon: device_icon(&device.kind),
                 kind: device.kind,
+                output: None,
             })
             .collect())
     }
@@ -1016,6 +1017,19 @@ impl crate::external::ExternalDeviceController for SpotifySink {
             .arc()
             .ok_or_else(|| ApiError::internal("Spotify sink is no longer available"))?;
         SpotifySink::select_device(&sink, device_id).await
+    }
+
+    // No device here means Spotify on this computer, so letting go is a stop.
+    async fn release(&self) -> Result<(), ApiError> {
+        let attached = self
+            .session
+            .state()
+            .external
+            .is_some_and(|external| external.kind == ExternalPlayer::kind(self));
+        if !attached {
+            return Ok(());
+        }
+        ExternalPlayer::stop(self).await
     }
 }
 
