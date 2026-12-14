@@ -6,6 +6,7 @@ struct ContentView: View {
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
     @State private var width: CGFloat = 1280
+    @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     var body: some View {
@@ -64,6 +65,11 @@ struct ContentView: View {
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .clearToolbar()
+        .background {
+            if #available(macOS 26.0, *), fullScreen {
+                FullScreenToolbar()
+            }
+        }
         .overlayScrollers()
         .allowsHitTesting(!shell.fullPlayer)
         .overlay {
@@ -681,6 +687,46 @@ extension View {
             scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             self
+        }
+    }
+}
+
+/// AppKit moves the toolbar to a child window in full screen. Each split column
+/// gets an opaque backing there even with a clear toolbar style. Showing the
+/// toolbar again after Now Playing resets their opacity.
+private struct FullScreenToolbar: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        private var restorations: [() -> Void] = []
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            for restore in restorations { restore() }
+            restorations.removeAll()
+            guard let window, window.styleMask.contains(.fullScreen),
+                  let toolbar = window.standardWindowButton(.closeButton)?.window,
+                  toolbar.parent === window,
+                  let content = toolbar.contentView,
+                  let background = NSClassFromString("NSTitlebarBackgroundView") else { return }
+            for container in content.subviews {
+                for view in container.subviews where view.isKind(of: background) {
+                    let opacity = view.alphaValue
+                    view.alphaValue = 0
+                    let observation = view.observe(\.alphaValue) { view, _ in
+                        MainActor.assumeIsolated {
+                            if view.alphaValue > 0 { view.alphaValue = 0 }
+                        }
+                    }
+                    restorations.append { [weak view] in
+                        observation.invalidate()
+                        view?.alphaValue = opacity
+                    }
+                }
+            }
         }
     }
 }

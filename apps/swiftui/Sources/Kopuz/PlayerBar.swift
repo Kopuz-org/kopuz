@@ -650,30 +650,19 @@ extension View {
 /// A split toolbar gives each column its own title bar material. Keep the page wash
 /// visible through it and let the scroll view supply the soft edge.
 private struct PageToolbar: ViewModifier {
-    @Environment(\.windowIsFullScreen) private var fullScreen
-    @State private var top: CGFloat = 0
     @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            let extend = fullScreen && top > 0
             content
                 .safeAreaBar(edge: .top, spacing: 0) {
-                    if extend {
-                        Color.clear
-                            .frame(height: top)
-                            .glassEffect(.regular, in: .rect)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    } else if scrolled {
+                    if scrolled {
                         // SwiftUI needs content in the bar to form a scroll edge. The window
                         // toolbar already reserves its height.
                         Text(verbatim: " ").frame(height: 0).accessibilityHidden(true)
                     }
                 }
-                .ignoresSafeArea(.container, edges: extend ? .top : [])
-                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0
                 } action: { _, value in scrolled = value }
