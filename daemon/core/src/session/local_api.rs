@@ -420,7 +420,8 @@ impl api::PlaylistApi for LocalApi {
 
     async fn add_playlist_tracks(&self, id: String, keys: Vec<String>) -> Result<(), ApiError> {
         let (id, keys) = (&id, &keys);
-        self.recovering(|| async move { self.playlists()?.add_tracks(id, keys).await })
+        let state = &std::sync::Mutex::default();
+        self.recovering(|| async move { self.playlists()?.add_tracks(id, keys, state).await })
             .await
     }
 
