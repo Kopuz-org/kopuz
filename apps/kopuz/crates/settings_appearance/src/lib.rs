@@ -46,7 +46,8 @@ pub(crate) fn theme_label(id: &str) -> SharedString {
         "ayu-light" => "ayu_light",
         "one-light" => "one_light",
         "gruvbox-light" => "gruvbox_light_soft",
-        "dracula" | "nord" | "vague" | "osmium" | "everforest" | "rosepine" => id,
+        "flexoki-light" => "flexoki_light",
+        "dracula" | "nord" | "vague" | "osmium" | "everforest" | "rosepine" | "flexoki" => id,
         other => return SharedString::from(other.to_string()),
     };
     t(key)

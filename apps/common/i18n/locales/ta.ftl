@@ -511,6 +511,7 @@ osmium = Osmium
 kanagawa_dragon = Kanagawa Dragon
 everforest = Everforest
 rosepine = Rosé Pine
+flexoki = Flexoki
 default_light = இயல்புநிலை ஒளி
 amoled_black = AMOLED கருப்பு
 catppuccin_latte = Catppuccin Latte
@@ -519,6 +520,7 @@ everforest_light = Everforest Light
 ayu_light = Ayu Light
 one_light = One Light
 gruvbox_light_soft = Gruvbox Light Soft
+flexoki_light = Flexoki Light
 
 # Theme Editor
 new_theme = புதிய தீம்

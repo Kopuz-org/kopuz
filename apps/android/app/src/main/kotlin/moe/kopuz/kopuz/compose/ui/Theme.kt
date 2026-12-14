@@ -113,7 +113,8 @@ fun themeLabel(name: String): String {
         "ayu-light" -> "ayu_light"
         "one-light" -> "one_light"
         "gruvbox-light" -> "gruvbox_light_soft"
-        "dracula", "nord", "vague", "osmium", "everforest", "rosepine" -> name
+        "flexoki-light" -> "flexoki_light"
+        "dracula", "nord", "vague", "osmium", "everforest", "rosepine", "flexoki" -> name
         else -> return name
     }
     return t(key)
