@@ -9,7 +9,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use crate::{icons, motion, style};
+use crate::{focus, icons, motion, style};
 
 const WASH: u64 = 1;
 const TILE: u64 = 2;
@@ -90,9 +90,11 @@ impl RenderOnce for DeviceRow {
         let label = tween(LABEL, name_target, window, cx);
         let caption = tween(CAPTION, subtitle_target, window, cx);
         let select = self.select;
+        let handle = focus::handle(format!("{}-focus", self.id), window, cx);
+        let ringed = focus::visible(handle.is_focused(window), cx);
 
-        h_flex()
-            .id(self.id.clone())
+        focus::tab_stop(h_flex().id(self.id.clone()), &handle)
+            .relative()
             .w_full()
             .gap_3()
             .px_3()
@@ -143,5 +145,6 @@ impl RenderOnce for DeviceRow {
             .when(chosen, |row| {
                 row.child(icons::icon(icons::VOLUME).size(ROW_ICON).text_color(accent))
             })
+            .when(ringed, |row| row.child(focus::ring(style::radius_lg(), cx)))
     }
 }
