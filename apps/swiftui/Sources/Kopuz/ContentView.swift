@@ -343,13 +343,22 @@ private struct Reselection: NSViewRepresentable {
 /// the rest instead of drawing at their natural, larger width.
 private struct SidebarIcon: View {
     let symbol: String
+    @Environment(\.themeColors) private var colors
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        Image(systemName: symbol)
+        let icon = Image(systemName: symbol)
             .resizable()
             .scaledToFit()
             .frame(maxWidth: 17, maxHeight: 15)
             .frame(width: 20, height: 18)
+        // A sidebar icon takes the system accent whatever the window's tint is, so a theme
+        // colors it here, except on the selected row, where the system's own color reads.
+        if let accent = colors["accent"], prominence == .standard {
+            icon.foregroundStyle(accent)
+        } else {
+            icon
+        }
     }
 }
 
