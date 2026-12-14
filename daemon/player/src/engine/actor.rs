@@ -302,6 +302,8 @@ struct Actor {
     /// not stall the actor.
     graveyard: Vec<std::thread::JoinHandle<()>>,
     last_phase: Phase,
+    /// The route last published, so a device change is announced once.
+    output: Option<Arc<crate::output::OutputRoute>>,
     last_token: u64,
     last_position_emitted: Option<(u64, u64)>,
     last_output_rebuild: Option<Instant>,
@@ -350,6 +352,7 @@ impl Actor {
             queued: None,
             graveyard: Vec::new(),
             last_phase: Phase::Idle,
+            output: None,
             last_token: 0,
             last_position_emitted: None,
             last_output_rebuild: None,
@@ -366,6 +369,7 @@ impl Actor {
         if let Err(e) = self.open_output(None) {
             tracing::error!(error = %e, "failed to open initial output stream");
         }
+        self.publish();
 
         while !self.shutting_down {
             if self.is_idle() {
@@ -534,7 +538,13 @@ impl Actor {
                 }
                 self.publish();
             }
-            Command::Subscribe(tx) => self.events.push(tx),
+            Command::Subscribe(tx) => {
+                // The route was announced when the output first opened, which can precede any subscriber.
+                if self.output.is_some() {
+                    let _ = tx.send(Event::OutputChanged);
+                }
+                self.events.push(tx);
+            }
             Command::Shutdown => self.shutting_down = true,
         }
     }
@@ -1657,6 +1667,12 @@ impl Actor {
             drift_micros: f.drift.clone(),
         });
         let output_latency_micros = self.sink.output_latency_micros();
+        let route = self.sink.route();
+        let output_changed = route.as_ref() != self.output.as_deref();
+        if output_changed {
+            self.output = route.map(Arc::new);
+        }
+        let output = self.output.clone();
         let status = match &self.current {
             Some(current) => EngineStatus {
                 token: current.token,
@@ -1672,6 +1688,7 @@ impl Actor {
                 sample_rate,
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
+                output,
             },
             None => EngineStatus {
                 token: self.last_token,
@@ -1687,10 +1704,14 @@ impl Actor {
                 sample_rate: 0,
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
+                output,
             },
         };
         self.status.store(Arc::new(status));
 
+        if output_changed {
+            self.emit(Event::OutputChanged);
+        }
         if phase != self.last_phase {
             self.last_phase = phase;
             self.emit(Event::PhaseChanged {

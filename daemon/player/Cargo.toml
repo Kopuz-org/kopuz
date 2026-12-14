@@ -45,6 +45,8 @@ objc2-media-player = { workspace = true, features = [
 objc2-app-kit = { workspace = true, features = ["NSImage"] }
 objc2-av-foundation = { workspace = true, features = ["AVAudioSession"] }
 objc2-avf-audio = { workspace = true, features = ["AVAudioSession"] }
+objc2-core-audio = { workspace = true, features = ["std", "AudioHardware"] }
+objc2-core-foundation = { workspace = true, features = ["std", "CFString"] }
 block2 = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 

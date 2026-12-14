@@ -100,10 +100,40 @@ pub struct OutputDevice {
     /// What `Playback::output_device` stores to pick it.
     pub id: String,
     pub name: String,
+    pub kind: OutputKind,
     /// The one the system default currently resolves to.
     pub is_default: bool,
     /// It can be held alone at each track's rate, which `Playback::exclusive_output` does.
     pub exclusive: bool,
+}
+
+/// How an output reaches the listener, so a client can label it without knowing the platform.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputKind {
+    #[default]
+    Unknown,
+    BuiltIn,
+    /// USB, PCI, FireWire, Thunderbolt, line or S/PDIF.
+    Wired,
+    /// HDMI or DisplayPort, usually a monitor or TV.
+    Display,
+    Bluetooth,
+    AirPlay,
+    /// Any other network audio, such as AVB or Dante.
+    Network,
+    Virtual,
+    Aggregate,
+}
+
+/// The device the daemon's own player sends audio to now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputRoute {
+    /// An `OutputDevice::id`.
+    pub id: String,
+    pub name: String,
+    pub kind: OutputKind,
+    /// It is the system's default output, which the player follows, rather than one `Playback::output_device` names.
+    pub system_default: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -139,6 +169,8 @@ pub struct PlayerState {
     pub error: Option<crate::error::ErrorBody>,
     /// Output pipeline latency, for lyric/visual sync offsets.
     pub output_latency_ms: Option<u64>,
+    /// Where this daemon's player sends audio; absent while it has no device or plays elsewhere through `external`.
+    pub output: Option<OutputRoute>,
     pub speed: f32,
 }
 

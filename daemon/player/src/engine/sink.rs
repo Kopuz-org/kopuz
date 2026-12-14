@@ -46,6 +46,10 @@ pub trait AudioSink: Send {
     fn exclusive(&self) -> bool {
         false
     }
+    /// The device the last open resolved to; `None` from a backend with no device.
+    fn route(&self) -> Option<crate::output::OutputRoute> {
+        None
+    }
 }
 
 /// Discards audio: opens successfully, never pulls samples. Lets the full
@@ -161,6 +165,7 @@ pub struct CpalSink {
     /// Off while the chosen device is open, so a default change leaves it alone.
     follow_default: std::sync::Arc<std::sync::atomic::AtomicBool>,
     latency_micros: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    route: crate::output::OutputRoute,
 }
 
 impl CpalSink {
@@ -183,6 +188,7 @@ impl CpalSink {
         );
 
         Ok(Self {
+            route: crate::output::OutputRoute::of(&device, pick),
             device,
             preferred,
             exclusive,
@@ -228,6 +234,7 @@ impl CpalSink {
     fn reacquire(&mut self) -> Result<DeviceCaps, String> {
         let (device, pick) = crate::output::pick_device(self.preferred.as_deref(), self.exclusive)
             .ok_or_else(|| PlayerInitError::NoOutputDevice.to_string())?;
+        self.route = crate::output::OutputRoute::of(&device, pick);
         self.device = device;
         self.caps = None;
         self.follow_default
@@ -364,6 +371,10 @@ fn write_converted(data: &mut cpal::Data, samples: &[f32]) {
 impl AudioSink for CpalSink {
     fn output_latency_micros(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
         self.latency_micros.clone()
+    }
+
+    fn route(&self) -> Option<crate::output::OutputRoute> {
+        Some(self.route.clone())
     }
 
     fn probe_config(&mut self, desired_sample_rate: Option<u32>) -> Result<SinkConfig, String> {

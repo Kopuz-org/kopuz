@@ -101,6 +101,8 @@ objc2-media-player = "0.3.2"
 objc2-app-kit = "0.3.2"
 objc2-av-foundation = "0.3.2"
 objc2-avf-audio = "0.3.2"
+objc2-core-audio = { version = "0.3.2", default-features = false }
+objc2-core-foundation = { version = "0.3.2", default-features = false }
 objc2-core-media = "0.3.2"
 objc2-core-video = "0.3.2"
 dispatch2 = "0.3"
