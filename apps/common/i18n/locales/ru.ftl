@@ -972,6 +972,7 @@ save_queue_as_playlist = Сохранить очередь как плейлис
 related = Похожее
 related_soon = Похожих треков пока нет
 playback_extras = Воспроизведение
+show_sleep_timer_button = Показывать кнопку таймера сна
 sleep_timer = Таймер сна
 playback_speed = Скорость воспроизведения
 interface_player = Панель плеера

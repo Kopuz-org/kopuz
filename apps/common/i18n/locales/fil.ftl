@@ -908,6 +908,7 @@ save_queue_as_playlist = I-save ang queue bilang playlist
 related = Kaugnay
 related_soon = Wala pa rito ang mga kaugnay na track
 playback_extras = Pag-playback
+show_sleep_timer_button = Ipakita ang button ng sleep timer
 sleep_timer = Timer sa pagtulog
 playback_speed = Bilis ng playback
 interface_player = Bar ng player

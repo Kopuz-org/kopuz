@@ -930,6 +930,7 @@ save_queue_as_playlist = 󱥄󱤈󱤉󱤿󱤕󱤬󱤟󱤕
 related = 󱥖
 related_soon = 󱤕󱥖󱤧󱤬󱤂󱥫󱥁
 playback_extras = 󱤠
+show_sleep_timer_button = Show sleep timer button
 sleep_timer = 󱤎󱥫󱤢
 playback_speed = 󱥵󱥩󱤕
 interface_player = 󱤩󱤎󱤕

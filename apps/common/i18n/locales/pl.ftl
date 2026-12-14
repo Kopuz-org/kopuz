@@ -971,6 +971,7 @@ save_queue_as_playlist = Zapisz kolejkę jako playlistę
 related = Powiązane
 related_soon = Powiązanych utworów jeszcze tu nie ma
 playback_extras = Odtwarzanie
+show_sleep_timer_button = Pokaż przycisk wyłącznika czasowego
 sleep_timer = Wyłącznik czasowy
 playback_speed = Prędkość odtwarzania
 interface_player = Pasek odtwarzacza

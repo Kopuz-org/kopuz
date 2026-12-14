@@ -915,6 +915,7 @@ save_queue_as_playlist = Sor mentése lejátszási listaként
 related = Kapcsolódó
 related_soon = Kapcsolódó dalok még nincsenek itt
 playback_extras = Lejátszás
+show_sleep_timer_button = Elalvásidőzítő gombjának megjelenítése
 sleep_timer = Elalvási időzítő
 playback_speed = Lejátszási sebesség
 interface_player = Lejátszósáv

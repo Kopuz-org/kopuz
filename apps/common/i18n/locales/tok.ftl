@@ -921,6 +921,7 @@ save_queue_as_playlist = o awen e nasin kalama lon kulupu kalama
 related = sama
 related_soon = kalama sama li lon ala tenpo ni
 playback_extras = kute
+show_sleep_timer_button = Show sleep timer button
 sleep_timer = ilo tenpo lape
 playback_speed = wawa tawa kalama
 interface_player = linja ilo kalama

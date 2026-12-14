@@ -944,6 +944,7 @@ save_queue_as_playlist = வரிசையைப் பிளேலிஸ்ட
 related = தொடர்புடையவை
 related_soon = தொடர்புடைய பாடல்கள் இன்னும் இங்கே இல்லை
 playback_extras = இயக்கம்
+show_sleep_timer_button = உறக்க நேரங்காட்டி பொத்தானைக் காட்டு
 sleep_timer = உறக்க டைமர்
 playback_speed = இயக்க வேகம்
 interface_player = பிளேயர் பட்டை

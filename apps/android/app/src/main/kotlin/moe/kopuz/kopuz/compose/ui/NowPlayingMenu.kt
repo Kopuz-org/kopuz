@@ -35,6 +35,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +75,44 @@ import moe.kopuz.kopuz.compose.stop
 private enum class Sheet { Speed, Sleep, Devices, Panels }
 
 private val SLEEP_MINUTES = listOf(5, 15, 30, 45, 60)
+
+@Composable
+internal fun SleepTimerButton(viewModel: KopuzViewModel) {
+    val show by viewModel.showSleepTimer.enabled.collectAsStateWithLifecycle()
+    val sleep by viewModel.sleep.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    if (show || sleep != null) {
+        val label = if (sleep == null) t("sleep_timer") else t("sleep_timer") + ", " + t("enabled")
+        if (kopuzLook()) {
+            QuietButton(Icons.Rounded.Bedtime, label, onClick = { open = true }, glyph = 20.dp, tone = Tone.Soft, lit = sleep != null)
+        } else {
+            FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { open = true }) {
+                val tint = if (sleep != null) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                Icon(Icons.Rounded.Bedtime, label, tint = tint)
+            }
+        }
+    }
+    if (open) SleepTimerSheet(viewModel, sleep) { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerSheet(viewModel: KopuzViewModel, sleep: Sleep?, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            SectionTitle(t("sleep_timer"))
+            fun choose(minutes: Int?, endOfTrack: Boolean = false) {
+                onDismiss()
+                viewModel.setSleep(minutes, endOfTrack)
+            }
+            SleepChoice(t("sleep_timer_off"), sleep == null) { choose(null) }
+            SLEEP_MINUTES.forEach { minutes ->
+                SleepChoice(t("sleep_timer_minutes", "count" to minutes), false) { choose(minutes) }
+            }
+            SleepChoice(t("sleep_timer_end_of_track"), sleep is Sleep.EndOfTrack) { choose(null, endOfTrack = true) }
+        }
+    }
+}
 
 /** Now Playing's overflow: track actions, speed, sleep timer, output device, stop, plugin panels, and the track's own menu. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -191,20 +230,7 @@ fun NowPlayingMenu(
         Sheet.Speed -> SpeedDialog(player?.speed?.takeIf { it > 0f } ?: 1f, onDismiss = { sheet = null }) { speed ->
             viewModel.command { setSpeed(speed) }
         }
-        Sheet.Sleep -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
-            Column(Modifier.padding(bottom = 24.dp)) {
-                SectionTitle(t("sleep_timer"))
-                fun choose(minutes: Int?, endOfTrack: Boolean = false) {
-                    sheet = null
-                    viewModel.setSleep(minutes, endOfTrack)
-                }
-                SleepChoice(t("sleep_timer_off"), sleep == null) { choose(null) }
-                SLEEP_MINUTES.forEach { minutes ->
-                    SleepChoice(t("sleep_timer_minutes", "count" to minutes), false) { choose(minutes) }
-                }
-                SleepChoice(t("sleep_timer_end_of_track"), sleep is Sleep.EndOfTrack) { choose(null, endOfTrack = true) }
-            }
-        }
+        Sheet.Sleep -> SleepTimerSheet(viewModel, sleep) { sheet = null }
         Sheet.Devices -> ModalBottomSheet(onDismissRequest = { sheet = null }) {
             val id = source?.id.orEmpty()
             var pairing by remember(id) { mutableStateOf<K.ExternalDevice?>(null) }

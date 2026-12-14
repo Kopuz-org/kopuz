@@ -944,6 +944,7 @@ save_queue_as_playlist = ക്യൂ ഒരു പ്ലേലിസ്റ്�
 related = ബന്ധപ്പെട്ടവ
 related_soon = ബന്ധപ്പെട്ട ട്രാക്കുകൾ ഇതുവരെ ഇവിടെ ലഭ്യമല്ല
 playback_extras = പ്ലേബാക്ക്
+show_sleep_timer_button = സ്ലീപ് ടൈമർ ബട്ടൺ കാണിക്കുക
 sleep_timer = സ്ലീപ്പ് ടൈമർ
 playback_speed = പ്ലേബാക്ക് വേഗത
 interface_player = പ്ലെയർ ബാർ

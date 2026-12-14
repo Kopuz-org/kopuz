@@ -918,6 +918,7 @@ save_queue_as_playlist = Simpan antrean sebagai daftar putar
 related = Terkait
 related_soon = Lagu terkait belum tersedia
 playback_extras = Pemutaran
+show_sleep_timer_button = Tampilkan tombol pengatur waktu tidur
 sleep_timer = Timer tidur
 playback_speed = Kecepatan pemutaran
 interface_player = Bilah pemutar

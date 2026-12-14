@@ -926,6 +926,7 @@ save_queue_as_playlist = キューをプレイリストとして保存
 related = 関連
 related_soon = 関連する曲はまだありません
 playback_extras = 再生
+show_sleep_timer_button = スリープタイマーのボタンを表示
 sleep_timer = スリープタイマー
 playback_speed = 再生速度
 interface_player = プレーヤーバー

@@ -959,6 +959,7 @@ save_queue_as_playlist = حفظ قائمة الانتظار كقائمة تشغ�
 related = ذات صلة
 related_soon = المقاطع ذات الصلة غير متوفرة بعد
 playback_extras = التشغيل
+show_sleep_timer_button = إظهار زر مؤقت النوم
 sleep_timer = مؤقت النوم
 playback_speed = سرعة التشغيل
 interface_player = شريط المشغّل

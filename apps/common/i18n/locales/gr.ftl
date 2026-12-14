@@ -943,6 +943,7 @@ save_queue_as_playlist = Αποθήκευση ουράς ως λίστα ανα�
 related = Σχετικά
 related_soon = Τα σχετικά τραγούδια δεν είναι ακόμη διαθέσιμα
 playback_extras = Αναπαραγωγή
+show_sleep_timer_button = Εμφάνιση κουμπιού χρονοδιακόπτη ύπνου
 sleep_timer = Χρονοδιακόπτης ύπνου
 playback_speed = Ταχύτητα αναπαραγωγής
 interface_player = Μπάρα αναπαραγωγής
