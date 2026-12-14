@@ -248,9 +248,14 @@ struct ThemedGlass<S: Shape>: ViewModifier {
     var glass: Glass = .regular
     let shape: S
     @Environment(\.glassTint) private var tint
+    @Environment(\.appearsActive) private var active
 
+    // The system drops a glass tint while the window is inactive, so the theme's color is
+    // painted over the glass there instead.
     func body(content: Content) -> some View {
-        content.glassEffect(glass.themed(tint), in: shape)
+        content
+            .background { if !active, let tint { shape.fill(tint) } }
+            .glassEffect(glass.themed(tint), in: shape)
     }
 }
 

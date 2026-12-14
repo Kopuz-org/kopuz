@@ -158,6 +158,14 @@ final class ArtworkStore {
     }
 }
 
+/// Whether any cover below has its image on screen.
+struct ArtworkDrawn: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 /// A cover, or a placeholder with `symbol` while it loads or when there is none.
 struct Artwork: View {
     /// What a load depends on; hashing the ref directly is far cheaper than describing it.
@@ -173,6 +181,8 @@ struct Artwork: View {
     let ref: Kopuz_V1_ArtworkRef?
     var symbol = "music.note"
     var hq = false
+    /// Off where the cover is only a source of color, so a missing one draws nothing.
+    var showsPlaceholder = true
     @State private var image: NSImage?
     @State private var shown: Kopuz_V1_ArtworkRef?
     @State private var pixels: CGFloat = 0
@@ -188,7 +198,7 @@ struct Artwork: View {
                 // drawing a gradient and a shadowed glyph under each one. The unit scale is a
                 // removal that changes nothing on screen but keeps it under the cover until the
                 // fade-in ends.
-                if drawn == nil {
+                if drawn == nil, showsPlaceholder {
                     placeholder(size: proxy.size)
                         .transition(.scale(scale: 1))
                 }
@@ -202,6 +212,7 @@ struct Artwork: View {
                         .transition(.opacity)
                 }
             }
+            .preference(key: ArtworkDrawn.self, value: drawn != nil)
             .onChange(of: proxy.size, initial: true) { _, size in
                 let needed = max(size.width, size.height) * scale
                 if needed > pixels { pixels = needed }

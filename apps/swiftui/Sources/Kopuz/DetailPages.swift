@@ -9,21 +9,22 @@ struct HeaderCover: View {
     var mosaic: [Kopuz_V1_ArtworkRef] = []
     var symbol = "square.stack"
     var hq = false
+    var showsPlaceholder = true
 
     var body: some View {
         if artwork == nil, mosaic.count >= 4 {
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
-                    Artwork(ref: mosaic[0], hq: hq)
-                    Artwork(ref: mosaic[1], hq: hq)
+                    Artwork(ref: mosaic[0], hq: hq, showsPlaceholder: showsPlaceholder)
+                    Artwork(ref: mosaic[1], hq: hq, showsPlaceholder: showsPlaceholder)
                 }
                 GridRow {
-                    Artwork(ref: mosaic[2], hq: hq)
-                    Artwork(ref: mosaic[3], hq: hq)
+                    Artwork(ref: mosaic[2], hq: hq, showsPlaceholder: showsPlaceholder)
+                    Artwork(ref: mosaic[3], hq: hq, showsPlaceholder: showsPlaceholder)
                 }
             }
         } else {
-            Artwork(ref: artwork ?? mosaic.first, symbol: symbol, hq: hq)
+            Artwork(ref: artwork ?? mosaic.first, symbol: symbol, hq: hq, showsPlaceholder: showsPlaceholder)
         }
     }
 }
@@ -34,10 +35,12 @@ private struct HeaderWash: View {
     var mosaic: [Kopuz_V1_ArtworkRef] = []
     var symbol = "square.stack"
     @Environment(\.colorScheme) private var scheme
+    @State private var drawn = false
 
     var body: some View {
         let light = scheme == .light
-        HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol)
+        HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, showsPlaceholder: false)
+            .onPreferenceChange(ArtworkDrawn.self) { drawn = $0 }
             .frame(height: 440 + Self.rise)
             .frame(maxWidth: .infinity)
             .blur(radius: 90, opaque: true)
@@ -48,7 +51,9 @@ private struct HeaderWash: View {
             // Flattened once into a bitmap; left as live filters, the 90 pt blur is recomputed on
             // every frame of a scroll.
             .drawingGroup()
-            .opacity(light ? 0.42 : 0.6)
+            // A blurred placeholder is a grey blob on a dark square, so the wash waits for a cover.
+            .opacity(drawn ? (light ? 0.42 : 0.6) : 0)
+            .animation(.easeOut(duration: 0.3), value: drawn)
             .mask(LinearGradient(stops: [
                 .init(color: .black, location: 0),
                 .init(color: .black.opacity(0.7), location: 0.45),
