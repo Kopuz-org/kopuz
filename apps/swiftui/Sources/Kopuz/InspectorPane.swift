@@ -652,15 +652,80 @@ private struct SyncedLyrics: View {
     }
 }
 
+/// When a word or syllable of the current line is sung, in milliseconds.
+struct SungSpan: TextAttribute, Equatable {
+    let start: Double
+    let end: Double
+}
+
 extension Kopuz_V1_LyricLine {
-    func highlighted(at time: UInt64) -> AttributedString {
-        var result = AttributedString()
-        for chunk in chunks {
-            var word = AttributedString(chunk.text)
-            if chunk.startMs > time { word.foregroundColor = Color.primary.opacity(0.38) }
-            result += word
+    /// Each chunk with the stretch it is sung over. The wire carries only starts, so a chunk
+    /// lasts until the next one; the last runs to the line's end, and a held note or a pause
+    /// before the next word is capped so the fill does not crawl.
+    var sungSpans: [(text: String, span: SungSpan)] {
+        chunks.indices.map { index in
+            let start = Double(chunks[index].startMs)
+            let next = index + 1 < chunks.count ? Double(chunks[index + 1].startMs)
+                : hasEndMs ? Double(endMs) : start + 600
+            return (chunks[index].text, SungSpan(start: start, end: min(max(next, start + 80), start + 2000)))
         }
-        return result
+    }
+
+    /// The line's words, each tagged for `SungFill`.
+    var sungText: Text {
+        sungSpans.reduce(Text(verbatim: "")) { text, word in
+            Text("\(text)\(Text(verbatim: word.text).customAttribute(word.span))")
+        }
+    }
+}
+
+/// Draws a line with the words not yet sung dimmed and the one being sung filling from its
+/// leading edge, the fill's front feathered so it glides instead of stepping word by word.
+struct SungFill: TextRenderer {
+    /// The playhead in milliseconds, or nil to draw the line plain.
+    var time: Double?
+    var rightToLeft = false
+
+    static let unsung = 0.38
+    private static let feather: CGFloat = 10
+
+    static func progress(_ span: SungSpan, at time: Double) -> Double {
+        min(max((time - span.start) / (span.end - span.start), 0), 1)
+    }
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line {
+                guard let time, let span = run[SungSpan.self] else {
+                    context.draw(run)
+                    continue
+                }
+                let progress = Self.progress(span, at: time)
+                if progress >= 1 {
+                    context.draw(run)
+                    continue
+                }
+                var dim = context
+                dim.opacity = Self.unsung
+                dim.draw(run)
+                guard progress > 0 else { continue }
+                let bounds = run.typographicBounds.rect.insetBy(dx: -2, dy: -6)
+                let front = rightToLeft ? bounds.maxX - bounds.width * progress : bounds.minX + bounds.width * progress
+                let side: CGFloat = rightToLeft ? -1 : 1
+                var lit = context
+                lit.clipToLayer { layer in
+                    layer.fill(
+                        Path(bounds),
+                        with: .linearGradient(
+                            Gradient(colors: [.white, .white.opacity(0)]),
+                            startPoint: CGPoint(x: front - side * Self.feather / 2, y: 0),
+                            endPoint: CGPoint(x: front + side * Self.feather / 2, y: 0)
+                        )
+                    )
+                }
+                lit.draw(run)
+            }
+        }
     }
 }
 
@@ -680,15 +745,21 @@ private struct LyricLineView: View {
     let seek: () -> Void
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let line, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
                 Group {
-                    if style.current, Preferences.shared.config.preferWordSyncedLyrics, !line.chunks.isEmpty {
-                        TimelineView(.playhead(every: 0.06, paused: !Daemon.shared.playing || !lyricsInView(large: large))) { _ in
-                            let time = UInt64(max(0, Daemon.shared.position() - delay) * 1000)
-                            Text(line.highlighted(at: time))
+                    if Preferences.shared.config.preferWordSyncedLyrics, !line.chunks.isEmpty {
+                        // One view whether the line is current or not, so becoming current
+                        // animates instead of swapping the text. Every frame while it is sung.
+                        let sung = style.current
+                        TimelineView(.animation(paused: !sung || !Daemon.shared.playing || !lyricsInView(large: large))) { _ in
+                            line.sungText.textRenderer(SungFill(
+                                time: sung ? max(0, Daemon.shared.position() - delay) * 1000 : nil,
+                                rightToLeft: layoutDirection == .rightToLeft
+                            ))
                         }
                     } else {
                         Text(line.text)
