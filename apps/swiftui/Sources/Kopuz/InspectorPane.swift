@@ -601,7 +601,7 @@ private struct SyncedLyrics: View {
                     follow(proxy, animated: true)
                 }
                 .background {
-                    TimelineView(.playhead(every: 0.2, paused: !daemon.playing || !inView)) { _ in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !daemon.playing || !inView)) { _ in
                         let current = line(at: daemon.position())
                         Color.clear
                             .onChange(of: current, initial: true) { _, current in active = current }
@@ -688,6 +688,12 @@ struct SungFill: TextRenderer {
     /// The playhead in milliseconds, or nil to draw the line plain.
     var time: Double?
     var rightToLeft = false
+    var opacity: Double = 1
+
+    var animatableData: Double {
+        get { opacity }
+        set { opacity = newValue }
+    }
 
     static let unsung = 0.38
     private static let feather: CGFloat = 10
@@ -697,25 +703,29 @@ struct SungFill: TextRenderer {
     }
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        var bright = context
+        bright.opacity *= opacity
+        // The next line is already dim. Multiplying its fading opacity by the
+        // unsung opacity makes it blink darker just as the first word starts.
+        var dim = context
+        dim.opacity *= Self.unsung
         for line in layout {
             for run in line {
                 guard let time, let span = run[SungSpan.self] else {
-                    context.draw(run)
+                    bright.draw(run)
                     continue
                 }
                 let progress = Self.progress(span, at: time)
                 if progress >= 1 {
-                    context.draw(run)
+                    bright.draw(run)
                     continue
                 }
-                var dim = context
-                dim.opacity = Self.unsung
                 dim.draw(run)
                 guard progress > 0 else { continue }
                 let bounds = run.typographicBounds.rect.insetBy(dx: -2, dy: -6)
                 let front = rightToLeft ? bounds.maxX - bounds.width * progress : bounds.minX + bounds.width * progress
                 let side: CGFloat = rightToLeft ? -1 : 1
-                var lit = context
+                var lit = bright
                 lit.clipToLayer { layer in
                     layer.fill(
                         Path(bounds),
@@ -758,27 +768,30 @@ private struct LyricLineView: View {
                         // One view whether the line is current or not, so becoming current
                         // animates instead of swapping the text. Every frame while it is sung.
                         let sung = style.current
+                        let text = line.sungText
                         TimelineView(.animation(paused: !sung || !Daemon.shared.playing || !lyricsInView(large: large))) { _ in
-                            line.sungText.textRenderer(SungFill(
+                            text.textRenderer(SungFill(
                                 time: sung ? max(0, Daemon.shared.position() - delay) * 1000 : nil,
-                                rightToLeft: layoutDirection == .rightToLeft
+                                rightToLeft: layoutDirection == .rightToLeft,
+                                opacity: style.opacity
                             ))
                         }
                     } else {
-                        Text(line.text)
+                        Text(line.text).foregroundStyle(.primary.opacity(style.opacity))
                     }
                 }
                 .font(LyricsType.font(large: large))
                 .lineSpacing(large ? 4 : 2)
                 if line.hasRomanized, !line.romanized.isEmpty {
                     Text(line.romanized)
+                        .foregroundStyle(.primary.opacity(style.opacity))
                         .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))
                 }
             } else {
                 PulsingDots(large: large, active: style.current)
+                    .foregroundStyle(.primary.opacity(style.opacity))
             }
         }
-        .foregroundStyle(.primary.opacity(style.opacity))
         .blur(radius: style.blur)
         // Inside the line-change animation so that, when both change at once, browsing's
         // timing wins: sharpening for reading has to start the moment the pointer arrives.
