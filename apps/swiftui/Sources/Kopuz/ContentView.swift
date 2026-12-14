@@ -283,9 +283,6 @@ private struct ShellChrome: ViewModifier {
                         .disabled(!shell.canGoForward)
                         .help("Forward")
                 }
-                if !shell.inspector {
-                    ToolbarItem(placement: .primaryAction) { InspectorToggle() }
-                }
             }
             // An open inspector gives the page's section of the toolbar an opaque backing that
             // cuts a header wash and the theme off at its lower edge.
@@ -293,7 +290,8 @@ private struct ShellChrome: ViewModifier {
     }
 }
 
-/// In the page's toolbar while the inspector is closed, in the inspector's own once it is open.
+/// The inspector contributes its toolbar even when closed. The toggle then sits
+/// beside the collapsed search field at the trailing edge of the page.
 private struct InspectorToggle: View {
     var body: some View {
         let shell = Shell.shared
