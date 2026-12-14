@@ -191,6 +191,9 @@ impl Session {
                 self.arm_transition();
                 self.publish(state_tx, false);
             }
+            EngineEvent::OutputChanged => {
+                self.publish(state_tx, false);
+            }
             EngineEvent::MixMissed { token } => {
                 // A load already sent is refused; the crossfade window takes over.
                 tracing::debug!(token, "the planned mix will not play");

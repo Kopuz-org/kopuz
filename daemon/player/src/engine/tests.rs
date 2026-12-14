@@ -24,6 +24,8 @@ struct FakeShared {
     device_config: SinkConfig,
     /// What the last `set_device` asked for.
     device: Option<String>,
+    /// The device the last open() landed on, as the real sink reports it.
+    opened_on: Option<String>,
     exclusive: bool,
 }
 
@@ -40,6 +42,7 @@ impl Default for FakeShared {
             last_open_request: None,
             device_config: TEST_CONFIG,
             device: None,
+            opened_on: None,
             exclusive: false,
         }
     }
@@ -115,6 +118,7 @@ impl AudioSink for FakeSink {
         shared.playing = true;
         shared.open_calls += 1;
         shared.last_open_request = Some(desired_sample_rate);
+        shared.opened_on = shared.device.clone();
         Ok(config)
     }
 
@@ -152,6 +156,24 @@ impl AudioSink for FakeSink {
 
     fn exclusive(&self) -> bool {
         self.0.0.lock().unwrap().exclusive
+    }
+
+    fn refresh_route(&mut self) {
+        let mut shared = self.0.0.lock().unwrap();
+        shared.opened_on = shared.device.clone();
+    }
+
+    fn route(&self) -> Option<crate::output::OutputRoute> {
+        let opened_on = self.0.0.lock().unwrap().opened_on.clone();
+        Some(crate::output::OutputRoute {
+            name: opened_on.clone().unwrap_or_else(|| "Speakers".into()),
+            kind: match opened_on {
+                Some(_) => crate::output::OutputKind::AirPlay,
+                None => crate::output::OutputKind::BuiltIn,
+            },
+            system_default: opened_on.is_none(),
+            id: opened_on.unwrap_or_else(|| "fake:default".into()),
+        })
     }
 }
 
@@ -1987,6 +2009,56 @@ fn choosing_an_output_device_moves_playback_without_pausing() {
 }
 
 #[test]
+fn a_new_output_device_is_announced_with_its_route() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    assert_eq!(
+        engine.status().output().map(|route| route.kind),
+        Some(crate::output::OutputKind::BuiltIn)
+    );
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    seen.clear();
+
+    engine.send(Command::SetOutputDevice(Some("coreaudio:airplay".into())));
+
+    wait_until("the move is announced", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::OutputChanged))
+    });
+    let route = engine.status().output().cloned().expect("a route");
+    assert_eq!(route.id, "coreaudio:airplay");
+    assert_eq!(route.kind, crate::output::OutputKind::AirPlay);
+    assert!(!route.system_default);
+
+    let announced = seen
+        .iter()
+        .filter(|event| matches!(event, Event::OutputChanged))
+        .count();
+    engine.send(Command::Pause);
+    wait_until("phase Paused", || engine.status().phase == Phase::Paused);
+    for _ in 0..10 {
+        sink.pull(4096);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drain_events(&mut events, &mut seen);
+    assert_eq!(
+        seen.iter()
+            .filter(|event| matches!(event, Event::OutputChanged))
+            .count(),
+        announced,
+        "an unchanged route is not announced again"
+    );
+
+    engine.shutdown();
+}
+
+#[test]
 fn device_change_pause_behavior_holds_after_migration() {
     let (sink, engine, actor_tx) = spawn_engine_with_tx();
     engine.send(Command::SetDeviceChangeBehavior(
@@ -3362,5 +3434,32 @@ fn a_plan_cancelled_late_in_a_short_track_keeps_the_position() {
     // Recovery resumes where playback was, not at the guard's 4 s.
     let position = engine.status().position();
     assert!(position >= Duration::from_millis(5_100), "{position:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_backend_reroute_refreshes_the_route_without_reopening() {
+    let (sink, engine, tx) = spawn_engine_with_tx();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let opens = sink.open_calls();
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    seen.clear();
+
+    sink.0.lock().unwrap().device = Some("coreaudio:homepod".into());
+    let _ = tx.send(super::actor::ActorMsg::Rerouted);
+
+    wait_until("the reroute is announced", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::OutputChanged))
+    });
+    let route = engine.status().output().cloned().expect("a route");
+    assert_eq!(route.id, "coreaudio:homepod");
+    assert_eq!(sink.open_calls(), opens, "the stream is not rebuilt");
     engine.shutdown();
 }

@@ -107,6 +107,7 @@ impl Player {
                     SinkEvent::DeviceLost => ActorMsg::DeviceError { device_lost: true },
                     SinkEvent::StreamStalled => ActorMsg::DeviceError { device_lost: false },
                     SinkEvent::DefaultDeviceChanged => ActorMsg::DefaultDeviceChanged,
+                    SinkEvent::Rerouted => ActorMsg::Rerouted,
                 };
                 let _ = tx.send(msg);
             })
@@ -356,6 +357,11 @@ impl Player {
     /// How far the position clock runs ahead of the speakers.
     pub fn output_latency(&self) -> Duration {
         self.status().output_latency()
+    }
+
+    /// The device audio goes to now; [`crate::engine::Event::OutputChanged`] marks a move.
+    pub fn output_route(&self) -> Option<crate::output::OutputRoute> {
+        self.status().output().cloned()
     }
 
     /// The outgoing (fading) session's live position during a crossfade, if one

@@ -5,6 +5,7 @@ mod devices;
 mod lyrics_view;
 mod meta;
 mod mini;
+mod output;
 mod panel;
 mod phone;
 mod queue_view;
@@ -127,6 +128,10 @@ pub struct NowPlaying {
     devices_loading: bool,
     /// The device just picked (None is this app), marked until the refreshed list lands.
     selecting: Option<Option<String>>,
+    outputs_open: bool,
+    outputs: Vec<api::OutputDevice>,
+    outputs_loading: bool,
+    outputs_error: Option<gpui_kit::SharedString>,
     /// The cut asked for and the track it was asked on, shown pressed until the swap lands.
     requested_version: Option<(String, api::TrackVersion)>,
     video: Option<(Entity<video::MusicVideo>, Subscription)>,
@@ -140,6 +145,7 @@ pub struct NowPlaying {
     /// The bar's button for plugin controls; only the main bar has one.
     quick: Option<(Entity<quick::QuickControls>, Subscription)>,
     _devices_fetch: Option<Task<()>>,
+    _outputs_fetch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -282,6 +288,10 @@ impl NowPlaying {
             devices: Vec::new(),
             devices_loading: false,
             selecting: None,
+            outputs_open: false,
+            outputs: Vec::new(),
+            outputs_loading: false,
+            outputs_error: None,
             requested_version: None,
             video: None,
             queue: holds_tabs.then(|| cx.new(|cx| QueueView::new(window, cx))),
@@ -298,6 +308,7 @@ impl NowPlaying {
                 (quick, subscription)
             }),
             _devices_fetch: None,
+            _outputs_fetch: None,
             _subscriptions: subscriptions,
         }
     }
