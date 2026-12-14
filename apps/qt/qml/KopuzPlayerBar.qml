@@ -16,7 +16,7 @@ Rectangle {
     }
 
     Item {
-        id: left
+        id: trackInfo
         anchors.left: parent.left
         anchors.leftMargin: 14
         anchors.verticalCenter: parent.verticalCenter
@@ -78,7 +78,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(560, bar.width - left.width * 2 - 40)
+        width: Math.min(560, bar.width - trackInfo.width * 2 - 40)
         spacing: 6
 
         RowLayout {

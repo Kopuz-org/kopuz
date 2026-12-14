@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 Item {
-    id: source
+    id: button
     property bool compact: false
     property bool railOnly: false
     implicitHeight: railOnly ? 44 : compact ? 32 : 58
@@ -22,40 +22,40 @@ Item {
     Rectangle {
         id: card
         anchors.fill: parent
-        radius: source.compact ? Theme.rounding.small : area.pressed ? Theme.rounding.normal : Theme.rounding.large
+        radius: button.compact ? Theme.rounding.small : area.pressed ? Theme.rounding.normal : Theme.rounding.large
         color: menu.visible ? Theme.surfaceContainerHighest
-            : Theme.material && !source.compact ? Theme.surfaceContainerHigh : "transparent"
+            : Theme.material && !button.compact ? Theme.surfaceContainerHigh : "transparent"
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 
         StateLayer {
             id: area
             radius: card.radius
-            label: source.active ? source.active.name : qsTr("No source")
+            label: button.active ? button.active.name : qsTr("No source")
             onActivated: menu.visible ? menu.close() : menu.open()
         }
     }
 
     ServiceIcon {
-        visible: source.railOnly
+        visible: button.railOnly
         anchors.centerIn: parent
-        source: service ? service.icon : null
+        source: button.service ? button.service.icon : null
         size: 22
-        color: service && service.accent ? service.accent : Theme.primary
+        color: button.service && button.service.accent ? button.service.accent : Theme.primary
     }
 
     RowLayout {
         id: line
-        visible: source.compact
+        visible: button.compact
         anchors.centerIn: parent
         spacing: 8
         ServiceIcon {
-            source: service ? service.icon : null
-            color: service && service.accent ? service.accent : Theme.primary
+            source: button.service ? button.service.icon : null
+            color: button.service && button.service.accent ? button.service.accent : Theme.primary
             size: 16
         }
         AppText {
             Layout.maximumWidth: 160
-            text: source.active ? source.active.name : qsTr("No source")
+            text: button.active ? button.active.name : qsTr("No source")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
@@ -65,7 +65,7 @@ Item {
             implicitWidth: 7
             implicitHeight: 7
             radius: 3.5
-            color: source.stateColor
+            color: button.stateColor
         }
         Icon {
             name: "expand_more"
@@ -75,7 +75,7 @@ Item {
     }
 
     RowLayout {
-        visible: !source.compact && !source.railOnly
+        visible: !button.compact && !button.railOnly
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 10
@@ -88,8 +88,8 @@ Item {
             color: Theme.surfaceContainerHighest
             ServiceIcon {
                 anchors.centerIn: parent
-                source: service ? service.icon : null
-                color: service && service.accent ? service.accent : Theme.m3onSurface
+                source: button.service ? button.service.icon : null
+                color: button.service && button.service.accent ? button.service.accent : Theme.m3onSurface
                 size: 22
             }
         }
@@ -99,7 +99,7 @@ Item {
             spacing: 1
             AppText {
                 Layout.fillWidth: true
-                text: source.active ? source.active.name : qsTr("No source")
+                text: button.active ? button.active.name : qsTr("No source")
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
@@ -109,18 +109,18 @@ Item {
                 Layout.fillWidth: true
                 spacing: 6
                 Rectangle {
-                    visible: source.stateName !== "" && source.stateName !== "SOURCE_STATE_ONLINE"
+                    visible: button.stateName !== "" && button.stateName !== "SOURCE_STATE_ONLINE"
                     implicitWidth: 6
                     implicitHeight: 6
                     radius: 3
-                    color: source.stateColor
+                    color: button.stateColor
                 }
                 AppText {
                     Layout.fillWidth: true
-                    text: source.stateName === "SOURCE_STATE_OFFLINE" ? Api.t("offline_mark")
-                        : source.stateName === "SOURCE_STATE_AUTH_EXPIRED" ? Api.t("playback_sign_in_again")
-                        : source.stateName === "SOURCE_STATE_CHECKING" ? qsTr("Connecting")
-                        : source.service ? Api.text(source.service.name) : ""
+                    text: button.stateName === "SOURCE_STATE_OFFLINE" ? Api.t("offline_mark")
+                        : button.stateName === "SOURCE_STATE_AUTH_EXPIRED" ? Api.t("playback_sign_in_again")
+                        : button.stateName === "SOURCE_STATE_CHECKING" ? qsTr("Connecting")
+                        : button.service ? Api.text(button.service.name) : ""
                     color: Theme.m3onSurfaceVariant
                     font.pixelSize: Theme.font.smaller
                     elide: Text.ElideRight
@@ -137,9 +137,9 @@ Item {
 
     Menu {
         id: menu
-        x: source.compact ? source.width - width : 0
-        y: source.height + 6
-        width: Math.max(source.width, 240)
+        x: button.compact ? button.width - width : 0
+        y: button.height + 6
+        width: Math.max(button.width, 240)
         entries: Store.sources.map(item => ({ label: item.name, checked: item.active, action: () => Store.selectSource(item.id) }))
     }
 }

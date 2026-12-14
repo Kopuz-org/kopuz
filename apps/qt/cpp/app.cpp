@@ -14,5 +14,8 @@ extern "C" int kopuz_exec(const char *url)
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Kopuz/assets/logo.png")));
     QQmlApplicationEngine engine;
     engine.load(QUrl(QString::fromUtf8(url)));
+    if (engine.rootObjects().isEmpty()) {
+        return 1;
+    }
     return app.exec();
 }

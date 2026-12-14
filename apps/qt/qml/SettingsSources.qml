@@ -200,8 +200,8 @@ SettingsPane {
                             spacing: 6
                             Rectangle {
                                 visible: !!card.modelData.state
-                                width: 8
-                                height: 8
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 8
                                 radius: 4
                                 color: pane.stateColor(card.modelData.state)
                             }

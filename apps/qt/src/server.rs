@@ -87,7 +87,7 @@ async fn serve(link: &'static Link, stream: TcpStream, prefix: &str) -> std::io:
             Some(route) => handle(link, &request, route).await,
             None => Response::missing(),
         };
-        write(stream.get_mut(), response).await?;
+        write(stream.get_mut(), response, request.method == "HEAD").await?;
     }
 }
 
@@ -162,6 +162,15 @@ async fn video(link: &'static Link, request: &Request) -> Result<Response, Failu
         .and_then(|range| range.split_once('-'))
         .map(|(start, end)| (start.parse::<u64>().unwrap_or(0), end.parse::<u64>().ok()))
         .unwrap_or((0, None));
+    if end.is_some_and(|end| end < start) {
+        return Ok(Response {
+            status: 416,
+            kind: "text/plain",
+            body: Vec::new(),
+            cache: false,
+            headers: "Content-Range: bytes */*\r\n".to_owned(),
+        });
+    }
     let length = end
         .map_or(STEP, |end| end.saturating_sub(start) + 1)
         .min(STEP);
@@ -291,23 +300,24 @@ async fn read(stream: &mut BufReader<TcpStream>) -> std::io::Result<Option<Reque
     let query = query
         .split('&')
         .filter_map(|pair| pair.split_once('='))
-        .map(|(key, value)| (decode(key), decode(value)))
+        .map(|(key, value)| (decode_query(key), decode_query(value)))
         .collect();
     Ok(Some(Request {
         method,
-        path: decode(path),
+        path: decode_path(path),
         query,
         range,
         body,
     }))
 }
 
-async fn write(stream: &mut TcpStream, response: Response) -> std::io::Result<()> {
+async fn write(stream: &mut TcpStream, response: Response, head_only: bool) -> std::io::Result<()> {
     let reason = match response.status {
         200 => "OK",
         206 => "Partial Content",
         416 => "Range Not Satisfiable",
         404 => "Not Found",
+        500 => "Internal Server Error",
         _ => "Error",
     };
     let cache = if response.cache {
@@ -323,17 +333,27 @@ async fn write(stream: &mut TcpStream, response: Response) -> std::io::Result<()
         response.headers
     );
     stream.write_all(head.as_bytes()).await?;
-    stream.write_all(&response.body).await?;
+    if !head_only {
+        stream.write_all(&response.body).await?;
+    }
     stream.flush().await
 }
 
-fn decode(text: &str) -> String {
+fn decode_path(text: &str) -> String {
+    percent_decode(text, false)
+}
+
+fn decode_query(text: &str) -> String {
+    percent_decode(text, true)
+}
+
+fn percent_decode(text: &str, plus_as_space: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'+' => out.push(b' '),
+            b'+' if plus_as_space => out.push(b' '),
             b'%' if index + 2 < bytes.len() => {
                 let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
                 match u8::from_str_radix(hex, 16) {

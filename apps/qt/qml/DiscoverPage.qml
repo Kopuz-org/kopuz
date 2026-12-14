@@ -71,7 +71,7 @@ ScrollPage {
         delegate: Tile {
             id: catalogTile
             required property var modelData
-            width: 176
+            implicitWidth: 176
             title: modelData.title
             subtitle: modelData.subtitle || ""
             artwork: modelData.artwork || null

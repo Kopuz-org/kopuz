@@ -30,7 +30,7 @@ ColumnLayout {
             delegate: Tile {
                 id: catalogTile
                 required property var modelData
-                width: 168
+                implicitWidth: 168
                 title: modelData.title
                 subtitle: modelData.subtitle || ""
                 artwork: modelData.artwork || null

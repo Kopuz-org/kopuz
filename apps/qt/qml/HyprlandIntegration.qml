@@ -15,7 +15,7 @@ QtObject {
         interval: 500
         onTriggered: Hyprland.bindShortcuts(hypr.bound)
     }
-    Component.onCompleted: rebind.restart()
+    Component.onCompleted: if (Hyprland.available) rebind.restart()
 
     function toggleWindow() {
         if (!window.visible) {

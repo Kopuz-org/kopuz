@@ -1,6 +1,5 @@
 import QtQuick
 import Kopuz
-import QtQuick.Layouts
 
 // Listed only while Hyprland is running: everything here talks to its IPC.
 SettingsPane {

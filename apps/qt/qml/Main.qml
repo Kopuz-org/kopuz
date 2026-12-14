@@ -3,7 +3,6 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtCore
-import QtQuick.Effects
 import Kopuz
 
 ApplicationWindow {

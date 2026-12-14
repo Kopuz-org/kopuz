@@ -261,7 +261,7 @@ ScrollPage {
                     id: mixTile
                     required property var modelData
                     required property int index
-                    width: 152
+                    implicitWidth: 152
                     title: modelData.title
                     subtitle: modelData.artist || ""
                     artwork: modelData.artwork || null
