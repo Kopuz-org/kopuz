@@ -317,6 +317,7 @@ osmium = Osmium
 kanagawa_dragon = Kanagawa Dragon
 everforest = Everforest
 rosepine = Rosé Pine
+flexoki = Flexoki
 default_light = 기본 라이트
 amoled_black = AMOLED 블랙
 catppuccin_latte = Catppuccin Latte
@@ -325,6 +326,7 @@ everforest_light = Everforest Light
 ayu_light = Ayu Light
 one_light = One Light
 gruvbox_light_soft = Gruvbox Light Soft
+flexoki_light = Flexoki Light
 
 # Theme Editor
 new_theme = 새 테마
