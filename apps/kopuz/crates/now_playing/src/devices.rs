@@ -123,6 +123,8 @@ impl NowPlaying {
     }
 
     pub(crate) fn select_device(&mut self, device_id: Option<String>, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        crate::airplay::cancel_pending();
         let source = device_source(cx);
         self.selecting = Some(device_id.clone());
         cx.notify();
@@ -153,12 +155,27 @@ pub(crate) fn device_list(
             .map(|device| device.id.clone())
     });
     let retry = owner.clone();
-    let pick = |target: Option<String>| {
+    let pick = |target: Option<String>, picker: Option<String>| {
         let owner = owner.clone();
-        move |_: &mut Window, cx: &mut App| {
-            owner
-                .update(cx, |this, cx| this.select_device(target.clone(), cx))
-                .ok();
+        move |window: &mut Window, cx: &mut App| {
+            let select = {
+                let owner = owner.clone();
+                let target = target.clone();
+                let source = device_source(cx);
+                move |cx: &mut App| {
+                    if device_source(cx) != source {
+                        return;
+                    }
+                    owner
+                        .update(cx, |this, cx| this.select_device(target, cx))
+                        .ok();
+                }
+            };
+            // Speakers are chosen only in the system picker, so the output moves once it is open.
+            match &picker {
+                Some(context) => show_picker(context, window, cx, select),
+                None => select(cx),
+            }
         }
     };
     let rows: Vec<_> = devices
@@ -172,7 +189,7 @@ pub(crate) fn device_list(
                 )
                 .subtitle((!device.kind.is_empty()).then(|| device.kind.clone().into()))
                 .chosen(chosen.as_deref() == Some(device.id.as_str()))
-                .on_select(pick(Some(device.id.clone())))
+                .on_select(pick(Some(device.id.clone()), device.picker.clone()))
         })
         .collect();
 
@@ -191,7 +208,7 @@ pub(crate) fn device_list(
             DeviceRow::new("external-this-app", t("external_this_app"))
                 .glyph(icons::MUSIC)
                 .chosen(chosen.is_none())
-                .on_select(pick(None)),
+                .on_select(pick(None, None)),
         )
         .children(rows)
         .when(loading, |list| list.child(Loading::new().compact()))
@@ -213,4 +230,29 @@ pub(crate) fn device_list(
                     cx,
                 ))
         }))
+}
+
+/// The output stays where it is when the speaker list cannot open.
+pub(crate) fn picker_failed(cx: &mut App) {
+    Notices::error(t("output_airplay_picker_failed"), cx);
+}
+
+#[cfg(target_os = "macos")]
+fn show_picker(
+    context: &str,
+    window: &mut Window,
+    cx: &mut App,
+    opened: impl FnOnce(&mut App) + 'static,
+) {
+    crate::airplay::show(context, window, cx, opened);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_picker(
+    _context: &str,
+    _window: &mut Window,
+    cx: &mut App,
+    _opened: impl FnOnce(&mut App) + 'static,
+) {
+    picker_failed(cx);
 }
