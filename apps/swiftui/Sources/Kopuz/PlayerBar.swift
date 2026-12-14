@@ -546,7 +546,7 @@ extension View {
     func withPlayerBar() -> some View {
         playerBarClearance()
             .modifier(FullScreenToolbar())
-            .background { ArtworkBackground() }
+            .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: .bottom) { PlayerBar() }
             .overlayScrollers()
             .clipShape(TrailingEdge())
