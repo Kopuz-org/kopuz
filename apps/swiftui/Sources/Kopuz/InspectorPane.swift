@@ -83,6 +83,9 @@ struct QueuePane<Header: View>: View {
                     }
                 }
             }
+        // Rows are selected by queue index, and a queue that was replaced or edited elsewhere puts
+        // other songs at those indexes.
+        .onChange(of: "\(daemon.queueRevision)-\(daemon.queueEpoch)") { selection = [] }
         .task(id: "\(daemon.queueRevision)-\(daemon.queueEpoch)-\(current.map(String.init) ?? "")-\(limit)") {
             guard let api = daemon.api else { return }
             let start = current ?? 0
