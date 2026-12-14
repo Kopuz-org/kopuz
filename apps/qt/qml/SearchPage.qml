@@ -18,7 +18,6 @@ ScrollPage {
 
     Connections {
         target: Nav
-        enabled: !Theme.material
         function onQueryChanged() {
             if (bar.text !== Nav.query)
                 bar.text = Nav.query
@@ -42,7 +41,7 @@ ScrollPage {
             }
             Api.call("GetSearchSuggestions", { query: query }, reply => {
                 if (bar.text.trim() === query)
-                    page.suggestions = (reply.suggestions || []).filter(item => item.text.toLowerCase() !== query.toLowerCase() || item.item).slice(0, 8)
+                    page.suggestions = (reply.suggestions || []).filter(item => (item.text || "").toLowerCase() !== query.toLowerCase() || item.item).slice(0, 8)
             }, () => page.suggestions = [])
         }
     }

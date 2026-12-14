@@ -192,6 +192,7 @@ ScrollPage {
     }
 
     RowLayout {
+        Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.tracks.length > 0

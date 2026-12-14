@@ -372,7 +372,7 @@ SettingsPane {
             Layout.fillWidth: true
             placeholder: Api.t("password")
             secret: true
-            onCommitted: if (text) login.clicked()
+            onAccepted: if (!login.disabled) login.clicked()
         }
         AppText {
             Layout.fillWidth: true

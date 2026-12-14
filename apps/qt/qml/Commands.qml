@@ -36,7 +36,7 @@ QtObject {
         { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: ["F11"], run: () => Nav.fullScreenRequested() },
 
         { id: "app.palette", group: qsTr("Go"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], palette: false, run: () => Nav.paletteRequested("") },
-        { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], run: () => Theme.material ? Nav.go("search") : Nav.focusSearchRequested() },
+        { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], typing: false, run: () => Theme.material && !Store.materialTopBar ? Nav.go("search") : Nav.focusSearchRequested() },
         { id: "nav.back", group: qsTr("Go"), label: Api.t("go_back"), icon: "back", keys: ["Alt+Left", "Back"], when: () => Nav.canGoBack || Nav.nowPlaying, run: () => Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() },
         { id: "nav.forward", group: qsTr("Go"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
         { id: "nav.home", group: qsTr("Go"), label: Api.t("home"), icon: "home", keys: ["Ctrl+1"], run: () => Nav.go("home") },
@@ -57,7 +57,7 @@ QtObject {
         { id: "library.upload", group: Api.t("library"), label: qsTr("Upload Music…"), icon: "open_new", keys: [], when: () => !!Store.capabilities.uploads, run: () => Nav.uploadRequested() },
         { id: "go.open_link", group: qsTr("Go"), label: qsTr("Open a Kopuz Link…"), icon: "link", keys: [], run: () => Nav.prompt({ title: qsTr("Open a Kopuz link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },
         { id: "downloads.add_url", group: Api.t("library"), label: qsTr("Download from a Link…"), icon: "download", keys: [], run: () => Nav.downloadUrl() },
-        { id: "network.offline", group: Api.t("library"), label: qsTr("Toggle Offline Mode"), icon: "wifi_off", keys: [], run: () => Api.call("SetOffline", { offline: !Store.network.offline }, reply => Store.network = reply) },
+        { id: "network.offline", group: Api.t("library"), label: qsTr("Toggle Offline Mode"), icon: "wifi_off", keys: [], run: () => Api.call("SetOffline", { offline: Store.network.offlineMode !== "OFFLINE_MODE_REQUESTED" }, reply => Store.network = reply) },
         { id: "source.switch", group: Api.t("library"), label: qsTr("Switch Source…"), icon: "cloud", keys: [], when: () => Store.sources.length > 1, run: () => Nav.submenu(Store.sources.map(source => ({ label: source.name || source.id, icon: "cloud", checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
         { id: "app.setup", group: Api.t("library"), label: qsTr("Run Setup Again"), icon: "build", keys: [], run: () => Nav.setupRequested() }
     ]

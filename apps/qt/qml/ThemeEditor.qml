@@ -12,11 +12,16 @@ Dialog {
     readonly property var keys: Object.keys(Palettes.named["default"])
     readonly property bool valid: name.text.trim().length > 0 && keys.every(key => /^#[0-9a-fA-F]{6}$/.test(vars[key] || ""))
 
+    property string editingId: ""
+
     function start(from) {
         base = from || Store.config.theme || "default"
         const custom = (Store.config.customThemes || {})[base]
+        editingId = custom ? base : ""
         vars = Object.assign({}, Palettes.named["default"], Palettes.named[base] || {}, custom ? custom.vars : {})
         name.text = custom ? custom.name || base : ""
+        author.text = ""
+        about.text = ""
         open()
     }
 
@@ -27,12 +32,22 @@ Dialog {
     }
 
     function slug() {
-        return "custom-" + name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        const clean = name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+        if (clean)
+            return "custom-" + clean
+        let hash = 0
+        const raw = name.text.trim()
+        for (let i = 0; i < raw.length; i++)
+            hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0
+        return "custom-" + (hash >>> 0).toString(36)
     }
 
     function save(share) {
         const id = slug()
-        Api.call("EditConfig", { edits: [{ customThemes: { put: { name: id, theme: { name: name.text.trim(), vars: vars } } } }, { theme: id }] }, report => {
+        const edits = [{ customThemes: { put: { name: id, theme: { name: name.text.trim(), vars: vars } } } }, { theme: id }]
+        if (editingId && editingId !== id)
+            edits.unshift({ customThemes: { remove: editingId } })
+        Api.call("EditConfig", { edits: edits }, report => {
             if (report.view)
                 Store.configView = report.view
             Store.raise(qsTr("Saved %1").arg(name.text.trim()))

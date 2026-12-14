@@ -17,6 +17,25 @@ Popup {
     focus: true
     padding: 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    property bool counted: false
+    onOpened: {
+        if (!counted) {
+            counted = true
+            Nav.openPopups += 1
+        }
+    }
+    onClosed: {
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
+    }
+    Component.onDestruction: {
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
+    }
 
     Overlay.modal: Rectangle {
         color: Theme.alpha(Theme.scrim, 0.45)

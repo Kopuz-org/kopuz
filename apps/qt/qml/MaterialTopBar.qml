@@ -131,15 +131,15 @@ Item {
         IconButton {
             icon: "lyrics"
             toggle: true
-            checked: Nav.pane === "lyrics"
-            disabled: !Store.track
+            checked: Nav.paneOpen("lyrics")
+            disabled: !Store.track && !Nav.paneOpen("lyrics")
             tip: qsTr("Show Lyrics")
             onClicked: Nav.togglePane("lyrics")
         }
         IconButton {
             icon: "queue"
             toggle: true
-            checked: Nav.pane === "queue"
+            checked: Nav.paneOpen("queue")
             tip: qsTr("Show Queue")
             onClicked: Nav.togglePane("queue")
         }

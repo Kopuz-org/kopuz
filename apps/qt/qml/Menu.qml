@@ -6,24 +6,56 @@ Popup {
     id: menu
     property var entries: []
     property int current: -1
+    property bool counted: false
     onEntriesChanged: current = -1
-    onOpened: scroller.forceActiveFocus()
+    onOpened: {
+        if (!counted) {
+            counted = true
+            Nav.openPopups += 1
+        }
+        scroller.forceActiveFocus()
+    }
+    onClosed: {
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
+    }
+    Component.onDestruction: {
+        if (counted) {
+            counted = false
+            Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+        }
+    }
 
     function step(by) {
         if (entries.length === 0)
             return
         let next = current
+        let found = -1
         for (let tries = 0; tries < entries.length; tries++) {
             next = (next + by + entries.length) % entries.length
-            if (!entries[next].divider)
+            if (!entries[next].divider && !entries[next].disabled) {
+                found = next
                 break
+            }
         }
-        current = next
+        if (found < 0)
+            return
+        current = found
+        let top = 0
+        for (let i = 0; i < found; i++)
+            top += entries[i].divider ? 9 : 42
+        const bottom = top + 42
+        if (top < scroller.contentY)
+            scroller.contentY = top
+        else if (bottom > scroller.contentY + scroller.height)
+            scroller.contentY = Math.max(0, bottom - scroller.height)
     }
 
     function run(index) {
         const option = entries[index]
-        if (!option || option.divider)
+        if (!option || option.divider || option.disabled)
             return
         const action = option.action
         menu.close()
@@ -66,6 +98,7 @@ Popup {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
         property Wheel wheel: Wheel { flick: scroller }
+        ScrollBar.vertical: ThemedScrollBar {}
         focus: true
         Accessible.role: Accessible.PopupMenu
         Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Right].indexOf(event.key) >= 0
@@ -125,12 +158,14 @@ Popup {
         id: entry
         Item {
             implicitHeight: 42
+            opacity: option.disabled ? 0.45 : 1
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.rounding.small
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
                 StateLayer {
                     focusable: false
+                    disabled: !!option.disabled
                     radius: parent.radius
                     label: option.label || ""
                     role: Accessible.MenuItem

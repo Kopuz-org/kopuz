@@ -34,8 +34,12 @@ Item {
         running: theme.themeName === "live"
         onTriggered: {
             const json = Daemon.livePalette(Store.config.liveThemePath || "")
-            if (json)
-                theme.liveColors = JSON.parse(json)
+            if (json) {
+                try {
+                    theme.liveColors = JSON.parse(json)
+                } catch (ignored) {
+                }
+            }
         }
     }
 

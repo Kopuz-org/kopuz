@@ -8,7 +8,10 @@ Item {
     property string kind: "filled"
     property bool disabled: false
     property real height_: Theme.material ? 40 : 36
+    property color textColor: "transparent"
     readonly property color content: {
+        if (textColor.a > 0)
+            return textColor
         if (!Theme.material)
             return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primary : Theme.m3onSurface
         return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primary

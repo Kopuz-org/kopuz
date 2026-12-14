@@ -129,6 +129,7 @@ Window {
                     Store.seek(value * Store.durationMs)
                     playhead.release()
                 }
+                onCanceled: playhead.release()
             }
         }
     }

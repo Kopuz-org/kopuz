@@ -7,10 +7,11 @@ Item {
     property string subtitle
     property string preference
     property string setting
+    property string lockKey: setting
     property bool disabled: false
     default property alias control: end.data
 
-    readonly property string lock: setting ? Store.lockFor(setting) : ""
+    readonly property string lock: lockKey ? Store.lockFor(lockKey) : ""
     readonly property bool inactive: disabled || lock.length > 0
 
     Layout.fillWidth: true

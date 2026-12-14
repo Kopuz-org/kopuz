@@ -78,8 +78,11 @@ Rectangle {
             id: action
             visible: !!toast.current && !!toast.current.action
             kind: "text"
+            textColor: toast.error ? Theme.m3onErrorContainer : Theme.inversePrimary
             text: toast.current && toast.current.action ? toast.current.action.label : ""
             onClicked: {
+                if (!toast.current || !toast.current.action)
+                    return
                 const run = toast.current.action.run
                 toast.dismiss()
                 run()

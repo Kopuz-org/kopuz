@@ -190,7 +190,10 @@ Popup {
                         }
             }
             box.results = { query: text, tracks: reply.tracks || [], albums: reply.albums || [], artists: artists }
-        }, () => {})
+        }, () => {
+            if (mine === box.serial)
+                box.results = { query: text, tracks: [], albums: [], artists: [] }
+        })
     }
 
     function activate(row) {
@@ -342,7 +345,7 @@ Popup {
                         if (mouse.button === Qt.RightButton && row.menu) {
                             box.close()
                             Nav.menu(row.menu(), item, mouse.x, mouse.y)
-                        } else
+                        } else if (mouse.button === Qt.LeftButton)
                             box.activate(row)
                     }
                     onPositionChanged: box.current = box.picks.indexOf(row)

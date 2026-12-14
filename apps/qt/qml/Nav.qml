@@ -7,6 +7,7 @@ QtObject {
     property string section: "home"
     property string query: ""
     property string pane: ""
+    property int openPopups: 0
     property bool canPair: false
     property bool paired: false
     onPaneChanged: if (!pane || pane === "panels") paired = false
@@ -523,7 +524,9 @@ QtObject {
         prompt({
             title: qsTr("Download from a link"), icon: "download", placeholder: "https://", confirm: Api.t("downloader_download"), input: true,
             done: url => Api.call("GetDownloadFormats", {}, reply => {
-                const format = reply.defaultFormat || ((reply.options || [])[0] || {}).value || ""
+                const formats = reply.formats || []
+                const first = formats.find(option => !option.unavailable) || formats[0]
+                const format = first ? first.value : ""
                 Api.call("DownloadUrl", { url: url, format: format }, () => Store.raise(qsTr("Download started")))
             })
         })

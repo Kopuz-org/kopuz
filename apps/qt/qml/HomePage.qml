@@ -23,12 +23,9 @@ ScrollPage {
     property string topGenre: ""
 
     readonly property var lead: jumpBackIn.length > 0 ? jumpBackIn[0] : added.length > 0 ? added[0] : null
-    readonly property int stamp: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
-
-    onStampChanged: load()
     Component.onCompleted: load()
 
-    readonly property int generation: (Store.generations.TABLE_RECENTS || 0) + (Store.generations.TABLE_ALBUMS || 0)
+    readonly property int generation: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
     onGenerationChanged: refresh.restart()
     Timer {
         id: refresh
@@ -473,11 +470,14 @@ ScrollPage {
                     elide: Text.ElideRight
                 }
                 RowLayout {
+                    Layout.fillWidth: true
                     spacing: 8
                     AppText {
+                        Layout.fillWidth: true
                         text: Store.track ? Store.track.artist : ""
                         color: Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.normal
+                        elide: Text.ElideRight
                     }
                     AppText {
                         visible: page.upcoming > 0
@@ -612,7 +612,7 @@ ScrollPage {
                 Rectangle {
                     anchors.fill: parent
                     radius: parent.radius
-                    visible: area.containsMouse
+                    visible: area.containsMouse || playArea.containsMouse
                     color: Qt.rgba(0, 0, 0, 0.45)
                     Icon {
                         anchors.centerIn: parent
@@ -620,11 +620,13 @@ ScrollPage {
                         size: 22
                         color: "#ffffff"
                     }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Store.play({ album: { id: card.modelData.id } })
-                    }
+                }
+                MouseArea {
+                    id: playArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Store.play({ album: { id: card.modelData.id } })
                 }
             }
             ColumnLayout {

@@ -45,7 +45,7 @@ SettingsPane {
     }
 
     function submit() {
-        if (!email.text || !secret.text)
+        if (working || !email.text || !secret.text || (creating && !display.text))
             return
         if (creating)
             auth("HubRegister", { email: email.text, password: secret.text, displayName: display.text })
@@ -94,7 +94,7 @@ SettingsPane {
             Layout.topMargin: 8
             placeholder: Api.t("password")
             secret: true
-            onCommitted: pane.submit()
+            onAccepted: pane.submit()
         }
         AppText {
             Layout.fillWidth: true

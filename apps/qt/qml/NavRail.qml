@@ -62,7 +62,10 @@ Item {
                         width: more.width
                         icon: modelData.icon
                         label: modelData.label
-                        selected: Nav.section === modelData.id
+                        selected: modelData.id === "playlists" ? (Nav.section === "library" && Nav.libraryTab === "playlists")
+                            : modelData.id === "favorites" ? (Nav.section === "library" && Nav.libraryTab === "favorites")
+                            : modelData.id === "library" ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
+                            : Nav.section === modelData.id
                         onClicked: Nav.destination(modelData.id)
                     }
                 }
@@ -101,7 +104,10 @@ Item {
                         small: true
                         icon: modelData.icon
                         label: modelData.label
-                        selected: Nav.section === modelData.id
+                        selected: modelData.id === "playlists" ? (Nav.section === "library" && Nav.libraryTab === "playlists")
+                            : modelData.id === "favorites" ? (Nav.section === "library" && Nav.libraryTab === "favorites")
+                            : modelData.id === "library" ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
+                            : Nav.section === modelData.id
                         onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
                     }
                 }

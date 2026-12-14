@@ -39,6 +39,7 @@ Rectangle {
     color: message && message.error ? Theme.errorContainer : Theme.secondaryContainer
     opacity: shown ? 1 : 0
     visible: opacity > 0
+    enabled: shown
     Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
     Accessible.role: Accessible.AlertMessage
     Accessible.name: message ? message.text : ""
@@ -65,14 +66,18 @@ Rectangle {
         TextButton {
             visible: !!banner.message && !!banner.message.action
             kind: "text"
+            textColor: banner.message && banner.message.error ? Theme.m3onErrorContainer : Theme.m3onSecondaryContainer
             text: banner.message && banner.message.action ? banner.message.action : ""
-            onClicked: banner.message.run()
+            onClicked: if (banner.message && banner.message.run) banner.message.run()
         }
         IconButton {
             icon: "close"
             size: 32
+            iconColor: banner.message && banner.message.error ? Theme.m3onErrorContainer : Theme.m3onSecondaryContainer
             tip: qsTr("Dismiss")
             onClicked: {
+                if (!banner.message)
+                    return
                 const next = Object.assign({}, banner.dismissed)
                 next[banner.message.key] = true
                 banner.dismissed = next

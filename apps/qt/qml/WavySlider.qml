@@ -15,6 +15,7 @@ Item {
     property string label
     signal moved(real value)
     signal committed(real value)
+    signal canceled
 
     activeFocusOnTab: !disabled
     Accessible.role: Accessible.Slider
@@ -207,6 +208,7 @@ Item {
             }
         }
         onReleased: mouse => slider.committed(at(mouse.x))
+        onCanceled: slider.canceled()
         onWheel: wheel => {
             if (!slider.stepWheel) {
                 wheel.accepted = false

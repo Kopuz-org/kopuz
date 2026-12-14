@@ -15,6 +15,7 @@ SettingRow {
         onClicked: Nav.menu(row.options.map(option => ({
             label: option.label,
             checked: option.value === row.value,
+            disabled: !!option.disabled,
             action: () => {
                 if (row.preference)
                     UiPrefs.set(row.preference, option.value)

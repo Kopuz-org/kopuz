@@ -125,6 +125,7 @@ Rectangle {
 
         ColumnLayout {
             id: column
+            visible: player.side === "" || player.width > 900
             Layout.fillHeight: true
             Layout.fillWidth: !pane.visible
             Layout.preferredWidth: pane.visible ? Math.min(player.width * 0.5, Math.max(440, player.width * 0.3) * player.zoom) : -1
@@ -231,12 +232,13 @@ Rectangle {
                     hit: 33.6
                     value: playhead.fraction
                     wavy: Store.playing
-                    disabled: !Store.track || Store.durationMs <= 0
+                    disabled: !Store.track || Store.durationMs <= 0 || Store.track.seekable === false
                     onMoved: value => playhead.scrub = value * Store.durationMs
                     onCommitted: value => {
                         Store.seek(value * Store.durationMs)
                         playhead.release()
                     }
+                    onCanceled: playhead.release()
                 }
                 RowLayout {
                     visible: !player.useBar
@@ -303,7 +305,7 @@ Rectangle {
             id: pane
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: player.side !== "" && player.width > 900
+            visible: player.side !== ""
 
             LyricsView {
                 anchors.fill: parent

@@ -78,7 +78,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.min(560, bar.width - trackInfo.width * 2 - 40)
+        width: Math.max(180, Math.min(560, bar.width - Math.max(trackInfo.width, rightControls.width) * 2 - 48))
         spacing: 6
 
         RowLayout {
@@ -151,6 +151,7 @@ Rectangle {
                     Store.seek(value * Store.durationMs)
                     playhead.release()
                 }
+                onCanceled: playhead.release()
             }
             Text {
                 Layout.preferredWidth: 36
@@ -163,6 +164,7 @@ Rectangle {
     }
 
     RowLayout {
+        id: rightControls
         anchors.right: parent.right
         anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
@@ -180,7 +182,7 @@ Rectangle {
                 Nav.menu([{ label: qsTr("This computer"), icon: "speaker", checked: !list.some(device => device.active), action: () => pick(null) }]
                     .concat(list.length > 0 ? [{ divider: true }] : [])
                     .concat(list.map(device => ({ label: device.name, icon: Api.glyph(device.icon, "speaker"), checked: device.active, action: () => pick(device.id) }))),
-                    devices, 0, -8 - Math.min(10, list.length + 2) * 42)
+                    devices, 0, devices.height + 4)
             })
         }
         IconButton {
@@ -216,7 +218,7 @@ Rectangle {
         }
         Slider {
             label: Api.t("volume")
-            Layout.preferredWidth: 100
+            Layout.preferredWidth: bar.width < 920 ? 64 : 100
             active: Theme.primary
             value: Store.muted ? 0 : Store.volume
             onMoved: value => Store.setVolume(value)

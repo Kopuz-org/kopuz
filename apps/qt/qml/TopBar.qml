@@ -82,7 +82,7 @@ Rectangle {
         Rectangle {
             id: search
             Layout.preferredWidth: 440
-            Layout.minimumWidth: 160
+            Layout.minimumWidth: bar.width < 920 ? 96 : 160
             Layout.fillWidth: true
             Layout.maximumWidth: 440
             Layout.preferredHeight: 32
@@ -264,6 +264,7 @@ Rectangle {
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
             Text {
+                visible: bar.width >= 960
                 text: tab.label
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.normal

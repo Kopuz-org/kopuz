@@ -9,7 +9,7 @@ Item {
     property bool loaded: false
     property var found: ({ query: "", stations: [] })
 
-    onSearchChanged: if (Store.capabilities.searchRadio) lookup.restart()
+    onSearchChanged: lookup.restart()
     Timer {
         id: lookup
         interval: 350

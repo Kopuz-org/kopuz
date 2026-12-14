@@ -94,6 +94,7 @@ Item {
 
         Item {
             Layout.fillWidth: true
+            Layout.minimumWidth: 260
             Layout.fillHeight: true
 
             ColumnLayout {
@@ -181,6 +182,7 @@ Item {
                             Store.seek(value * Store.durationMs)
                             playhead.release()
                         }
+                        onCanceled: playhead.release()
                     }
                     AppText {
                         text: Api.clock(Store.durationMs)
@@ -214,7 +216,7 @@ Item {
                     Nav.menu([{ label: qsTr("This computer"), icon: "speaker", checked: !list.some(device => device.active), action: () => pick(null) }]
                         .concat(list.length > 0 ? [{ divider: true }] : [])
                         .concat(list.map(device => ({ label: device.name, icon: Api.glyph(device.icon, "speaker"), checked: device.active, action: () => pick(device.id) }))),
-                        devices, 0, -8 - Math.min(10, list.length + 2) * 42)
+                        devices, 0, devices.height + 4)
                 })
             }
             IconButton {

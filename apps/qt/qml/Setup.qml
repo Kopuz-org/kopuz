@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -56,20 +57,35 @@ Rectangle {
             }
         }
 
-        Item {
+        Flickable {
+            id: scroller
             Layout.fillWidth: true
             Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: Math.max(height, body.implicitHeight)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: scroller }
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
 
-            Loader {
-                id: body
-                anchors.centerIn: parent
-                width: Math.min(parent.width, 820)
-                sourceComponent: [welcome, look, music, ready][setup.step]
-                onLoaded: enter.restart()
-                ParallelAnimation {
-                    id: enter
-                    NumberAnimation { target: body.item; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal }
-                    NumberAnimation { target: body; property: "anchors.verticalCenterOffset"; from: 16; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+            Item {
+                width: scroller.width
+                height: Math.max(scroller.height, body.implicitHeight)
+
+                Loader {
+                    id: body
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, 820)
+                    sourceComponent: [welcome, look, music, ready][setup.step]
+                    onLoaded: {
+                        scroller.contentY = 0
+                        enter.restart()
+                    }
+                    ParallelAnimation {
+                        id: enter
+                        NumberAnimation { target: body.item; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal }
+                        NumberAnimation { target: body; property: "anchors.verticalCenterOffset"; from: 16; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                    }
                 }
             }
         }

@@ -18,6 +18,7 @@ ScrollPage {
     property bool missing: false
     property string failure: ""
     property int pending: 0
+    property int serial: 0
     readonly property bool broken: failure !== "" || (missing && pending === 0 && tracks.length === 0 && albums.length === 0)
     onBrokenChanged: {
         if (broken && failure === "" && Store.capabilities.discover)
@@ -29,14 +30,35 @@ ScrollPage {
     Component.onCompleted: load()
 
     function load() {
+        serial += 1
+        const mine = serial
         missing = false
         failure = ""
         pending = 3
+        let askedSimilar = false
+        if (name) {
+            askedSimilar = true
+            Api.call("GetSimilarArtists", { name: name }, reply => {
+                if (mine === page.serial)
+                    page.similar = reply.artists || []
+            }, () => {})
+        }
         Api.call("GetArtist", { key: artistKey }, reply => {
+            if (mine !== page.serial)
+                return
             page.info = reply.info || null
             page.missing = !page.info
+            if (!askedSimilar && page.info && page.info.name) {
+                askedSimilar = true
+                Api.call("GetSimilarArtists", { name: page.info.name }, sim => {
+                    if (mine === page.serial)
+                        page.similar = sim.artists || []
+                }, () => {})
+            }
             page.pending -= 1
         }, error => {
+            if (mine !== page.serial)
+                return
             if (error.code === 5)
                 page.missing = true
             else
@@ -46,19 +68,30 @@ ScrollPage {
         about = null
         similar = []
         if (Store.capabilities.artistInfo)
-            Api.call("GetArtistInfo", { key: artistKey }, reply => page.about = reply.about || null, () => {})
-        if (name)
-            Api.call("GetSimilarArtists", { name: name }, reply => page.similar = reply.artists || [], () => {})
+            Api.call("GetArtistInfo", { key: artistKey }, reply => {
+                if (mine === page.serial)
+                    page.about = reply.about || null
+            }, () => {})
         Api.call("GetArtistTracks", { key: artistKey, page: { limit: 50 } }, reply => {
+            if (mine !== page.serial)
+                return
             page.tracks = reply.items || []
             page.trackTotal = Math.max(reply.total || 0, page.tracks.length)
             page.pending -= 1
-        }, () => page.pending -= 1)
+        }, () => {
+            if (mine === page.serial)
+                page.pending -= 1
+        })
         Api.all("GetAlbums", { query: { artistKey: artistKey, sort: [{ field: "ALBUM_ORDER_FIELD_YEAR", descending: true }] } },
             reply => ({ items: reply.albums || [], total: reply.total || 0 }), items => {
+                if (mine !== page.serial)
+                    return
                 page.albums = items
                 page.pending -= 1
-            }, () => page.pending -= 1)
+            }, () => {
+                if (mine === page.serial)
+                    page.pending -= 1
+            })
     }
 
     EmptyState {

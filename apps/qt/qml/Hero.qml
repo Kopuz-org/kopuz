@@ -14,7 +14,7 @@ Item {
     default property alias actions: buttons.data
 
     Layout.fillWidth: true
-    implicitHeight: 320
+    implicitHeight: Math.max(320, heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
 
     Item {
         id: wash
@@ -57,6 +57,7 @@ Item {
     }
 
     RowLayout {
+        id: heroRow
         anchors.fill: parent
         anchors.margins: Theme.spacing.extraLarge
         anchors.topMargin: 40
@@ -112,8 +113,9 @@ Item {
                 font.pixelSize: Theme.font.normal
                 elide: Text.ElideRight
             }
-            RowLayout {
+            Flow {
                 id: buttons
+                Layout.fillWidth: true
                 Layout.topMargin: 14
                 spacing: 10
             }

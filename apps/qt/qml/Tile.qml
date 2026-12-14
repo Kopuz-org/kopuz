@@ -19,7 +19,7 @@ Item {
     implicitWidth: 168
     implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
 
-    readonly property bool hovered: area.containsMouse || playArea.containsMouse || moreButton.containsMouse
+    readonly property bool hovered: area.containsMouse || rowArea.containsMouse || playArea.containsMouse || moreButton.containsMouse
     Accessible.role: Accessible.ListItem
     Accessible.name: subtitle ? title + ", " + subtitle : title
 
@@ -27,11 +27,18 @@ Item {
         id: rowArea
         visible: tile.asRow
         radius: Theme.rounding.small
+        label: tile.subtitle ? tile.title + ", " + tile.subtitle : tile.title
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: mouse => mouse.button === Qt.RightButton ? tile.menu(mouse.x, mouse.y) : tile.open()
+        onActivated: tile.open()
+        onMenuRequested: (x, y) => tile.menu(x, y)
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton)
+                tile.menu(mouse.x, mouse.y)
+        }
     }
 
     IconButton {
+        id: rowPlay
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         visible: tile.asRow && tile.playable
@@ -120,11 +127,12 @@ Item {
 
     IconButton {
         id: moreButton
-        anchors.top: cover.top
-        anchors.right: cover.right
-        anchors.margins: 8
+        anchors.top: tile.asRow ? undefined : cover.top
+        anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
+        anchors.right: tile.asRow ? (rowPlay.visible ? rowPlay.left : parent.right) : cover.right
+        anchors.margins: tile.asRow ? 4 : 8
         size: 32
-        kind: "tonal"
+        kind: tile.asRow ? "standard" : "tonal"
         icon: "more_horiz"
         tip: qsTr("More")
         focusable: false
@@ -142,7 +150,7 @@ Item {
         anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
         anchors.topMargin: tile.asRow ? 0 : 10
         anchors.leftMargin: tile.asRow && tile.showArt ? cover.width + 12 : 0
-        anchors.rightMargin: tile.asRow ? 50 : 0
+        anchors.rightMargin: tile.asRow ? (rowPlay.visible ? 84 : 44) : 0
         anchors.left: parent.left
         anchors.right: parent.right
         spacing: 2

@@ -52,6 +52,7 @@ ColumnLayout {
         SettingSwitch {
             title: row.label
             subtitle: row.help
+            lockKey: row.field.configKey || ""
             value: row.value === "true"
             onToggled: value => row.changed(value ? "true" : "false")
         }
@@ -76,10 +77,12 @@ ColumnLayout {
         SettingChoice {
             title: row.label
             subtitle: row.help
+            lockKey: row.field.configKey || ""
             value: row.value
             options: {
                 const list = row.options.map(option => ({
                     value: option.value,
+                    disabled: !!(option.unavailable && option.unavailable.value),
                     label: option.unavailable && option.unavailable.value
                         ? Api.text(option.label) + " (" + Api.text(option.unavailable) + ")"
                         : Api.text(option.label)
@@ -97,6 +100,7 @@ ColumnLayout {
         SettingRow {
             title: row.label
             subtitle: row.help
+            lockKey: row.field.configKey || ""
             TextInputField {
                 id: input
                 Layout.preferredWidth: 280
@@ -121,6 +125,7 @@ ColumnLayout {
         SettingRow {
             title: row.label
             subtitle: row.value || Api.t("library_group_none")
+            lockKey: row.field.configKey || ""
             TextButton {
                 kind: "tonal"
                 text: Api.t("choose")
@@ -149,8 +154,10 @@ ColumnLayout {
             }
             spacing: 0
             SettingRow {
+                id: dirHeader
                 title: row.label
                 subtitle: list.paths.length === 0 ? qsTr("No folders yet") : row.help
+                lockKey: row.field.configKey || ""
                 TextButton {
                     kind: "tonal"
                     icon: "add"
@@ -181,6 +188,7 @@ ColumnLayout {
                     IconButton {
                         icon: "close"
                         size: 32
+                        disabled: dirHeader.inactive
                         tip: Api.t("remove")
                         onClicked: list.store(list.paths.filter(path => path !== modelData))
                     }

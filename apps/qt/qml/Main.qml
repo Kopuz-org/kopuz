@@ -72,10 +72,10 @@ ApplicationWindow {
         }
         function onMenuRequested(entries, point) {
             menu.entries = entries
-            menu.x = Math.min(point.x, window.width - menu.width - 8)
+            menu.x = Math.max(8, Math.min(point.x, window.width - menu.width - 8))
             const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : 42), 16), window.height - 16)
             const below = window.height - point.y - 8
-            menu.y = below >= tall ? point.y : Math.max(8, Math.min(point.y - tall, window.height - tall - 8))
+            menu.y = below >= tall ? Math.max(8, point.y) : Math.max(8, Math.min(point.y - tall, window.height - tall - 8))
             menu.open()
         }
     }
@@ -155,15 +155,15 @@ ApplicationWindow {
             required property var modelData
             sequences: modelData.keys
             context: Qt.ApplicationShortcut
-            enabled: !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || !window.typing && !window.popupOpen) && !commandPalette.opened
+            enabled: Store.connected && !window.setupOpen && !shortcutsSheet.recording && modelData.keys.length > 0 && (modelData.typing !== false || (!window.typing && !window.popupOpen)) && !commandPalette.opened
             onActivated: Commands.run(modelData.id)
         }
     }
-    readonly property bool popupOpen: menu.opened || prompt.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
+    readonly property bool popupOpen: Nav.openPopups > 0 || menu.opened || prompt.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
 
     Shortcut {
         sequence: "Escape"
-        enabled: !shortcutsSheet.recording && !commandPalette.opened
+        enabled: !shortcutsSheet.recording && !commandPalette.opened && !window.popupOpen && !window.typing
         onActivated: {
             if (Nav.nowPlaying)
                 Nav.nowPlaying = false
@@ -381,8 +381,10 @@ ApplicationWindow {
         z: 10
         active: Nav.nowPlaying || opacity > 0
         opacity: Nav.nowPlaying ? 1 : 0
-        y: Nav.nowPlaying ? 0 : 60
-        Behavior on y { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel } }
+        transform: Translate {
+            y: Nav.nowPlaying ? 0 : 60
+            Behavior on y { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel } }
+        }
         sourceComponent: NowPlaying {}
         Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
@@ -631,7 +633,7 @@ ApplicationWindow {
             promptField.text = spec.value || ""
             prompt.open()
             if (spec.input)
-                promptField.forceActiveFocus()
+                promptField.focusInput()
         }
         function onEditRequested(track) { editor.edit(track) }
         function onFolderRequested(done) {
@@ -667,7 +669,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             visible: !!prompt.spec.input
             placeholder: prompt.spec.placeholder || ""
-            onCommitted: prompt.accept()
+            onAccepted: prompt.accept()
         }
         actions: [
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
@@ -713,7 +715,7 @@ ApplicationWindow {
             id: answer
             Layout.fillWidth: true
             placeholder: ask.action && ask.action.ask ? ask.action.ask : ""
-            onCommitted: send.clicked()
+            onAccepted: if (!send.disabled) send.clicked()
         }
         actions: [
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: ask.close() },

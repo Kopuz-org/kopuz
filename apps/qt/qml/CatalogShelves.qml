@@ -12,10 +12,15 @@ ColumnLayout {
         model: shelves.model
         delegate: Loader {
             required property var modelData
+            readonly property var items: modelData.items || []
+            visible: items.length > 0
             Layout.fillWidth: true
-            readonly property bool songs: modelData.layout === "SHELF_LAYOUT_LIST" || modelData.layout === "SHELF_LAYOUT_TRACK_GRID"
-                || (modelData.items || []).every(item => item.kind === "CATALOG_ITEM_TRACK")
-            sourceComponent: songs ? songShelf : tileShelf
+            readonly property bool songs: items.length > 0 && (
+                modelData.layout === "SHELF_LAYOUT_TRACK_GRID"
+                || (modelData.layout === "SHELF_LAYOUT_LIST" && items.some(item => !!item.track))
+                || items.every(item => item.kind === "CATALOG_ITEM_TRACK")
+            )
+            sourceComponent: !visible ? null : songs ? songShelf : tileShelf
             property var shelf: modelData
         }
     }

@@ -54,15 +54,19 @@ GridView {
                 id: area
                 radius: card.radius
                 color: "white"
+                label: cell.modelData
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onActivated: Nav.open("GenrePage", { genre: cell.modelData })
+                onMenuRequested: (x, y) => Nav.menu([
+                    { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
+                    { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
+                ], card, x, y)
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton)
                         Nav.menu([
                             { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
                             { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
                         ], card, mouse.x, mouse.y)
-                    else
-                        Nav.open("GenrePage", { genre: cell.modelData })
                 }
             }
         }

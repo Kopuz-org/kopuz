@@ -27,7 +27,7 @@ Platform.SystemTrayIcon {
         active: tray.visible && UiPrefs.values.trayLyrics && !!Store.track
         sourceComponent: LyricsView { trackingOnly: true }
     }
-    readonly property string line: lyrics.item && lyrics.item.active >= 0 ? lyrics.item.lines[lyrics.item.active].text : ""
+    readonly property string line: lyrics.item && lyrics.item.active >= 0 && lyrics.item.active < lyrics.item.lines.length ? lyrics.item.lines[lyrics.item.active].text : ""
     icon.source: "../assets/logo.png"
     tooltip: line || (Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz")
 
