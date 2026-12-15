@@ -117,12 +117,15 @@ fn jellyfin_report(
         completed,
         device: Some(session.display_name()),
         cover_url,
+        route: None,
     }
 }
 
 #[derive(Default)]
 struct JellyfinSinkState {
     selected: Option<String>,
+    /// Bumped per selection, so letting go of one never clears the next.
+    generation: u64,
     playing_key: Option<String>,
     poll: Option<tokio::task::JoinHandle<()>>,
 }
@@ -279,6 +282,7 @@ impl ExternalDeviceController for JellyfinSink {
                 icon: jellyfin_device_icon(&session),
                 kind: session.client,
                 id: session.id,
+                output: None,
             })
             .collect())
     }
@@ -288,10 +292,22 @@ impl ExternalDeviceController for JellyfinSink {
             .arc()
             .ok_or_else(|| ApiError::internal("Jellyfin remote sink is no longer available"))?;
         let Some(session_id) = device_id else {
-            self.with_state(|state| {
-                state.selected = None;
-                state.playing_key = None;
+            let generation = self.with_state(|state| state.generation);
+            // Stopped while it is still selected: once let go, nothing can reach it.
+            if let Err(error) = ExternalPlayer::stop(self).await {
+                tracing::debug!(%error, "could not stop the Jellyfin device being let go");
+            }
+            let current = self.with_state(|state| {
+                let current = state.generation == generation;
+                if current {
+                    state.selected = None;
+                    state.playing_key = None;
+                }
+                current
             });
+            if !current {
+                return Ok(());
+            }
             sink.restart_poll(false);
             self.session.detach_external();
             return Ok(());
@@ -308,6 +324,7 @@ impl ExternalDeviceController for JellyfinSink {
 
         self.with_state(|state| {
             state.selected = Some(session_id.clone());
+            state.generation = state.generation.wrapping_add(1);
             state.playing_key = None;
         });
         self.session.attach_external(sink.clone());
@@ -692,6 +709,8 @@ fn map_general(
 #[derive(Default)]
 struct JukeboxState {
     selected: bool,
+    /// Bumped per selection, so letting go of one never clears the next.
+    generation: u64,
     playing_key: Option<String>,
     poll: Option<tokio::task::JoinHandle<()>>,
 }
@@ -728,6 +747,7 @@ fn jukebox_report(
         completed,
         device: Some("Server Jukebox".to_string()),
         cover_url,
+        route: None,
     }
 }
 
@@ -859,6 +879,7 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
             kind: "Jukebox".to_string(),
             icon: api::schema::Icon::Class("fa-solid fa-volume-high".to_string()),
             active: selected,
+            output: None,
         }])
     }
 
@@ -867,10 +888,23 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
             .arc()
             .ok_or_else(|| ApiError::internal("Subsonic jukebox sink is no longer available"))?;
         if device_id.is_none() {
-            self.with_state(|state| {
-                state.selected = false;
-                state.playing_key = None;
+            let (selected, generation) =
+                self.with_state(|state| (state.selected, state.generation));
+            // Stopped while it is still selected: once let go, nothing can reach it.
+            if selected && let Err(error) = ExternalPlayer::stop(self).await {
+                tracing::debug!(%error, "could not stop the jukebox being let go");
+            }
+            let current = self.with_state(|state| {
+                let current = state.generation == generation;
+                if current {
+                    state.selected = false;
+                    state.playing_key = None;
+                }
+                current
             });
+            if !current {
+                return Ok(());
+            }
             sink.restart_poll(false);
             self.session.detach_external();
             return Ok(());
@@ -887,6 +921,7 @@ impl ExternalDeviceController for SubsonicJukeboxSink {
 
         self.with_state(|state| {
             state.selected = true;
+            state.generation = state.generation.wrapping_add(1);
             state.playing_key = None;
         });
         self.session.attach_external(sink.clone());

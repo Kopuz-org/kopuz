@@ -216,10 +216,9 @@ impl Sources {
                 }
             });
             let locked = locked.clone();
-            let held = source.authenticated;
             options
                 .form
-                .update(cx, |form, cx| form.sync(specs, locked, held, window, cx));
+                .update(cx, |form, cx| form.sync(specs, locked, false, window, cx));
         }
         cx.notify();
     }

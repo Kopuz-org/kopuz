@@ -311,6 +311,7 @@ fn idle_report(device_name: String) -> ExternalReport {
         completed: false,
         device: Some(device_name),
         cover_url: None,
+        route: None,
     }
 }
 
@@ -334,11 +335,14 @@ fn snapshot_to_report(
         completed,
         device: Some(device_name),
         cover_url,
+        route: None,
     }
 }
 
 #[derive(Default)]
 struct HubRemoteState {
+    /// Counts select and deselect requests as they start; a slower one a newer one overtook gives way.
+    picks: u64,
     selected: Option<String>,
     selected_name: Option<String>,
     playing_key: Option<String>,
@@ -446,6 +450,20 @@ impl HubRemoteSink {
 
     pub fn is_selected(&self) -> bool {
         self.with_state(|state| state.selected.is_some())
+    }
+
+    /// Something else was chosen to play on: a pick still looking its peer up gives way.
+    pub fn overtake_picks(&self) {
+        self.with_state(|state| state.picks = state.picks.wrapping_add(1));
+    }
+
+    /// Let go of the selected device, and of any pick still on its way to one.
+    pub async fn leave(&self) -> Result<(), ApiError> {
+        self.overtake_picks();
+        if !self.is_selected() {
+            return Ok(());
+        }
+        ExternalDeviceController::select_device(self, None).await
     }
 
     fn arc(&self) -> Option<Arc<Self>> {
@@ -792,6 +810,7 @@ impl ExternalDeviceController for HubRemoteSink {
                 icon: platform_icon(&device.platform),
                 kind: format_platform_kind(&device.platform),
                 id: format!("{HUB_DEVICE_PREFIX}{}", device.device_id),
+                output: None,
             })
             .collect())
     }
@@ -800,15 +819,31 @@ impl ExternalDeviceController for HubRemoteSink {
         let sink = self
             .arc()
             .ok_or_else(|| ApiError::internal("Kopuzer remote sink is no longer available"))?;
+        let pick = self.with_state(|state| {
+            state.picks = state.picks.wrapping_add(1);
+            state.picks
+        });
         let Some(raw_id) = device_id else {
-            self.cancel_refresh();
-            self.with_state(|state| {
+            // Stopped while it is still selected: once let go, nothing can reach it.
+            if let Err(error) = ExternalPlayer::stop(self).await {
+                tracing::debug!(%error, "could not stop the Kopuzer device being let go");
+            }
+            // A device picked while the stop ran owns the selection now.
+            let current = self.with_state(|state| {
+                if state.picks != pick {
+                    return false;
+                }
                 state.selected = None;
                 state.selected_name = None;
                 state.playing_key = None;
                 state.attached_seen = false;
                 state.generation = state.generation.wrapping_add(1);
+                true
             });
+            if !current {
+                return Ok(());
+            }
+            self.cancel_refresh();
             sink.restart_poll(false);
             self.session.detach_external();
             return Ok(());
@@ -850,8 +885,11 @@ impl ExternalDeviceController for HubRemoteSink {
             .then_some(local_state.track)
             .flatten();
 
-        self.cancel_refresh();
-        let (generation, previous) = self.with_state(|state| {
+        let Some((generation, previous)) = self.with_state(|state| {
+            // The peer lookup awaited; a newer pick or a deselect owns the selection now.
+            if state.picks != pick {
+                return None;
+            }
             let prev = (
                 state.selected.clone(),
                 state.selected_name.clone(),
@@ -864,8 +902,11 @@ impl ExternalDeviceController for HubRemoteSink {
             state.selected_name = Some(name.clone());
             state.playing_key = None;
             state.attached_seen = false;
-            (generation, prev)
-        });
+            Some((generation, prev))
+        }) else {
+            return Ok(());
+        };
+        self.cancel_refresh();
 
         let peer_has_track = initial_snap
             .as_ref()
@@ -1181,19 +1222,24 @@ async fn run_device_tunnel(
     };
 
     let (tx, rx) = mpsc::channel::<DeviceTunnelFrame>(64);
-    if tx
-        .send(DeviceTunnelFrame {
-            payload: Some(device_tunnel_frame::Payload::Hello(DeviceHello {
-                device_id: device_id.clone(),
-                name,
-                platform,
-                public_key,
-            })),
-        })
-        .await
-        .is_err()
-    {
-        return TunnelExit::CleanClose;
+    for payload in [
+        device_tunnel_frame::Payload::Hello(DeviceHello {
+            device_id: device_id.clone(),
+            name,
+            platform,
+            public_key,
+        }),
+        device_tunnel_frame::Payload::PingUnixMs(unix_now_ms()),
+    ] {
+        if tx
+            .send(DeviceTunnelFrame {
+                payload: Some(payload),
+            })
+            .await
+            .is_err()
+        {
+            return TunnelExit::CleanClose;
+        }
     }
 
     let mut inbound = match open_connect_stream(hub, rx).await {
@@ -1925,8 +1971,93 @@ mod tests {
             }
         );
 
+        // A device picked while the Stop is in flight keeps the selection.
+        let held = mock_state.lock().await;
+        let mut letting_go = Box::pin(sink.select_device(None));
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut letting_go)
+                .await
+                .is_err(),
+            "the Stop waits on the hub"
+        );
+        sink.with_state(|state| {
+            state.picks = state.picks.wrapping_add(1);
+            state.selected = Some("device-other".into());
+            state.generation = state.generation.wrapping_add(1);
+        });
+        drop(held);
+        letting_go.await.expect("deselect");
+        assert!(sink.is_selected(), "the newer pick survives the old Stop");
+
         sink.select_device(None).await.expect("deselect");
         assert!(!sink.is_selected());
+
+        // A deselect that starts while a pick is still looking its peer up wins.
+        let held = mock_state.lock().await;
+        let mut picking = Box::pin(sink.select_device(Some("hub:device-peer".into())));
+        assert!(
+            tokio::time::timeout(Duration::ZERO, &mut picking)
+                .await
+                .is_err(),
+            "the lookup waits on the hub"
+        );
+        sink.select_device(None).await.expect("deselect");
+        drop(held);
+        picking.await.expect("the overtaken pick gives way");
+        assert!(!sink.is_selected());
+
+        // So does one overtaken by a playback target chosen through the API, while it is
+        // still looking its peer up and nothing is selected yet.
+        use api::PlayerApi as _;
+        let api = crate::session::LocalApi::new(session.clone())
+            .with_hub_remote(sink.clone())
+            .with_targets(crate::targets::Targets::new(vec![Arc::new(Speaker)]));
+        let held = mock_state.lock().await;
+        let before = sink.with_state(|state| state.picks);
+        let mut picking =
+            Box::pin(api.select_external_device("local".into(), Some("hub:device-peer".into())));
+        while sink.with_state(|state| state.picks) == before {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(10), &mut picking)
+                    .await
+                    .is_err(),
+                "the lookup waits on the hub"
+            );
+        }
+        api.select_external_device("local".into(), Some("test:speaker".into()))
+            .await
+            .expect("play on the target");
+        drop(held);
+        picking.await.expect("the overtaken pick gives way");
+        assert!(
+            !sink.is_selected(),
+            "the hub pick does not attach over the target"
+        );
+    }
+
+    struct Speaker;
+
+    #[async_trait::async_trait]
+    impl crate::targets::TargetBackend for Speaker {
+        fn prefix(&self) -> &'static str {
+            "test:"
+        }
+
+        fn label(&self) -> &'static str {
+            "Test"
+        }
+
+        fn targets(&self) -> Vec<crate::targets::Target> {
+            Vec::new()
+        }
+
+        async fn connect(
+            &self,
+            _id: &str,
+            _link: player::engine::TargetLink,
+        ) -> Result<Box<dyn player::engine::AudioSink>, ApiError> {
+            Ok(Box::new(player::engine::NullSink::new()))
+        }
     }
 
     #[tokio::test]

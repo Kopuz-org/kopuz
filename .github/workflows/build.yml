@@ -15,10 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # The legacy app's i18n keys live in its submodule.
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: DeterminateSystems/nix-installer-action@main
 
@@ -34,10 +31,6 @@ jobs:
       - name: Check the shared, daemon and apps layer boundaries
         run: nix shell nixpkgs#nushell --command nu scripts/check_layers.nu
 
-      # The flake builds the legacy app from flake.lock, everything else from its submodule: they must agree.
-      - name: Check flake.lock pins the legacy app at its submodule commit
-        run: scripts/flake-apps.sh check
-
       # The comparison needs a master to read; a shallow checkout carries none.
       - name: Fetch master for the wire comparison
         run: git fetch --depth=1 origin master
@@ -47,44 +40,6 @@ jobs:
 
       - name: Check no proto number changed meaning
         run: nix shell nixpkgs#nushell --command nu scripts/check_proto_numbers.nu
-
-  # The legacy app, built against this checkout: a change here that breaks it fails before it merges. The GPUI app
-  # is in this tree, so lint and pr-clippy check it like the rest.
-  apps:
-    runs-on: ubuntu-22.04
-    env:
-      SQLX_OFFLINE: "true"
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-          persist-credentials: false
-
-      - name: Install system libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential cmake pkg-config libssl-dev libasound2-dev libopus-dev \
-            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
-            libvulkan-dev libfontconfig1-dev libfreetype6-dev \
-            libxdo-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libglib2.0-dev \
-            libayatana-appindicator3-dev
-
-      # The toolchain and its components come from rust-toolchain.toml.
-      - name: Install the toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: apps
-
-      - name: Pin the legacy app to this checkout
-        run: bash scripts/pin-frontend.sh apps/legacy
-
-      - name: Check the legacy app
-        run: cargo clippy --manifest-path apps/legacy/Cargo.toml --workspace --all-targets -- -D warnings
 
   # Pull requests only check; master pushes and nightlies do the builds, linking and packaging.
   # Each system evaluates on its own runner: the pinned app sources are built during evaluation, and a Linux
@@ -103,7 +58,6 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      # The flake builds the legacy app from its input, which locale-parity checks against the submodule.
       - uses: actions/checkout@v4
 
       - uses: DeterminateSystems/nix-installer-action@main
@@ -188,8 +142,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -198,69 +150,15 @@ jobs:
         with:
           key: crt-static
 
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@e00d2c94cc0067b77737821097a62d91c0301baa # v1.21.1
-
-      - name: Install dioxus-cli
-        # Token lets binstall query the GitHub API for the prebuilt release
-        # asset without hitting the 60-req/hr unauthenticated limit. Disable the
-        # compile fallback so a missed prebuilt fails fast instead of building
-        # dioxus-cli from source (which breaks on auth-git2/git2 0.21).
-        # Force reinstall because rust-cache can restore Cargo's install
-        # metadata without the corresponding dx.exe in .cargo/bin.
-        run: cargo binstall dioxus-cli@0.7.9 -y --force --disable-strategies compile
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Add Cargo bin to PATH
-        shell: pwsh
-        run: |
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
-          $cargoBin = Join-Path $cargoHome "bin"
-          $cargoBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Verify dioxus-cli
-        shell: pwsh
-        run: |
-          if (-not (Get-Command dx -ErrorAction SilentlyContinue)) {
-            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
-            $cargoBin = Join-Path $cargoHome "bin"
-            Get-ChildItem $cargoBin -ErrorAction SilentlyContinue
-            throw "dx.exe was not found on PATH; dioxus-cli may not have installed correctly. Expected Cargo bin directory: $cargoBin"
-          }
-          dx --version
-
       - name: Test the command-line client
         run: cargo test -p kopuz-ctl
 
-      # The frontends build against this checkout's crates and version.
-      - name: Pin the frontends to this checkout
+      - name: Pin the frontend to this checkout
         shell: bash
         run: |
           bash scripts/pin-frontend.sh apps/kopuz
-          bash scripts/pin-frontend.sh apps/legacy
 
       - name: Build the GPUI app, daemon and client
         run: |
           cargo build --release -p kopuz-kopuzd -p kopuz-ctl
           cargo build --release --manifest-path apps/kopuz/Cargo.toml -p kopuz
-
-      - name: Bundle Windows installer (.msi)
-        shell: pwsh
-        working-directory: apps/legacy
-        run: dx bundle --release --platform desktop --package kopuz-legacy
-
-      - name: List bundle output
-        if: always()
-        shell: pwsh
-        run: Get-ChildItem -Recurse target/dx -Include *.msi,*.exe -ErrorAction SilentlyContinue | Select-Object FullName
-
-      - name: Upload Windows installer
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kopuz-windows-installer
-          path: |
-            target/dx/**/*setup*.exe
-            target/dx/**/*.msi
-          if-no-files-found: warn

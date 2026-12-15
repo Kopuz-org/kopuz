@@ -24,6 +24,7 @@ pub const BROWSER: &str = "browser";
 pub const STOREFRONT: &str = "storefront";
 pub const LANGUAGE: &str = "language";
 pub const TOKEN: &str = "token";
+pub const SOLOIST_KEY: &str = "soloist_api_key";
 pub const PLAYBACK_BROWSER: &str = "playback_browser";
 pub const PREFER_ACTIVE_DEVICE: &str = "prefer_active_device";
 pub const DIRECTORIES: &str = "directories";
@@ -397,6 +398,14 @@ fn code_options(codes: &[&str]) -> Vec<ChoiceOption> {
         .collect()
 }
 
+#[cfg(not(target_os = "android"))]
+fn soloist_field() -> FieldSpec {
+    FieldSpec {
+        help: Some(Text::key("spotify_soloist_help")),
+        ..text_field(SOLOIST_KEY, "spotify_soloist_key", FieldKind::Secret)
+    }
+}
+
 /// A row that is only an explanation. It carries no answer, so its key is
 /// never read back and its label is the help text below it.
 fn note_field() -> FieldSpec {
@@ -514,11 +523,17 @@ pub fn add_fields(service: MusicService) -> Vec<FieldSpec> {
         MusicService::Spotify => vec![
             FieldSpec {
                 required: true,
+                #[cfg(not(target_os = "android"))]
+                section: Some(Text::key("spotify_library_step")),
                 placeholder: Some(Text::literal("Spotify Client ID")),
                 help: Some(Text::key("spotify_client_id_help")),
                 ..text_field(CLIENT_ID, "spotify_client_id", FieldKind::Text)
             },
-            browser_field(None, None),
+            #[cfg(not(target_os = "android"))]
+            FieldSpec {
+                section: Some(Text::key("spotify_player_step")),
+                ..soloist_field()
+            },
         ],
         MusicService::Clippsly => vec![FieldSpec {
             help: Some(Text::key("clippsly_help")),
@@ -552,7 +567,7 @@ pub fn add_fields(service: MusicService) -> Vec<FieldSpec> {
 
 #[cfg(any(target_os = "android", test))]
 fn webview_fields(mut fields: Vec<FieldSpec>) -> Vec<FieldSpec> {
-    fields.retain(|field| field.key != BROWSER && field.key != PLAYBACK_BROWSER);
+    fields.retain(|field| !matches!(field.key.as_str(), BROWSER | PLAYBACK_BROWSER | SOLOIST_KEY));
     for field in &mut fields {
         if field.key == AUTH_METHOD
             && let FieldKind::Radio { options } = &mut field.kind
@@ -605,11 +620,18 @@ pub fn settings(server: &ServerView<'_>, config: &Settings) -> Vec<FieldSpec> {
         MusicService::Spotify => {
             let mut hosts = vec![ChoiceOption {
                 value: AUTOMATIC.to_string(),
-                label: Text::key("playback_browser_auto"),
+                label: Text::key("spotify_player_auto"),
                 ..Default::default()
             }];
+            hosts.push(ChoiceOption {
+                value: "browser".into(),
+                label: Text::key("spotify_browser_only"),
+                ..Default::default()
+            });
             hosts.extend(options_for(Browser::CHROMIUM_FAMILY));
             vec![
+                #[cfg(not(target_os = "android"))]
+                soloist_field(),
                 FieldSpec {
                     value: Some(
                         config
@@ -621,7 +643,7 @@ pub fn settings(server: &ServerView<'_>, config: &Settings) -> Vec<FieldSpec> {
                     config_key: Some("spotify_browser".to_string()),
                     ..text_field(
                         PLAYBACK_BROWSER,
-                        "playback_browser",
+                        "spotify_player",
                         FieldKind::Choice {
                             options: hosts,
                             custom: false,
@@ -1266,6 +1288,19 @@ mod probe_tests {
 
 #[cfg(test)]
 mod webview_tests {
+    #[test]
+    fn spotify_browser_override_can_be_reset() {
+        let mut config = Settings::default();
+        for (value, expected) in [("browser", Some("browser")), (AUTOMATIC, None)] {
+            apply_config_settings(
+                MusicService::Spotify,
+                &[FieldValue::new(PLAYBACK_BROWSER, value)],
+                &mut config,
+            );
+            assert_eq!(config.spotify.spotify_browser.as_deref(), expected);
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -1283,11 +1318,10 @@ mod webview_tests {
             MusicService::Spotify,
         ] {
             let fields = webview_fields(add_fields(service));
-            assert!(
-                fields
-                    .iter()
-                    .all(|field| field.key != BROWSER && field.key != PLAYBACK_BROWSER)
-            );
+            assert!(fields.iter().all(|field| !matches!(
+                field.key.as_str(),
+                BROWSER | PLAYBACK_BROWSER | SOLOIST_KEY
+            )));
             if service != MusicService::Spotify {
                 assert!(fields.iter().all(|field| field.key != CLIENT_ID
                     && field.key != "client_secret"

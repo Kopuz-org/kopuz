@@ -559,7 +559,7 @@ impl NowPlaying {
             .w_full()
             .items_center()
             .justify_around()
-            .children(devices)
+            .child(devices)
             .child(tab("sheet-queue", icons::LIST, "up_next", SheetTab::Queue))
             .child(tab(
                 "sheet-lyrics",

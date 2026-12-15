@@ -46,7 +46,8 @@ pub(crate) fn theme_label(id: &str) -> SharedString {
         "ayu-light" => "ayu_light",
         "one-light" => "one_light",
         "gruvbox-light" => "gruvbox_light_soft",
-        "dracula" | "nord" | "vague" | "osmium" | "everforest" | "rosepine" => id,
+        "flexoki-light" => "flexoki_light",
+        "dracula" | "nord" | "vague" | "osmium" | "everforest" | "rosepine" | "flexoki" => id,
         other => return SharedString::from(other.to_string()),
     };
     t(key)
@@ -531,10 +532,11 @@ impl AppearanceSettings {
     }
 
     fn language(&self, cfg: &Settings) -> Choice<String> {
-        let options = i18n::available_languages()
+        let mut options: Vec<_> = i18n::available_languages()
             .iter()
             .map(|(code, name)| (code.to_string(), SharedString::from(*name)))
             .collect();
+        options.insert(0, ("auto".to_string(), t("language_auto")));
         Choice::new("language", cfg.ui.language.clone(), options).on_change(ConfigModel::writer(
             |value| SettingsEdit::Ui(UiEdit::Language(value)),
         ))

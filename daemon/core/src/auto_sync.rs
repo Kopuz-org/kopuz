@@ -165,12 +165,17 @@ impl Syncs {
 
 const RETRY_BLOCKED: Duration = Duration::from_secs(60);
 
-/// What re-arms the schedule: the source, the interval, and whether the source can sync at all.
-fn arm_key(config: &config::Settings, sources: &Sources) -> (config::Source, u32, bool) {
+/// What re-arms the schedule: the source, the interval, whether the source can sync at all, and
+/// whether it holds a credential, since a plugin source resolves before it is signed in.
+fn arm_key(config: &config::Settings, sources: &Sources) -> (config::Source, u32, bool, bool) {
     (
         sources.active.clone(),
         config.library.sync_interval_minutes,
         server::server_ops::ServerConn::resolve(sources).is_some(),
+        sources
+            .server
+            .as_ref()
+            .is_some_and(|server| server.access_token.is_some()),
     )
 }
 
@@ -614,6 +619,34 @@ mod tests {
         sources.send_modify(|sources| {
             if let Some(server) = Arc::make_mut(sources).server.as_mut() {
                 server.access_token = Some("cookie".into());
+            }
+        });
+        settle().await;
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    /// A plugin source resolves with no token, so the token itself has to wake the schedule.
+    #[tokio::test(start_paused = true)]
+    async fn signing_a_plugin_source_in_rechecks_at_once() {
+        let signed_out = Sources {
+            active: server(),
+            server: Some(config::MusicServer::new_with_service(
+                "premium".into(),
+                String::new(),
+                config::MusicService::Plugin,
+            )),
+            ..Default::default()
+        };
+        let (_tx, rx) = watch::channel(config_every(60));
+        let (sources, srx) = watch::channel(Arc::new(signed_out));
+        let count = Arc::new(AtomicUsize::new(0));
+        let check = counting(count.clone());
+        tokio::spawn(drive(rx, srx, check));
+        settle().await;
+
+        sources.send_modify(|sources| {
+            if let Some(server) = Arc::make_mut(sources).server.as_mut() {
+                server.access_token = Some("token".into());
             }
         });
         settle().await;

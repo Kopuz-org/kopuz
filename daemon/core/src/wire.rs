@@ -1,4 +1,4 @@
-//! Boundary conversion from the internal track model to wire rows.
+//! Boundary conversion from the internal track and output models to wire rows.
 
 use api::{TrackInfo, TrackKind};
 use reader::Track;
@@ -117,6 +117,30 @@ fn track_format(track: &Track) -> Option<String> {
         "mp3" | "flac" | "m4a" | "wav" | "ogg" | "opus" | "mp4" | "mka"
     )
     .then(|| extension.to_uppercase())
+}
+
+pub(crate) fn output_kind(kind: player::OutputKind) -> api::OutputKind {
+    match kind {
+        player::OutputKind::Unknown => api::OutputKind::Unknown,
+        player::OutputKind::BuiltIn => api::OutputKind::BuiltIn,
+        player::OutputKind::Wired => api::OutputKind::Wired,
+        player::OutputKind::Display => api::OutputKind::Display,
+        player::OutputKind::Bluetooth => api::OutputKind::Bluetooth,
+        player::OutputKind::AirPlay => api::OutputKind::AirPlay,
+        player::OutputKind::Network => api::OutputKind::Network,
+        player::OutputKind::Virtual => api::OutputKind::Virtual,
+        player::OutputKind::Aggregate => api::OutputKind::Aggregate,
+        player::OutputKind::Cast => api::OutputKind::Cast,
+    }
+}
+
+pub(crate) fn output_route(route: player::OutputRoute) -> api::OutputRoute {
+    api::OutputRoute {
+        id: route.id,
+        name: route.name,
+        kind: output_kind(route.kind),
+        system_default: route.system_default,
+    }
 }
 
 #[cfg(test)]

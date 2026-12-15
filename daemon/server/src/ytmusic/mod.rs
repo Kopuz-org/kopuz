@@ -89,18 +89,51 @@ pub(crate) fn is_count(text: &str) -> bool {
 /// signing in.
 pub const ANON_AUTH_REQUIRED: &str = "YouTube Music not signed in";
 
+/// The cookies that name the Google account. Google sets both to the same
+/// value, but an export can hold only one of them.
+const IDENTITY: [&str; 2] = ["SAPISID", "__Secure-3PAPISID"];
+
 /// Stable per-Google-account id derived from the SAPISID cookie. Used
 /// as the server-identity cache-bust key so switching YT accounts
 /// invalidates synced library/favorites state. Never logged.
 pub fn derive_user_id(cookies: &str) -> Option<String> {
+    account_ids(cookies).into_iter().next()
+}
+
+/// One id per identity cookie `cookies` holds, `SAPISID` first whatever the
+/// header's order. An id stored before that order was fixed may come from
+/// either cookie, so a match on any of them is a match.
+pub fn account_ids(cookies: &str) -> Vec<String> {
     use sha1::{Digest, Sha1};
-    let sapisid = cookies.split(';').find_map(|p| {
-        let (k, v) = p.trim().split_once('=')?;
-        (k == "SAPISID" || k == "__Secure-3PAPISID").then(|| v.to_string())
-    })?;
-    let mut h = Sha1::new();
-    h.update(sapisid.as_bytes());
-    Some(format!("yt-{}", hex::encode(&h.finalize()[..6])))
+    IDENTITY
+        .iter()
+        .filter_map(|name| {
+            cookies.split(';').find_map(|pair| {
+                let (key, value) = pair.trim().split_once('=')?;
+                (key == *name).then_some(value)
+            })
+        })
+        .map(|value| {
+            let mut h = Sha1::new();
+            h.update(value.as_bytes());
+            format!("yt-{}", hex::encode(&h.finalize()[..6]))
+        })
+        .collect()
+}
+
+/// Whether `id` has the shape [`derive_user_id`] gives, as opposed to the
+/// `me` placeholder a source saved with a pasted secret stores.
+pub fn is_derived_user_id(id: &str) -> bool {
+    id.strip_prefix("yt-")
+        .is_some_and(|hash| hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether `cookies` belong to the account `known` names, as [`account_ids`]
+/// gives it; an empty side is no match. `SAPISID` outlives the `*PSIDTS`
+/// cookies Google rotates, so a renewed session still matches, while signing
+/// out and back in mints a new one and reads as another account.
+pub fn same_account(known: &[String], cookies: &str) -> bool {
+    account_ids(cookies).iter().any(|id| known.contains(id))
 }
 
 /// Resolve a YT stream for diagnostics (the `duration_probe` example) without
@@ -715,6 +748,62 @@ mod account_tests {
             Some("https://yt3.ggpht.com/a=s88")
         );
         assert_eq!(super::account_photo(&json!({})), None);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::{account_ids, derive_user_id, is_derived_user_id, same_account};
+
+    #[test]
+    fn a_renewed_session_of_the_same_account_matches() {
+        let account = account_ids("SAPISID=a; __Secure-1PSIDTS=old");
+        assert!(same_account(&account, "SAPISID=a; __Secure-1PSIDTS=new"));
+    }
+
+    #[test]
+    fn another_account_does_not_match() {
+        assert!(!same_account(&account_ids("SAPISID=a"), "SAPISID=b"));
+    }
+
+    #[test]
+    fn a_missing_identity_does_not_match() {
+        assert!(!same_account(&[], "SAPISID=a"));
+        let account = account_ids("SAPISID=a");
+        assert!(!same_account(&account, "__Secure-1PSIDTS=new"));
+        assert!(!same_account(&["me".to_string()], "SAPISID=a"));
+    }
+
+    #[test]
+    fn the_cookie_order_does_not_change_the_account() {
+        let first = "SAPISID=a; __Secure-3PAPISID=b";
+        let second = "__Secure-3PAPISID=b; SAPISID=a";
+        assert_eq!(derive_user_id(first), derive_user_id(second));
+        assert!(same_account(&account_ids(first), second));
+        let earlier = derive_user_id("__Secure-3PAPISID=b").expect("derived");
+        assert!(
+            same_account(&[earlier], second),
+            "an id derived from the other cookie still matches"
+        );
+    }
+
+    #[test]
+    fn either_identity_cookie_alone_names_the_account() {
+        let account = account_ids("SAPISID=a; __Secure-3PAPISID=a");
+        assert!(same_account(&account, "SAPISID=a"));
+        assert!(same_account(&account, "__Secure-3PAPISID=a"));
+        assert_eq!(
+            derive_user_id("SAPISID=a"),
+            derive_user_id("__Secure-3PAPISID=a")
+        );
+    }
+
+    #[test]
+    fn only_a_derived_id_reads_as_one() {
+        let derived = derive_user_id("SAPISID=a").expect("derived");
+        assert!(is_derived_user_id(&derived));
+        assert!(!is_derived_user_id("me"));
+        assert!(!is_derived_user_id("yt-initial"));
     }
 }
 

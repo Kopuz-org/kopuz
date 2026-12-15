@@ -41,8 +41,16 @@ object MediaSessionHelper {
     // Set when a *transient* loss (call, nav prompt) paused us, so we resume on the
     // matching AUDIOFOCUS_GAIN. A permanent loss clears it.
     private var resumeOnFocusGain = false
+    private var ducking = false
+
+    private fun duck(enabled: Boolean) {
+        if (ducking == enabled) return
+        ducking = enabled
+        MediaReceiver.nativeOnAction(if (enabled) "duck" else "unduck")
+    }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        duck(change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 // Another app took over for good — pause, don't auto-resume, and drop
@@ -51,9 +59,7 @@ object MediaSessionHelper {
                 hasFocus = false
                 MediaReceiver.nativeOnAction("pause")
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // We requested willPauseWhenDucked, so duck collapses into pause.
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 resumeOnFocusGain = wasPlaying
                 MediaReceiver.nativeOnAction("pause")
             }
@@ -116,6 +122,8 @@ object MediaSessionHelper {
             nm(app).createNotificationChannel(channel)
         }
 
+        publishedMeta = null
+        publishedState = null
         session = MediaSession(app, "kopuz").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = MediaReceiver.nativeOnAction("play")
@@ -171,6 +179,7 @@ object MediaSessionHelper {
         val s = session ?: return
         synchronized(stateLock) {
             notReady = true
+            publishedState = null
             s.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_ERROR, 0, 0f)
@@ -188,6 +197,7 @@ object MediaSessionHelper {
         synchronized(stateLock) {
             if (!notReady) return
             notReady = false
+            publishedState = null
             s.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_NONE, 0, 0f)
@@ -249,6 +259,15 @@ object MediaSessionHelper {
     )
 
     @Volatile private var lastRender: LastRender? = null
+
+    /** What the session last published, so an unchanged update is not sent again. */
+    private var publishedMeta: List<Any?>? = null
+    private var publishedState: List<Any?>? = null
+
+    /** The host's own now-playing surfaces (a widget, a tile), told each time the session changes. */
+    @JvmStatic
+    @Volatile
+    var surfaces: ((title: String, artist: String, playing: Boolean, art: Bitmap?) -> Unit)? = null
 
     @JvmStatic
     fun updateModes(context: Context, shuffle: Boolean, repeat: Int) {
@@ -345,7 +364,11 @@ object MediaSessionHelper {
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, art)
             metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
         }
-        s.setMetadata(metaBuilder.build())
+        val meta = listOf(title, artist, album, durationMs, art)
+        if (meta != publishedMeta) {
+            publishedMeta = meta
+            s.setMetadata(metaBuilder.build())
+        }
 
         val stateVal = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         var actions = PlaybackState.ACTION_PLAY or
@@ -374,10 +397,15 @@ object MediaSessionHelper {
                 ).build()
             )
             .build()
+        val published = listOf(stateVal, positionMs, actions, shuffleOn, repeatMode)
         synchronized(stateLock) {
             notReady = false
-            s.setPlaybackState(state)
+            if (published != publishedState) {
+                publishedState = published
+                s.setPlaybackState(state)
+            }
         }
+        surfaces?.invoke(title, artist, playing, art)
 
         val playPauseIcon =
             if (playing) android.R.drawable.ic_media_pause
@@ -454,8 +482,11 @@ object MediaSessionHelper {
         unregisterNoisy(context)
         MusicService.stop(context)
         nm(context).cancel(NOTIF_ID)
+        surfaces?.invoke("", "", false, null)
         synchronized(stateLock) {
             notReady = false
+            publishedState = null
+            publishedMeta = null
             session?.setPlaybackState(
                 PlaybackState.Builder()
                     .setState(PlaybackState.STATE_STOPPED, 0, 1f)
@@ -484,9 +515,6 @@ object MediaSessionHelper {
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setOnAudioFocusChangeListener(focusListener)
-                // We can't lower volume from here (cpal writes the device directly),
-                // so collapse "duck" into a clean pause.
-                .setWillPauseWhenDucked(true)
                 .build()
             focusRequest = req
             am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
@@ -501,6 +529,7 @@ object MediaSessionHelper {
     }
 
     private fun abandonFocus() {
+        duck(false)
         val am = audioManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest?.let { am.abandonAudioFocusRequest(it) }

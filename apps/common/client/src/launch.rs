@@ -156,9 +156,29 @@ pub fn run_daemon_flag(args: &[OsString]) -> Option<i32> {
     )
 }
 
+/// This flavour's kopuzd for an app whose binary is in `dir`: the helper app a macOS bundle carries it in, else the file beside the app.
 fn sibling_daemon(dir: &Path) -> Option<PathBuf> {
-    let path = dir.join(format!("{}{}", daemon_name(), std::env::consts::EXE_SUFFIX));
-    path.is_file().then_some(path)
+    let name = format!("{}{}", daemon_name(), std::env::consts::EXE_SUFFIX);
+    let beside = dir.join(&name);
+    [helper_daemon(dir, &name), Some(beside)]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_file())
+}
+
+/// `Contents/Helpers/<app name>.app/Contents/MacOS/kopuzd` of the bundle whose `Contents/MacOS` is `dir`.
+fn helper_daemon(dir: &Path, name: &str) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let helper = format!("{}.app", config::flavor::Flavor::current().display_name());
+    Some(
+        dir.parent()?
+            .join("Helpers")
+            .join(helper)
+            .join("Contents/MacOS")
+            .join(name),
+    )
 }
 
 /// Something accepts connections on `socket`, so a kopuzd started there could not bind it.
@@ -367,6 +387,21 @@ mod tests {
         std::fs::write(&daemon, b"").unwrap();
         assert_eq!(sibling_daemon(&dir), Some(daemon));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn prefers_the_helper_app_a_bundle_carries_kopuzd_in() {
+        let contents = std::env::temp_dir().join(format!("kopuz-helper-{}", std::process::id()));
+        let macos = contents.join("MacOS");
+        let helper = helper_daemon(&macos, &daemon_name()).unwrap();
+        std::fs::create_dir_all(&macos).unwrap();
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(macos.join(daemon_name()), b"").unwrap();
+        assert_eq!(sibling_daemon(&macos), Some(macos.join(daemon_name())));
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(sibling_daemon(&macos), Some(helper));
+        std::fs::remove_dir_all(&contents).unwrap();
     }
 
     #[cfg(unix)]

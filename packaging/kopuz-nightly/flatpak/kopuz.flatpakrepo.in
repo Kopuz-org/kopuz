@@ -2,5 +2,5 @@
 Title=Kopuz
 Url=https://flatpak.kopuz.moe/repo/
 Homepage=https://kopuz.moe
-Comment=Kopuz, Kopuz Legacy and Kopuz Nightly
+Comment=Kopuz and Kopuz Nightly
 GPGKey=@GPGKEY@

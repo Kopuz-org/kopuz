@@ -25,6 +25,9 @@ pub struct LocalApi {
     pub(super) integrations: Option<Arc<crate::integrations::IntegrationService>>,
     pub(super) hub: Option<Arc<crate::hub::HubService>>,
     pub(super) hub_remote: Option<Arc<crate::hub::remote::HubRemoteSink>>,
+    pub(super) targets: crate::targets::Targets,
+    /// Counts device picks, so a target pick a newer one overtook leaves that one alone.
+    pub(super) device_pick: Arc<std::sync::atomic::AtomicU64>,
     pub(super) hub_jam: Option<Arc<crate::hub::jam::HubJamService>>,
     pub(super) hub_sync: Option<Arc<crate::hub::sync::HubSyncService>>,
     pub(super) downloader: Option<Arc<crate::url_download::UrlDownloadService>>,
@@ -82,6 +85,8 @@ impl LocalApi {
             integrations: None,
             hub: None,
             hub_remote: None,
+            targets: crate::targets::Targets::default(),
+            device_pick: Arc::default(),
             hub_jam: None,
             hub_sync: None,
             downloader: None,
@@ -272,6 +277,11 @@ impl LocalApi {
         self
     }
 
+    pub fn with_targets(mut self, targets: crate::targets::Targets) -> Self {
+        self.targets = targets;
+        self
+    }
+
     pub fn with_hub_jam(mut self, jam: Arc<crate::hub::jam::HubJamService>) -> Self {
         self.hub_jam = Some(jam);
         self
@@ -420,7 +430,8 @@ impl api::PlaylistApi for LocalApi {
 
     async fn add_playlist_tracks(&self, id: String, keys: Vec<String>) -> Result<(), ApiError> {
         let (id, keys) = (&id, &keys);
-        self.recovering(|| async move { self.playlists()?.add_tracks(id, keys).await })
+        let state = &std::sync::Mutex::default();
+        self.recovering(|| async move { self.playlists()?.add_tracks(id, keys, state).await })
             .await
     }
 
@@ -540,6 +551,16 @@ impl api::PlayerApi for LocalApi {
             Err(error) => Err(error),
         };
 
+        // A source with no devices of its own (a local library) lists none rather than failing.
+        let own_unsupported = matches!(
+            &source_result,
+            Err(error) if error.code == api::ErrorCode::Unsupported
+        );
+        // Targets are this daemon's own outputs, so they are offered whatever the source.
+        let playing_on = self.session.state().output.map(|route| route.id);
+        let targets = self.targets.devices(playing_on.as_deref());
+        let elsewhere = !self.targets.is_empty();
+
         let hub_available = self
             .hub_remote
             .as_ref()
@@ -548,11 +569,13 @@ impl api::PlayerApi for LocalApi {
             match hub_remote.devices().await {
                 Ok(found) => {
                     devices.extend(found);
+                    devices.extend(targets);
                     return Ok(devices);
                 }
                 Err(error) => {
-                    if source_result.is_ok() {
+                    if source_result.is_ok() || elsewhere {
                         tracing::debug!(%error, "could not list Kopuzer hub online devices");
+                        devices.extend(targets);
                         return Ok(devices);
                     }
                     return Err(error);
@@ -560,7 +583,11 @@ impl api::PlayerApi for LocalApi {
             }
         }
 
-        source_result.map(|()| devices)
+        devices.extend(targets);
+        match source_result {
+            Err(error) if !elsewhere && !own_unsupported => Err(error),
+            _ => Ok(devices),
+        }
     }
 
     async fn select_external_device(
@@ -569,22 +596,56 @@ impl api::PlayerApi for LocalApi {
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
         use crate::external::ExternalDeviceController as _;
+        use std::sync::atomic::Ordering;
 
+        let pick = self.device_pick.fetch_add(1, Ordering::SeqCst) + 1;
+        let overtaken = || self.device_pick.load(Ordering::SeqCst) != pick;
         match device_id {
-            None => {
-                let mut handled = false;
-                if let Some(hub_remote) = &self.hub_remote
-                    && hub_remote.is_selected()
+            Some(id) if self.targets.owns(&id) => {
+                // The pick counts from now, so a newer one that finishes first still wins.
+                let link = self.session.target_link().await?;
+                if overtaken() {
+                    return Ok(());
+                }
+                // The output can be in one place: a remote player keeps playing over the target otherwise.
+                if let Some(hub_remote) = &self.hub_remote {
+                    let _ = hub_remote.leave().await;
+                }
+                if overtaken() {
+                    return Ok(());
+                }
+                if let Ok(sink) = self.external_sink(&source_id).await
+                    && !overtaken()
                 {
-                    hub_remote.select_device(None).await?;
-                    handled = true;
+                    let _ = sink.release().await;
+                }
+                if overtaken() {
+                    return Ok(());
+                }
+                self.targets.select(&self.session, &id, link).await
+            }
+            None => {
+                // Always: it also cancels a pick still connecting, and an
+                // external player taking over hides the target from `playing`.
+                self.session.play_here();
+                let mut handled = !self.targets.is_empty();
+                // Each await can let a newer pick in; going home must not stop what it chose.
+                if let Some(hub_remote) = &self.hub_remote {
+                    handled |= hub_remote.is_selected();
+                    hub_remote.leave().await?;
+                }
+                if overtaken() {
+                    return Ok(());
                 }
                 match self.external_sink(&source_id).await {
+                    Ok(_) | Err(_) if overtaken() => Ok(()),
                     Ok(sink) => {
                         sink.select_device(None).await?;
                         Ok(())
                     }
                     Err(_) if handled => Ok(()),
+                    // A source with no devices of its own already plays here.
+                    Err(error) if error.code == api::ErrorCode::Unsupported => Ok(()),
                     Err(error) => {
                         if let Some(hub_remote) = &self.hub_remote
                             && hub_remote.is_available()
@@ -600,21 +661,27 @@ impl api::PlayerApi for LocalApi {
                 let hub_remote = self.hub_remote.as_ref().ok_or_else(|| {
                     ApiError::unsupported("this daemon runs without Kopuzer hub remote control")
                 })?;
-                if let Ok(sink) = self.external_sink(&source_id).await {
+                self.session.play_here();
+                if let Ok(sink) = self.external_sink(&source_id).await
+                    && !overtaken()
+                {
                     let _ = sink.select_device(None).await;
+                }
+                if overtaken() {
+                    return Ok(());
                 }
                 hub_remote.select_device(Some(id)).await
             }
             Some(id) => {
-                if let Some(hub_remote) = &self.hub_remote
-                    && hub_remote.is_selected()
-                {
-                    let _ = hub_remote.select_device(None).await;
+                self.session.play_here();
+                if let Some(hub_remote) = &self.hub_remote {
+                    let _ = hub_remote.leave().await;
                 }
-                self.external_sink(&source_id)
-                    .await?
-                    .select_device(Some(id))
-                    .await
+                let sink = self.external_sink(&source_id).await?;
+                if overtaken() {
+                    return Ok(());
+                }
+                sink.select_device(Some(id)).await
             }
         }
     }
@@ -629,6 +696,7 @@ impl api::PlayerApi for LocalApi {
             .map(|device| api::OutputDevice {
                 id: device.id,
                 name: device.name,
+                kind: crate::wire::output_kind(device.kind),
                 is_default: device.is_default,
                 exclusive: device.exclusive,
             })
@@ -860,6 +928,13 @@ impl api::LibraryApi for LocalApi {
         self.catalog()?.search_suggestions(&query).await
     }
 
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<api::SponsorSegment>, ApiError> {
+        let Some(url) = self.library()?.track_web_url(&key).await? else {
+            return Ok(Vec::new());
+        };
+        crate::sponsorblock::lookup(&url).await
+    }
+
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError> {
         self.library()?.track_web_url(&key).await
     }
@@ -1039,7 +1114,18 @@ impl api::ConfigApi for LocalApi {
 #[async_trait::async_trait]
 impl api::PrefsApi for LocalApi {
     async fn frontend_prefs(&self, frontend: String) -> Result<Vec<api::FrontendPref>, ApiError> {
-        self.prefs()?.get(&frontend).await
+        let prefs = self.prefs()?.get(&frontend).await?;
+        if frontend == crate::hub::profile::FRONTEND
+            && let (Some(sync), Some(sources), Some(store)) =
+                (&self.hub_sync, &self.sources, &self.prefs)
+        {
+            sync.attach_profile(crate::hub::profile::ProfileSync::new(
+                store.clone(),
+                sources.clone(),
+                self.plugins.clone(),
+            ));
+        }
+        Ok(prefs)
     }
 
     async fn set_frontend_prefs(

@@ -3,8 +3,9 @@ mod macos;
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    SystemEvent, init, park_main_loop_until, refresh_now_playing, set_background_handler,
-    set_tokio_waker, update_now_playing, wake_run_loop,
+    HelperAppEvent, SystemEvent, init, park_main_loop_until, refresh_now_playing,
+    register_helper_app, set_background_handler, set_tokio_waker, update_now_playing,
+    wake_run_loop,
 };
 
 #[cfg(target_os = "linux")]
@@ -32,8 +33,9 @@ pub use android::{
     RepeatMode, SystemEvent, await_media_permission, capture_event_loop, get_android_music_dir,
     get_files_dir, has_media_permission, init, login_close, login_cookies, login_is_open,
     login_open, move_task_to_back, pick_folder, request_permissions, set_background_handler,
-    set_keepalive, set_tokio_waker, stop_session, take_back_pressed, update_modes,
-    update_now_playing, wait_back_pressed, wake_run_loop,
+    set_keepalive, set_tokio_waker, spotify_installed, spotify_open, spotify_wake_quietly,
+    stop_session, take_back_pressed, update_modes, update_now_playing, wait_back_pressed,
+    wake_run_loop,
 };
 #[cfg(target_os = "android")]
 pub use android_auto::{BrowseItem, CarRequest, set_car_handler};

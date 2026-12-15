@@ -16,6 +16,9 @@ struct FakeShared {
     play_calls: usize,
     pause_calls: usize,
     open_calls: usize,
+    fail_reopen: bool,
+    /// How long open() takes, as a slow network target does.
+    open_delay: Duration,
     /// The `desired_sample_rate` passed to the most recent open().
     last_open_request: Option<Option<u32>>,
     /// What the next open() lands on — a "device" whose config tests can
@@ -23,6 +26,8 @@ struct FakeShared {
     device_config: SinkConfig,
     /// What the last `set_device` asked for.
     device: Option<String>,
+    /// The device the last open() landed on, as the real sink reports it.
+    opened_on: Option<String>,
     exclusive: bool,
 }
 
@@ -35,9 +40,12 @@ impl Default for FakeShared {
             play_calls: 0,
             pause_calls: 0,
             open_calls: 0,
+            fail_reopen: false,
+            open_delay: Duration::ZERO,
             last_open_request: None,
             device_config: TEST_CONFIG,
             device: None,
+            opened_on: None,
             exclusive: false,
         }
     }
@@ -101,6 +109,12 @@ impl AudioSink for FakeSink {
         desired_sample_rate: Option<u32>,
         make_cb: DataCallbackFactory,
     ) -> Result<SinkConfig, String> {
+        let delay = self.0.0.lock().unwrap().open_delay;
+        std::thread::sleep(delay);
+        if self.0.0.lock().unwrap().fail_reopen {
+            self.close();
+            return Err("device unavailable".into());
+        }
         let config = self.0.0.lock().unwrap().device_config;
         let callback = make_cb(config);
         let mut shared = self.0.0.lock().unwrap();
@@ -109,6 +123,7 @@ impl AudioSink for FakeSink {
         shared.playing = true;
         shared.open_calls += 1;
         shared.last_open_request = Some(desired_sample_rate);
+        shared.opened_on = shared.device.clone();
         Ok(config)
     }
 
@@ -146,6 +161,24 @@ impl AudioSink for FakeSink {
 
     fn exclusive(&self) -> bool {
         self.0.0.lock().unwrap().exclusive
+    }
+
+    fn refresh_route(&mut self) {
+        let mut shared = self.0.0.lock().unwrap();
+        shared.opened_on = shared.device.clone();
+    }
+
+    fn route(&self) -> Option<crate::output::OutputRoute> {
+        let opened_on = self.0.0.lock().unwrap().opened_on.clone();
+        Some(crate::output::OutputRoute {
+            name: opened_on.clone().unwrap_or_else(|| "Speakers".into()),
+            kind: match opened_on {
+                Some(_) => crate::output::OutputKind::AirPlay,
+                None => crate::output::OutputKind::BuiltIn,
+            },
+            system_default: opened_on.is_none(),
+            id: opened_on.unwrap_or_else(|| "fake:default".into()),
+        })
     }
 }
 
@@ -941,6 +974,59 @@ fn seek_after_end_of_queue_pause_resumes_playback() {
     });
 
     engine.shutdown();
+}
+
+#[test]
+fn failed_reopen_retires_a_paused_track_and_allows_a_later_load() {
+    let (sink, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 1, factory, duration);
+    engine.send(Command::Pause);
+    wait_until("paused", || engine.status().phase == Phase::Paused);
+    sink.0.lock().unwrap().fail_reopen = true;
+    let (factory, duration) = wav_factory(2.0);
+    assert!(try_load_with(&engine, 2, factory, duration, Transition::Immediate).is_err());
+    assert_eq!(engine.status().phase, Phase::Idle);
+    assert!(!engine.status().paused);
+    sink.0.lock().unwrap().fail_reopen = false;
+    let (factory, duration) = wav_factory(2.0);
+    load(&engine, 3, factory, duration);
+    wait_until("audio recovered", || {
+        sink.pull(512).iter().any(|s| *s != 0.0)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn replacing_a_paused_track_discards_buffered_device_audio() {
+    for remote in [false, true] {
+        let (sink, engine) = spawn_engine();
+        let (factory, duration) = segments_factory(&[(2.0, 8000)]);
+        load(&engine, 1, factory, duration);
+        wait_until("first track audible", || {
+            sink.pull(512).iter().any(|s| *s > 0.0)
+        });
+        engine.send(Command::Pause);
+        wait_until("paused", || engine.status().phase == Phase::Paused);
+        let opens = sink.open_calls();
+        if remote {
+            engine.send(Command::Stop {
+                pause_device: false,
+            });
+        }
+        let (factory, duration) = segments_factory(&[(2.0, -8000)]);
+        load(&engine, 2, factory, duration);
+        assert!(
+            sink.open_calls() > opens,
+            "paused device buffers must be discarded"
+        );
+        wait_until("second track audible", || {
+            let samples = sink.pull(512);
+            assert!(samples.iter().all(|s| *s <= 0.0));
+            samples.iter().any(|s| *s < 0.0)
+        });
+        engine.shutdown();
+    }
 }
 
 #[test]
@@ -1923,6 +2009,56 @@ fn choosing_an_output_device_moves_playback_without_pausing() {
     wait_until("audio on the chosen device", || {
         sink.pull(4096).iter().any(|s| *s != 0.0)
     });
+
+    engine.shutdown();
+}
+
+#[test]
+fn a_new_output_device_is_announced_with_its_route() {
+    let (sink, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    assert_eq!(
+        engine.status().output().map(|route| route.kind),
+        Some(crate::output::OutputKind::BuiltIn)
+    );
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    seen.clear();
+
+    engine.send(Command::SetOutputDevice(Some("coreaudio:airplay".into())));
+
+    wait_until("the move is announced", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::OutputChanged))
+    });
+    let route = engine.status().output().cloned().expect("a route");
+    assert_eq!(route.id, "coreaudio:airplay");
+    assert_eq!(route.kind, crate::output::OutputKind::AirPlay);
+    assert!(!route.system_default);
+
+    let announced = seen
+        .iter()
+        .filter(|event| matches!(event, Event::OutputChanged))
+        .count();
+    engine.send(Command::Pause);
+    wait_until("phase Paused", || engine.status().phase == Phase::Paused);
+    for _ in 0..10 {
+        sink.pull(4096);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drain_events(&mut events, &mut seen);
+    assert_eq!(
+        seen.iter()
+            .filter(|event| matches!(event, Event::OutputChanged))
+            .count(),
+        announced,
+        "an unchanged route is not announced again"
+    );
 
     engine.shutdown();
 }
@@ -3303,5 +3439,541 @@ fn a_plan_cancelled_late_in_a_short_track_keeps_the_position() {
     // Recovery resumes where playback was, not at the guard's 4 s.
     let position = engine.status().position();
     assert!(position >= Duration::from_millis(5_100), "{position:?}");
+    engine.shutdown();
+}
+
+#[test]
+fn a_backend_reroute_refreshes_the_route_without_reopening() {
+    let (sink, engine, tx) = spawn_engine_with_tx();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let opens = sink.open_calls();
+    let mut seen = Vec::new();
+    drain_events(&mut events, &mut seen);
+    seen.clear();
+
+    sink.0.lock().unwrap().device = Some("coreaudio:homepod".into());
+    let _ = tx.send(super::actor::ActorMsg::Rerouted);
+
+    wait_until("the reroute is announced", || {
+        sink.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::OutputChanged))
+    });
+    let route = engine.status().output().cloned().expect("a route");
+    assert_eq!(route.id, "coreaudio:homepod");
+    assert_eq!(sink.open_calls(), opens, "the stream is not rebuilt");
+    engine.shutdown();
+}
+
+fn on_target(engine: &EngineHandle, id: &str) -> bool {
+    engine.status().output().is_some_and(|route| route.id == id)
+}
+
+#[test]
+fn a_target_holds_the_output_until_its_link_reports_it_lost() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let target = FakeSinkHandle::default();
+    target.0.lock().unwrap().device = Some("cast:tv".into());
+    let link = engine.target_link();
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target.clone())),
+    });
+    wait_until("the target holds the output", || {
+        target.pull(4096);
+        on_target(&engine, "cast:tv")
+    });
+    wait_until("the local stream is closed while the target plays", || {
+        target.pull(4096);
+        local.0.lock().unwrap().opened.is_none()
+    });
+
+    engine.target_link().lost("an older target");
+    for _ in 0..10 {
+        target.pull(4096);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(on_target(&engine, "cast:tv"), "a stale link is ignored");
+
+    link.lost("the TV went away");
+    let mut seen = Vec::new();
+    wait_until("the output comes home", || {
+        local.pull(4096);
+        drain_events(&mut events, &mut seen);
+        on_target(&engine, "fake:default")
+    });
+    wait_until("the loss is announced", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TargetLost {
+            target: link.id(),
+            message: "the TV went away".into(),
+        })
+    });
+    assert!(target.0.lock().unwrap().opened.is_none());
+    assert_eq!(engine.status().phase, Phase::Playing);
+    engine.shutdown();
+}
+
+#[test]
+fn picking_a_local_output_brings_the_output_home_from_a_target() {
+    let (local, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let target = FakeSinkHandle::default();
+    target.0.lock().unwrap().device = Some("cast:tv".into());
+    let link = engine.target_link();
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target.clone())),
+    });
+    wait_until("the target holds the output", || {
+        target.pull(4096);
+        on_target(&engine, "cast:tv")
+    });
+
+    engine.send(Command::SetOutputDevice(Some(
+        "coreaudio:headphones".into(),
+    )));
+    wait_until("home on the picked output", || {
+        local.pull(4096);
+        on_target(&engine, "coreaudio:headphones")
+    });
+    engine.send(Command::PlayHere);
+    for _ in 0..5 {
+        local.pull(4096);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        on_target(&engine, "coreaudio:headphones"),
+        "PlayHere at home changes nothing"
+    );
+    engine.shutdown();
+}
+
+fn send_to_target(engine: &EngineHandle, id: &str) -> (FakeSinkHandle, super::TargetLink) {
+    let target = FakeSinkHandle::default();
+    target.0.lock().unwrap().device = Some(id.into());
+    let link = engine.target_link();
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target.clone())),
+    });
+    wait_until("the target holds the output", || {
+        target.pull(4096);
+        on_target(engine, id)
+    });
+    (target, link)
+}
+
+#[test]
+fn moving_a_live_stream_asks_for_a_reload_instead_of_failing() {
+    let (_local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let frames = TEST_CONFIG.sample_rate as usize * 10;
+    let bytes = wav_bytes(frames, TEST_CONFIG.sample_rate, TEST_CONFIG.channels as u16);
+    let factory: SourceFactory = Box::new(move || {
+        Ok(crate::decoder::from_stream_with_hint(
+            std::io::Cursor::new(bytes),
+            "wav",
+        ))
+    });
+    load(&engine, 1, factory, Duration::from_secs(u64::MAX / 2));
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    send_to_target(&engine, "cast:tv");
+    let mut seen = Vec::new();
+    wait_until("the reload is asked for", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::Interrupted {
+            token: 1,
+            resume: true,
+        })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "a deliberate move is no playback error: {seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn losing_a_target_holds_paused_when_device_changes_pause() {
+    let (local, engine) = spawn_engine();
+    engine.send(Command::SetDeviceChangeBehavior(
+        config::DeviceChangeBehavior::Pause,
+    ));
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let (_target, link) = send_to_target(&engine, "cast:tv");
+    link.lost("the TV went away");
+    wait_until("home and paused", || {
+        local.pull(4096);
+        on_target(&engine, "fake:default") && engine.status().phase == Phase::Paused
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn a_target_that_refuses_leaves_playback_where_it_was() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let target = FakeSinkHandle::default();
+    {
+        let mut shared = target.0.lock().unwrap();
+        shared.device = Some("cast:tv".into());
+        shared.fail_reopen = true;
+    }
+    let link = engine.target_link();
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target)),
+    });
+    let mut seen = Vec::new();
+    wait_until("the refusal is announced", || {
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TargetRefused {
+            target: link.id(),
+            staying: None,
+        })
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "the session survives the refusal: {seen:?}"
+    );
+    assert!(on_target(&engine, "fake:default"));
+    assert_eq!(engine.status().phase, Phase::Playing);
+    wait_until("audio still flows here", || {
+        local.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    engine.shutdown();
+}
+
+#[test]
+fn a_target_lost_before_the_hand_over_is_not_taken() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let target = FakeSinkHandle::default();
+    target.0.lock().unwrap().device = Some("cast:tv".into());
+    let link = engine.target_link();
+    link.lost("the TV refused the stream");
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target)),
+    });
+    let mut seen = Vec::new();
+    wait_until("the hand-over is refused", || {
+        local.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.contains(&Event::TargetRefused {
+            target: link.id(),
+            staying: None,
+        })
+    });
+    assert!(on_target(&engine, "fake:default"));
+    assert_eq!(engine.status().phase, Phase::Playing);
+    engine.shutdown();
+}
+
+#[test]
+fn errors_from_the_parked_local_stream_leave_the_target_alone() {
+    let (_local, engine, tx) = spawn_engine_with_tx();
+    engine.send(Command::SetDeviceChangeBehavior(
+        config::DeviceChangeBehavior::Pause,
+    ));
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+
+    let (target, _link) = send_to_target(&engine, "cast:tv");
+    tx.send(super::actor::ActorMsg::DeviceError { device_lost: true })
+        .expect("actor alive");
+    for _ in 0..30 {
+        target.pull(4096);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(on_target(&engine, "cast:tv"));
+    assert_eq!(engine.status().phase, Phase::Playing);
+    engine.shutdown();
+}
+
+#[test]
+fn moving_near_the_end_resumes_where_playback_was() {
+    let (local, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(3.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("inside the last two seconds", || {
+        local.pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels / 20);
+        engine.status().position() >= Duration::from_millis(1_500)
+    });
+    engine.send(Command::Pause);
+    wait_until("paused", || engine.status().phase == Phase::Paused);
+    let before = engine.status().position();
+
+    send_to_target(&engine, "cast:tv");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        engine.status().position() + Duration::from_millis(50) >= before,
+        "{:?} replays from before {before:?}",
+        engine.status().position()
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_target_that_refuses_keeps_the_queued_track() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+    let (factory_a, duration_a) = wav_factory(0.5);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(1.0);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+
+    let target = FakeSinkHandle::default();
+    {
+        let mut shared = target.0.lock().unwrap();
+        shared.device = Some("cast:tv".into());
+        shared.fail_reopen = true;
+    }
+    let link = engine.target_link();
+    engine.send(Command::PlayOn {
+        target: link.clone(),
+        sink: Box::new(FakeSink(target)),
+    });
+    wait_until("the refusal is announced", || {
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|event| matches!(event, Event::TargetRefused { .. }))
+    });
+
+    wait_until("the queued track follows", || {
+        local.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter().any(|event| {
+            matches!(
+                event,
+                Event::TrackSwitched {
+                    token: 2,
+                    from_token: 1
+                }
+            )
+        })
+    });
+    assert!(!seen.iter().any(|e| matches!(e, Event::Ended { token: 1 })));
+    engine.shutdown();
+}
+
+/// Hands the output to a target that takes `delay` to open, pulling the old
+/// output meanwhile; also returns how many audible samples it played then.
+fn send_to_slow_target(
+    engine: &EngineHandle,
+    local: &FakeSinkHandle,
+    delay: Duration,
+) -> (FakeSinkHandle, usize) {
+    let target = FakeSinkHandle::default();
+    {
+        let mut shared = target.0.lock().unwrap();
+        shared.device = Some("cast:tv".into());
+        shared.open_delay = delay;
+    }
+    engine.send(Command::PlayOn {
+        target: engine.target_link(),
+        sink: Box::new(FakeSink(target.clone())),
+    });
+    let mut audible = 0;
+    while !on_target(engine, "cast:tv") {
+        audible += local
+            .pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels / 20)
+            .iter()
+            .filter(|sample| **sample != 0.0)
+            .count();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (target, audible)
+}
+
+#[test]
+fn a_slow_target_resumes_where_the_old_output_stopped() {
+    let (local, engine) = spawn_engine();
+    let (factory, duration) = wav_factory(30.0);
+    load(&engine, 1, factory, duration);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("a second in", || {
+        local.pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels / 20);
+        engine.status().position() >= Duration::from_secs(1)
+    });
+
+    let (_target, audible) = send_to_slow_target(&engine, &local, Duration::from_millis(500));
+    let heard = Duration::from_secs_f64(
+        audible as f64 / (TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels) as f64,
+    );
+    assert!(
+        heard < Duration::from_millis(150),
+        "the old output played {heard:?} the target then plays again"
+    );
+    assert_eq!(engine.status().phase, Phase::Playing);
+    engine.shutdown();
+}
+
+#[test]
+fn a_slow_target_does_not_let_the_old_output_move_on_to_the_queued_track() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+    let (factory_a, duration_a) = wav_factory(1.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    let (factory_b, duration_b) = wav_factory(1.0);
+    assert!(load_with(&engine, 2, factory_b, duration_b, Transition::Gapless).gapless);
+    wait_until("most of A played", || {
+        local.pull(TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels / 20);
+        engine.status().position() >= Duration::from_millis(700)
+    });
+
+    let (target, audible) = send_to_slow_target(&engine, &local, Duration::from_millis(800));
+    let heard = Duration::from_secs_f64(
+        audible as f64 / (TEST_CONFIG.sample_rate as usize * TEST_CONFIG.channels) as f64,
+    );
+    assert!(
+        heard < Duration::from_millis(150),
+        "the old output played on into B for {heard:?} while the target opened"
+    );
+    drain_events(&mut events, &mut seen);
+    assert_eq!(engine.status().token, 1, "A resumes on the target");
+    // The move unqueues B; A plays out on the target and the session loads B after it.
+    wait_until("A ends on the target", || {
+        target.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter().any(|e| matches!(e, Event::Ended { token: 1 }))
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::TrackSwitched { .. })),
+        "the old output moved on to B while the target opened: {seen:?}"
+    );
+    engine.shutdown();
+}
+
+#[test]
+fn a_target_lost_while_a_track_loads_holds_it_paused_when_device_changes_pause() {
+    let (local, engine) = spawn_engine();
+    engine.send(Command::SetDeviceChangeBehavior(
+        config::DeviceChangeBehavior::Pause,
+    ));
+    let (_target, link) = send_to_target(&engine, "cast:tv");
+
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    let bytes = wav_bytes(
+        TEST_CONFIG.sample_rate as usize * 5,
+        TEST_CONFIG.sample_rate,
+        TEST_CONFIG.channels as u16,
+    );
+    let gated: SourceFactory = Box::new(move || {
+        let _ = gate_rx.recv();
+        Ok(crate::decoder::from_stream(std::io::Cursor::new(bytes)))
+    });
+    engine.send(Command::Load(LoadRequest {
+        token: 1,
+        factory: gated,
+        duration: Duration::from_secs(5),
+        transition: Transition::Immediate,
+        start_at: None,
+        leading_silence: LeadingSilence::Keep,
+        album_context: false,
+        service_replay_gain: config::ReplayGainInfo::default(),
+        mix: None,
+        reply: None,
+    }));
+    link.lost("the TV went away");
+    wait_until("home", || on_target(&engine, "fake:default"));
+
+    let _ = gate_tx.send(());
+    wait_until("the track loaded", || engine.status().token == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(engine.status().phase, Phase::Paused);
+    assert!(local.pull(4096).iter().all(|sample| *sample == 0.0));
+    engine.shutdown();
+}
+
+#[test]
+fn a_slow_move_during_a_crossfade_lands_on_the_incoming_track() {
+    let (local, engine) = spawn_engine();
+    let mut events = engine_subscribe(&engine);
+    let mut seen = Vec::new();
+    let (factory_a, duration_a) = wav_factory(30.0);
+    load(&engine, 1, factory_a, duration_a);
+    wait_until("phase Playing", || engine.status().phase == Phase::Playing);
+    wait_until("audio from A", || {
+        local.pull(4096).iter().any(|s| *s != 0.0)
+    });
+    let (factory_b, _) = wav_factory(20.0);
+    load_with(
+        &engine,
+        2,
+        factory_b,
+        Duration::from_secs(20),
+        Transition::Crossfade(Duration::from_secs(5)),
+    );
+    wait_until("the fade runs", || engine.status().token == 2);
+    local.pull(4096);
+
+    let (target, _) = send_to_slow_target(&engine, &local, Duration::from_millis(500));
+    wait_until("the switch is told once", || {
+        target.pull(4096);
+        drain_events(&mut events, &mut seen);
+        seen.iter()
+            .any(|e| matches!(e, Event::TrackSwitched { token: 2, .. }))
+    });
+    let status = engine.status();
+    assert_eq!(status.token, 2);
+    assert_eq!(status.duration, Duration::from_secs(20));
+    assert!(
+        status.position() < Duration::from_secs(2),
+        "{:?}",
+        status.position()
+    );
+
+    engine.send(Command::Seek {
+        position: Duration::from_secs(10),
+        token: Some(2),
+    });
+    wait_until("the seek lands on B", || {
+        target.pull(4096);
+        engine.status().position() >= Duration::from_secs(10)
+    });
+    drain_events(&mut events, &mut seen);
+    let switches = seen
+        .iter()
+        .filter(|e| matches!(e, Event::TrackSwitched { token: 2, .. }))
+        .count();
+    assert_eq!(switches, 1, "{seen:?}");
     engine.shutdown();
 }

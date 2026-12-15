@@ -62,8 +62,8 @@ pub use library::{
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
 pub use player::{
     BufferedRange, ExternalDevice, ExternalPlayback, FadingState, Intent, LoopMode, OutputDevice,
-    Phase, PlayerCommand, PlayerState, PositionAnchor, QueueSummary, TrackKind, VideoChunk,
-    VideoRequest,
+    OutputKind, OutputRoute, Phase, PlayerCommand, PlayerState, PositionAnchor, QueueSummary,
+    TrackKind, VideoChunk, VideoRequest,
 };
 pub use playlists::{
     ExternalPlaylist, PlaylistCatalog, PlaylistEdit, PlaylistFolderInfo, PlaylistImport,
@@ -149,6 +149,12 @@ pub struct CommandAck {
     pub rev: u64,
     /// For a queue built from a radio or mix: how the source picked its songs.
     pub basis: Option<MixBasis>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SponsorSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
 }
 
 pub type EventStream = futures_util::stream::BoxStream<'static, ApiEvent>;
@@ -293,6 +299,9 @@ pub trait LibraryApi: Send + Sync {
     /// source has no web pages, which is a client's cue to fall back to a
     /// metadata lookup rather than to build a URL from a service name.
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError>;
+
+    /// Opt-in lookup for skipping sponsored portions of a recording.
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<SponsorSegment>, ApiError>;
 
     /// The same for an album, by the id it is browsed under.
     async fn album_web_url(&self, id: String) -> Result<Option<String>, ApiError>;

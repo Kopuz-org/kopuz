@@ -25,11 +25,15 @@ pub use sink::{
 };
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use config::{ChannelMode, EqualizerSettings, ReplayGainInfo, ReplayGainSettings};
 use symphonia::core::formats::probe::Hint;
+
+#[cfg(target_os = "android")]
+pub(crate) static DUCKING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Builds the media source on the decode worker thread, so slow constructions
 /// (HTTP buffering, HLS assembly) never block the actor or an async executor.
@@ -213,6 +217,13 @@ pub enum Command {
     SetOutputDevice(Option<String>),
     /// Hold the chosen device's hardware path alone at each track's rate, rebuilding a live stream.
     SetExclusiveOutput(bool),
+    /// Play into `sink`, a target away from this machine, until `PlayHere` or the target reports itself lost.
+    PlayOn {
+        target: TargetLink,
+        sink: Box<dyn AudioSink>,
+    },
+    /// Bring the output back to this machine's device.
+    PlayHere,
     SetDuration(Duration),
     Subscribe(tokio::sync::mpsc::UnboundedSender<Event>),
     Shutdown,
@@ -266,6 +277,64 @@ pub enum Event {
         token: u64,
         message: Failure,
     },
+    /// The sink moved to another device, or the one it holds was described anew.
+    OutputChanged,
+    /// Moving the output cut off a live stream that cannot seek back in, so the
+    /// controller loads it again, playing if `resume`.
+    Interrupted {
+        token: u64,
+        resume: bool,
+    },
+    /// Rebuilding the output let go of the gapless track queued as `token`.
+    /// The current track plays on and the controller queues the next one again.
+    Unqueued {
+        token: u64,
+    },
+    /// The target the output was sent to stopped taking audio, so the output came back here.
+    TargetLost {
+        target: u64,
+        message: String,
+    },
+    /// `target` would not open, so the output stayed on `staying`, or here.
+    TargetRefused {
+        target: u64,
+        staying: Option<u64>,
+    },
+}
+
+/// How a target sink reports that it can no longer play, so the engine takes the output back.
+#[derive(Clone)]
+pub struct TargetLink {
+    id: u64,
+    tx: std::sync::mpsc::Sender<ActorMsg>,
+    /// A loss can come before the engine takes the sink, when the engine would ignore it.
+    lost: Arc<AtomicBool>,
+}
+
+impl TargetLink {
+    pub(crate) fn new(id: u64, tx: std::sync::mpsc::Sender<ActorMsg>) -> Self {
+        Self {
+            id,
+            tx,
+            lost: Arc::default(),
+        }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(crate) fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    pub fn lost(&self, message: impl Into<String>) {
+        self.lost.store(true, Ordering::Relaxed);
+        let _ = self.tx.send(ActorMsg::TargetLost {
+            target: self.id,
+            message: message.into(),
+        });
+    }
 }
 
 /// The outgoing session during a crossfade. Exposed so the UI can render the
@@ -301,6 +370,7 @@ pub struct EngineStatus {
     pub(crate) sample_rate: u32,
     pub(crate) speed_permille: u32,
     pub(crate) output_latency_micros: Arc<AtomicU64>,
+    pub(crate) output: Option<Arc<crate::output::OutputRoute>>,
 }
 
 pub(crate) const SPEED_NORMAL: u32 = 1_000;
@@ -350,7 +420,13 @@ impl EngineStatus {
             sample_rate: 0,
             speed_permille: SPEED_NORMAL,
             output_latency_micros: Arc::new(AtomicU64::new(0)),
+            output: None,
         }
+    }
+
+    /// Where the sink plays now; `None` until it first resolves a device.
+    pub fn output(&self) -> Option<&crate::output::OutputRoute> {
+        self.output.as_deref()
     }
 
     /// Output buffer plus device latency, zero when the backend won't say.

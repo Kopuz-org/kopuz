@@ -90,6 +90,7 @@ pub fn setting_key_to_proto(value: config::SettingKey) -> SettingKey {
             HubKey::HubUrl => SettingKey::HubUrl,
             HubKey::HubSyncEnabled => SettingKey::HubSyncEnabled,
             HubKey::HubRemoteControlEnabled => SettingKey::HubRemoteControlEnabled,
+            HubKey::HubPublicRemoteControlEnabled => SettingKey::HubPublicRemoteControlEnabled,
         },
         K::System(key) => match key {
             SystemKey::TracingEnabled => SettingKey::TracingEnabled,
@@ -170,6 +171,7 @@ pub fn setting_key_from_proto(value: i32) -> Option<config::SettingKey> {
         SettingKey::HubUrl => K::Hub(HubKey::HubUrl),
         SettingKey::HubSyncEnabled => K::Hub(HubKey::HubSyncEnabled),
         SettingKey::HubRemoteControlEnabled => K::Hub(HubKey::HubRemoteControlEnabled),
+        SettingKey::HubPublicRemoteControlEnabled => K::Hub(HubKey::HubPublicRemoteControlEnabled),
         SettingKey::TracingEnabled => K::System(SystemKey::TracingEnabled),
         SettingKey::AutoCheckUpdates => K::System(SystemKey::AutoCheckUpdates),
         SettingKey::MinimizeToTray => K::System(SystemKey::MinimizeToTray),
@@ -294,6 +296,7 @@ pub fn config_edit_to_proto(value: &config::SettingsEdit) -> ConfigEdit {
             Hb::HubUrl(value) => Edit::HubUrl(value),
             Hb::HubSyncEnabled(value) => Edit::HubSyncEnabled(value),
             Hb::HubRemoteControlEnabled(value) => Edit::HubRemoteControlEnabled(value),
+            Hb::HubPublicRemoteControlEnabled(value) => Edit::HubPublicRemoteControlEnabled(value),
         },
         Se::System(edit) => match edit {
             Sy::TracingEnabled(value) => Edit::TracingEnabled(value),
@@ -416,6 +419,9 @@ pub fn config_edit_from_proto(value: &ConfigEdit) -> Option<config::SettingsEdit
         Edit::HubUrl(value) => Se::Hub(Hb::HubUrl(value)),
         Edit::HubSyncEnabled(value) => Se::Hub(Hb::HubSyncEnabled(value)),
         Edit::HubRemoteControlEnabled(value) => Se::Hub(Hb::HubRemoteControlEnabled(value)),
+        Edit::HubPublicRemoteControlEnabled(value) => {
+            Se::Hub(Hb::HubPublicRemoteControlEnabled(value))
+        }
         Edit::TracingEnabled(value) => Se::System(Sy::TracingEnabled(value)),
         Edit::AutoCheckUpdates(value) => Se::System(Sy::AutoCheckUpdates(value)),
         Edit::MinimizeToTray(value) => Se::System(Sy::MinimizeToTray(value)),

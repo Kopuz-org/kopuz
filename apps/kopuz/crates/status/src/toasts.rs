@@ -104,6 +104,26 @@ impl Toasts {
         }
         let id = notice.id();
         let message = notice.message.clone();
+        if notice.kind.as_deref() == Some("spotify_pairing") {
+            let toast = Notification::info(message)
+                .title(t("spotify_pairing_title"))
+                .autohide(false)
+                .id1::<Toast>(ElementId::from(id))
+                .action(|_, _, cx| {
+                    components::phone::touch_height(
+                        Button::new("cancel-pairing")
+                            .ghost()
+                            .xsmall()
+                            .label(t("cancel"))
+                            .on_click(|_, _, cx| {
+                                PlayerModel::global(cx).update(cx, |player, cx| player.stop(cx))
+                            }),
+                        cx,
+                    )
+                });
+            window.push_notification(toast, cx);
+            return;
+        }
         let toast = match notice.level {
             // An error that fades in five seconds is one nobody read.
             NoticeLevel::Error => Notification::error(message).autohide(false),

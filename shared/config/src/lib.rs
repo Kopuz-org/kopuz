@@ -948,6 +948,7 @@ pub struct Ui {
     #[serde(default)]
     #[garde(skip)]
     pub custom_themes: HashMap<String, CustomTheme>,
+    /// Language code; "auto" follows the system locale and falls back to English.
     #[serde(default = "default_language")]
     #[garde(skip)]
     pub language: String,
@@ -1226,7 +1227,16 @@ impl Default for Spotify {
     }
 }
 
-pub const DEFAULT_HUB_URL: &str = "https://kopuz.moe";
+pub const DEFAULT_HUB_URL: &str = "https://public-sync.kopuz.moe";
+
+pub fn is_public_hub(value: &str) -> bool {
+    let value = value.trim();
+    value.is_empty()
+        || url::Url::parse(value).is_ok_and(|url| {
+            url.host_str()
+                .is_some_and(|host| host.trim_end_matches('.') == "public-sync.kopuz.moe")
+        })
+}
 
 fn default_hub_url() -> String {
     DEFAULT_HUB_URL.to_string()
@@ -1235,7 +1245,6 @@ fn default_hub_url() -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, garde::Validate)]
 #[serde(default)]
 pub struct Hub {
-    /// Kopuzer hub gRPC base URL (defaults to `https://kopuz.moe`; override for self-hosted hubs).
     #[serde(default = "default_hub_url")]
     #[garde(custom(http_url))]
     pub hub_url: String,
@@ -1247,6 +1256,18 @@ pub struct Hub {
     #[serde(default = "default_true")]
     #[garde(skip)]
     pub hub_remote_control_enabled: bool,
+    #[garde(skip)]
+    pub hub_public_remote_control_enabled: bool,
+}
+
+impl Hub {
+    pub fn remote_control_enabled(&self) -> bool {
+        if is_public_hub(&self.hub_url) {
+            self.hub_public_remote_control_enabled
+        } else {
+            self.hub_remote_control_enabled
+        }
+    }
 }
 
 impl Default for Hub {
@@ -1255,6 +1276,7 @@ impl Default for Hub {
             hub_url: default_hub_url(),
             hub_sync_enabled: true,
             hub_remote_control_enabled: true,
+            hub_public_remote_control_enabled: false,
         }
     }
 }
@@ -1407,7 +1429,7 @@ fn default_crossfade_seconds() -> u8 {
 }
 
 fn default_language() -> String {
-    "en".to_string()
+    "auto".to_string()
 }
 
 /// Slider bound for `lyrics_offset_ms`; also enforced here since config files
@@ -1449,6 +1471,28 @@ mod tests {
         EqualizerSettings, ReplayGainInfo, ReplayGainMode, ReplayGainSettings, Settings,
         SettingsLayout, loudness_gain,
     };
+
+    #[test]
+    fn hosted_remote_control_requires_a_separate_opt_in() {
+        let mut hub = super::Hub::default();
+        assert_eq!(hub.hub_url, "https://public-sync.kopuz.moe");
+        assert!(hub.hub_sync_enabled);
+        for url in [
+            super::DEFAULT_HUB_URL,
+            "",
+            "https://PUBLIC-SYNC.KOPUZ.MOE:443/",
+            "https://public-sync.kopuz.moe./grpc",
+        ] {
+            hub.hub_url = url.into();
+            assert!(!hub.remote_control_enabled());
+        }
+        hub.hub_public_remote_control_enabled = true;
+        assert!(hub.remote_control_enabled());
+        hub.hub_url = "https://public-sync.kopuz.moe.example.org".into();
+        assert!(hub.remote_control_enabled());
+        hub.hub_remote_control_enabled = false;
+        assert!(!hub.remote_control_enabled());
+    }
 
     #[test]
     fn a_settings_file_that_still_turns_on_musixmatch_loads() {

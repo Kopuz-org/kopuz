@@ -27,7 +27,7 @@
   freetype,
 }:
 let
-  kopuzPkg = self.packages.${stdenv.hostPlatform.system}.kopuz-legacy;
+  kopuzPkg = self.packages.${stdenv.hostPlatform.system}.default;
   # What the GPUI frontend links and dlopens.
   gpuiLibs = [
     wayland

@@ -9,9 +9,9 @@ use crate::ytmusic::tracking::{self, Watch};
 use crate::ytmusic::{SessionCheck, YouTubeMusicClient, innertube, player};
 
 use super::{
-    AlbumType, ArtistLookup, ArtistView, AuthOutcome, Capabilities, CatalogPageEntry, Check,
-    FavoritesPage, FavoritesSync, LibraryActions, MediaSource, PlaylistDetails, PlaylistMeta,
-    PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RemoteAlbum, SearchFilterEntry,
+    AddProgress, AlbumType, ArtistLookup, ArtistView, AuthOutcome, Capabilities, CatalogPageEntry,
+    Check, FavoritesPage, FavoritesSync, LibraryActions, MediaSource, PlaylistDetails,
+    PlaylistMeta, PlaylistOps, PlaylistPage, RadioPage, RadioSeeds, RemoteAlbum, SearchFilterEntry,
     SourceAccount, SourceError, StreamInfo, VideoStream, mirror_added, mirror_created,
 };
 use crate::ytmusic::browse::{
@@ -146,28 +146,40 @@ impl MediaSource for YtSource {
         if item_ref.trim().is_empty() {
             return Err(SourceError::InvalidInput("nothing to rate".into()));
         }
-        Ok(self.client.rate(item_ref, rating).await?)
+        self.client
+            .rate(item_ref, rating)
+            .await
+            .map_err(session_error)
     }
 
     async fn follow(&self, artist_ref: &str, follow: bool) -> Result<(), SourceError> {
         if !artist_ref.starts_with("UC") {
             return Err(SourceError::InvalidInput("not a channel to follow".into()));
         }
-        Ok(self.client.subscribe(artist_ref, follow).await?)
+        self.client
+            .subscribe(artist_ref, follow)
+            .await
+            .map_err(session_error)
     }
 
     async fn save(&self, item_ref: &str, saved: bool) -> Result<(), SourceError> {
         if item_ref.trim().is_empty() {
             return Err(SourceError::InvalidInput("nothing to save".into()));
         }
-        Ok(self.client.save(item_ref, saved).await?)
+        self.client
+            .save(item_ref, saved)
+            .await
+            .map_err(session_error)
     }
 
     async fn remove_from_history(&self, token: &str) -> Result<(), SourceError> {
         if token.trim().is_empty() {
             return Err(SourceError::InvalidInput("no history token".into()));
         }
-        Ok(self.client.remove_from_history(token).await?)
+        self.client
+            .remove_from_history(token)
+            .await
+            .map_err(session_error)
     }
 
     async fn edit_playlist(
@@ -180,15 +192,15 @@ impl MediaSource for YtSource {
                 "Liked Music cannot be edited".into(),
             ));
         }
-        Ok(self
-            .client
+        self.client
             .edit_playlist(
                 playlist_id,
                 details.name.as_deref(),
                 details.description.as_deref(),
                 details.privacy,
             )
-            .await?)
+            .await
+            .map_err(session_error)
     }
 
     /// An owned playlist is deleted; a saved one is only taken out of the library.
@@ -203,11 +215,15 @@ impl MediaSource for YtSource {
             SourceError::Backend("YouTube Music sent no header for the playlist".into())
         })?;
         if header.privacy.is_some() {
-            self.client.delete_playlist(playlist_id).await?;
+            self.client
+                .delete_playlist(playlist_id)
+                .await
+                .map_err(session_error)?;
         } else {
             self.client
                 .save(&crate::ytmusic::actions::playlist_ref(playlist_id), false)
-                .await?;
+                .await
+                .map_err(session_error)?;
         }
         Ok(())
     }
@@ -219,7 +235,7 @@ impl MediaSource for YtSource {
         self.client
             .dislike_video(item_id)
             .await
-            .map_err(SourceError::from)
+            .map_err(session_error)
     }
 
     async fn accounts(&self) -> Result<Vec<SourceAccount>, SourceError> {
@@ -599,34 +615,43 @@ impl MediaSource for YtSource {
         playlist_id: &str,
         item_refs: &[String],
     ) -> Result<Vec<String>, SourceError> {
+        self.add_to_playlist_from(playlist_id, item_refs, &mut AddProgress::default())
+            .await
+    }
+
+    async fn add_to_playlist_from(
+        &self,
+        playlist_id: &str,
+        item_refs: &[String],
+        progress: &mut AddProgress,
+    ) -> Result<Vec<String>, SourceError> {
         // Adding to Liked Music IS liking, so it goes through the favorite path
         // rather than a playlist mutation YT would reject. The local row is
         // written clean, not dirty — the push already happened here, and a dirty
         // row would have the reconciler push it a second time.
-        if playlist_id == LIKED_MUSIC_ID {
-            let sid = self.source.as_str();
-            let mut added = Vec::new();
-            for id in item_refs {
-                if self.push_favorite(id, true).await.is_err() {
-                    continue;
-                }
-                if self.db.set_favorite(sid, id, true).await.is_ok() {
-                    let _ = self.db.clear_favorite_dirty(sid, id).await;
-                    added.push(id.clone());
-                }
+        let liked = playlist_id == LIKED_MUSIC_ID;
+        let sid = self.source.as_str();
+        let (added, stopped) = add_each(item_refs, &mut progress.done, |id| async move {
+            if !liked {
+                return self
+                    .client
+                    .add_to_playlist(playlist_id, id)
+                    .await
+                    .map(|()| true)
+                    .map_err(session_error);
             }
-            return mirror_added(&self.db, &self.source, LIKED_MUSIC_ID, &added)
-                .await
-                .map(|()| added);
-        }
-        let mut added = Vec::new();
-        for id in item_refs {
-            if self.client.add_to_playlist(playlist_id, id).await.is_ok() {
-                added.push(id.clone());
+            self.push_favorite(id, true).await?;
+            if self.db.set_favorite(sid, id, true).await.is_err() {
+                return Ok(false);
             }
-        }
-        mirror_added(&self.db, &self.source, playlist_id, &added).await?;
-        Ok(added)
+            let _ = self.db.clear_favorite_dirty(sid, id).await;
+            Ok(true)
+        })
+        .await;
+        let mut landed = std::mem::take(&mut progress.unmirrored);
+        landed.extend(added);
+        let mirrored = mirror_added(&self.db, &self.source, playlist_id, &landed).await;
+        settle_add(mirrored, stopped, landed, progress)
     }
 
     async fn create_playlist(
@@ -635,7 +660,11 @@ impl MediaSource for YtSource {
         item_refs: &[String],
     ) -> Result<String, SourceError> {
         let refs: Vec<&str> = item_refs.iter().map(String::as_str).collect();
-        let id = self.client.create_playlist(name, &refs).await?;
+        let id = self
+            .client
+            .create_playlist(name, &refs)
+            .await
+            .map_err(session_error)?;
         mirror_created(&self.db, &self.source, &id, name, item_refs).await?;
         Ok(id)
     }
@@ -665,7 +694,10 @@ impl MediaSource for YtSource {
                 .await
                 .map_err(SourceError::from);
         }
-        self.client.remove_from_playlist(playlist_id, &vid).await?;
+        self.client
+            .remove_from_playlist(playlist_id, &vid)
+            .await
+            .map_err(session_error)?;
         self.remove_playlist_entry(playlist_id, position).await
     }
 
@@ -839,7 +871,7 @@ impl MediaSource for YtSource {
         } else {
             self.client.unlike_video(item_id).await
         }
-        .map_err(SourceError::from)
+        .map_err(session_error)
     }
 
     async fn fetch_playlists(&self) -> Result<Vec<PlaylistMeta>, SourceError> {
@@ -925,6 +957,54 @@ impl MediaSource for YtSource {
 }
 
 /// A signed-out answer is an expired session, which the daemon recovers and retries.
+/// Sends each ref left in `item_refs` through `add`, which says whether it
+/// landed. A ref YouTube refuses is skipped; a refused session stops the batch
+/// with `done` on that ref, so the retry starts there.
+async fn add_each<'a, F, Fut>(
+    item_refs: &'a [String],
+    done: &mut usize,
+    mut add: F,
+) -> (Vec<String>, Option<SourceError>)
+where
+    F: FnMut(&'a str) -> Fut,
+    Fut: std::future::Future<Output = Result<bool, SourceError>>,
+{
+    let mut added = Vec::new();
+    for id in item_refs.get(*done..).unwrap_or_default() {
+        match add(id).await {
+            Ok(true) => added.push(id.clone()),
+            Ok(false) => {}
+            Err(SourceError::Auth) => return (added, Some(SourceError::Auth)),
+            Err(error) => {
+                tracing::debug!(%error, item = %id, "YouTube Music did not add a playlist item")
+            }
+        }
+        *done += 1;
+    }
+    (added, None)
+}
+
+/// A refused session decides the answer even when the cache write failed too,
+/// since only that answer gets the session recovered and the add retried; the
+/// refs that landed are then kept for the retry to record.
+fn settle_add(
+    mirrored: Result<(), SourceError>,
+    stopped: Option<SourceError>,
+    landed: Vec<String>,
+    progress: &mut AddProgress,
+) -> Result<Vec<String>, SourceError> {
+    match (mirrored, stopped) {
+        (Ok(()), None) => Ok(landed),
+        (Ok(()), Some(stopped)) => Err(stopped),
+        (Err(error), None) => Err(error),
+        (Err(error), Some(stopped)) => {
+            tracing::warn!(%error, count = landed.len(), "recording added playlist items failed; the retry records them");
+            progress.unmirrored = landed;
+            Err(stopped)
+        }
+    }
+}
+
 fn session_error(error: String) -> SourceError {
     if error == innertube::SIGNED_OUT {
         SourceError::Auth
@@ -1090,6 +1170,77 @@ mod tests {
             mix_ids(&page),
             ["RDTMAK5uy_lr0LWzGrq6FU9GIxWvFHTRPQD2LHMqlFA"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_batch_stopped_by_a_refused_session_resumes_where_it_stopped() {
+        let refs: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let sent = Mutex::new(Vec::new());
+        let mut session_alive = false;
+        let mut done = 0;
+        let add = |alive: bool| {
+            let sent = &sent;
+            move |id: &str| {
+                sent.lock().unwrap().push(id.to_string());
+                let answer = match id {
+                    "b" => Ok(false),
+                    "c" if !alive => Err(SourceError::Auth),
+                    _ => Ok(true),
+                };
+                async move { answer }
+            }
+        };
+
+        let (added, stopped) = add_each(&refs, &mut done, add(session_alive)).await;
+        assert_eq!(added, ["a"]);
+        assert!(matches!(stopped, Some(SourceError::Auth)));
+        assert_eq!(done, 2, "the refused ref is the first one left");
+
+        session_alive = true;
+        let (added, stopped) = add_each(&refs, &mut done, add(session_alive)).await;
+        assert_eq!(added, ["c", "d"]);
+        assert!(stopped.is_none());
+        assert_eq!(done, 4);
+        assert_eq!(*sent.lock().unwrap(), ["a", "b", "c", "c", "d"]);
+    }
+
+    #[test]
+    fn a_refused_session_outranks_a_failed_cache_write() {
+        let landed = vec!["a".to_string()];
+        let mut progress = AddProgress::default();
+        let refused = settle_add(
+            Err(SourceError::Backend("disk full".into())),
+            Some(SourceError::Auth),
+            landed.clone(),
+            &mut progress,
+        );
+        assert!(matches!(refused, Err(SourceError::Auth)));
+        assert_eq!(progress.unmirrored, landed, "the retry records what landed");
+
+        let mut progress = AddProgress::default();
+        let failed = settle_add(
+            Err(SourceError::Backend("disk full".into())),
+            None,
+            landed.clone(),
+            &mut progress,
+        );
+        assert!(matches!(failed, Err(SourceError::Backend(_))));
+        assert!(progress.unmirrored.is_empty());
+
+        let done = settle_add(Ok(()), None, landed.clone(), &mut progress);
+        assert_eq!(done.expect("added"), landed);
+    }
+
+    #[test]
+    fn a_write_refused_with_401_asks_for_the_session_to_be_recovered() {
+        let refused =
+            crate::ytmusic::mutations::refused("like/like", reqwest::StatusCode::UNAUTHORIZED);
+        assert!(matches!(session_error(refused), SourceError::Auth));
+        let other = crate::ytmusic::mutations::refused(
+            "like/like",
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+        );
+        assert!(matches!(session_error(other), SourceError::Backend(_)));
     }
 
     #[tokio::test]

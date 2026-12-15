@@ -107,6 +107,7 @@ impl Player {
                     SinkEvent::DeviceLost => ActorMsg::DeviceError { device_lost: true },
                     SinkEvent::StreamStalled => ActorMsg::DeviceError { device_lost: false },
                     SinkEvent::DefaultDeviceChanged => ActorMsg::DefaultDeviceChanged,
+                    SinkEvent::Rerouted => ActorMsg::Rerouted,
                 };
                 let _ = tx.send(msg);
             })
@@ -307,6 +308,27 @@ impl Player {
         self.engine.send(Command::SetOutputDevice(device));
     }
 
+    /// The link a target sink is built with, before it is handed over by [`Self::play_on`].
+    pub fn target_link(&self) -> crate::engine::TargetLink {
+        self.engine.target_link()
+    }
+
+    /// Send the output to a target away from this machine; it reports its loss through `link`.
+    pub fn play_on(
+        &self,
+        link: &crate::engine::TargetLink,
+        sink: Box<dyn crate::engine::AudioSink>,
+    ) {
+        self.engine.send(Command::PlayOn {
+            target: link.clone(),
+            sink,
+        });
+    }
+
+    pub fn play_here(&self) {
+        self.engine.send(Command::PlayHere);
+    }
+
     /// Hold the chosen ALSA device's hardware path alone at each track's rate, or share it again.
     pub fn set_exclusive_output(&self, exclusive: bool) {
         self.engine.send(Command::SetExclusiveOutput(exclusive));
@@ -356,6 +378,11 @@ impl Player {
     /// How far the position clock runs ahead of the speakers.
     pub fn output_latency(&self) -> Duration {
         self.status().output_latency()
+    }
+
+    /// The device audio goes to now; [`crate::engine::Event::OutputChanged`] marks a move.
+    pub fn output_route(&self) -> Option<crate::output::OutputRoute> {
+        self.status().output().cloned()
     }
 
     /// The outgoing (fading) session's live position during a crossfade, if one

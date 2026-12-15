@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
-# The app itself; main.rs runs it on the desktop, mobile/kopuz-android on Android.
+# The app itself; main.rs runs it.
 [lib]
 name = "kopuz_app"
 path = "src/lib.rs"
@@ -32,7 +32,8 @@ license-file = "../../LICENSE"
 icons = ["../../assets/logo.png", "../../assets/app.ico"]
 # Where "Listen on Kopuz" links land: the website hands the Discord button to kopuz://j/.
 deep-link-protocols = [{ schemes = ["kopuz"] }]
-# The app spawns kopuzd from its own directory, so both land side by side in every format.
+# The app spawns kopuzd from its own directory, so both land side by side in every format;
+# on macOS scripts/macos-daemon-helper.sh then moves kopuzd into a helper app.
 binaries = [
   { path = "kopuz", main = true },
   { path = "kopuzd" },

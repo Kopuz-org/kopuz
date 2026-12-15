@@ -314,6 +314,11 @@ pub async fn execute(
                 "speed": state.rate(),
                 "queue_length": state.queue.length,
                 "track": state.track.map(|track| format!("{} — {}", track.artist, track.title)),
+                "output": state.output.map(|output| json!({
+                    "name": output.name,
+                    "kind": format!("{:?}", output.kind).to_lowercase(),
+                    "system_default": output.system_default,
+                })),
             }))
         }
         Command::Play { keys, next, append } => {

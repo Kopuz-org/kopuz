@@ -55,10 +55,18 @@ pub(crate) enum ActorMsg {
     /// The OS default output changed; migrate unless that would kill a live
     /// (non-seekable) stream.
     DefaultDeviceChanged,
+    /// The backend already moved the stream; only the route it reports is stale.
+    Rerouted,
+    /// A target sink stopped taking audio; ignored unless `target` still holds the output.
+    TargetLost {
+        target: u64,
+        message: String,
+    },
 }
 
 pub struct EngineHandle {
     tx: Sender<ActorMsg>,
+    next_target: AtomicU64,
     status: Arc<ArcSwap<EngineStatus>>,
     meter: Arc<crate::meter::AudioMeter>,
     join: Option<std::thread::JoinHandle<()>>,
@@ -102,6 +110,7 @@ impl EngineHandle {
         match init_rx.recv() {
             Ok(Ok(())) => Ok(Self {
                 tx,
+                next_target: AtomicU64::new(1),
                 status,
                 meter,
                 join: Some(join),
@@ -113,6 +122,12 @@ impl EngineHandle {
 
     pub fn send(&self, command: Command) {
         let _ = self.tx.send(ActorMsg::Cmd(command));
+    }
+
+    /// A fresh link for the next target sink; a loss reported through an older one is ignored.
+    pub fn target_link(&self) -> super::TargetLink {
+        let id = self.next_target.fetch_add(1, Ordering::Relaxed);
+        super::TargetLink::new(id, self.tx.clone())
     }
 
     pub fn status(&self) -> Arc<EngineStatus> {
@@ -270,6 +285,9 @@ struct Actor {
     rx: Receiver<ActorMsg>,
     self_tx: Sender<ActorMsg>,
     sink: Box<dyn AudioSink>,
+    /// This machine's sink, closed and set aside while `target` holds the output.
+    parked: Option<Box<dyn AudioSink>>,
+    target: Option<u64>,
     status: Arc<ArcSwap<EngineStatus>>,
     /// Event subscribers. Multiple consumers may subscribe (the UI pump plus,
     /// e.g., a future MPRIS or presence hook); a sender whose receiver has been
@@ -291,6 +309,9 @@ struct Actor {
 
     current: Option<Session>,
     pending: Option<Pending>,
+    /// A target was lost while `pending` loaded, with device changes set to
+    /// pause: it starts paused instead of aloud through this machine.
+    hold_pending: bool,
     /// The outgoing crossfade session, kept whole (not just its worker) so a
     /// seek mid-fade can cancel the fade and resume it in place. Its consumer
     /// lives in the RT callback until the fade completes or is killed.
@@ -302,6 +323,8 @@ struct Actor {
     /// not stall the actor.
     graveyard: Vec<std::thread::JoinHandle<()>>,
     last_phase: Phase,
+    /// The route last published, so a device change is announced once.
+    output: Option<Arc<crate::output::OutputRoute>>,
     last_token: u64,
     last_position_emitted: Option<(u64, u64)>,
     last_output_rebuild: Option<Instant>,
@@ -332,6 +355,8 @@ impl Actor {
             rx,
             self_tx,
             sink,
+            parked: None,
+            target: None,
             status,
             events: Vec::new(),
             volume: Arc::new(AtomicU32::new(super::rt::volume_bits(1.0))),
@@ -346,10 +371,12 @@ impl Actor {
             retire_rx: None,
             current: None,
             pending: None,
+            hold_pending: false,
             fading: None,
             queued: None,
             graveyard: Vec::new(),
             last_phase: Phase::Idle,
+            output: None,
             last_token: 0,
             last_position_emitted: None,
             last_output_rebuild: None,
@@ -366,6 +393,7 @@ impl Actor {
         if let Err(e) = self.open_output(None) {
             tracing::error!(error = %e, "failed to open initial output stream");
         }
+        self.publish();
 
         while !self.shutting_down {
             if self.is_idle() {
@@ -403,7 +431,34 @@ impl Actor {
         match msg {
             ActorMsg::Cmd(cmd) => self.handle_command(cmd),
             ActorMsg::Worker(msg) => self.handle_worker(msg),
-            ActorMsg::DeviceError { device_lost } => self.handle_device_error(device_lost),
+            // The parked local stream can still report errors; a target holds the output.
+            ActorMsg::DeviceError { .. } if self.target.is_some() => {}
+            ActorMsg::DeviceError { device_lost } => {
+                self.handle_device_error(device_lost, false);
+            }
+            ActorMsg::Rerouted => {
+                self.sink.refresh_route();
+                self.publish();
+            }
+            ActorMsg::TargetLost { target, message } => {
+                if self.target == Some(target) {
+                    tracing::warn!(%message, "output target lost; playing here again");
+                    // Losing the speaker is a device change: the pause preference
+                    // keeps playback from carrying on aloud through this machine.
+                    if self.device_change_behavior == config::DeviceChangeBehavior::Pause {
+                        if self.current.is_some() {
+                            if !self.paused.swap(true, Ordering::Relaxed) {
+                                self.sink.pause();
+                            }
+                        } else if self.pending.is_some() {
+                            self.hold_pending = true;
+                        }
+                    }
+                    self.play_here();
+                    self.emit(Event::TargetLost { target, message });
+                }
+            }
+            ActorMsg::DefaultDeviceChanged if self.target.is_some() => {}
             ActorMsg::DefaultDeviceChanged => {
                 // Radio can't re-seek onto a rebuilt stream; playing on the old
                 // (still-working) device beats stopping.
@@ -413,7 +468,7 @@ impl Actor {
                     );
                     return;
                 }
-                self.handle_device_error(true);
+                self.handle_device_error(true, false);
             }
         }
     }
@@ -435,6 +490,7 @@ impl Actor {
                 self.publish();
             }
             Command::Resume => {
+                self.hold_pending = false;
                 self.paused.store(false, Ordering::Relaxed);
                 if let Err(e) = self.sink.play() {
                     tracing::warn!(error = %e, "failed to resume output stream");
@@ -520,21 +576,38 @@ impl Actor {
                 self.sample_rate_mode = mode;
             }
             Command::SetOutputDevice(device) => {
-                self.sink.set_device(device);
-                // The user picked it, so this is not a device change to hold paused on.
-                self.handle_device_error(false);
+                // Picking one of this machine's outputs brings the output home from a target.
+                if let Some(parked) = &mut self.parked {
+                    parked.set_device(device);
+                    self.play_here();
+                } else {
+                    self.sink.set_device(device);
+                    // The user picked it, so this is not a device change to hold paused on.
+                    self.handle_device_error(false, false);
+                }
             }
-            Command::SetExclusiveOutput(exclusive) => {
-                self.sink.set_exclusive(exclusive);
-                self.handle_device_error(false);
-            }
+            Command::SetExclusiveOutput(exclusive) => match &mut self.parked {
+                Some(parked) => parked.set_exclusive(exclusive),
+                None => {
+                    self.sink.set_exclusive(exclusive);
+                    self.handle_device_error(false, false);
+                }
+            },
+            Command::PlayOn { target, sink } => self.play_on(target, sink),
+            Command::PlayHere => self.play_here(),
             Command::SetDuration(duration) => {
                 if let Some(current) = &mut self.current {
                     current.duration = duration;
                 }
                 self.publish();
             }
-            Command::Subscribe(tx) => self.events.push(tx),
+            Command::Subscribe(tx) => {
+                // The route was announced when the output first opened, which can precede any subscriber.
+                if self.output.is_some() {
+                    let _ = tx.send(Event::OutputChanged);
+                }
+                self.events.push(tx);
+            }
             Command::Shutdown => self.shutting_down = true,
         }
     }
@@ -543,6 +616,8 @@ impl Actor {
     /// closed, no error) and the detached worker exits on its own — never join
     /// a live worker here, it may be stuck in network I/O.
     fn discard_pending(&mut self) {
+        // The hold was for that load; one asked for after the loss is a choice to play.
+        self.hold_pending = false;
         if let Some(old) = self.pending.take() {
             drop(old.reply);
             self.graveyard.push(old.plan.worker.join);
@@ -761,11 +836,15 @@ impl Actor {
                 self.publish();
             }
         }
+        self.hold_pending = false;
     }
 
     /// Stop and detach a worker whose session never started.
     fn abort_start(&mut self, worker: WorkerHandle, error: String) -> String {
         self.retire_worker(worker);
+        if self.current.is_some() && self.sink.config().is_none() {
+            self.handle_stop(false);
+        }
         error
     }
 
@@ -796,6 +875,8 @@ impl Actor {
             Transition::Crossfade(fade) if !fade.is_zero() => Some(fade),
             _ => None,
         };
+        let paused = self.paused.load(Ordering::Relaxed);
+        let honor_pause = paused && (fade.is_some() || transition == Transition::Gapless);
         // Crossfade needs a live, audible outgoing session and an open stream.
         // The fade runs at the LIVE config — the incoming worker resamples to it
         // — so a source-rate mismatch (YT mixes 48kHz Opus and 44.1kHz AAC
@@ -806,7 +887,7 @@ impl Actor {
         // so the invariant ("a fade has an outgoing") is local.
         let live_config = self.sink.config();
         let outgoing = fade
-            .filter(|_| !self.paused.load(Ordering::Relaxed) && self.rt_tx.is_some())
+            .filter(|_| !paused && self.rt_tx.is_some())
             .and_then(|fade| Some((fade, live_config?)))
             .and_then(|(fade, config)| {
                 self.current
@@ -859,7 +940,7 @@ impl Actor {
                 Ok(config) => config,
                 Err(e) => return Err(self.abort_start(worker, e)),
             };
-            if (self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
+            if (paused || self.sink.config() != Some(desired_config) || self.rt_tx.is_none())
                 && let Err(e) = self.open_output(desired_rate)
             {
                 return Err(self.abort_start(worker, e));
@@ -873,18 +954,6 @@ impl Actor {
             }
             self.stop_fading();
 
-            // A load un-pauses, including the device — a paused stream would
-            // play the new track silently. Exception: a crossfade that fell
-            // back *because* the user is paused honors the pause instead of
-            // blasting the next track through it; it starts on Resume.
-            let honor_pause = (fade.is_some() || transition == Transition::Gapless)
-                && self.paused.load(Ordering::Relaxed);
-            if !honor_pause {
-                self.paused.store(false, Ordering::Relaxed);
-                if let Err(e) = self.sink.play() {
-                    tracing::warn!(error = %e, "failed to start output stream");
-                }
-            }
             (config, None, false)
         };
 
@@ -962,6 +1031,17 @@ impl Actor {
             });
             self.current = Some(session);
             self.last_token = token;
+            if honor_pause {
+                self.sink.pause();
+            } else if std::mem::take(&mut self.hold_pending) {
+                self.paused.store(true, Ordering::Relaxed);
+                self.sink.pause();
+            } else if !crossfaded {
+                self.paused.store(false, Ordering::Relaxed);
+                if let Err(e) = self.sink.play() {
+                    tracing::warn!(error = %e, "failed to start output stream");
+                }
+            }
         }
         Ok(LoadOutcome {
             crossfaded,
@@ -1297,17 +1377,71 @@ impl Actor {
             self.retire_session(current);
         }
         self.stop_fading();
-        self.send_rt(RtCmd::DropAll);
-        self.paused.store(false, Ordering::Relaxed);
-        if pause_device {
-            self.sink.pause();
+        if self.paused.load(Ordering::Relaxed) {
+            self.close_output();
+        } else {
+            self.send_rt(RtCmd::DropAll);
+            if pause_device {
+                self.sink.pause();
+            }
         }
+        self.paused.store(false, Ordering::Relaxed);
         self.publish();
     }
 
-    /// The output stream died (device unplugged, format lost). Rebuild it and
-    /// resume the current session at its last position via the seek protocol.
-    fn handle_device_error(&mut self, device_lost: bool) {
+    /// The output it was on keeps playing until the target opens, so a
+    /// target that refuses leaves playback where it was.
+    fn play_on(&mut self, link: super::TargetLink, mut sink: Box<dyn AudioSink>) {
+        let target = link.id();
+        // Lost between connecting and now: a loss from here on arrives after the sink is in.
+        if link.is_lost() {
+            sink.close();
+            self.emit(Event::TargetRefused {
+                target,
+                staying: self.target,
+            });
+            return;
+        }
+        let previous = std::mem::replace(&mut self.sink, sink);
+        let previous_target = self.target.replace(target);
+        // A deliberate move is no burst of device errors to debounce.
+        self.last_output_rebuild = None;
+        if self.handle_device_error(false, true) {
+            // Coalesced errors from the stream just parked are not the target's.
+            self.pending_device_rebuild = None;
+            let mut previous = previous;
+            previous.close();
+            if previous_target.is_none() {
+                self.parked = Some(previous);
+            }
+            return;
+        }
+        let mut refused = std::mem::replace(&mut self.sink, previous);
+        refused.close();
+        self.target = previous_target;
+        self.publish();
+        self.emit(Event::TargetRefused {
+            target,
+            staying: previous_target,
+        });
+    }
+
+    fn play_here(&mut self) {
+        let Some(local) = self.parked.take() else {
+            return;
+        };
+        self.target = None;
+        let mut gone = std::mem::replace(&mut self.sink, local);
+        self.last_output_rebuild = None;
+        self.handle_device_error(false, true);
+        gone.close();
+    }
+
+    /// The output stream died (device unplugged, format lost), or is `moving`
+    /// to another sink. Rebuild it and resume the current session at its last
+    /// position via the seek protocol. False when a target refused to open,
+    /// with the session left untouched for `play_on` to hand back.
+    fn handle_device_error(&mut self, device_lost: bool, moving: bool) -> bool {
         // The dead stream's callback can emit a burst of errors; rebuild once.
         // Coalesce rather than drop: a genuine device change arriving inside
         // the window (the same hot-plug produces both signals) must still be
@@ -1318,15 +1452,31 @@ impl Actor {
         {
             self.pending_device_rebuild =
                 Some(self.pending_device_rebuild.unwrap_or(false) | device_lost);
-            return;
+            return true;
         }
         self.pending_device_rebuild = None;
         self.last_output_rebuild = Some(Instant::now());
 
+        let was_playing = self.current.is_some() && !self.paused.load(Ordering::Relaxed);
+        // A move silences the old output while the target opens: nothing it
+        // plays on (or a queued track it moves on to) is heard twice.
+        let held = moving && !self.paused.swap(true, Ordering::Relaxed);
         let position = self.status.load().position();
         let source_rate =
             self.desired_output_rate(self.current.as_ref().and_then(|c| c.source_sample_rate));
 
+        // Opened first, so a target that refuses finds the crossfade and queue as they were.
+        let opened = self.open_output(source_rate);
+        if held {
+            self.paused.store(false, Ordering::Relaxed);
+        }
+        if let Err(e) = &opened
+            && moving
+            && self.target.is_some()
+        {
+            tracing::warn!(error = %e, "the target refused the output");
+            return false;
+        }
         let retired_fading = self.fading.take().map(|fading| {
             let from_token = fading.token;
             self.retire_session(fading);
@@ -1334,24 +1484,34 @@ impl Actor {
         });
         // The rebuilt callback starts without the queued ring; the outgoing
         // session then ends normally and the controller loads the next track.
-        self.drop_queued();
+        // Told before the publish, so the phase reported next is the current track's.
+        if let Some(token) = self.queued.as_ref().map(|queued| queued.token) {
+            self.drop_queued();
+            self.emit(Event::Unqueued { token });
+        }
 
-        let was_playing = self.current.is_some() && !self.paused.load(Ordering::Relaxed);
-
-        match self.open_output(source_rate) {
+        match opened {
             Ok(_) => {
                 let resumable = self.current.as_ref().is_some_and(|c| c.seekable);
                 if resumable {
                     tracing::info!(device_lost, "output stream rebuilt; reseeking in place");
-                    self.handle_seek(position, None, EndGuard::Keep);
+                    self.handle_seek(position, None, EndGuard::Off);
                 } else if let Some(current) = self.current.take() {
                     // Non-seekable (radio): the controller has to re-load.
                     let token = current.token;
                     self.retire_session(current);
-                    self.emit(Event::Error {
-                        token,
-                        message: "output stream lost".to_string().into(),
-                    });
+                    if moving {
+                        // Before the publish reports it idle, so the session still sees what it intended.
+                        self.emit(Event::Interrupted {
+                            token,
+                            resume: was_playing,
+                        });
+                    } else {
+                        self.emit(Event::Error {
+                            token,
+                            message: "output stream lost".to_string().into(),
+                        });
+                    }
                 }
                 // The user chooses whether a device CHANGE keeps playing on the
                 // new output or holds paused there (unplugged headphones
@@ -1392,6 +1552,7 @@ impl Actor {
                 from_token,
             });
         }
+        true
     }
 
     fn tick(&mut self) {
@@ -1403,7 +1564,7 @@ impl Actor {
                 .last_output_rebuild
                 .is_none_or(|at| at.elapsed() >= Duration::from_millis(500))
         {
-            self.handle_device_error(device_lost);
+            self.handle_device_error(device_lost, false);
         }
         self.reap_rt_retired();
         self.start_probed();
@@ -1652,6 +1813,12 @@ impl Actor {
             drift_micros: f.drift.clone(),
         });
         let output_latency_micros = self.sink.output_latency_micros();
+        let route = self.sink.route();
+        let output_changed = route.as_ref() != self.output.as_deref();
+        if output_changed {
+            self.output = route.map(Arc::new);
+        }
+        let output = self.output.clone();
         let status = match &self.current {
             Some(current) => EngineStatus {
                 token: current.token,
@@ -1667,6 +1834,7 @@ impl Actor {
                 sample_rate,
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
+                output,
             },
             None => EngineStatus {
                 token: self.last_token,
@@ -1682,10 +1850,14 @@ impl Actor {
                 sample_rate: 0,
                 speed_permille: self.speed.load(Ordering::Relaxed),
                 output_latency_micros,
+                output,
             },
         };
         self.status.store(Arc::new(status));
 
+        if output_changed {
+            self.emit(Event::OutputChanged);
+        }
         if phase != self.last_phase {
             self.last_phase = phase;
             self.emit(Event::PhaseChanged {
@@ -1776,6 +1948,13 @@ impl Actor {
         Ok(config)
     }
 
+    fn close_output(&mut self) {
+        self.sink.close();
+        self.rt_tx = None;
+        self.retire_rx = None;
+        self.rt_rings_outstanding = 0;
+    }
+
     fn teardown(&mut self) {
         // Detach every remaining worker into the graveyard, then join the lot.
         // A pending probe's cmd channel closes when its handle drops, so it
@@ -1795,9 +1974,10 @@ impl Actor {
         }
         // Closing the sink drops the stream and with it the RT state and any
         // consumers it still owns, unblocking workers stuck on full rings.
-        self.sink.close();
-        self.rt_tx = None;
-        self.retire_rx = None;
+        self.close_output();
+        if let Some(parked) = &mut self.parked {
+            parked.close();
+        }
 
         let joins = std::mem::take(&mut self.graveyard);
         for join in joins {

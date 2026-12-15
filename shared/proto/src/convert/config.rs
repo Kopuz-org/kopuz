@@ -468,6 +468,7 @@ pub fn config_to_proto(value: &config::Settings) -> Config {
         hub_url: Some(hub.hub_url.clone()),
         hub_sync_enabled: Some(hub.hub_sync_enabled),
         hub_remote_control_enabled: Some(hub.hub_remote_control_enabled),
+        hub_public_remote_control_enabled: Some(hub.hub_public_remote_control_enabled),
     }
 }
 
@@ -568,6 +569,9 @@ pub fn config_from_proto(value: &Config) -> config::Settings {
                 .unwrap_or_else(|| config::DEFAULT_HUB_URL.to_string()),
             hub_sync_enabled: value.hub_sync_enabled.unwrap_or(true),
             hub_remote_control_enabled: value.hub_remote_control_enabled.unwrap_or(true),
+            hub_public_remote_control_enabled: value
+                .hub_public_remote_control_enabled
+                .unwrap_or(false),
         },
         system: config::System {
             tracing_enabled: value.tracing_enabled,
@@ -618,6 +622,18 @@ mod tests {
         }
         assert_eq!(ui_style_from_proto(1), config::UiStyle::Normal);
         assert_eq!(ui_style_from_proto(2), config::UiStyle::Vaxry);
+    }
+
+    #[test]
+    fn hosted_remote_control_is_opt_in_even_with_an_older_peer() {
+        let mut settings = config_from_proto(&Config::default());
+        assert!(!settings.hub.remote_control_enabled());
+        settings.hub.hub_public_remote_control_enabled = true;
+        settings.hub.hub_remote_control_enabled = false;
+        let bytes = config_to_proto(&settings).encode_to_vec();
+        let restored = config_from_proto(&Config::decode(bytes.as_slice()).unwrap());
+        assert!(restored.hub.remote_control_enabled());
+        assert!(!restored.hub.hub_remote_control_enabled);
     }
 
     #[test]

@@ -118,6 +118,8 @@ pub struct Record {
 /// The toast channel and the history behind the bell: anything can push, the chrome renders.
 pub struct Notices {
     history: Vec<Record>,
+    /// Active kinded toast ids kept off `history` so `clear()` does not prevent a later `retract`.
+    active_kinds: Vec<(SharedString, SharedString)>,
     unseen: usize,
     _subscriptions: Vec<Subscription>,
 }
@@ -145,6 +147,10 @@ impl Notices {
                 message,
             } = event
             {
+                if code == "spotify_pairing_done" {
+                    this.retract("spotify_pairing", cx);
+                    return;
+                }
                 let text = message.clone().unwrap_or_else(|| match i18n::t(code) {
                     // A code this build has no sentence for reads as a generic failure, not a raw key.
                     said if said == *code => i18n::t_with(
@@ -153,11 +159,16 @@ impl Notices {
                     ),
                     said => said,
                 });
-                this.say(Notice::new(*level, text), cx);
+                let mut notice = Notice::new(*level, text);
+                if code == "spotify_pairing" {
+                    notice = notice.kind("spotify_pairing");
+                }
+                this.say(notice, cx);
             }
         });
         Self {
             history: Vec::new(),
+            active_kinds: Vec::new(),
             unseen: 0,
             _subscriptions: vec![attached, subscription],
         }
@@ -169,14 +180,22 @@ impl Notices {
             .into_iter()
             .partition(|record| record.kind.as_deref() == Some(kind));
         self.history = kept;
-        if gone.is_empty() {
+        let mut ids: Vec<SharedString> = gone.into_iter().map(|record| record.id).collect();
+        let (tracked, remaining): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active_kinds)
+            .into_iter()
+            .partition(|(entry_kind, _)| entry_kind.as_ref() == kind);
+        self.active_kinds = remaining;
+        for (_, id) in tracked {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
             return;
         }
         self.unseen = self.unseen.min(self.history.len());
         crate::notify(cx);
-        cx.emit(Retracted(
-            gone.into_iter().map(|record| record.id).collect(),
-        ));
+        cx.emit(Retracted(ids));
     }
 
     pub fn history(&self) -> &[Record] {
@@ -219,6 +238,15 @@ impl Notices {
 
     fn record(&mut self, notice: &Notice, cx: &mut Context<Self>) {
         let id = notice.id();
+        if let Some(kind) = notice.kind.clone()
+            && matches!(kind.as_ref(), DAEMON_GONE | "spotify_pairing")
+            && !self
+                .active_kinds
+                .iter()
+                .any(|(k, existing)| k == &kind && existing == &id)
+        {
+            self.active_kinds.push((kind, id.clone()));
+        }
         let repeats = match self.history.iter().position(|record| record.id == id) {
             Some(index) => self.history.remove(index).repeats + 1,
             None => 1,

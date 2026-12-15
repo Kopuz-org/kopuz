@@ -116,7 +116,19 @@ where
         .try_lock()
         .map_err(|_| api::ApiError::internal("Finish the open sign-in window first"))?;
     let _close = CloseOnDrop;
-    run_browser_with(player::systemint::login_open, wait_for_close, flow).await
+    run_browser_with(open_on_os_thread, wait_for_close, flow).await
+}
+
+/// The plugin asks from its wasm fiber stack, and ART kills the process for JNI made off a real thread's stack.
+#[cfg(target_os = "android")]
+fn open_on_os_thread(url: &str) -> Result<(), String> {
+    let url = url.to_owned();
+    std::thread::Builder::new()
+        .name("kopuz-signin".into())
+        .spawn(move || player::systemint::login_open(&url))
+        .map_err(|error| error.to_string())?
+        .join()
+        .map_err(|_| "Could not open the sign-in WebView".to_string())?
 }
 
 #[cfg(any(target_os = "android", test))]

@@ -1,13 +1,17 @@
 //! Spotify as a playback sink.
 //!
 //! Spotify does not hand out decodable audio, so it plays itself: either in a
-//! browser tab running the Web Playback SDK, or on a Connect device the
-//! account already owns. Both are driven from here, because both need the
-//! account's token and one of them spawns a browser.
+//! browser tab running the Web Playback SDK, via Soloist, or on a Connect
+//! device the account already owns. All are driven from here, because they
+//! need the account's token and local playback may spawn a helper or browser.
 //!
 //! It is a sink, not a player. It holds one track, and kopuz's queue decides
 //! what follows: an end-of-track report advances the session, which loads the
 //! next track into whichever of the engine and this can play it.
+//!
+//! Android has no browser that runs the SDK, so there the phone's own Spotify
+//! app is the Connect device and the browser host is never built.
+#![cfg_attr(target_os = "android", allow(dead_code))]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,6 +19,7 @@ use std::time::{Duration, Instant};
 use api::{ApiError, ExternalDevice};
 use reader::Track;
 use server::spotify::host::{HostEvent, SpotifyHost};
+use server::spotify::soloist::{Launcher, Soloist, Updates};
 
 use crate::external::{ExternalPlayer, ExternalReport};
 use crate::session::SessionHandle;
@@ -37,11 +42,21 @@ pub struct SpotifySink {
     me: std::sync::OnceLock<std::sync::Weak<SpotifySink>>,
     session: SessionHandle,
     sources: Arc<SourceService>,
+    launcher: tokio::sync::Mutex<Launcher>,
     state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
+    local: Option<Soloist>,
+    local_identity: Option<(String, Option<String>)>,
+    generation: u64,
+    /// Incremented only on explicit Stop / remote takeover, never on route
+    /// retirement inside `local()` (key rotation or Browser-only override).
+    cancel: u64,
+    volume: Option<f32>,
+    pairing: Option<u64>,
+    last_track: Option<(Track, Option<String>)>,
     host: Option<SpotifyHost>,
     starting: bool,
     /// The tab has had its play gesture; before that the SDK refuses to start.
@@ -79,6 +94,7 @@ impl SpotifySink {
             me: std::sync::OnceLock::new(),
             session,
             sources,
+            launcher: Default::default(),
             state: Mutex::new(State::default()),
         });
         let _ = sink.me.set(Arc::downgrade(&sink));
@@ -95,6 +111,12 @@ impl SpotifySink {
         match self.state.lock() {
             Ok(mut state) => edit(&mut state),
             Err(poisoned) => edit(&mut poisoned.into_inner()),
+        }
+    }
+
+    fn detach(&self) {
+        if let Some(sink) = self.arc() {
+            self.session.detach_external_if(sink);
         }
     }
 
@@ -129,6 +151,7 @@ impl SpotifySink {
                 name: device.name,
                 icon: device_icon(&device.kind),
                 kind: device.kind,
+                output: None,
             })
             .collect())
     }
@@ -138,20 +161,48 @@ impl SpotifySink {
         self: &Arc<Self>,
         device_id: Option<String>,
     ) -> Result<(), ApiError> {
-        let target = self.with_state(|state| {
-            state.chosen = true;
-            state.selected = device_id.clone();
-            device_id.clone().or_else(|| state.device.clone())
-        });
-        self.restart_poll(device_id.is_some());
-        let Some(target) = target else {
-            return Ok(());
-        };
-        let access = self.require_access()?;
-        let playing = self.session.state().phase == api::Phase::Playing;
-        server::spotify::api::transfer_playback(&access, &target, playing)
-            .await
-            .map_err(crate::sources::source_error)
+        let mut launcher = self.launcher.lock().await;
+        if let Some(target) = device_id.as_ref() {
+            let access = self.require_access()?;
+            let playing = self.session.state().phase == api::Phase::Playing;
+            server::spotify::api::transfer_playback(&access, target, playing)
+                .await
+                .map_err(crate::sources::source_error)?;
+            self.with_state(|state| {
+                state.generation += 1;
+                state.cancel += 1;
+                state.local = None;
+                state.local_identity = None;
+                state.pending_uri = None;
+                state.chosen = true;
+                state.selected = device_id;
+            });
+            self.restart_poll(true);
+        } else {
+            #[cfg(not(target_os = "android"))]
+            {
+                if let Some(local) = self.local(&mut launcher, None).await? {
+                    local.activate().await.map_err(ApiError::internal)?;
+                } else if let Some(target) = self.with_state(|state| state.device.clone()) {
+                    let playing = self.session.state().phase == api::Phase::Playing;
+                    server::spotify::api::transfer_playback(
+                        &self.require_access()?,
+                        &target,
+                        playing,
+                    )
+                    .await
+                    .map_err(crate::sources::source_error)?;
+                }
+            }
+            #[cfg(target_os = "android")]
+            let _ = &mut launcher;
+            self.with_state(|state| {
+                state.chosen = true;
+                state.selected = None;
+            });
+            self.restart_poll(false);
+        }
+        Ok(())
     }
 
     /// Adopt a device that is already playing on its own, which is how a
@@ -226,6 +277,7 @@ impl SpotifySink {
                 completed,
                 device: state.device_id.clone(),
                 cover_url: state.track.as_ref().and_then(|track| track.cover.clone()),
+                route: None,
             });
             if completed {
                 was_playing = false;
@@ -236,6 +288,178 @@ impl SpotifySink {
             last_position = state.progress_ms;
             last_duration = state.duration_ms;
         }
+    }
+
+    async fn local(
+        &self,
+        launcher: &mut Launcher,
+        cancel: Option<u64>,
+    ) -> Result<Option<Soloist>, ApiError> {
+        if !cfg!(target_os = "android")
+            && self
+                .session
+                .settings_watch()
+                .borrow()
+                .spotify
+                .spotify_browser
+                .is_some()
+        {
+            if let Some(local) = self.with_state(|state| {
+                state.generation += 1;
+                state.local_identity = None;
+                state.local.take()
+            }) {
+                let _ = local.pause().await;
+            }
+            return Ok(None);
+        }
+        let sink = self
+            .arc()
+            .ok_or_else(|| ApiError::internal("Spotify player unavailable"))?;
+        let sources = self.session.sources();
+        let id = sources
+            .active
+            .server_id()
+            .ok_or_else(|| ApiError::invalid_input("Select a Spotify source first"))?;
+        let key = self.sources.soloist_key(id).await?;
+        let identity = (id.to_string(), key.clone());
+        let cached = self.with_state(|state| {
+            if state.local_identity.as_ref() == Some(&identity) {
+                return Ok(state.local.clone());
+            }
+            if state.local.is_some() {
+                state.generation += 1;
+                state.local_identity = None;
+                return Err(state.local.take());
+            }
+            Ok(None)
+        });
+        match cached {
+            Ok(Some(local)) => return Ok(Some(local)),
+            Ok(None) => {}
+            Err(Some(stale)) => {
+                let _ = stale.pause().await;
+            }
+            Err(None) => {}
+        }
+        let has_key = key.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+            || std::env::var("SOLOIST_API_KEY")
+                .ok()
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+        let connected = match launcher.connect(id, key).await {
+            Ok(connected) => connected,
+            Err(error) if !has_key => {
+                tracing::debug!(
+                    error,
+                    "opportunistic Soloist probe failed; using browser fallback"
+                );
+                None
+            }
+            Err(error) => return Err(ApiError::internal(error)),
+        };
+        let Some((local, updates)) = connected else {
+            return Ok(None);
+        };
+        let published = self.with_state(|state| {
+            if cancel.is_some_and(|expected| state.cancel != expected) {
+                return None;
+            }
+            state.generation += 1;
+            state.pending_uri = None;
+            state.commanded = None;
+            state.playing_key = None;
+            if let Some(host) = &state.host {
+                host.pause();
+            }
+            state.local = Some(local.clone());
+            state.local_identity = Some(identity);
+            Some(state.generation)
+        });
+        let Some(generation) = published else {
+            let _ = local.pause().await;
+            return Ok(None);
+        };
+        tokio::spawn(sink.pump_local(updates, generation));
+        Ok(Some(local))
+    }
+
+    async fn pump_local(self: Arc<Self>, mut updates: Updates, generation: u64) {
+        if !updates.paired {
+            self.with_state(|state| {
+                if state.generation == generation {
+                    state.pairing = Some(generation);
+                    self.pairing_notice("spotify_pairing");
+                }
+            });
+            let result = updates.wait_for_pairing().await;
+            let current = self.with_state(|state| {
+                if state.pairing == Some(generation) {
+                    state.pairing = None;
+                    self.pairing_notice("spotify_pairing_done");
+                }
+                state.generation == generation
+            });
+            if !current {
+                return;
+            }
+            match result {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    self.fail_local(generation, error);
+                    return;
+                }
+            }
+        }
+        loop {
+            let result = updates.next().await;
+            if !self.with_state(|state| state.generation == generation) {
+                if matches!(result, Ok(Some(_))) {
+                    continue;
+                }
+                return;
+            }
+            match result {
+                Ok(Some(update)) if self.with_state(|state| state.selected.is_none()) => {
+                    self.session.report_external(ExternalReport {
+                        position_ms: update.position_ms,
+                        playing: update.playing,
+                        completed: update.completed,
+                        device: None,
+                        cover_url: update.track.cover.clone(),
+                        track: Some(update.track),
+                        route: Some(generation),
+                    });
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return,
+                Err(error) => {
+                    self.fail_local(generation, error);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn fail_local(&self, generation: u64, error: &str) {
+        self.with_state(|state| {
+            if state.generation == generation {
+                state.local = None;
+                state.local_identity = None;
+                self.notice(error.to_owned());
+                self.detach();
+            }
+        });
+    }
+
+    fn pairing_notice(&self, code: &str) {
+        self.session.emit_event(api::ApiEvent::Notice {
+            level: api::NoticeLevel::Info,
+            code: code.into(),
+            message: None,
+        });
     }
 
     fn report(&self, report: ExternalReport) {
@@ -268,7 +492,8 @@ impl SpotifySink {
             .borrow()
             .spotify
             .spotify_browser
-            .clone();
+            .clone()
+            .filter(|id| id != "browser");
         let sink = self.clone();
         tokio::spawn(async move {
             match SpotifyHost::start(access, browser).await {
@@ -320,8 +545,13 @@ impl SpotifySink {
                         state.commanded = None;
                         state.playing_key = None;
                     });
-                    self.session.detach_external();
+                    if self.with_state(|state| state.local.is_none() && state.selected.is_none()) {
+                        self.session.detach_external();
+                    }
                     break;
+                }
+                _ if self.with_state(|state| state.local.is_some() || state.selected.is_some()) => {
+                    continue;
                 }
                 HostEvent::Media {
                     action,
@@ -336,9 +566,6 @@ impl SpotifySink {
                     ended,
                     ..
                 } => {
-                    if self.with_state(|state| state.selected.is_some()) {
-                        continue;
-                    }
                     if self.stale(track_id.as_deref()) {
                         continue;
                     }
@@ -350,6 +577,7 @@ impl SpotifySink {
                         completed: ended,
                         device: self.with_state(|state| state.device.clone()),
                         cover_url: None,
+                        route: None,
                     });
                 }
                 HostEvent::Error { kind, message } => self.host_error(&kind, message).await,
@@ -393,7 +621,7 @@ impl SpotifySink {
     /// Play whatever was asked for before the tab was ready.
     async fn start_pending(&self) {
         let ready = self.with_state(|state| {
-            if !state.activated {
+            if !state.activated || state.local.is_some() || state.selected.is_some() {
                 return None;
             }
             let device = state.device.clone()?;
@@ -404,6 +632,57 @@ impl SpotifySink {
             return;
         };
         self.start_uri(device, uri).await;
+    }
+
+    /// Android has no Web Playback SDK, so the official Spotify app on the phone
+    /// plays as a Connect device that this follows like any other.
+    #[cfg(target_os = "android")]
+    async fn play_on_phone(&self, uri: String) {
+        let Some(sink) = self.arc() else {
+            return;
+        };
+        let Some(access) = self.access() else {
+            self.notice("Spotify session expired, sign in again from settings.".to_string());
+            return;
+        };
+        let Some(device) = self.phone_device(&access, &uri).await else {
+            sink.session.detach_external();
+            return;
+        };
+        self.with_state(|state| state.selected = Some(device.clone()));
+        sink.restart_poll(true);
+        self.start_uri(device, uri).await;
+    }
+
+    /// The phone's Spotify app as a Connect device, woken in the background
+    /// first and opened on the track only if that registers nothing.
+    #[cfg(target_os = "android")]
+    async fn phone_device(&self, access: &str, uri: &str) -> Option<String> {
+        if let Some(device) = phone_of(access).await {
+            return Some(device);
+        }
+        if !player::systemint::spotify_installed() {
+            self.notice(
+                "Spotify plays through the Spotify app on Android. Install it, sign in, and play the track again."
+                    .to_string(),
+            );
+            return None;
+        }
+        if player::systemint::spotify_wake_quietly()
+            && let Some(device) = await_phone(access, PHONE_QUIET_WAIT).await
+        {
+            return Some(device);
+        }
+        tracing::info!("spotify did not register in the background; opening it");
+        player::systemint::spotify_open(uri);
+        let device = await_phone(access, PHONE_OPEN_WAIT).await;
+        if device.is_none() {
+            self.notice(
+                "The Spotify app did not show up as a device. Open it, sign in with the same account, and play the track again."
+                    .to_string(),
+            );
+        }
+        device
     }
 
     async fn start_uri(&self, device: String, uri: String) {
@@ -543,34 +822,70 @@ impl ExternalPlayer for SpotifySink {
     async fn load(&self, track: &Track, artwork: Option<String>) -> Result<(), ApiError> {
         let key = track.id.key().into_owned();
 
-        if self.with_state(|state| state.playing_key.as_deref() == Some(key.as_str())) {
-            return Ok(());
-        }
+        let mut launcher = self.launcher.lock().await;
         let uri = format!("spotify:track:{key}");
-        self.with_state(|state| state.commanded = Some((key, Instant::now())));
-
+        let cancel = self.with_state(|state| {
+            state.chosen = true;
+            state.last_track = Some((track.clone(), artwork.clone()));
+            state.cancel
+        });
         if let Some(device) = self.with_state(|state| state.selected.clone()) {
-            self.with_state(|state| state.pending_uri = None);
             self.start_uri(device, uri).await;
             return Ok(());
         }
-
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
-            host.set_now_playing(track, artwork.as_deref().unwrap_or_default());
+        #[cfg(target_os = "android")]
+        {
+            let _ = (&mut launcher, artwork, cancel);
+            self.play_on_phone(uri).await;
         }
-        let ready = self.with_state(|state| {
-            let ready = state.activated.then(|| state.device.clone()).flatten();
-            if ready.is_none() {
-                state.pending_uri = Some(uri.clone());
+        #[cfg(not(target_os = "android"))]
+        {
+            match self.local(&mut launcher, Some(cancel)).await {
+                Ok(Some(local)) => {
+                    if self.with_state(|state| state.cancel != cancel) {
+                        return Ok(());
+                    }
+                    if let Some(volume) = self.with_state(|state| state.volume) {
+                        local.set_volume(volume).await.map_err(ApiError::internal)?;
+                    }
+                    return local.play(&uri).await.map_err(ApiError::internal);
+                }
+                Err(error) => {
+                    if self.with_state(|state| state.cancel != cancel) {
+                        return Ok(());
+                    }
+                    self.notice(error.message.clone());
+                    self.detach();
+                    return Err(error);
+                }
+                Ok(None) => {
+                    if self.with_state(|state| state.cancel != cancel) {
+                        return Ok(());
+                    }
+                }
             }
-            ready
-        });
-        match ready {
-            Some(device) => self.start_uri(device, uri).await,
-
-            None => {
-                if let Some(sink) = self.arc() {
-                    sink.ensure_host();
+            if self.with_state(|state| {
+                state.playing_key.as_deref() == Some(key.as_str()) && state.activated
+            }) {
+                return Ok(());
+            }
+            self.with_state(|state| state.commanded = Some((key, Instant::now())));
+            if let Some(host) = self.with_state(|state| state.host.clone()) {
+                host.set_now_playing(track, artwork.as_deref().unwrap_or_default());
+            }
+            let ready = self.with_state(|state| {
+                let ready = state.activated.then(|| state.device.clone()).flatten();
+                if ready.is_none() {
+                    state.pending_uri = Some(uri.clone());
+                }
+                ready
+            });
+            match ready {
+                Some(device) => self.start_uri(device, uri).await,
+                None => {
+                    if let Some(sink) = self.arc() {
+                        sink.ensure_host();
+                    }
                 }
             }
         }
@@ -584,8 +899,32 @@ impl ExternalPlayer for SpotifySink {
                 .await
                 .map_err(ApiError::internal);
         }
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
+        if !cfg!(target_os = "android")
+            && self
+                .session
+                .settings_watch()
+                .borrow()
+                .spotify
+                .spotify_browser
+                .is_some()
+            && let Some(local) = self.with_state(|state| {
+                state.local.as_ref()?;
+                state.generation += 1;
+                state.local_identity = None;
+                state.local.take()
+            })
+        {
+            let _ = local.pause().await;
+            if let Some((track, artwork)) = self.with_state(|state| state.last_track.clone()) {
+                return self.load(&track, artwork).await;
+            }
+        }
+        if let Some(local) = self.with_state(|state| state.local.clone()) {
+            local.resume().await.map_err(ApiError::internal)?;
+        } else if let Some(host) = self.with_state(|state| state.host.clone()) {
             host.resume();
+        } else if let Some((track, artwork)) = self.with_state(|state| state.last_track.clone()) {
+            return self.load(&track, artwork).await;
         }
         Ok(())
     }
@@ -597,7 +936,9 @@ impl ExternalPlayer for SpotifySink {
                 .await
                 .map_err(ApiError::internal);
         }
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
+        if let Some(local) = self.with_state(|state| state.local.clone()) {
+            local.pause().await.map_err(ApiError::internal)?;
+        } else if let Some(host) = self.with_state(|state| state.host.clone()) {
             host.pause();
         }
         Ok(())
@@ -610,7 +951,9 @@ impl ExternalPlayer for SpotifySink {
                 .await
                 .map_err(ApiError::internal);
         }
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
+        if let Some(local) = self.with_state(|state| state.local.clone()) {
+            local.seek(position_ms).await.map_err(ApiError::internal)?;
+        } else if let Some(host) = self.with_state(|state| state.host.clone()) {
             host.seek(position_ms);
         }
         Ok(())
@@ -624,19 +967,42 @@ impl ExternalPlayer for SpotifySink {
                 .await
                 .map_err(ApiError::internal);
         }
-        if let Some(host) = self.with_state(|state| state.host.clone()) {
+        self.with_state(|state| state.volume = Some(volume));
+        if let Some(local) = self.with_state(|state| state.local.clone()) {
+            local.set_volume(volume).await.map_err(ApiError::internal)?;
+        } else if let Some(host) = self.with_state(|state| state.host.clone()) {
             host.set_volume(volume);
         }
         Ok(())
     }
 
     async fn stop(&self) -> Result<(), ApiError> {
-        self.with_state(|state| {
+        let local = self.with_state(|state| {
             state.pending_uri = None;
             state.commanded = None;
             state.playing_key = None;
+            state.generation += 1;
+            state.cancel += 1;
+            state.local_identity = None;
+            if state.pairing.take().is_some() {
+                self.pairing_notice("spotify_pairing_done");
+            }
+            self.detach();
+            state.local.take()
         });
+        if let Some(local) = local {
+            return local.pause().await.map_err(ApiError::internal);
+        }
         self.pause().await
+    }
+
+    fn accepts_report(&self, route: Option<u64>) -> bool {
+        match route {
+            Some(generation) => {
+                self.with_state(|state| state.generation == generation && state.selected.is_none())
+            }
+            None => true,
+        }
     }
 }
 
@@ -652,6 +1018,58 @@ impl crate::external::ExternalDeviceController for SpotifySink {
             .ok_or_else(|| ApiError::internal("Spotify sink is no longer available"))?;
         SpotifySink::select_device(&sink, device_id).await
     }
+
+    // No device here means Spotify on this computer, so letting go is a stop.
+    async fn release(&self) -> Result<(), ApiError> {
+        let attached = self
+            .session
+            .state()
+            .external
+            .is_some_and(|external| external.kind == ExternalPlayer::kind(self));
+        if !attached {
+            return Ok(());
+        }
+        ExternalPlayer::stop(self).await
+    }
+}
+
+/// How long a background wake of the Spotify app gets to register its device.
+#[cfg(target_os = "android")]
+const PHONE_QUIET_WAIT: Duration = Duration::from_secs(8);
+
+/// How long the opened Spotify app gets, which includes it starting cold.
+#[cfg(target_os = "android")]
+const PHONE_OPEN_WAIT: Duration = Duration::from_secs(20);
+
+/// This phone among the account's Connect devices: the active smartphone, else any.
+#[cfg(target_os = "android")]
+async fn phone_of(access: &str) -> Option<String> {
+    let devices = server::spotify::api::devices(access)
+        .await
+        .map_err(|error| tracing::debug!(%error, "spotify device list failed"))
+        .ok()?;
+    pick_phone(&devices)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn pick_phone(devices: &[server::spotify::api::ConnectDevice]) -> Option<String> {
+    let phones = || devices.iter().filter(|device| device.kind == "Smartphone");
+    phones()
+        .find(|device| device.is_active)
+        .or_else(|| phones().next())
+        .map(|device| device.id.clone())
+}
+
+#[cfg(target_os = "android")]
+async fn await_phone(access: &str, within: Duration) -> Option<String> {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if let Some(device) = phone_of(access).await {
+            return Some(device);
+        }
+    }
+    None
 }
 
 /// A glyph for one of Spotify's device kinds, so a client renders the picker
@@ -666,4 +1084,32 @@ fn device_icon(kind: &str) -> api::schema::Icon {
         }
         .to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_phone;
+    use server::spotify::api::ConnectDevice;
+
+    fn device(id: &str, kind: &str, active: bool) -> ConnectDevice {
+        ConnectDevice {
+            id: id.into(),
+            name: id.into(),
+            kind: kind.into(),
+            is_active: active,
+        }
+    }
+
+    #[test]
+    fn the_phone_is_a_smartphone_and_the_active_one_wins() {
+        assert_eq!(pick_phone(&[]), None);
+        assert_eq!(pick_phone(&[device("mac", "Computer", true)]), None);
+        let devices = [
+            device("mac", "Computer", true),
+            device("old", "Smartphone", false),
+            device("this", "Smartphone", true),
+        ];
+        assert_eq!(pick_phone(&devices).as_deref(), Some("this"));
+        assert_eq!(pick_phone(&devices[..2]).as_deref(), Some("old"));
+    }
 }

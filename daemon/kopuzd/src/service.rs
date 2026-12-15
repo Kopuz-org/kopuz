@@ -617,6 +617,26 @@ impl Kopuz for KopuzGrpc {
         }))
     }
 
+    async fn get_sponsor_segments(
+        &self,
+        request: Request<proto::TrackRef>,
+    ) -> Result<Response<proto::SponsorSegments>, Status> {
+        let segments = self
+            .0
+            .api
+            .sponsor_segments(request.into_inner().key)
+            .await
+            .map_err(failed)?;
+        let items = segments
+            .into_iter()
+            .map(|s| proto::sponsor_segments::Segment {
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+            })
+            .collect();
+        Ok(Response::new(proto::SponsorSegments { items }))
+    }
+
     async fn get_track_web_url(
         &self,
         request: Request<proto::TrackWebUrlRequest>,

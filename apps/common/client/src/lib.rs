@@ -539,6 +539,23 @@ impl api::LibraryApi for GrpcApi {
             .collect())
     }
 
+    async fn sponsor_segments(&self, key: String) -> Result<Vec<api::SponsorSegment>, ApiError> {
+        let reply = self
+            .client()
+            .get_sponsor_segments(Request::new(proto::TrackRef { key }))
+            .await
+            .map_err(wire_error)?
+            .into_inner();
+        Ok(reply
+            .items
+            .into_iter()
+            .map(|s| api::SponsorSegment {
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+            })
+            .collect())
+    }
+
     async fn track_web_url(&self, key: String) -> Result<Option<String>, ApiError> {
         let url = self
             .client()

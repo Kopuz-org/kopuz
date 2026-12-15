@@ -48,6 +48,11 @@
   </screenshots>
 
   <releases>
+    <release version="1.2.1" date="2026-12-13">
+      <description>
+        <p>Kopuz 1.2.1 adds support for Bandcamp purchases through Subsonic. YouTube Music keeps playing when a session refreshes, and Android lowers the volume for notifications. Switching from a paused track no longer plays a snippet of the previous song. Only the playlist that started playback shows the speaker icon.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-06">
       <description>
         <p>Kopuz 1.2 lets integration plugins sign in through your browser, and fixes a wide range of bugs. Playlists that hold a song twice now play the right track, YouTube Music playlists load past their first page, and Kopuzer hub sync no longer drops changes made while it runs. Lyrics, volume and scrolling in onboarding behave again, Jellyfin keeps its connection quiet, and loading many remote covers at once no longer runs out of sockets.</p>

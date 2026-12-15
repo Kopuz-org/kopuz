@@ -132,7 +132,6 @@ impl FirstRun {
             cx.observe(&tracks, |_, _, cx| cx.notify()),
             cx.observe(&add, |_, _, cx| cx.notify()),
             cx.observe(&config, |this, _, cx| {
-                this.offer_language(cx);
                 this.offer_backdrop(cx);
             }),
             cx.observe_in(&setup, window, |this, setup, window, cx| {
@@ -180,7 +179,6 @@ impl FirstRun {
             _subscriptions: subscriptions,
         };
         // The config is usually loaded before the guide opens, so no change will arrive to prompt these.
-        this.offer_language(cx);
         this.offer_backdrop(cx);
         this
     }
@@ -201,7 +199,6 @@ impl FirstRun {
         self.connect_generation += 1;
         self.slow = false;
         self.add.update(cx, |add, cx| add.reset(window, cx));
-        self.offer_language(cx);
         self.offer_backdrop(cx);
         cx.notify();
     }
