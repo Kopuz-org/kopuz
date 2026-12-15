@@ -200,9 +200,11 @@ fun HomeScreen(
         }
     }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val desktop = LocalDesktopTablet.current
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = pageInsets(outer),
+        containerColor = if (desktop) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             PageBar(
                 title = {
@@ -587,6 +589,7 @@ fun CatalogScreen(
     val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val round = item.kind == CatalogItemKind.CATALOG_ITEM_ARTIST
+    val desktop = LocalDesktopTablet.current
     fun more() {
         val page = detail ?: return
         if (!page.hasContinuation() || loadingMore) return
@@ -607,18 +610,109 @@ fun CatalogScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = pageInsets(outer),
+        containerColor = if (desktop) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            PageBar(
-                title = { Text(detail?.title ?: item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                subtitle = (detail?.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() })
-                    ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-                navigationIcon = {
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
-                },
-                actions = {
-                    val page = detail
-                    if (page != null) {
-                        val a = page.actions
+            if (!desktop) {
+                PageBar(
+                    title = { Text(detail?.title ?: item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = (detail?.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() })
+                        ?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+                    navigationIcon = {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                    },
+                    actions = {
+                        val page = detail
+                        if (page != null) {
+                            val a = page.actions
+                            if (a.hasFollowRef()) {
+                                FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = {
+                                    act(a.toBuilder().setFollowed(!a.followed).build()) { follow(a.followRef, !a.followed) }
+                                }) { Text(t(if (a.followed) "catalog_following" else "catalog_follow")) }
+                            }
+                            Box {
+                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, t("more_options")) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    if (a.hasRateRef()) {
+                                        val liked = a.rating == Rating.RATING_LIKE
+                                        val disliked = a.rating == Rating.RATING_DISLIKE
+                                        DropdownMenuItem(text = { Text(t(if (liked) "catalog_unlike" else "catalog_like")) }, onClick = {
+                                            menu = false
+                                            val next = if (liked) Rating.RATING_NONE else Rating.RATING_LIKE
+                                            act(a.toBuilder().setRating(next).build()) { rate(a.rateRef, next) }
+                                        })
+                                        DropdownMenuItem(text = { Text(t(if (disliked) "catalog_undislike" else "catalog_dislike")) }, onClick = {
+                                            menu = false
+                                            val next = if (disliked) Rating.RATING_NONE else Rating.RATING_DISLIKE
+                                            act(a.toBuilder().setRating(next).build()) { rate(a.rateRef, next) }
+                                        })
+                                    }
+                                    if (a.hasSaveRef()) {
+                                        DropdownMenuItem(text = { Text(t(if (a.saved) "catalog_unsave" else "catalog_save")) }, onClick = {
+                                            menu = false
+                                            act(a.toBuilder().setSaved(!a.saved).build()) { save(a.saveRef, !a.saved) }
+                                        })
+                                    }
+                                    if (a.hasFollowRef() && a.followed) {
+                                        DropdownMenuItem(text = { Text(t("catalog_unfollow")) }, onClick = {
+                                            menu = false
+                                            act(a.toBuilder().setFollowed(false).build()) { follow(a.followRef, false) }
+                                        })
+                                    }
+                                    if (page.hasWebUrl()) {
+                                        DropdownMenuItem(text = { Text(t("share")) }, onClick = {
+                                            menu = false
+                                            shareText(context, page.webUrl)
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    scrollBehavior = scroll,
+                )
+            }
+        },
+    ) { padding ->
+        val page = detail
+        if (page == null) {
+            Centered(padding) { LoadingIndicator() }
+            return@Scaffold
+        }
+        val tracks = page.tracksList
+        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
+            item(key = "header") {
+                if (desktop) {
+                    val a = page.actions
+                    val kicker = when (item.kind) {
+                        CatalogItemKind.CATALOG_ITEM_ALBUM -> t("album")
+                        CatalogItemKind.CATALOG_ITEM_ARTIST -> t("artist")
+                        CatalogItemKind.CATALOG_ITEM_PLAYLIST -> t("playlists")
+                        else -> null
+                    }
+                    QtDesktopHero(
+                        art = if (page.hasArtwork()) page.artwork.art() else item.art(),
+                        title = page.title.ifBlank { item.title },
+                        kicker = kicker,
+                        subtitle = page.takeIf { it.hasSubtitle() }?.subtitle ?: item.subtitle.takeIf { item.hasSubtitle() },
+                        detail = page.description.takeIf { page.hasDescription() && it.isNotBlank() },
+                        round = round,
+                        cover = viewModel::cover,
+                    ) {
+                        if (tracks.isNotEmpty()) {
+                            Button(onClick = { actions.play(tracks, 0) }, shapes = ButtonDefaults.shapes()) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                Text(t("play"))
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.shuffle(tracks) },
+                                shapes = ButtonDefaults.shapes(),
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                Text(t("shuffle"))
+                            }
+                        }
                         if (a.hasFollowRef()) {
                             FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = {
                                 act(a.toBuilder().setFollowed(!a.followed).build()) { follow(a.followRef, !a.followed) }
@@ -662,51 +756,40 @@ fun CatalogScreen(
                             }
                         }
                     }
-                },
-                scrollBehavior = scroll,
-            )
-        },
-    ) { padding ->
-        val page = detail
-        if (page == null) {
-            Centered(padding) { LoadingIndicator() }
-            return@Scaffold
-        }
-        val tracks = page.tracksList
-        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-            item(key = "header") {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Cover(
-                        if (page.hasArtwork()) page.artwork.art() else item.art(), hq = true, cover = viewModel::cover,
-                        shape = if (round) CircleShape else MaterialTheme.shapes.extraLarge,
-                        modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
-                        placeholder = if (round) Icons.Rounded.Person else Icons.Rounded.LibraryMusic,
-                    )
-                    if (page.hasDescription() && page.description.isNotBlank()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            page.description, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Cover(
+                            if (page.hasArtwork()) page.artwork.art() else item.art(), hq = true, cover = viewModel::cover,
+                            shape = if (round) CircleShape else MaterialTheme.shapes.extraLarge,
+                            modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
+                            placeholder = if (round) Icons.Rounded.Person else Icons.Rounded.LibraryMusic,
                         )
-                    }
-                    if (tracks.isNotEmpty()) {
-                        Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(onClick = { actions.play(tracks, 0) }, shapes = ButtonDefaults.shapes()) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
-                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                Text(t("play"))
-                            }
-                            FilledTonalButton(
-                                onClick = { viewModel.shuffle(tracks) },
-                                shapes = ButtonDefaults.shapes(),
-                            ) {
-                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
-                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                Text(t("shuffle"))
+                        if (page.hasDescription() && page.description.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                page.description, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (tracks.isNotEmpty()) {
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(onClick = { actions.play(tracks, 0) }, shapes = ButtonDefaults.shapes()) {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
+                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                    Text(t("play"))
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.shuffle(tracks) },
+                                    shapes = ButtonDefaults.shapes(),
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+                                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                    Text(t("shuffle"))
+                                }
                             }
                         }
                     }

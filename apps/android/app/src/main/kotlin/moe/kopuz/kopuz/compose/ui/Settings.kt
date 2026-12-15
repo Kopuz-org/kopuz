@@ -103,12 +103,17 @@ fun SettingsScreen(viewModel: KopuzViewModel, outer: PaddingValues, onRunSetup: 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val config = view?.config
     val scheme = MaterialTheme.colorScheme
+    val desktop = LocalDesktopTablet.current
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = pageInsets(outer),
+        containerColor = if (desktop) androidx.compose.ui.graphics.Color.Transparent else scheme.background,
         topBar = { PageBar(title = { Text(t("settings")) }, scrollBehavior = scroll) },
     ) { padding ->
-        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
+        LazyColumn(
+            modifier = if (desktop) Modifier.fillMaxWidth().padding(horizontal = 32.dp) else Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
+        ) {
             item { SourceCard(viewModel, sources.firstOrNull { it.active }) { onPage(SettingsPage.Sources) } }
             item {
                 SettingsGroup {

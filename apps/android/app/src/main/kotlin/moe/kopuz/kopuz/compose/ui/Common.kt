@@ -12,8 +12,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -67,7 +73,8 @@ import kotlinx.coroutines.flow.StateFlow
 /** Keep the last row reachable while allowing the list to draw behind the floating mini-player. */
 @Composable
 internal fun pageInsets(outer: PaddingValues): WindowInsets =
-    ScaffoldDefaults.contentWindowInsets.union(WindowInsets(bottom = outer.calculateBottomPadding()))
+    if (LocalDesktopTablet.current) WindowInsets(0, 0, 0, 0)
+    else ScaffoldDefaults.contentWindowInsets.union(WindowInsets(bottom = outer.calculateBottomPadding()))
 
 /** A Fluent message, resolved in the current language. */
 fun t(key: String, vararg args: Pair<String, Any>): String = I18n.t(key, *args)
@@ -136,13 +143,14 @@ fun TrackRow(
     actions: TrackActions,
 ) {
     val kopuz = kopuzLook()
+    val desktop = LocalDesktopTablet.current
     val track = tracks[index]
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val row = if (kopuz) Modifier else {
         val shapes = ListItemDefaults.segmentedShapes(index, tracks.size)
-        Modifier.padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)
+        Modifier.padding(horizontal = if (desktop) 20.dp else 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)
             .clip(if (current) shapes.selectedShape else shapes.shape)
     }
     ListItem(
@@ -154,27 +162,94 @@ fun TrackRow(
             },
         ),
         headlineContent = {
-            Text(
-                track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = if (current && !kopuz) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.bodyLarge,
-            )
+            if (desktop) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(Modifier.weight(1.2f)) {
+                        Text(
+                            track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = if (current && !kopuz) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.bodyLarge,
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Text(
+                                track.artist,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (current && !kopuz) colors.onSecondaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (track.album.isNotBlank()) {
+                        Text(
+                            track.album,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (current && !kopuz) colors.onSecondaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                            modifier = Modifier.weight(0.9f),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    track.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = if (current && !kopuz) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.bodyLarge,
+                )
+            }
         },
-        supportingContent = {
-            Text(
-                listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        supportingContent = if (desktop) null else {
+            {
+                Text(
+                    listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · "),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         },
         leadingContent = rowImage {
-            Cover(Art.Track(track.key), hq = false, cover = cover, shape = MaterialTheme.shapes.medium, modifier = Modifier.size(56.dp))
+            Cover(
+                Art.Track(track.key),
+                hq = false,
+                cover = cover,
+                shape = if (desktop) RoundedCornerShape(10.dp) else MaterialTheme.shapes.medium,
+                modifier = Modifier.size(if (desktop) 44.dp else 56.dp),
+            )
         },
         trailingContent = {
-            Box {
-                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
-                    Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to track.title))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (desktop) {
+                    IconButton(
+                        onClick = {
+                            haptics.toggle(!favorite)
+                            actions.toggleFavorite(track.key)
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = t(if (favorite) "remove_from_favorites" else "add_to_favorites"),
+                            tint = if (favorite) colors.tertiary else colors.onSurfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    if (track.hasDurationMs() && track.durationMs > 0L) {
+                        Text(
+                            formatTime(track.durationMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (current && !kopuz) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                            modifier = Modifier.widthIn(min = 42.dp),
+                        )
+                    }
                 }
-                if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+                Box {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { menu = true }) {
+                        Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to track.title))
+                    }
+                    if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
                     MenuEntry(t("play_next"), Icons.AutoMirrored.Rounded.QueueMusic) {
                         menu = false
                         actions.playNext(track)
@@ -242,6 +317,7 @@ fun TrackRow(
                         }
                     }
                     actions.more?.invoke(track) { menu = false }
+                }
                 }
             }
         },
