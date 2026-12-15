@@ -211,6 +211,7 @@ fun KopuzApp(
     val network by viewModel.network.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
     val services by viewModel.services.collectAsStateWithLifecycle()
+    val sources by viewModel.sources.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var welcome by rememberSaveable { mutableStateOf(!onboarded) }
     val stack = remember { mutableStateListOf<Route>(Route.Home) }
@@ -363,201 +364,226 @@ fun KopuzApp(
     CompositionLocalProvider(LocalFolderPicker provides pickFolder) {
     val reduceMotion = LocalReduceMotion.current
     val wide = LocalConfiguration.current.screenWidthDp >= 600
-    fun select(tab: Tab) {
-        if (stack.first() != tab.route) haptics.tick()
+    fun selectRoute(target: Route) {
+        if (stack.first() != target) haptics.tick()
         stack.forEachIndexed { depth, page -> pages.removeState(pageKey(depth, page)) }
         stack.clear()
-        stack += tab.route
+        stack += target
     }
-    Box(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize()) {
-        val kopuz = kopuzLook()
-        val entries = tabs.map { tab -> NavEntry(tab.label, tab.icon, stack.first() == tab.route) { select(tab) } }
-        if (wide && kopuz) {
-            KopuzRail(entries, wide = LocalConfiguration.current.screenWidthDp >= 840)
-        } else if (wide) {
-            val expandedWidth = LocalConfiguration.current.screenWidthDp >= 840
-            val rail = androidx.compose.runtime.key(expandedWidth) {
-                rememberWideNavigationRailState(
-                    if (expandedWidth) WideNavigationRailValue.Expanded else WideNavigationRailValue.Collapsed,
-                )
-            }
-            val railScope = rememberCoroutineScope()
-            val railExpanded = rail.targetValue == WideNavigationRailValue.Expanded
-            WideNavigationRail(
-                modifier = Modifier.fillMaxHeight(),
-                state = rail,
-                header = {
-                    IconButton(onClick = { railScope.launch { rail.toggle() } }, shapes = IconButtonDefaults.shapes()) {
-                        Icon(if (railExpanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu, t("more_options"))
-                    }
-                },
-            ) {
-                tabs.forEach { tab ->
-                    WideNavigationRailItem(
-                        selected = stack.first() == tab.route,
-                        onClick = { select(tab) },
-                        icon = { Icon(tab.icon, null) },
-                        label = { Text(tab.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                        railExpanded = railExpanded,
-                    )
-                }
-            }
-        }
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                val bars = if (wide) Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier
-                Column(bars) {
-                    if (network?.offlineMode == OfflineMode.OFFLINE_MODE_REQUESTED) {
-                        Banner(t("offline_mode_on"), t("offline_mode_turn_off")) { viewModel.setOffline(false) }
-                    }
-                    jobs.values.firstOrNull { !it.automatic }?.let { job -> JobBar(job) }
-                    if (track != null) {
-                        MiniPlayer(
-                            track = track,
-                            playing = playing,
-                            playhead = playhead,
-                            cover = viewModel::cover,
-                            favorite = track.key in favorites,
-                            onFavorite = { viewModel.toggleFavorite(track.key) },
-                            onToggle = viewModel::toggle,
-                            onNext = viewModel::next,
-                            onOpen = { expanded = true },
-                            onPrevious = viewModel::previous,
-                        )
-                    }
-                    if (!wide && kopuz) {
-                        KopuzTabBar(entries)
-                    } else if (!wide) ShortNavigationBar(
-                        containerColor = if (track != null) MaterialTheme.colorScheme.background else ShortNavigationBarDefaults.containerColor,
-                    ) {
-                        val root = stack.first()
-                        tabs.forEach { tab ->
-                            ShortNavigationBarItem(
-                                selected = root == tab.route,
-                                onClick = { select(tab) },
-                                icon = { Icon(tab.icon, null) },
-                                label = { Text(tab.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                            )
-                        }
-                    }
+    fun select(tab: Tab) = selectRoute(tab.route)
+
+    val pageContent: @Composable (PaddingValues) -> Unit = { padding ->
+        val current = track?.key
+        val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+        val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val predictive = remember(destination) { gestureBack }
+        SideEffect { gestureBack = false }
+        AnimatedContent(
+            targetState = destination,
+            transitionSpec = {
+                val direction = targetState.depth.compareTo(initialState.depth)
+                when {
+                    reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
+                    predictive -> fadeIn(enter) togetherWith ExitTransition.None
+                    initialState.route == Route.Settings && direction > 0 ->
+                        slideInHorizontally(slide) { it / 12 } togetherWith ExitTransition.None
+                    direction > 0 -> (slideInHorizontally(slide) { it / 6 } + fadeIn(enter)) togetherWith
+                        (slideOutHorizontally(slide) { -it / 6 } + fadeOut(exit))
+                    direction < 0 -> (slideInHorizontally(slide) { -it / 6 } + fadeIn(enter)) togetherWith
+                        (slideOutHorizontally(slide) { it / 6 } + fadeOut(exit))
+                    else -> fadeIn(enter) togetherWith fadeOut(exit)
                 }
             },
-        ) { padding ->
-            val current = track?.key
-            val enter = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            val exit = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
-            val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-            val predictive = remember(destination) { gestureBack }
-            SideEffect { gestureBack = false }
-            AnimatedContent(
-                targetState = destination,
-                transitionSpec = {
-                    val direction = targetState.depth.compareTo(initialState.depth)
-                    when {
-                        reduceMotion -> EnterTransition.None togetherWith ExitTransition.None
-                        predictive -> fadeIn(enter) togetherWith ExitTransition.None
-                        initialState.route == Route.Settings && direction > 0 ->
-                            slideInHorizontally(slide) { it / 12 } togetherWith ExitTransition.None
-                        direction > 0 -> (slideInHorizontally(slide) { it / 6 } + fadeIn(enter)) togetherWith
-                            (slideOutHorizontally(slide) { -it / 6 } + fadeOut(exit))
-                        direction < 0 -> (slideInHorizontally(slide) { -it / 6 } + fadeIn(enter)) togetherWith
-                            (slideOutHorizontally(slide) { it / 6 } + fadeOut(exit))
-                        else -> fadeIn(enter) togetherWith fadeOut(exit)
-                    }
-                },
-                modifier = Modifier.graphicsLayer {
-                    val progress = pageBack
-                    val scale = 1f - progress * 0.1f
-                    scaleX = scale
-                    scaleY = scale
-                    val toward = if (pageEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                    translationX = toward * progress * size.width * 0.05f
-                    shape = RoundedCornerShape((progress * 32).dp)
-                    clip = progress > 0f
-                },
-                label = "page",
-            ) { page ->
+            modifier = Modifier.graphicsLayer {
+                val progress = pageBack
+                val scale = 1f - progress * 0.1f
+                scaleX = scale
+                scaleY = scale
+                val toward = if (pageEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                translationX = toward * progress * size.width * 0.05f
+                shape = RoundedCornerShape((progress * 32).dp)
+                clip = progress > 0f
+            },
+            label = "page",
+        ) { page ->
             pages.SaveableStateProvider(page.stateKey) {
-            when (val route = page.route) {
-                Route.Home -> HomeScreen(
-                    viewModel, capabilities, library, padding,
-                    onAlbum = { open(Route.Album(it.id)) },
-                    onCatalog = { open(Route.Catalog(it)) },
-                )
-                Route.Library -> LibraryScreen(
-                    library, current, favorites, viewModel::cover, actions, padding,
-                    onAlbum = { open(Route.Album(it.id)) },
-                    onArtist = { open(Route.Artist(it.key)) },
-                    onPlaylist = { open(Route.Playlist(it.id)) },
-                    onBrowse = ::open,
-                    downloads = capabilities.downloads,
-                    viewModel = viewModel,
-                )
-                Route.Search -> SearchScreen(
-                    viewModel = viewModel,
-                    current = current,
-                    favorites = favorites,
-                    actions = actions,
-                    padding = padding,
-                    onAlbum = { open(Route.Album(it.id)) },
-                    onCatalog = { open(Route.Catalog(it)) },
-                    onGenre = { open(Route.Genre(it)) },
-                )
-                Route.Radio -> RadioScreen(viewModel, padding)
-                Route.Settings -> SettingsScreen(viewModel, padding, onRunSetup = { welcome = true }) { open(Route.SettingsSub(it)) }
-                is Route.SettingsSub -> SettingsPageScreen(
-                    route.page, viewModel, padding, ::back,
-                    onPage = { open(Route.SettingsSub(it)) },
-                    onDownloads = { open(Route.Downloads) },
-                ) { open(Route.Sources(it)) }
-                is Route.Album -> AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
-                is Route.Artist -> if (capabilities.artists == ArtistPresentation.ARTIST_PRESENTATION_REMOTE) {
-                    CatalogScreen(
-                        CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ARTIST).setId(route.key).build(),
-                        viewModel, current, favorites, actions, padding,
+                when (val route = page.route) {
+                    Route.Home -> HomeScreen(
+                        viewModel, capabilities, library, padding,
+                        onAlbum = { open(Route.Album(it.id)) },
+                        onCatalog = { open(Route.Catalog(it)) },
+                    )
+                    Route.Library -> LibraryScreen(
+                        library, current, favorites, viewModel::cover, actions, padding,
+                        onAlbum = { open(Route.Album(it.id)) },
+                        onArtist = { open(Route.Artist(it.key)) },
+                        onPlaylist = { open(Route.Playlist(it.id)) },
+                        onBrowse = ::open,
+                        downloads = capabilities.downloads,
+                        viewModel = viewModel,
+                    )
+                    Route.Search -> SearchScreen(
+                        viewModel = viewModel,
+                        current = current,
+                        favorites = favorites,
+                        actions = actions,
+                        padding = padding,
+                        onAlbum = { open(Route.Album(it.id)) },
+                        onCatalog = { open(Route.Catalog(it)) },
+                        onGenre = { open(Route.Genre(it)) },
+                    )
+                    Route.Radio -> RadioScreen(viewModel, padding)
+                    Route.Settings -> SettingsScreen(viewModel, padding, onRunSetup = { welcome = true }) { open(Route.SettingsSub(it)) }
+                    is Route.SettingsSub -> SettingsPageScreen(
+                        route.page, viewModel, padding, ::back,
+                        onPage = { open(Route.SettingsSub(it)) },
+                        onDownloads = { open(Route.Downloads) },
+                    ) { open(Route.Sources(it)) }
+                    is Route.Album -> AlbumScreen(route.id, viewModel, current, favorites, actions, padding, nav) { adding = it }
+                    is Route.Artist -> if (capabilities.artists == ArtistPresentation.ARTIST_PRESENTATION_REMOTE) {
+                        CatalogScreen(
+                            CatalogItem.newBuilder().setKind(CatalogItemKind.CATALOG_ITEM_ARTIST).setId(route.key).build(),
+                            viewModel, current, favorites, actions, padding,
+                            onCatalog = { open(Route.Catalog(it)) },
+                            onBack = ::back,
+                        )
+                    } else {
+                        ArtistScreen(route.key, viewModel, current, favorites, actions, padding, nav)
+                    }
+                    Route.Genres -> GenresScreen(viewModel, padding, nav)
+                    is Route.Genre -> GenreScreen(route.name, viewModel, current, favorites, actions, padding, nav)
+                    Route.Folders -> FoldersScreen(viewModel, padding, nav)
+                    is Route.Folder -> FolderScreen(route.path, route.name, viewModel, current, favorites, actions, padding, nav)
+                    Route.Favorites -> FavoritesScreen(viewModel, current, favorites, actions, padding, nav)
+                    Route.Activity -> ActivityScreen(viewModel, padding, nav)
+                    Route.Podcasts -> Podcasts(viewModel, padding, actions, current, favorites, ::back) { open(Route.Catalog(it)) }
+                    Route.Downloads -> DownloadsScreen(viewModel, current, favorites, actions, padding, nav) { open(Route.DownloaderSettings) }
+                    Route.DownloaderSettings -> DownloaderSettingsScreen(viewModel, padding, ::back)
+                    is Route.Playlist -> {
+                        val playlist = library.playlists.firstOrNull { it.id == route.id }
+                        if (playlist == null) {
+                            LaunchedEffect(route.id) { back() }
+                        } else {
+                            PlaylistScreen(playlist, viewModel, current, favorites, actions, padding, ::back)
+                        }
+                    }
+                    is Route.Catalog -> CatalogScreen(
+                        route.item, viewModel, current, favorites, actions, padding,
                         onCatalog = { open(Route.Catalog(it)) },
                         onBack = ::back,
                     )
-                } else {
-                    ArtistScreen(route.key, viewModel, current, favorites, actions, padding, nav)
-                }
-                Route.Genres -> GenresScreen(viewModel, padding, nav)
-                is Route.Genre -> GenreScreen(route.name, viewModel, current, favorites, actions, padding, nav)
-                Route.Folders -> FoldersScreen(viewModel, padding, nav)
-                is Route.Folder -> FolderScreen(route.path, route.name, viewModel, current, favorites, actions, padding, nav)
-                Route.Favorites -> FavoritesScreen(viewModel, current, favorites, actions, padding, nav)
-                Route.Activity -> ActivityScreen(viewModel, padding, nav)
-                Route.Podcasts -> Podcasts(viewModel, padding, actions, current, favorites, ::back) { open(Route.Catalog(it)) }
-                Route.Downloads -> DownloadsScreen(viewModel, current, favorites, actions, padding, nav) { open(Route.DownloaderSettings) }
-                Route.DownloaderSettings -> DownloaderSettingsScreen(viewModel, padding, ::back)
-                is Route.Playlist -> {
-                    val playlist = library.playlists.firstOrNull { it.id == route.id }
-                    if (playlist == null) {
-                        LaunchedEffect(route.id) { back() }
-                    } else {
-                        PlaylistScreen(playlist, viewModel, current, favorites, actions, padding, ::back)
+                    is Route.Sources -> when (val editor = route.editor) {
+                        SourceEditor.PickService -> ServicePicker(services, onPick = {
+                            back()
+                            open(Route.Sources(SourceEditor.New(it)))
+                        }, onBack = ::back, outer = padding)
+                        is SourceEditor.Tools -> SourceToolsScreen(editor.source, viewModel, padding, ::back)
+                        else -> SourceForm(viewModel, editor, onDone = ::back, outer = padding)
                     }
                 }
-                is Route.Catalog -> CatalogScreen(
-                    route.item, viewModel, current, favorites, actions, padding,
-                    onCatalog = { open(Route.Catalog(it)) },
-                    onBack = ::back,
-                )
-                is Route.Sources -> when (val editor = route.editor) {
-                    SourceEditor.PickService -> ServicePicker(services, onPick = {
-                        back()
-                        open(Route.Sources(SourceEditor.New(it)))
-                    }, onBack = ::back, outer = padding)
-                    is SourceEditor.Tools -> SourceToolsScreen(editor.source, viewModel, padding, ::back)
-                    else -> SourceForm(viewModel, editor, onDone = ::back, outer = padding)
-                }
-            }
-            }
             }
         }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (wide) {
+            val activeRoute = stack.last()
+            val rootRoute = stack.first()
+            val desktopDestinations = buildList {
+                add(DesktopNavDestination("home", t("home"), Icons.Rounded.Home, rootRoute == Route.Home && activeRoute !is Route.Playlist) { selectRoute(Route.Home) })
+                add(DesktopNavDestination("search", t("search"), Icons.Rounded.Search, rootRoute == Route.Search) { selectRoute(Route.Search) })
+                add(DesktopNavDestination("library", t("library"), Icons.Rounded.LibraryMusic, rootRoute == Route.Library && activeRoute !is Route.Playlist && activeRoute != Route.Activity && activeRoute != Route.Favorites) { selectRoute(Route.Library) })
+                add(DesktopNavDestination("radio", t("radio"), Icons.Rounded.Radio, rootRoute == Route.Radio) { selectRoute(Route.Radio) })
+                add(DesktopNavDestination("activity", t("activity"), Icons.Rounded.BarChart, activeRoute == Route.Activity) { selectRoute(Route.Activity) })
+                add(DesktopNavDestination("favorites", t("favorites"), Icons.Rounded.Favorite, activeRoute == Route.Favorites) { selectRoute(Route.Favorites) })
+                if (capabilities.downloads) {
+                    add(DesktopNavDestination("downloads", t("downloads"), Icons.Rounded.Download, activeRoute == Route.Downloads) { selectRoute(Route.Downloads) })
+                }
+            }
+            CompositionLocalProvider(LocalDesktopTablet provides true) {
+                TabletDesktopShell(
+                    viewModel = viewModel,
+                    destinations = desktopDestinations,
+                    playlists = library.playlists,
+                    activePlaylistId = (activeRoute as? Route.Playlist)?.id,
+                    settingsSelected = rootRoute == Route.Settings || activeRoute is Route.SettingsSub,
+                    canGoBack = stack.size > 1,
+                    onBack = ::back,
+                    onOpenPlaylist = { playlist ->
+                        if ((stack.last() as? Route.Playlist)?.id != playlist.id) {
+                            open(Route.Playlist(playlist.id))
+                        }
+                    },
+                    onOpenSettings = { selectRoute(Route.Settings) },
+                    onSearchQuery = { query ->
+                        viewModel.pendingSearch.value = query
+                        if (stack.last() != Route.Search && query.isNotBlank()) {
+                            selectRoute(Route.Search)
+                        }
+                    },
+                    sources = sources,
+                    capabilities = capabilities,
+                    track = track,
+                    player = player,
+                    playhead = playhead,
+                    favorite = track != null && track.key in favorites,
+                    queue = queue,
+                    actions = actions,
+                    offlineMode = network?.offlineMode,
+                    activeJob = jobs.values.firstOrNull { !it.automatic },
+                    snackbar = snackbar,
+                    onOpenNowPlaying = { if (track != null) expanded = true },
+                ) {
+                    pageContent(PaddingValues(0.dp))
+                }
+            }
+        } else {
+            val kopuz = kopuzLook()
+            val entries = tabs.map { tab -> NavEntry(tab.label, tab.icon, stack.first() == tab.route) { select(tab) } }
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = {
+                    Column {
+                        if (network?.offlineMode == OfflineMode.OFFLINE_MODE_REQUESTED) {
+                            Banner(t("offline_mode_on"), t("offline_mode_turn_off")) { viewModel.setOffline(false) }
+                        }
+                        jobs.values.firstOrNull { !it.automatic }?.let { job -> JobBar(job) }
+                        if (track != null) {
+                            MiniPlayer(
+                                track = track,
+                                playing = playing,
+                                playhead = playhead,
+                                cover = viewModel::cover,
+                                favorite = track.key in favorites,
+                                onFavorite = { viewModel.toggleFavorite(track.key) },
+                                onToggle = viewModel::toggle,
+                                onNext = viewModel::next,
+                                onOpen = { expanded = true },
+                                onPrevious = viewModel::previous,
+                            )
+                        }
+                        if (kopuz) {
+                            KopuzTabBar(entries)
+                        } else ShortNavigationBar(
+                            containerColor = if (track != null) MaterialTheme.colorScheme.background else ShortNavigationBarDefaults.containerColor,
+                        ) {
+                            val root = stack.first()
+                            tabs.forEach { tab ->
+                                ShortNavigationBarItem(
+                                    selected = root == tab.route,
+                                    onClick = { select(tab) },
+                                    icon = { Icon(tab.icon, null) },
+                                    label = { Text(tab.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { padding ->
+                pageContent(padding)
+            }
         }
         AnimatedVisibility(
             visible = expanded && track != null,
@@ -632,7 +658,7 @@ fun KopuzApp(
 }
 
 @Composable
-private fun Banner(text: String, action: String, onAction: () -> Unit) {
+internal fun Banner(text: String, action: String, onAction: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -646,7 +672,7 @@ private fun Banner(text: String, action: String, onAction: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun JobBar(job: JobProgress) {
+internal fun JobBar(job: JobProgress) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             val name = t(KopuzViewModel.jobKey(job.kind))
@@ -773,10 +799,12 @@ private fun LibraryScreen(
     folderMenu?.let { folder -> FolderDialog(folder, viewModel) { folderMenu = null } }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val classic = kopuzLook()
+    val desktop = LocalDesktopTablet.current
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Tracks) }
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = pageInsets(outer),
+        containerColor = if (desktop) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             Column {
                 PageBar(
@@ -988,34 +1016,38 @@ fun DetailScreen(
 ) {
     val tracks by produceState<List<TrackInfo>?>(null, art, reloadKey) { value = load() }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val desktop = LocalDesktopTablet.current
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = pageInsets(outer),
+        containerColor = if (desktop) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
-            PageBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                subtitle = subtitle?.let {
-                    {
-                        Text(
-                            it, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = if (onSubtitle != null) Modifier.clickable(onClick = onSubtitle) else Modifier,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
-                },
-                actions = {
-                    if (menu != null) {
-                        var open by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to title)) }
-                            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+            if (!desktop) {
+                PageBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = subtitle?.let {
+                        {
+                            Text(
+                                it, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = if (onSubtitle != null) Modifier.clickable(onClick = onSubtitle) else Modifier,
+                            )
                         }
-                    }
-                },
-                scrollBehavior = scroll,
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("go_back")) }
+                    },
+                    actions = {
+                        if (menu != null) {
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to title)) }
+                                DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+                            }
+                        }
+                    },
+                    scrollBehavior = scroll,
+                )
+            }
         },
     ) { padding ->
         val list = tracks
@@ -1023,26 +1055,26 @@ fun DetailScreen(
             Centered(padding) { LoadingIndicator() }
             return@Scaffold
         }
-        LazyColumn(contentPadding = padding) {
+        LazyColumn(contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             item(key = "header") {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Cover(
-                        art, hq = true, cover = cover,
-                        shape = if (round) CircleShape else MaterialTheme.shapes.extraLarge,
-                        modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
-                        placeholder = if (round) Icons.Rounded.Person else Icons.Rounded.LibraryMusic,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        listOfNotNull(info, t("track_count", "count" to list.size), runtime(list)).joinToString(" · "),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val summary = listOfNotNull(info, t("track_count", "count" to list.size), runtime(list)).joinToString(" · ")
+                if (desktop) {
+                    val kicker = when (art) {
+                        is Art.Album -> t("album")
+                        is Art.Playlist -> t("playlists")
+                        is Art.Artist -> t("artist")
+                        else -> null
+                    }
+                    QtDesktopHero(
+                        art = art,
+                        title = title,
+                        kicker = kicker,
+                        subtitle = subtitle,
+                        detail = summary,
+                        round = round,
+                        cover = cover,
+                        onSubtitle = onSubtitle,
+                    ) {
                         Button(
                             onClick = { if (list.isNotEmpty()) actions.play(list, 0) },
                             shapes = ButtonDefaults.shapes(),
@@ -1060,6 +1092,54 @@ fun DetailScreen(
                             Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
                             Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                             Text(t("shuffle"))
+                        }
+                        if (menu != null) {
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                FilledTonalIconButton(shapes = IconButtonDefaults.shapes(), onClick = { open = true }) {
+                                    Icon(Icons.Rounded.MoreVert, t("more_actions_for", "name" to title))
+                                }
+                                DropdownMenu(expanded = open, onDismissRequest = { open = false }) { menu { open = false } }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Cover(
+                            art, hq = true, cover = cover,
+                            shape = if (round) CircleShape else MaterialTheme.shapes.extraLarge,
+                            modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f),
+                            placeholder = if (round) Icons.Rounded.Person else Icons.Rounded.LibraryMusic,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button(
+                                onClick = { if (list.isNotEmpty()) actions.play(list, 0) },
+                                shapes = ButtonDefaults.shapes(),
+                                enabled = list.isNotEmpty(),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                Text(t("play"))
+                            }
+                            FilledTonalButton(
+                                onClick = { if (list.isNotEmpty()) onShuffle(list) },
+                                shapes = ButtonDefaults.shapes(),
+                                enabled = list.isNotEmpty(),
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, null, Modifier.size(ButtonDefaults.IconSize))
+                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                                Text(t("shuffle"))
+                            }
                         }
                     }
                 }

@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -261,12 +262,13 @@ fun KopuzHeader(
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val desktop = LocalDesktopTablet.current
     Row(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background)
+            .background(if (desktop) Color.Transparent else MaterialTheme.colorScheme.background)
             .hairline(wash(Wash.BORDER_SOFT), top = false)
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .then(if (desktop) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
             .heightIn(min = 52.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -420,8 +422,30 @@ fun PageBar(
     scrollBehavior: TopAppBarScrollBehavior? = null,
     large: Boolean = true,
 ) {
+    val desktop = LocalDesktopTablet.current
     when {
         kopuzLook() -> KopuzHeader(title, subtitle, navigationIcon, actions)
+        desktop -> TopAppBar(
+            title = {
+                Column {
+                    title()
+                    subtitle?.let {
+                        CompositionLocalProvider(
+                            LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                            LocalTextStyle provides MaterialTheme.typography.bodySmall,
+                        ) { it() }
+                    }
+                }
+            },
+            navigationIcon = navigationIcon,
+            actions = actions,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
+            scrollBehavior = scrollBehavior,
+        )
         large -> LargeFlexibleTopAppBar(
             title = title, subtitle = subtitle, navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior,
         )
