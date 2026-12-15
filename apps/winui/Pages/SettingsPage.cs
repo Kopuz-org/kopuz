@@ -183,6 +183,12 @@ public sealed partial class SettingsPage : KopuzPage
             Reload();
         };
         Card("", "Look", "Windows uses Mica and your accent colour. Kopuz uses the Kopuz app's themes.", look);
+        if (Session.Config is { } cfg)
+        {
+            var langs = WireText.AvailableLocales.Select(entry => new Choice<string>(entry.Label, entry.Code));
+            Card("", "Language", "Choose the display language or follow Windows.",
+                Picker(string.IsNullOrEmpty(cfg.Language) ? "auto" : cfg.Language, langs, value => new ConfigEdit { Language = value }), SettingKey.Language);
+        }
         if (Session.Window.Look == Look.Windows)
         {
             var themes = new[] { new Choice<ElementTheme>("Use system setting", ElementTheme.Default), new("Light", ElementTheme.Light), new("Dark", ElementTheme.Dark) };
@@ -307,6 +313,9 @@ public sealed partial class SettingsPage : KopuzPage
             Toggle(config.AutoplayRadio, value => new ConfigEdit { AutoplayRadio = value }), SettingKey.AutoplayRadio);
         Card("", "Skip explicit songs", null,
             Toggle(config.SkipExplicit, value => new ConfigEdit { SkipExplicit = value }), SettingKey.SkipExplicit);
+        var sponsorBlock = new ToggleSwitch { IsOn = SponsorBlock.Enabled, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        sponsorBlock.Toggled += (_, _) => SponsorBlock.Enabled = sponsorBlock.IsOn;
+        Card("", "Skip non-music segments (SponsorBlock)", "Skip intros, outros, and sponsor segments on supported sources.", sponsorBlock);
         AddPlaybackMore(config);
     }
 
@@ -348,6 +357,9 @@ public sealed partial class SettingsPage : KopuzPage
         var version = typeof(SettingsPage).Assembly.GetName().Version?.ToString(3) ?? "";
         Card("", "Kopuz for Windows", Format.Join(version.Length > 0 && version != "0.0.0" ? $"Version {version}" : "Development build",
             Session.Daemon.Connected ? "Connected to the Kopuz service" : null), null);
+        var debugBtn = new Button { Content = "Toggle overlay" };
+        debugBtn.Click += (_, _) => Session.Window.ToggleDebugOverlay();
+        Card("", "Debug overlay", "Show live daemon, output route, and playback diagnostics (Ctrl+Shift+D).", debugBtn);
         Card("", "Keyboard shortcuts",
             "Ctrl+P play or pause · Ctrl+F next · Ctrl+B previous · Ctrl+E search · Alt+Left back · Media keys work anywhere", null);
     }
@@ -763,6 +775,13 @@ public sealed partial class SettingsPage : KopuzPage
         else if (available.Count == 0)
             _body.Children.Add(new TextBlock { Text = "Nothing new in the marketplace.", Style = Res("Secondary") });
         foreach (var plugin in available) PluginCard(plugin);
+        var integrations = new StackPanel { Spacing = 8 };
+        await Controls.PluginPanels.PopulateIntegrationsAsync(integrations, token);
+        if (integrations.Children.Count > 0)
+        {
+            Header("Live plugin panels");
+            _body.Children.Add(integrations);
+        }
     }
 
     private static string Hosts(IEnumerable<string> hosts) => string.Join(", ", hosts.Select(host => host == "$server" ? "your server" : host));

@@ -75,6 +75,7 @@
             <ListView.Footer>
                 <StackPanel x:Name="Footer" Spacing="28" Padding="0,24,0,40">
                     <Button x:Name="MoreRowsButton" Content="Load more" HorizontalAlignment="Center" Visibility="Collapsed" Click="OnLoadMore" />
+                    <StackPanel x:Name="PluginBlocks" Spacing="12" Margin="36,0,36,0" />
                     <StackPanel x:Name="Shelves" Spacing="28" />
                 </StackPanel>
             </ListView.Footer>

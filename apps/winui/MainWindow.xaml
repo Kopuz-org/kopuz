@@ -19,6 +19,7 @@
             <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnSearchKey" />
             <KeyboardAccelerator Key="K" Modifiers="Control" Invoked="OnPaletteKey" />
             <KeyboardAccelerator Key="M" Modifiers="Control" Invoked="OnMiniKey" />
+            <KeyboardAccelerator Key="D" Modifiers="Control,Shift" Invoked="OnDebugOverlayKey" />
             <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackKey" />
         </Grid.KeyboardAccelerators>
 
@@ -131,6 +132,9 @@
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="SourcesItem" Content="Music sources" Tag="Sources">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8F1;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="HubItem" Content="Kopuz Hub" Tag="Hub">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE774;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 

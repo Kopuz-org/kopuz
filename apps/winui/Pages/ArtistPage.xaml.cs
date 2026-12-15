@@ -43,8 +43,10 @@ public sealed partial class ArtistPage : KopuzPage
         Art.SetKey(PortraitBrush, key.Length > 0 ? $"artist:{key}" : null);
         RadioButton.Visibility = Session.Capabilities.ArtistRadio && key.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         Shelves.Children.Clear();
+        PluginBlocks.Children.Clear();
         AboutCard.Visibility = Visibility.Collapsed;
         State.Content = null;
+        if (key.Length > 0) _ = PluginPanels.PopulateAsync(PluginBlocks, PanelPlace.Artist, new RenderPluginPanelRequest { ArtistKey = key }, token);
 
         var detailCall = Session.Daemon.Api.GetArtistAsync(new ArtistRequest { Key = key }, cancellationToken: token).ResponseAsync;
         var albumsCall = Session.Daemon.Api.GetAlbumsAsync(new AlbumsRequest

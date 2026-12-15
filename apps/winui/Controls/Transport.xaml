@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False">
 
-    <StackPanel Spacing="0">
+    <StackPanel Spacing="0" FlowDirection="LeftToRight">
         <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
             <ToggleButton x:Name="ShuffleButton" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnShuffle"
                           AutomationProperties.AutomationId="TransportShuffleButton" AutomationProperties.Name="Shuffle" ToolTipService.ToolTip="Shuffle">

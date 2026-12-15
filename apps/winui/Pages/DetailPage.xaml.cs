@@ -141,6 +141,7 @@ public sealed partial class DetailPage : KopuzPage
     {
         State.Content = null;
         Shelves.Children.Clear();
+        PluginBlocks.Children.Clear();
         MoreRowsButton.Visibility = Visibility.Collapsed;
         DescriptionText.Visibility = ArtistLink.Visibility = Visibility.Collapsed;
         _artistKey = null;
@@ -239,6 +240,7 @@ public sealed partial class DetailPage : KopuzPage
             }
         };
         if (multiDisc) MetaText.Text += $" · {tracks.Items.Select(track => track.DiscNumber).Distinct().Count()} discs";
+        _ = PluginPanels.PopulateAsync(PluginBlocks, PanelPlace.Album, new RenderPluginPanelRequest { AlbumId = target.Id }, token);
 
         if (artistKey is { Length: > 0 })
         {

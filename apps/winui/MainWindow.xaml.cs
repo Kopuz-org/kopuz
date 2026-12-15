@@ -36,6 +36,8 @@ public sealed partial class MainWindow : Window
     private readonly UISettings _colors = new();
     private CancellationTokenSource? _suggestions;
     private NowPlayingView? _nowPlaying;
+    private DebugOverlay? _debugOverlay;
+    private CancellationTokenSource? _dynamicTheme;
     private SidePane _pane = SidePane.None;
     private ElementTheme _theme;
 
@@ -69,10 +71,13 @@ public sealed partial class MainWindow : Window
         {
             ApplyTheme();
             ApplyLayout();
+            _ = RefreshDynamicThemeAsync();
         };
 
         Daemon.PropertyChanged += OnDaemonChanged;
         Daemon.TrackChanged += UpdateMiniPlayer;
+        Daemon.TrackChanged += () => _ = SponsorBlock.LoadAsync(Daemon.Track);
+        Daemon.TrackChanged += () => _ = RefreshDynamicThemeAsync();
         Daemon.Noticed += OnDaemonNotice;
         Daemon.JobsChanged += () =>
         {
@@ -97,8 +102,12 @@ public sealed partial class MainWindow : Window
             () => { if (Daemon.CanTransport) Daemon.Toggle(); },
             () => { if (Daemon.CanTransport) Daemon.Next(); });
         _taskbarClock = DispatcherQueue.CreateTimer();
-        _taskbarClock.Interval = TimeSpan.FromSeconds(1);
-        _taskbarClock.Tick += (_, _) => UpdateTaskbar();
+        _taskbarClock.Interval = TimeSpan.FromMilliseconds(500);
+        _taskbarClock.Tick += (_, _) =>
+        {
+            UpdateTaskbar();
+            SponsorBlock.Tick(Daemon);
+        };
         _taskbarClock.Start();
         Daemon.StateChanged += UpdateTaskbar;
         if (SongToasts.Enabled) SongToasts.Register();
@@ -165,6 +174,8 @@ public sealed partial class MainWindow : Window
         _noticeTimer.Stop();
         _jobsTimer.Stop();
         AppWindow.Changed -= OnAppWindowChanged;
+        _dynamicTheme?.Cancel();
+        _dynamicTheme?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
         Daemon.Dispose();
@@ -295,7 +306,45 @@ public sealed partial class MainWindow : Window
         Player.BorderOnTop = !top;
         SourceButton.Visibility = config.ShowSourceToggle && NowPlayingHost.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         ContentFrame.ContentTransitions = config.ReduceAnimations ? null : new Microsoft.UI.Xaml.Media.Animation.TransitionCollection { new Microsoft.UI.Xaml.Media.Animation.NavigationThemeTransition() };
+        WireText.ApplyLanguage(config.Language);
+        Root.FlowDirection = WireText.IsRtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
         UpdateDragRegions();
+    }
+
+    private async Task RefreshDynamicThemeAsync()
+    {
+        if (_closed) return;
+        var mode = Session.Config?.Theme;
+        if (_look != Look.Kopuz || mode is not ("album-art" or "live")) return;
+        _dynamicTheme?.Cancel();
+        _dynamicTheme?.Dispose();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(Lifetime);
+        _dynamicTheme = cts;
+        try
+        {
+            var palette = await global::Kopuz.Theme.ExtractTrackPaletteAsync(Daemon.Track, mode, cts.Token);
+            if (!cts.IsCancellationRequested && palette is not null)
+            {
+                Palette.Live = palette;
+                ApplyTheme(force: true);
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_dynamicTheme, cts)) _dynamicTheme = null;
+            cts.Dispose();
+        }
+    }
+
+    internal void ToggleDebugOverlay()
+    {
+        if (_debugOverlay is null)
+        {
+            _debugOverlay = new DebugOverlay();
+            Grid.SetRowSpan(_debugOverlay, 3);
+            Root.Children.Add(_debugOverlay);
+        }
+        _debugOverlay.Toggle();
     }
 
     internal Palette CurrentPalette => Palette.Resolve(Session.Config?.Theme, Session.Config);
@@ -395,6 +444,7 @@ public sealed partial class MainWindow : Window
             case "Activity": Navigate(typeof(ActivityPage)); break;
             case "Downloader": Navigate(typeof(DownloaderPage)); break;
             case "Sources": Navigate(typeof(SourcesPage)); break;
+            case "Hub": Navigate(typeof(HubPage)); break;
         }
     }
 
@@ -789,6 +839,12 @@ public sealed partial class MainWindow : Window
     {
         if (MiniPlayer.Visibility == Visibility.Visible) AppWindow.SetPresenter(AppWindowPresenterKind.Default);
         else EnterMiniPlayer();
+        args.Handled = true;
+    }
+
+    private void OnDebugOverlayKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        ToggleDebugOverlay();
         args.Handled = true;
     }
 

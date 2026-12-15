@@ -12,10 +12,11 @@
                     <TextBlock x:Name="Greeting" Style="{StaticResource PageTitle}" />
                     <TextBlock x:Name="Subtitle" Style="{StaticResource Secondary}" />
                 </StackPanel>
-                <Button x:Name="CustomizeButton" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="14" Padding="12,5" Click="OnCustomize" Visibility="Collapsed">
+                <Button x:Name="CustomizeButton" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="{StaticResource ControlCornerRadius}" Padding="12,6" Click="OnCustomize"
+                        AutomationProperties.AutomationId="CustomizeHomeButton" AutomationProperties.Name="Customize Home">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE713;" FontSize="12" />
-                        <TextBlock Text="Customize Home" FontSize="12" />
+                        <TextBlock Text="Customize Home" Style="{StaticResource CaptionTextBlockStyle}" />
                     </StackPanel>
                 </Button>
             </Grid>

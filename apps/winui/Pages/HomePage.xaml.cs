@@ -33,7 +33,7 @@ public sealed partial class HomePage : KopuzPage
         Greeting.Text = kopuz ? "Home" : Format.Greeting();
         Subtitle.Text = kopuz ? "" : Session.Source is { } source ? $"Listening from {source.Name}" : "";
         Subtitle.Visibility = kopuz ? Visibility.Collapsed : Visibility.Visible;
-        CustomizeButton.Visibility = kopuz ? Visibility.Visible : Visibility.Collapsed;
+        CustomizeButton.Visibility = Visibility.Visible;
         if (Shelves.Children.Count == 0) State.Content = LoadingView("Loading home…");
         var sections = HomeSections.Load().Where(section => section.Shown).Select(section => section.Key).ToList();
 

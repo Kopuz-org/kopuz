@@ -66,6 +66,7 @@
                         <HyperlinkButton x:Name="AboutMore" Content="Read more" Padding="0" Click="OnAboutMore" />
                     </StackPanel>
                 </Border>
+                <StackPanel x:Name="PluginBlocks" Spacing="12" Margin="36,0,36,0" />
                 <StackPanel x:Name="Shelves" Spacing="28" />
                 <TextBlock x:Name="SongsTitle" Text="Songs" Style="{StaticResource SectionTitle}" Margin="36,0,36,4" />
                 <ContentPresenter x:Name="State" />

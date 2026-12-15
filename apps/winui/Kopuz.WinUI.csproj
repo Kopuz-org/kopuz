@@ -19,7 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\common\i18n\locales\en.ftl" LogicalName="Kopuz.en.ftl" />
+    <EmbeddedResource Include="..\common\i18n\locales\*.ftl" LogicalName="Kopuz.locales.%(Filename)%(Extension)" />
     <None Include="$(ApplicationIcon)" Link="Kopuz.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\kopuz\assets\logo-128.png" Link="Kopuz.png" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(KopuzDaemonPath)" Link="kopuzd.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(KopuzDaemonPath)' != ''" />

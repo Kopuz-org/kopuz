@@ -63,8 +63,8 @@
 
         <StackPanel x:Name="Extras" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
             <Button x:Name="DevicesButton" Style="{StaticResource SubtleButton}" Padding="8" Visibility="Collapsed"
-                    AutomationProperties.Name="Play on another device" ToolTipService.ToolTip="Play on another device">
-                <FontIcon x:Name="DevicesGlyph" Glyph="&#xE8B5;" FontSize="16" />
+                    AutomationProperties.AutomationId="PlayerOutputButton" AutomationProperties.Name="Audio output and devices" ToolTipService.ToolTip="Audio output and devices">
+                <FontIcon x:Name="DevicesGlyph" Glyph="&#xE7F5;" FontSize="16" />
                 <Button.Flyout>
                     <MenuFlyout x:Name="DevicesMenu" Placement="Top" Opening="OnDevicesOpening" />
                 </Button.Flyout>
