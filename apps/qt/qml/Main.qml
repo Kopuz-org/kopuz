@@ -16,7 +16,7 @@ ApplicationWindow {
     color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
-    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && visibility !== Window.FullScreen
+    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && !Hyprland.available && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
     readonly property real uiScale: Math.min(width / 760, UiPrefs.values.scale / 100)
