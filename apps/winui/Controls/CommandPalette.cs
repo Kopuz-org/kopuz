@@ -85,11 +85,13 @@ internal sealed class CommandPalette : Grid
         layout.Children.Add(_scroll);
         layout.Children.Add(divider);
 
+        var shadow = new ThemeShadow();
+        shadow.Receivers.Add(scrim);
         _panel = new Border
         {
             Child = layout, Width = PanelWidth, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            Shadow = new ThemeShadow(), Translation = new Vector3(0, 0, 32),
+            Shadow = shadow, Translation = new Vector3(0, 0, 32),
         };
         Children.Add(_panel);
 
@@ -265,6 +267,7 @@ internal sealed class CommandPalette : Grid
         }
 
         var row = new Border { Child = grid, Padding = new Thickness(8, 5, 10, 5), CornerRadius = new CornerRadius(4), Background = Transparent };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, item.Title);
         row.PointerMoved += (_, _) => { if (_selected != index) Select(index, scroll: false); };
         row.Tapped += (_, args) =>
         {

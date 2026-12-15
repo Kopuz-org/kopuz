@@ -24,6 +24,9 @@ namespace Kopuz;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
     private static readonly string SettingsDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI");
 
@@ -51,7 +54,13 @@ public sealed partial class MainWindow : Window
         _jobsTimer.Tick += (_, _) => _ = RefreshJobsAsync();
 
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Kopuz.ico"));
-        AppWindow.Resize(new SizeInt32(1320, 860));
+        var hwnd = Win32Interop.GetWindowFromWindowId(AppWindow.Id);
+        var dpi = GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min((int)Math.Round(1320 * scale), work.Width);
+        var height = Math.Min((int)Math.Round(860 * scale), work.Height);
+        AppWindow.Resize(new SizeInt32(width, height));
         SetUpTitleBar();
         _theme = ReadTheme();
         ApplyTheme();
@@ -157,6 +166,7 @@ public sealed partial class MainWindow : Window
         _jobsTimer.Stop();
         AppWindow.Changed -= OnAppWindowChanged;
         _lifetime.Cancel();
+        _lifetime.Dispose();
         Daemon.Dispose();
     }
 

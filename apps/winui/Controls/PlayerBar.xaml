@@ -21,12 +21,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="4" BorderThickness="1"
+            <Button x:Name="CoverButton" Width="60" Height="60" Padding="0" CornerRadius="{StaticResource ControlCornerRadius}" BorderThickness="1"
                     Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    Click="OnOpenNowPlaying" AutomationProperties.Name="Open now playing" ToolTipService.ToolTip="Now playing">
+                    Click="OnOpenNowPlaying" AutomationProperties.AutomationId="PlayerCoverButton" AutomationProperties.Name="Open now playing" ToolTipService.ToolTip="Now playing">
                 <Grid>
                     <FontIcon Glyph="&#xE8D6;" FontSize="22" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="128" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="128" AutomationProperties.AccessibilityView="Raw" />
                     <Border x:Name="ExpandHint" Background="#66000000" Opacity="0">
                         <FontIcon Glyph="&#xE70E;" FontSize="18" Foreground="White" />
                     </Border>
@@ -45,7 +45,7 @@
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
             <ToggleButton x:Name="FavoriteButton" Style="{StaticResource SubtleToggle}" Padding="8"
-                          VerticalAlignment="Center" Click="OnFavorite"
+                          VerticalAlignment="Center" Click="OnFavorite" AutomationProperties.AutomationId="PlayerFavoriteButton"
                           AutomationProperties.Name="Add to favorites" ToolTipService.ToolTip="Add to favorites">
                 <FontIcon x:Name="FavoriteGlyph" Glyph="&#xEB51;" FontSize="16" />
             </ToggleButton>
@@ -72,19 +72,19 @@
             <controls:VolumeControl x:Name="Volume" />
             <AppBarSeparator Padding="0" Margin="2,0" />
             <ToggleButton x:Name="LyricsToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnLyrics"
-                          AutomationProperties.Name="Lyrics" ToolTipService.ToolTip="Lyrics">
+                          AutomationProperties.AutomationId="PlayerLyricsToggle" AutomationProperties.Name="Lyrics" ToolTipService.ToolTip="Lyrics">
                 <FontIcon Glyph="&#xE8BD;" FontSize="16" />
             </ToggleButton>
             <ToggleButton x:Name="QueueToggle" Style="{StaticResource SubtleToggle}" Padding="8" Click="OnQueue"
-                          AutomationProperties.Name="Up next" ToolTipService.ToolTip="Up next">
+                          AutomationProperties.AutomationId="PlayerQueueToggle" AutomationProperties.Name="Up next" ToolTipService.ToolTip="Up next">
                 <FontIcon Glyph="&#xE90B;" FontSize="16" />
             </ToggleButton>
             <Button x:Name="MiniButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnMini"
-                    AutomationProperties.Name="Mini player" ToolTipService.ToolTip="Mini player">
+                    AutomationProperties.AutomationId="PlayerMiniButton" AutomationProperties.Name="Mini player" ToolTipService.ToolTip="Mini player">
                 <FontIcon Glyph="&#xE944;" FontSize="16" />
             </Button>
             <Button x:Name="ExpandButton" Style="{StaticResource SubtleButton}" Padding="8" Click="OnOpenNowPlaying"
-                    AutomationProperties.Name="Full screen player" ToolTipService.ToolTip="Now playing">
+                    AutomationProperties.AutomationId="PlayerExpandButton" AutomationProperties.Name="Full screen player" ToolTipService.ToolTip="Now playing">
                 <FontIcon Glyph="&#xE740;" FontSize="16" />
             </Button>
         </StackPanel>

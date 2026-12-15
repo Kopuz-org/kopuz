@@ -95,7 +95,7 @@ public sealed partial class DiscoverPage : KopuzPage
     {
         _shelves.Children.Clear();
         _continuation = "";
-        _state.Content = new ProgressRing { IsActive = true };
+        _state.Content = LoadingView("Loading stations…");
         try
         {
             await LoadPageAsync(token);

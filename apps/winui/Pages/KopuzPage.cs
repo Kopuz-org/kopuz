@@ -52,6 +52,8 @@ public class KopuzPage : Page
         }
         var revisit = args.NavigationMode == NavigationMode.Back && Parameter is not null && Equals(Parameter, args.Parameter);
         Parameter = args.Parameter;
+        _visit?.Cancel();
+        _visit?.Dispose();
         _visit = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
         Session.LibraryChanged += OnLibraryChanged;
         Session.PlaylistsChanged += OnPlaylistsChanged;
@@ -75,7 +77,10 @@ public class KopuzPage : Page
         Session.Daemon.TrackChanged -= RefreshRows;
         Session.Daemon.PropertyChanged -= OnDaemonChanged;
         _visit?.Cancel();
+        _visit?.Dispose();
+        _visit = null;
         _load?.Cancel();
+        _load = null;
     }
 
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -128,6 +133,11 @@ public class KopuzPage : Page
         }
         catch (OperationCanceledException)
         {
+        }
+        finally
+        {
+            if (ReferenceEquals(_load, load)) _load = null;
+            load.Dispose();
         }
     }
 
@@ -195,4 +205,23 @@ public class KopuzPage : Page
 
     protected static StackPanel Disconnected() =>
         Message("", "Connecting to Kopuz…", "Your music will appear as soon as the Kopuz service answers.");
+
+    /// <summary>A centered progress indicator with context text for screen readers and sighted users.</summary>
+    protected static StackPanel LoadingView(string text = "Loading…")
+    {
+        var ring = new ProgressRing { IsActive = true };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ring, text);
+        return new StackPanel
+        {
+            Spacing = 12,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(24, 48, 24, 48),
+            Children =
+            {
+                ring,
+                new TextBlock { Text = text, Style = (Style)Application.Current.Resources["Secondary"], TextAlignment = TextAlignment.Center },
+            },
+        };
+    }
 }

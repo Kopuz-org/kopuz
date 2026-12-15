@@ -33,7 +33,7 @@
                 <ColumnDefinition x:Name="RightInset" Width="138" />
             </Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Grid.Column="1" Style="{StaticResource SubtleButton}" Width="40" Height="36" Padding="0"
-                    Click="OnBack" IsEnabled="False" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back (Alt+Left)">
+                    Click="OnBack" IsEnabled="False" AutomationProperties.AutomationId="TitleBarBackButton" AutomationProperties.Name="Back" ToolTipService.ToolTip="Back (Alt+Left)">
                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
             </Button>
             <StackPanel x:Name="Identity" Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -47,7 +47,7 @@
             <AutoSuggestBox x:Name="SearchBox" Grid.Column="3" MaxWidth="520" MinWidth="200" VerticalAlignment="Center"
                             PlaceholderText="Search songs, albums, artists" QueryIcon="Find" UpdateTextOnSelect="False"
                             TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted" SuggestionChosen="OnSuggestionChosen"
-                            AutomationProperties.Name="Search">
+                            AutomationProperties.AutomationId="TitleBarSearchBox" AutomationProperties.Name="Search">
                 <AutoSuggestBox.ItemTemplate>
                     <DataTemplate x:DataType="local:SearchHit">
                         <Grid ColumnSpacing="12" Padding="0,4">
@@ -58,7 +58,7 @@
                             <Border Width="32" Height="32" CornerRadius="4" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
                                 <Grid>
                                     <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <Image local:Art.Size="64" local:Art.Key="{x:Bind ArtKey}" Stretch="UniformToFill" />
+                                    <Image local:Art.Size="64" local:Art.Key="{x:Bind ArtKey}" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Border>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -71,9 +71,9 @@
                 </AutoSuggestBox.ItemTemplate>
             </AutoSuggestBox>
             <Button x:Name="SourceButton" Grid.Column="4" Style="{StaticResource SubtleButton}" Height="36" Padding="10,0"
-                    AutomationProperties.Name="Music source" ToolTipService.ToolTip="Switch music source">
+                    AutomationProperties.AutomationId="TitleBarSourceButton" AutomationProperties.Name="Music source" ToolTipService.ToolTip="Switch music source">
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock x:Name="SourceText" Text="Connecting…" Style="{StaticResource CaptionTextBlockStyle}" MaxWidth="160"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     <FontIcon Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" />
@@ -270,7 +270,7 @@
                  Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}" />
 
         <Grid x:Name="MiniPlayer" Grid.RowSpan="3" Visibility="Collapsed" RequestedTheme="Dark" Background="#FF101010">
-            <Image x:Name="MiniBackdrop" Stretch="UniformToFill" local:Art.Size="320" />
+            <Image x:Name="MiniBackdrop" Stretch="UniformToFill" local:Art.Size="320" AutomationProperties.AccessibilityView="Raw" />
             <Rectangle>
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">

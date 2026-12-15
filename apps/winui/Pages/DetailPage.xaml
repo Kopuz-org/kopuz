@@ -16,7 +16,7 @@
                         <Grid x:Name="Wash" VerticalAlignment="Stretch" IsHitTestVisible="False">
                             <Grid Opacity="0">
                                 <Grid x:Name="WashSource">
-                                    <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" />
+                                    <Image x:Name="Backdrop" Stretch="UniformToFill" kopuz:Art.Size="32" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Grid>
                             <Border x:Name="WashHost" />
@@ -31,7 +31,7 @@
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <Grid>
                                     <FontIcon x:Name="CoverGlyph" Glyph="&#xE93C;" FontSize="64" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" />
+                                    <Image x:Name="Cover" Stretch="UniformToFill" kopuz:Art.Size="464" AutomationProperties.AccessibilityView="Raw" />
                                 </Grid>
                             </Border>
                             <StackPanel x:Name="Facts" Grid.Column="1" VerticalAlignment="Bottom" Spacing="6">

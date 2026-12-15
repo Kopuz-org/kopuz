@@ -37,7 +37,7 @@ public sealed partial class SearchPage : KopuzPage
         SongsTitle.Visibility = MoreButton.Visibility = CorrectionLink.Visibility = Visibility.Collapsed;
         List.ItemsSource = null;
         _continuation = "";
-        State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 32, 0, 0) };
+        State.Content = LoadingView("Searching…");
 
         var radio = Session.Capabilities.SearchRadio;
         var set = new TrackSet(TrackColumns.Library)

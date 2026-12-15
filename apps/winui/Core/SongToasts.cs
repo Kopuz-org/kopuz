@@ -70,7 +70,7 @@ internal static class SongToasts
         if (track.Artwork is not null && await SaveCoverAsync(track)) builder.SetAppLogoOverride(new Uri(CoverPath), AppNotificationImageCrop.Default);
         try
         {
-            AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask().Wait(500);
+            await Task.WhenAny(AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask(), Task.Delay(500));
             AppNotificationManager.Default.Show(builder.BuildNotification());
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)

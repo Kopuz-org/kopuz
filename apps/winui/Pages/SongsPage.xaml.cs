@@ -81,7 +81,7 @@ public sealed partial class SongsPage : KopuzPage
             PlayAllButton.IsEnabled = ShuffleAllButton.IsEnabled = SortButton.IsEnabled = feed.Count > 0;
         };
         feed.Failed += error => State.Content = Message("", "Couldn't load your songs", error.Status.Detail, ("Try again", Reload, false));
-        State.Content = new ProgressRing { IsActive = true };
+        State.Content = LoadingView(Favorites ? "Loading favorites…" : "Loading songs…");
         List.ItemsSource = feed;
         return feed.LoadNextAsync();
     }

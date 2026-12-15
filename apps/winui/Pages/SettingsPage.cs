@@ -632,8 +632,9 @@ public sealed partial class SettingsPage : KopuzPage
             {
                 var delete = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(delete, "Remove directory");
-                delete.Click += (_, _) =>
+                delete.Click += async (_, _) =>
                 {
+                    if (!await Dialogs.ConfirmAsync("Remove radio directory?", $"Remove \"{registry.Url}\" from your custom radio directories?", "Remove")) return;
                     Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Remove = new RemoveRadioRegistry { Url = registry.Url } } });
                     Reload();
                 };

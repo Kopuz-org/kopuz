@@ -37,6 +37,7 @@ public sealed partial class DownloaderPage : KopuzPage
         options.Click += (_, _) => _ = OptionsAsync();
         _clear.Click += async (_, _) =>
         {
+            if (!await Dialogs.ConfirmAsync("Clear download history?", "This removes all entries from your download history.", "Clear")) return;
             if (await Session.Try(token => Session.Daemon.Api.ClearDownloaderHistoryAsync(new ClearDownloaderHistoryRequest(), cancellationToken: token).ResponseAsync))
                 Reload();
         };

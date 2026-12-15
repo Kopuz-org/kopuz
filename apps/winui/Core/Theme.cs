@@ -131,12 +131,12 @@ internal static class Theme
     private static bool _dark;
     private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
 
-    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the active theme dictionary.</summary>
+    /// <summary>A theme brush as the window shows it: system resources in High Contrast, else the look's override or active theme dictionary.</summary>
     public static Brush Brush(string key)
     {
+        if (Accessibility.HighContrast) return (Brush)Application.Current.Resources[key];
         if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush) return brush;
-        if (!Accessibility.HighContrast
-            && Application.Current.Resources.ThemeDictionaries.TryGetValue(_dark ? "Dark" : "Light", out var dict)
+        if (Application.Current.Resources.ThemeDictionaries.TryGetValue(_dark ? "Dark" : "Light", out var dict)
             && dict is ResourceDictionary themed
             && themed.TryGetValue(key, out var themedValue) && themedValue is Brush themedBrush)
             return themedBrush;
@@ -147,8 +147,14 @@ internal static class Theme
     {
         _dark = dark;
         resources.ThemeDictionaries.Clear();
+        resources.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        if (Accessibility.HighContrast)
+        {
+            Overrides = null;
+            return;
+        }
         var themed = new ResourceDictionary();
-        if (palette is not null || !Accessibility.HighContrast) Toggles(themed, palette, dark);
+        Toggles(themed, palette, dark);
         if (palette is not null) Kopuz(themed, palette);
         resources.ThemeDictionaries[dark ? "Dark" : "Light"] = themed;
         Overrides = themed;

@@ -73,7 +73,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
                 }
             },
         };
-        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler });
+        _channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions { HttpHandler = handler, DisposeHttpClient = true });
         _client = new V1.Kopuz.KopuzClient(_channel);
     }
 
@@ -387,7 +387,7 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
         start.ArgumentList.Add("--exit-with-app");
         try
         {
-            Process.Start(start);
+            using var _ = Process.Start(start);
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or FileNotFoundException)
         {

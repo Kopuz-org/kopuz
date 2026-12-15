@@ -34,7 +34,7 @@ public sealed partial class HomePage : KopuzPage
         Subtitle.Text = kopuz ? "" : Session.Source is { } source ? $"Listening from {source.Name}" : "";
         Subtitle.Visibility = kopuz ? Visibility.Collapsed : Visibility.Visible;
         CustomizeButton.Visibility = kopuz ? Visibility.Visible : Visibility.Collapsed;
-        if (Shelves.Children.Count == 0) State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 48, 0, 0) };
+        if (Shelves.Children.Count == 0) State.Content = LoadingView("Loading home…");
         var sections = HomeSections.Load().Where(section => section.Shown).Select(section => section.Key).ToList();
 
         var recentTracks = Safe(Session.Daemon.Api.GetRecentTracksAsync(new Page { Limit = 40 }, cancellationToken: token).ResponseAsync);

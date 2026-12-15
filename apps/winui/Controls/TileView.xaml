@@ -15,7 +15,7 @@
                     <FontIcon x:Name="Placeholder" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                     <TextBlock x:Name="WashTitle" Visibility="Collapsed" Margin="14" VerticalAlignment="Bottom"
                                Style="{StaticResource SubtitleTextBlockStyle}" Foreground="White" TextWrapping="Wrap" MaxLines="2" />
-                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="320" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" local:Art.Size="320" AutomationProperties.AccessibilityView="Raw" />
                 </Grid>
             </Border>
             <Ellipse x:Name="RoundCover" Visibility="Collapsed" Fill="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
@@ -33,7 +33,8 @@
         <StackPanel x:Name="Labels" Spacing="2" Padding="2,0">
             <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis"
                        TextWrapping="NoWrap" MaxLines="1" />
-            <TextBlock x:Name="SubtitleText" Style="{StaticResource Secondary}" FontSize="12" />
+            <TextBlock x:Name="SubtitleText" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
         </StackPanel>
     </StackPanel>
 </UserControl>

@@ -433,7 +433,7 @@ public sealed partial class DetailPage : KopuzPage
                 Actions.Add(menu, "Shuffle play", "\uE8B1", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.ShuffleRadio));
             if (detail.HasMixRadio && detail.MixRadio.Length > 0)
                 Actions.Add(menu, "Start radio", "\uE93E", () => _ = Actions.PlayCatalogAsync(CatalogItemKind.CatalogItemPlaylist, detail.MixRadio));
-            if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web))
+            if (detail.HasWebUrl && Uri.TryCreate(detail.WebUrl, UriKind.Absolute, out var web) && web.Scheme is "http" or "https")
                 Actions.Add(menu, "Open in browser", "\uE774", () => _ = Windows.System.Launcher.LaunchUriAsync(web));
             Actions.CatalogActionsMenu(menu, detail.Actions);
         };
