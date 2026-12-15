@@ -10,7 +10,7 @@ ScrollPage {
 
     Component.onCompleted: {
         bar.text = Nav.query
-        if (Theme.material)
+        if (Theme.material && !Store.materialTopBar)
             bar.focusInput()
         if (Nav.query)
             run()
@@ -86,7 +86,7 @@ ScrollPage {
         }
         SearchBar {
             id: bar
-            visible: Theme.material
+            visible: Theme.material && !Store.materialTopBar
             Layout.fillWidth: true
             Layout.maximumWidth: 720
             size: 56

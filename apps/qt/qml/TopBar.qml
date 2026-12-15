@@ -8,16 +8,7 @@ Rectangle {
     color: Theme.surface
 
     readonly property bool sidebar: Nav.position === "left"
-    readonly property var sections: {
-        const list = [
-            { id: "home", icon: "home", label: Api.t("home") },
-            { id: "library", icon: "library", label: Api.t("library") }
-        ]
-        if (Store.capabilities.discover)
-            list.push({ id: "discover", icon: "sparkle", label: Api.t("discover") })
-        list.push({ id: "radio", icon: "radio", label: Api.t("radio") })
-        return list
-    }
+    readonly property var sections: Nav.visibleDestinations.filter(item => ["search", "stats", "downloads"].indexOf(item.id) < 0)
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
@@ -58,8 +49,12 @@ Rectangle {
                 required property var modelData
                 icon: modelData.icon
                 label: modelData.label
-                selected: Nav.section === modelData.id
-                onClicked: Nav.go(modelData.id)
+                selected: modelData.id === "playlists" || modelData.id === "favorites"
+                    ? (Nav.section === "library" && Nav.libraryTab === modelData.id)
+                    : modelData.id === "library"
+                    ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
+                    : Nav.section === modelData.id
+                onClicked: Nav.destination(modelData.id)
             }
         }
         Tab {
@@ -139,7 +134,7 @@ Rectangle {
                     color: "transparent"
                     border.width: 1
                     border.color: Theme.outlineVariant
-                    Text {
+                    AppText {
                         id: keys
                         anchors.centerIn: parent
                         text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl F"
@@ -175,7 +170,7 @@ Rectangle {
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
         IconButton {
-            visible: !bar.sidebar
+            visible: !bar.sidebar && !UiPrefs.values.hiddenNav.includes("stats")
             icon: "stats"
             size: 32
             toggle: true
@@ -184,7 +179,7 @@ Rectangle {
             onClicked: Nav.go("stats")
         }
         IconButton {
-            visible: !bar.sidebar
+            visible: !bar.sidebar && !UiPrefs.values.hiddenNav.includes("downloads")
             icon: "download"
             size: 32
             toggle: true
@@ -263,7 +258,7 @@ Rectangle {
                 size: 16
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
-            Text {
+            AppText {
                 visible: bar.width >= 960
                 text: tab.label
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant

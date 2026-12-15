@@ -42,7 +42,7 @@ Rectangle {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 1
-                Text {
+                AppText {
                     Layout.fillWidth: true
                     text: Store.track ? Store.track.title : qsTr("Not playing")
                     color: Theme.m3onSurface
@@ -57,16 +57,24 @@ Rectangle {
                     onClicked: Nav.openArtistOf(Store.track)
                 }
                 Link {
-                    visible: !!Store.track && !!Store.track.album
+                    visible: !!Store.track && !!Store.track.album && !(UiPrefs.values.quality && !!UiPrefs.quality)
                     text: Store.track ? qsTr("Playing from %1").arg(Store.track.album) : ""
                     size: Theme.font.small - 1
                     faint: true
                     onClicked: Nav.openAlbum(Store.track.albumId, Store.track.album)
                 }
+                AppText {
+                    Layout.fillWidth: true
+                    visible: UiPrefs.values.quality && !!text
+                    text: UiPrefs.quality
+                    color: Theme.primary
+                    font.pixelSize: Theme.font.small - 1
+                    elide: Text.ElideRight
+                }
             }
 
             IconButton {
-                visible: !!Store.track
+                visible: UiPrefs.values.favorite && !!Store.track
                 icon: Store.track && Store.isFavorite(Store.track.key) ? "favorite" : "favorite_border"
                 iconColor: Store.track && Store.isFavorite(Store.track.key) ? Theme.primary : Theme.m3onSurfaceVariant
                 size: 32
@@ -85,6 +93,7 @@ Rectangle {
             Layout.alignment: Qt.AlignHCenter
             spacing: 14
             IconButton {
+                visible: UiPrefs.values.shuffle
                 icon: "shuffle"
                 size: 32
                 toggle: true
@@ -119,6 +128,7 @@ Rectangle {
                 onClicked: Store.next()
             }
             IconButton {
+                visible: UiPrefs.values.repeat
                 icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
                 size: 32
                 toggle: true
@@ -132,7 +142,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Text {
+            AppText {
                 Layout.preferredWidth: 36
                 horizontalAlignment: Text.AlignRight
                 text: Api.clock(playhead.shown)
@@ -153,7 +163,7 @@ Rectangle {
                 }
                 onCanceled: playhead.release()
             }
-            Text {
+            AppText {
                 Layout.preferredWidth: 36
                 text: Api.clock(Store.durationMs)
                 color: Theme.m3onSurfaceVariant
@@ -195,6 +205,7 @@ Rectangle {
             onClicked: Nav.togglePane("panels")
         }
         IconButton {
+            visible: UiPrefs.values.queue
             icon: "queue"
             size: 32
             toggle: true
@@ -203,6 +214,7 @@ Rectangle {
             onClicked: Nav.togglePane("queue")
         }
         IconButton {
+            visible: UiPrefs.values.lyrics
             icon: "lyrics"
             size: 32
             toggle: true
@@ -211,12 +223,14 @@ Rectangle {
             onClicked: Nav.togglePane("lyrics")
         }
         IconButton {
+            visible: UiPrefs.values.volume
             icon: Store.muted || Store.volume === 0 ? "volume_off" : Store.volume < 0.5 ? "volume_low" : "volume"
             size: 32
             tip: Store.muted ? Api.t("unmute") : Api.t("toggle_mute")
             onClicked: Store.toggleMute()
         }
         Slider {
+            visible: UiPrefs.values.volume
             label: Api.t("volume")
             Layout.preferredWidth: bar.width < 920 ? 64 : 100
             active: Theme.primary
@@ -240,7 +254,7 @@ Rectangle {
         }
     }
 
-    component Link: Text {
+    component Link: AppText {
         id: link
         property real size: Theme.font.normal
         property bool faint: false

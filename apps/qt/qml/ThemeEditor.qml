@@ -78,8 +78,8 @@ Dialog {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
-                Text { text: name.text || qsTr("Your theme"); color: editor.vars.text || "#ffffff"; font.pixelSize: Theme.font.large; font.weight: Font.Bold }
-                Text { text: qsTr("Muted text and a progress bar"); color: editor.vars["text-muted"] || "#999999"; font.pixelSize: Theme.font.normal }
+                AppText { text: name.text || qsTr("Your theme"); color: editor.vars.text || "#ffffff"; font.pixelSize: Theme.font.large; font.weight: Font.Bold }
+                AppText { text: qsTr("Muted text and a progress bar"); color: editor.vars["text-muted"] || "#999999"; font.pixelSize: Theme.font.normal }
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 4
@@ -93,7 +93,7 @@ Dialog {
                 implicitHeight: 32
                 radius: 16
                 color: editor.vars.highlight || "#888888"
-                Text { anchors.centerIn: parent; text: Api.t("play"); color: editor.vars.bg || "#000000"; font.weight: Font.DemiBold }
+                AppText { anchors.centerIn: parent; text: Api.t("play"); color: editor.vars.bg || "#000000"; font.weight: Font.DemiBold }
             }
         }
     }
@@ -131,7 +131,7 @@ Dialog {
                     border.width: 1
                     border.color: Theme.outlineVariant
                 }
-                Text {
+                AppText {
                     Layout.preferredWidth: 110
                     text: modelData
                     color: Theme.m3onSurfaceVariant
@@ -147,7 +147,7 @@ Dialog {
         }
     }
 
-    Text {
+    AppText {
         Layout.topMargin: 8
         text: qsTr("To share it")
         color: Theme.m3onSurfaceVariant

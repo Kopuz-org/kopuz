@@ -222,6 +222,11 @@ Dialog {
                 id: name
                 Layout.preferredWidth: 260
                 placeholder: dialog.service ? Api.text(dialog.service.name) : ""
+                onEdited: {
+                    dialog.touched = true
+                    dialog.probe = []
+                    check.restart()
+                }
             }
         }
     }

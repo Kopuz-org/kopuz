@@ -74,7 +74,7 @@ SettingsCard {
         }
     }
 
-    Text {
+    AppText {
         Layout.fillWidth: true
         Layout.margins: 16
         visible: card.failure.length > 0
