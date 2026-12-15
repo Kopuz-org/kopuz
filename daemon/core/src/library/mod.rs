@@ -33,6 +33,8 @@ pub struct LibraryService {
     artwork_in_flight: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// When each source's photos were last swept for, by source.
     photo_sweeps: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// When each source's remote cloud account listening history was last pulled.
+    remote_listen_sweeps: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Asked for lyrics and radio the sources have none of. Weak, since the
     /// plugins reach back into the library through the API.
     plugins: OnceLock<std::sync::Weak<crate::plugin_integrations::PluginIntegrations>>,
@@ -232,6 +234,7 @@ impl LibraryService {
             transient: std::sync::Mutex::new(TransientTracks::default()),
             artwork_in_flight: Arc::default(),
             photo_sweeps: std::sync::Mutex::default(),
+            remote_listen_sweeps: std::sync::Mutex::default(),
             plugins: OnceLock::new(),
             rating: tokio::sync::Mutex::default(),
         }
@@ -483,6 +486,8 @@ impl LibraryService {
         &self,
         days: Option<u32>,
     ) -> Result<api::ListeningStats, ApiError> {
+        let active = self.query_source();
+        self.refresh_remote_listens(Some(&active)).await;
         let since = days.map(|days| {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -757,10 +762,12 @@ impl LibraryService {
 }
 
 mod artist_art;
+mod history_import;
 mod jobs;
 mod lyrics_cache;
 mod plugin_reads;
 mod reads;
+mod recap;
 
 pub(crate) use reads::album_info;
 

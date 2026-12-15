@@ -1136,6 +1136,40 @@ impl Kopuz for KopuzGrpc {
         Ok(Response::new(convert::stats_to_proto(&stats)))
     }
 
+    async fn get_listening_log(
+        &self,
+        request: Request<proto::ListeningLogRequest>,
+    ) -> Result<Response<proto::ListeningLog>, Status> {
+        let req = request.get_ref();
+        let entries = self
+            .0
+            .api
+            .listening_log(req.all_sources, req.source.clone(), req.limit, req.offset)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ListeningLog {
+            entries: entries
+                .iter()
+                .map(convert::listen_log_entry_to_proto)
+                .collect(),
+        }))
+    }
+
+    async fn import_listening_history(
+        &self,
+        request: Request<proto::ImportListeningHistoryRequest>,
+    ) -> Result<Response<proto::ImportListeningHistoryResult>, Status> {
+        let imported = self
+            .0
+            .api
+            .import_listening_history(request.into_inner().path)
+            .await
+            .map_err(failed)?;
+        Ok(Response::new(proto::ImportListeningHistoryResult {
+            imported,
+        }))
+    }
+
     async fn get_lyrics(
         &self,
         request: Request<proto::TrackRef>,
