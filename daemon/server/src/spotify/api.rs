@@ -51,6 +51,81 @@ async fn get_json(
     ok_json(resp, ctx).await
 }
 
+/// Fetch the signed-in Spotify account's recently played tracks (up to 50)
+/// with exact `played_at` timestamps.
+pub async fn recently_played(
+    access: &str,
+) -> Result<Vec<crate::source::RemoteListen>, SourceError> {
+    let url = "https://api.spotify.com/v1/me/player/recently-played";
+    let query = [("limit", "50".to_string())];
+    let body = fetch_json(access, url, &query, "recently-played").await?;
+    let mut out = Vec::new();
+    let Some(items) = body["items"].as_array() else {
+        return Ok(out);
+    };
+    for item in items {
+        let Some(parsed_ts) = item["played_at"]
+            .as_str()
+            .and_then(utils::time::parse_rfc3339)
+        else {
+            continue;
+        };
+        if parsed_ts.utc_secs <= 0 {
+            continue;
+        }
+        let track = &item["track"];
+        let id = track["id"].as_str().unwrap_or_default();
+        let title = track["name"].as_str().unwrap_or_default();
+        if id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let artist = track["artists"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a["name"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        // Spotify's external artist ID is not Kopuz's local `artists.key`;
+        // leave `artist_key` unset so it never overwrites a valid local key.
+        let artist_key = None;
+        let album = track["album"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let album_artist = track["album"]["artists"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|a| a["name"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let album_id = track["album"]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let duration_ms = track["duration_ms"].as_u64().unwrap_or(0);
+        out.push(crate::source::RemoteListen {
+            track_key: id.to_string(),
+            title: title.to_string(),
+            artist,
+            artist_key,
+            album,
+            album_artist,
+            album_id,
+            duration_ms,
+            played_at: Some(parsed_ts.utc_secs),
+            utc_offset: parsed_ts.explicit_offset_secs,
+            seen_key: String::new(),
+        });
+    }
+    Ok(out)
+}
+
 /// [`get_json`], with a refused token and an unanswered request told apart.
 async fn fetch_json(
     access: &str,

@@ -256,6 +256,31 @@ pub struct DayPlays {
     pub plays: u32,
 }
 
+/// One chronological entry in the Activity page's listening log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListenLogEntry {
+    pub id: i64,
+    /// Partition key (`local`, `server:<id>`, etc.).
+    pub source: String,
+    /// Human-readable source label (e.g. `Spotify`, `Apple Music`, `Local`).
+    pub source_name: String,
+    pub track_key: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_id: String,
+    pub duration_ms: u64,
+    /// Unix seconds when the play was counted.
+    pub played_at: i64,
+    /// Local timezone offset from UTC in seconds at the time of play.
+    pub utc_offset: i64,
+    /// True when the upstream source reported no play timestamp.
+    pub undated: bool,
+    /// `"local"`, `"remote"` (pulled from a cloud provider), `"import"`, or `"sync"` (via Kopuzer).
+    pub origin: String,
+    pub artwork: Option<crate::ArtworkRef>,
+}
+
 /// A window into a filtered track listing. `total` always reflects the whole
 /// filtered set so clients can paginate without a second count request.
 #[derive(Debug, Clone, Default, PartialEq)]
