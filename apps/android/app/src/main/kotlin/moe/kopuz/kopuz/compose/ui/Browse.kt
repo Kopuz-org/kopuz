@@ -3,41 +3,44 @@
 package moe.kopuz.kopuz.compose.ui
 
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.ButtonDefaults
 import android.content.Intent
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,10 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,7 +71,6 @@ import moe.kopuz.kopuz.compose.deleteAlbum
 import moe.kopuz.kopuz.compose.folderTracks
 import moe.kopuz.kopuz.compose.genreTracks
 import moe.kopuz.kopuz.compose.genres
-import moe.kopuz.kopuz.compose.listeningStats
 import moe.kopuz.kopuz.compose.refreshArtistArtwork
 import moe.kopuz.kopuz.compose.uploadArtwork
 
@@ -412,93 +412,6 @@ fun FavoritesScreen(
         current, favorites, viewModel::cover, actions, padding,
         onShuffle = viewModel::shuffle, onBack = nav.back,
     )
-}
-
-/** Listening activity over a period: totals, plays per day, and what was played most. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ActivityScreen(viewModel: KopuzViewModel, padding: PaddingValues, nav: Navigate) {
-    var days by rememberSaveable { mutableStateOf<Int?>(30) }
-    val stats by produceState<K.ListeningStats?>(null, days) { value = viewModel.fetch { listeningStats(days) } }
-    ListPage(t("activity"), padding, nav.back) {
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf(7, 30, 365, null)) { span ->
-                    FilterChip(
-                        selected = days == span,
-                        onClick = { days = span },
-                        label = { Text(if (span == null) t("listening_all_time") else t(when (span) { 7 -> "listening_week"; 30 -> "listening_month"; else -> "listening_year" })) },
-                    )
-                }
-            }
-        }
-        val current = stats
-        if (current == null) {
-            item { Centered(PaddingValues(32.dp)) { LoadingIndicator() } }
-            return@ListPage
-        }
-        item {
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Counter(t("plays"), current.plays.toString(), Modifier.weight(1f))
-                Counter("", t("listening_hours", "hours" to "%.1f".format(current.seconds / 3600.0)), Modifier.weight(1f))
-            }
-        }
-        if (current.daysCount > 1) {
-            item {
-                val bar = MaterialTheme.colorScheme.primary
-                val peak = current.daysList.maxOf { it.plays }.coerceAtLeast(1)
-                Canvas(Modifier.fillMaxWidth().height(120.dp).padding(horizontal = 16.dp)) {
-                    val width = size.width / current.daysCount
-                    current.daysList.forEachIndexed { index, day ->
-                        val height = size.height * day.plays / peak
-                        drawRoundRect(
-                            bar,
-                            topLeft = Offset(index * width + width * 0.15f, size.height - height),
-                            size = Size(width * 0.7f, height),
-                            cornerRadius = CornerRadius(width * 0.2f),
-                        )
-                    }
-                }
-            }
-        }
-        if (current.tracksCount > 0) {
-            item { SectionTitle(t("listening_top_tracks")) }
-            itemsIndexed(current.tracksList, key = { i, it -> "t$i${it.key}" }) { index, track ->
-                ListItem(
-                    headlineContent = { Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(track.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = rowImage { Cover(Art.Track(track.key), false, viewModel::cover, MaterialTheme.shapes.small, Modifier.size(44.dp)) },
-                    trailingContent = { Text(t("plays", "count" to track.plays)) },
-                    overlineContent = { Text("#${index + 1}") },
-                )
-            }
-        }
-        ranked(t("top_artists"), current.artistsList)
-        ranked(t("listening_top_albums"), current.albumsList)
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.ranked(title: String, list: List<K.Ranked>) {
-    if (list.isEmpty()) return
-    item { SectionTitle(title) }
-    itemsIndexed(list, key = { i, it -> "$title$i${it.name}" }) { index, entry ->
-        ListItem(
-            overlineContent = { Text("#${index + 1}") },
-            headlineContent = { Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = entry.detail.takeIf { it.isNotBlank() }?.let { { Text(it, maxLines = 1) } },
-            trailingContent = { Text(t("plays", "count" to entry.plays)) },
-        )
-    }
-}
-
-@Composable
-private fun Counter(label: String, value: String, modifier: Modifier) {
-    androidx.compose.material3.Card(modifier) {
-        Column(Modifier.padding(16.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineMediumEmphasized)
-            if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 /** A yes-or-no question with a destructive answer. */
