@@ -3,11 +3,13 @@ mod hyprland;
 mod link;
 mod palette;
 mod server;
+mod translate;
 
 use std::ffi::{c_char, c_int};
 
 unsafe extern "C" {
     fn kopuz_exec(url: *const c_char) -> c_int;
+    pub(crate) fn kopuz_retranslate();
 }
 
 fn main() {
