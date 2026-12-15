@@ -6,7 +6,7 @@ ColumnLayout {
     property var items: []
     property bool showHistory: true
 
-    readonly property int columns: Math.max(3, Math.min(8, Math.floor((width + 12) / 160)))
+    readonly property int columns: Math.max(3, Math.round((width + 14) / 190))
     readonly property int perPage: columns * 2
     readonly property int pageCount: Math.max(1, Math.ceil(items.length / perPage))
     property int currentPage: 0
@@ -62,19 +62,18 @@ ColumnLayout {
         id: grid
         Layout.fillWidth: true
         columns: dial.columns
-        columnSpacing: 12
-        rowSpacing: 12
+        columnSpacing: 14
+        rowSpacing: 14
 
-        readonly property real tileSize: Math.min(168, Math.max(96, Math.floor((width - columnSpacing * (columns - 1)) / columns)))
+        readonly property real tileSize: Math.max(96, Math.floor((width - columnSpacing * (columns - 1)) / columns))
 
         Repeater {
             model: dial.shown
             delegate: Item {
                 id: tile
                 required property var modelData
-                Layout.preferredWidth: grid.tileSize
+                Layout.fillWidth: true
                 Layout.preferredHeight: grid.tileSize
-                Layout.maximumWidth: grid.tileSize
                 readonly property real radius: Theme.material ? Theme.rounding.normal : Theme.rounding.small
                 readonly property bool hovered: area.containsMouse || playArea.containsMouse
                 readonly property bool collection: modelData.kind === "album" || modelData.kind === "playlist" || modelData.kind === "artist"
