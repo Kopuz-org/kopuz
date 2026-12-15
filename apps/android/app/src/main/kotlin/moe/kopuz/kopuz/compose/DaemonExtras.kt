@@ -82,6 +82,34 @@ suspend fun Daemon.catalogPage(kind: K.CatalogItemKind, id: String, continuation
 suspend fun Daemon.listeningStats(days: Int?): K.ListeningStats =
     stub.getListeningStats(K.ListeningStatsRequest.newBuilder().apply { days?.let(::setDays) }.build())
 
+suspend fun Daemon.listeningRecap(
+    period: K.RecapPeriod,
+    allSources: Boolean,
+    source: String? = null,
+): K.ListeningRecap =
+    stub.getListeningRecap(
+        K.ListeningRecapRequest.newBuilder()
+            .setPeriod(period)
+            .setAllSources(allSources)
+            .apply { source?.let(::setSource) }
+            .build(),
+    )
+
+suspend fun Daemon.listeningLog(
+    allSources: Boolean,
+    limit: Int = 50,
+    offset: Int = 0,
+    source: String? = null,
+): K.ListeningLog =
+    stub.getListeningLog(
+        K.ListeningLogRequest.newBuilder()
+            .setAllSources(allSources)
+            .setLimit(limit)
+            .setOffset(offset)
+            .apply { source?.let(::setSource) }
+            .build(),
+    )
+
 suspend fun Daemon.stats(): K.Stats = stub.getStats(K.GetStatsRequest.getDefaultInstance())
 
 suspend fun Daemon.rate(ref: String, rating: K.Rating) {
@@ -351,3 +379,6 @@ suspend fun Daemon.jamEnqueue(keys: List<String>, next: Boolean) {
 suspend fun Daemon.openListenLink(link: String) {
     stub.openListenLink(K.OpenListenLinkRequest.newBuilder().setLink(link).build())
 }
+
+suspend fun Daemon.importListeningHistory(path: String): Long =
+    stub.importListeningHistory(K.ImportListeningHistoryRequest.newBuilder().setPath(path).build()).imported
