@@ -408,8 +408,8 @@ object MediaSessionHelper {
         surfaces?.invoke(title, artist, playing, art)
 
         val playPauseIcon =
-            if (playing) android.R.drawable.ic_media_pause
-            else android.R.drawable.ic_media_play
+            if (playing) R.drawable.kopuz_ic_pause
+            else R.drawable.kopuz_ic_play
         val playPauseLabel = if (playing) "Pause" else "Play"
         val playPauseAction = if (playing) "pause" else "play"
 
@@ -438,7 +438,7 @@ object MediaSessionHelper {
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous, "Prev",
+                    R.drawable.kopuz_ic_previous, "Prev",
                     pendingBroadcast(context, "prev")
                 ).build()
             )
@@ -450,7 +450,7 @@ object MediaSessionHelper {
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next, "Next",
+                    R.drawable.kopuz_ic_next, "Next",
                     pendingBroadcast(context, "next")
                 ).build()
             )
