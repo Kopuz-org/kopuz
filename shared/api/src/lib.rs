@@ -53,10 +53,10 @@ pub use jobs::{
 };
 pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
-    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListeningStats,
-    LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack, SearchRequest,
-    SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart, TrackFilter,
-    TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
+    ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListenLogEntry,
+    ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack,
+    SearchRequest, SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart,
+    TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
 };
 pub use mutations::{ArtworkChange, ArtworkUpload, TrackMetadataPatch};
@@ -353,6 +353,22 @@ pub trait LibraryApi: Send + Sync {
     async fn lyrics(&self, key: String) -> Result<LyricsView, ApiError>;
 
     async fn stats(&self) -> Result<StatsView, ApiError>;
+
+    /// Chronological listening log (`all_sources = true` unifies every connected music source,
+    /// unless `source` pins one specific partition key).
+    async fn listening_log(
+        &self,
+        all_sources: bool,
+        source: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ListenLogEntry>, ApiError>;
+
+    /// Import historical listens from a Google Takeout (`watch-history.json`),
+    /// Spotify (`Streaming_History_Audio_*.json` / `StreamingHistory_music_*.json`),
+    /// or Apple Music (`Apple Music Play Activity.csv`) export file. Returns the
+    /// number of newly imported plays.
+    async fn import_listening_history(&self, path: String) -> Result<u64, ApiError>;
 
     async fn listening_stats(&self, days: Option<u32>) -> Result<ListeningStats, ApiError>;
 

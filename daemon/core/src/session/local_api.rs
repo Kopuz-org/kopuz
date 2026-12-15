@@ -1030,6 +1030,30 @@ impl api::LibraryApi for LocalApi {
             None => Err(ApiError::unsupported("no library service")),
         }
     }
+
+    async fn listening_log(
+        &self,
+        all_sources: bool,
+        source: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<api::ListenLogEntry>, ApiError> {
+        match &self.library {
+            Some(library) => {
+                library
+                    .listening_log(all_sources, source, limit, offset)
+                    .await
+            }
+            None => Err(ApiError::unsupported("no library service")),
+        }
+    }
+
+    async fn import_listening_history(&self, path: String) -> Result<u64, ApiError> {
+        match &self.library {
+            Some(library) => library.import_listening_history(path).await,
+            None => Err(ApiError::unsupported("no library service")),
+        }
+    }
 }
 
 #[async_trait::async_trait]

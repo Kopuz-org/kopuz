@@ -16,6 +16,7 @@ pub mod lyrics;
 pub mod playlist;
 pub mod redact;
 pub mod themes;
+pub mod time;
 use std::path::Path;
 use std::sync::Arc;
 

@@ -33,6 +33,8 @@ const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(60);
 
 const NS_FAVORITES: &str = "favorites";
 const NS_PLAY_COUNTS: &str = "play_counts";
+const NS_LISTENS: &str = "listens";
+const LISTEN_CURSOR_KIND: &str = "hub_sync_listen_cursor";
 
 fn unix_now_secs() -> i64 {
     SystemTime::now()
@@ -66,6 +68,24 @@ enum SyncOpPayload {
         count: u64,
         last_played_at: Option<i64>,
     },
+    ListenRecorded {
+        source: String,
+        #[serde(default)]
+        source_service: String,
+        #[serde(default)]
+        source_name: String,
+        track_key: String,
+        played_at: i64,
+        utc_offset: i64,
+        duration_ms: u64,
+        title: String,
+        artist: String,
+        artist_key: Option<String>,
+        album: String,
+        #[serde(default)]
+        album_artist: String,
+        album_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -77,6 +97,8 @@ struct SyncRuntime {
     known_favorites: HashMap<String, HashSet<String>>,
     /// Last observed local play counts per source key.
     known_plays: HashMap<String, HashMap<String, u64>>,
+    /// Highest `listens.id` already enqueued for this account.
+    last_listen_id: HashMap<String, i64>,
 }
 
 pub struct HubSyncService {
@@ -283,6 +305,76 @@ impl HubSyncService {
                 *held = (*held).max(count);
             });
             enqueued += 1;
+        }
+
+        // Capture new local listens across all sources for E2EE Kopuzer sync.
+        let cursor_key = format!("{user_id}@{hub_url}");
+        let mut after_id = self
+            .with_state(|state| state.last_listen_id.get(&cursor_key).copied())
+            .unwrap_or(-1);
+        if after_id < 0 {
+            after_id = self
+                .db
+                .meta_get(&cursor_key, LISTEN_CURSOR_KIND)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0);
+            self.with_state(|state| {
+                state.last_listen_id.insert(cursor_key.clone(), after_id);
+            });
+        }
+        let new_listens = self
+            .db
+            .listens_since_id(after_id, PUSH_BATCH_LIMIT)
+            .await
+            .map_err(|e| ApiError::internal(format!("reading listens for sync: {e}")))?;
+        if !new_listens.is_empty() {
+            let sources_snap = self.session.sources();
+            let mut max_id = after_id;
+            let mut payloads = Vec::with_capacity(new_listens.len());
+            for row in new_listens {
+                max_id = max_id.max(row.id);
+                let (source_service, source_name) =
+                    describe_sync_source(&sources_snap, &row.source, &row.source_label);
+                let payload = serde_json::to_string(&SyncOpPayload::ListenRecorded {
+                    source: row.source,
+                    source_service,
+                    source_name,
+                    track_key: row.track_key,
+                    played_at: row.played_at,
+                    utc_offset: row.utc_offset,
+                    duration_ms: row.duration_ms,
+                    title: row.title,
+                    artist: row.artist,
+                    artist_key: row.artist_key,
+                    album: row.album,
+                    album_artist: row.album_artist,
+                    album_id: row.album_id,
+                })
+                .map_err(|e| ApiError::internal(format!("encoding listen op: {e}")))?;
+                payloads.push(payload);
+            }
+            let queued = self
+                .db
+                .hub_sync_enqueue_ops_with_meta(
+                    &user_id,
+                    &hub_url,
+                    NS_LISTENS,
+                    now_ms,
+                    &payloads,
+                    now_secs,
+                    &cursor_key,
+                    LISTEN_CURSOR_KIND,
+                    &max_id.to_string(),
+                )
+                .await
+                .map_err(|e| ApiError::internal(format!("queuing listen ops: {e}")))?;
+            self.with_state(|state| {
+                state.last_listen_id.insert(cursor_key, max_id);
+            });
+            enqueued += queued;
         }
 
         Ok(enqueued)
@@ -529,6 +621,49 @@ impl HubSyncService {
                 self.record_lww(NS_PLAY_COUNTS, &entity, op, false).await?;
                 self.session.invalidate(Table::Recents);
             }
+            SyncOpPayload::ListenRecorded {
+                source,
+                source_service,
+                source_name,
+                track_key,
+                played_at,
+                utc_offset,
+                duration_ms,
+                title,
+                artist,
+                artist_key,
+                album,
+                album_artist,
+                album_id,
+            } => {
+                let sources_snap = self.session.sources();
+                let (mapped_source, source_label) =
+                    map_synced_source(&sources_snap, &source, &source_service, &source_name);
+                let inserted = self
+                    .db
+                    .import_listens(&[db::ListenRow {
+                        id: 0,
+                        source: mapped_source,
+                        track_key,
+                        played_at,
+                        utc_offset,
+                        duration_ms,
+                        title,
+                        artist,
+                        artist_key,
+                        album,
+                        album_artist,
+                        album_id,
+                        origin: "sync".to_string(),
+                        source_label,
+                        undated: false,
+                    }])
+                    .await
+                    .map_err(|e| ApiError::internal(format!("applying synced listen: {e}")))?;
+                if inserted > 0 {
+                    self.session.invalidate(Table::Recents);
+                }
+            }
         }
         Ok(())
     }
@@ -743,6 +878,69 @@ async fn wait_for_sync_wake(
             }
         }
     }
+}
+
+fn service_key(service: config::MusicService) -> String {
+    format!("{service:?}")
+}
+
+fn describe_sync_source(
+    sources: &server::sources::Sources,
+    source: &str,
+    existing_label: &str,
+) -> (String, String) {
+    if source == config::Source::default().as_str() {
+        return ("Local".to_string(), "Local".to_string());
+    }
+    if let Some(id) = source.strip_prefix("server:")
+        && let Some(srv) = sources.servers.iter().find(|s| s.id == id)
+    {
+        let svc = service_key(srv.service);
+        let name = if !srv.name.trim().is_empty() {
+            srv.name.clone()
+        } else {
+            svc.clone()
+        };
+        return (svc, name);
+    }
+    (String::new(), existing_label.to_string())
+}
+
+fn map_synced_source(
+    sources: &server::sources::Sources,
+    source: &str,
+    source_service: &str,
+    source_name: &str,
+) -> (String, String) {
+    if source == config::Source::default().as_str() {
+        return (source.to_string(), String::new());
+    }
+    if let Some(id) = source.strip_prefix("server:") {
+        if sources.servers.iter().any(|s| s.id == id) {
+            return (source.to_string(), String::new());
+        }
+        if !source_service.is_empty()
+            && let Some(matched) = sources
+                .servers
+                .iter()
+                .find(|s| service_key(s.service).eq_ignore_ascii_case(source_service))
+        {
+            return (
+                config::Source::Server(matched.id.clone())
+                    .as_str()
+                    .to_string(),
+                String::new(),
+            );
+        }
+    }
+    let fallback = if !source_name.trim().is_empty() {
+        source_name.trim().to_string()
+    } else if !source_service.trim().is_empty() {
+        source_service.trim().to_string()
+    } else {
+        String::new()
+    };
+    (source.to_string(), fallback)
 }
 
 #[cfg(test)]

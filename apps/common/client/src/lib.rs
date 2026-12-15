@@ -892,6 +892,40 @@ impl api::LibraryApi for GrpcApi {
             .map_err(wire_error)?;
         Ok(convert::stats_from_proto(stats.get_ref()))
     }
+
+    async fn listening_log(
+        &self,
+        all_sources: bool,
+        source: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<api::ListenLogEntry>, ApiError> {
+        let log = self
+            .client()
+            .get_listening_log(Request::new(proto::ListeningLogRequest {
+                all_sources,
+                source,
+                limit,
+                offset,
+            }))
+            .await
+            .map_err(wire_error)?;
+        Ok(log
+            .get_ref()
+            .entries
+            .iter()
+            .map(convert::listen_log_entry_from_proto)
+            .collect())
+    }
+
+    async fn import_listening_history(&self, path: String) -> Result<u64, ApiError> {
+        let res = self
+            .client()
+            .import_listening_history(Request::new(proto::ImportListeningHistoryRequest { path }))
+            .await
+            .map_err(wire_error)?;
+        Ok(res.get_ref().imported)
+    }
 }
 
 #[async_trait::async_trait]
