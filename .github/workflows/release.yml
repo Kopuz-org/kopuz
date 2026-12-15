@@ -256,6 +256,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
       - uses: Swatinem/rust-cache@v2
         # A new key rebuilds v8, whose build script does not rerun when CARGO_FEATURE_CRT_STATIC changes.
         with:
@@ -318,6 +322,26 @@ jobs:
             }
             Move-Item $msi[0].FullName "dist/$($env:ASSET)_$($env:VERSION)_x64.msi"
           }
+
+      - name: Build WinUI installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ASSET: ${{ steps.version.outputs.asset }}
+        run: |
+          $numeric = $env:VERSION -replace '-.*$', ''
+          $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
+          $daemon = Join-Path $PWD 'target\release'
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" -o $publish -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (!$makensis) { $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe' }
+          if (!(Test-Path $makensis)) { throw "makensis not found" }
+
+          $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_x64-setup.exe"
+          & $makensis -V2 "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
       - name: Create Windows checksums
         shell: pwsh

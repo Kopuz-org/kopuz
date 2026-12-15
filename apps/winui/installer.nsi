@@ -8,6 +8,9 @@ RequestExecutionLevel user
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
+!ifndef VI_VERSION
+  !define VI_VERSION "${VERSION}.0"
+!endif
 !ifndef PUBLISH
   !error "PUBLISH must name the published app folder"
 !endif
@@ -44,7 +47,7 @@ BrandingText "${NAME} ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VI_VERSION}"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileDescription" "${NAME} setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
