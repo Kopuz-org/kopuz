@@ -4,7 +4,21 @@ import QtQuick.Layouts
 
 Item {
     id: bar
+    property bool dragWindow: false
     implicitHeight: 64
+
+    MouseArea {
+        anchors.fill: parent
+        visible: bar.dragWindow
+        onPressed: {
+            if (bar.Window.window)
+                bar.Window.window.startSystemMove()
+        }
+        onDoubleClicked: {
+            if (bar.Window.window)
+                bar.Window.window.toggleMaximized()
+        }
+    }
 
     RowLayout {
         anchors.fill: parent

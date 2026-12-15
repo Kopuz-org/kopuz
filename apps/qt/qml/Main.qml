@@ -15,12 +15,24 @@ ApplicationWindow {
     color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
-    readonly property bool customTitle: Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM" && !Hyprland.available && visibility !== Window.FullScreen
+    readonly property string titlebarMode: Store.config.titlebarMode || "TITLEBAR_MODE_CUSTOM"
+    property bool titlebarReady: false
+    readonly property bool customTitle: titlebarMode === "TITLEBAR_MODE_CUSTOM" && !Hyprland.available && visibility !== Window.FullScreen
+    readonly property bool framelessDrag: titlebarMode === "TITLEBAR_MODE_OFF" && !Hyprland.available && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
     readonly property real uiScale: Math.min(width / 760, UiPrefs.values.scale / 100)
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
-    flags: Qt.Window | (customTitle || Store.config.titlebarMode === "TITLEBAR_MODE_OFF" ? Qt.FramelessWindowHint : 0)
+    flags: Qt.Window | (customTitle || titlebarMode === "TITLEBAR_MODE_OFF" ? Qt.FramelessWindowHint : 0)
+    onTitlebarModeChanged: {
+        if (titlebarReady && visible)
+            Qt.callLater(() => {
+                if (window.visible) {
+                    window.hide()
+                    window.show()
+                }
+            })
+    }
     font.family: Theme.interfaceFont
 
     Tray { id: tray; window: window }
@@ -96,6 +108,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        titlebarReady = true
         if (Daemon.link)
             Api.call("OpenListenLink", { link: Daemon.link })
         const before = Nav.section
@@ -233,12 +246,14 @@ ApplicationWindow {
             Layout.row: 1
             Layout.column: 0
             visible: !Theme.material
+            dragWindow: window.framelessDrag
         }
         MaterialTopBar {
             Layout.fillWidth: true
             Layout.row: 2
             Layout.column: 0
             visible: Theme.material && Store.materialTopBar
+            dragWindow: window.framelessDrag
         }
 
         RowLayout {

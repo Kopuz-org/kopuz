@@ -4,8 +4,22 @@ import QtQuick.Layouts
 
 Rectangle {
     id: bar
+    property bool dragWindow: false
     implicitHeight: 48
     color: Theme.surface
+
+    MouseArea {
+        anchors.fill: parent
+        visible: bar.dragWindow
+        onPressed: {
+            if (bar.Window.window)
+                bar.Window.window.startSystemMove()
+        }
+        onDoubleClicked: {
+            if (bar.Window.window)
+                bar.Window.window.toggleMaximized()
+        }
+    }
 
     readonly property bool sidebar: Nav.position === "left"
     readonly property var sections: Nav.visibleDestinations.filter(item => ["search", "stats", "downloads"].indexOf(item.id) < 0)
