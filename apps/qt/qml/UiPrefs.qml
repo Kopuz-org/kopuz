@@ -20,6 +20,7 @@ QtObject {
     readonly property bool catalog: !!Store.capabilities.discover || (Store.capabilities.pages || []).length > 0
     readonly property var home: ordered([
         { id: "hero", label: Api.t("home_section_hero") },
+        { id: "dial", label: qsTr("Quick dial") },
         { id: "jump", label: Api.t("jump_back_in") },
         { id: "mix", label: Api.t("for_you") },
         { id: "listen", label: Api.t("listen_now") },

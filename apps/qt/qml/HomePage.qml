@@ -23,6 +23,79 @@ ScrollPage {
     property string topGenre: ""
 
     readonly property var lead: jumpBackIn.length > 0 ? jumpBackIn[0] : added.length > 0 ? added[0] : null
+    readonly property var dialItems: {
+        const out = []
+        const seen = {}
+        const add = (key, entry) => {
+            if (!key || seen[key] || out.length >= 36)
+                return
+            seen[key] = true
+            out.push(entry)
+        }
+        for (const pin of Store.pins || []) {
+            let artwork = null
+            if (pin.kind === "playlist") {
+                const pl = (Store.playlists || []).find(item => item.id === pin.id)
+                artwork = pl ? pl.artwork || null : null
+            } else if (pin.kind === "album") {
+                const al = jumpBackIn.find(item => item.id === pin.id) || added.find(item => item.id === pin.id)
+                artwork = al ? al.artwork || null : null
+            }
+            add("p:" + pin.kind + ":" + pin.id, {
+                kind: "pin",
+                title: pin.title,
+                artwork: artwork,
+                icon: pin.kind === "artist" ? "person" : pin.kind === "playlist" ? "playlist" : "album",
+                pinned: true,
+                item: pin
+            })
+        }
+        for (const album of jumpBackIn) {
+            add("a:" + album.id, {
+                kind: "album",
+                title: album.title,
+                artwork: album.artwork || null,
+                icon: "album",
+                pinned: false,
+                item: album
+            })
+        }
+        for (const track of recents) {
+            if (track.albumId && seen["a:" + track.albumId])
+                continue
+            add("t:" + track.key, {
+                kind: "track",
+                title: track.title,
+                artwork: track.artwork || null,
+                icon: "note",
+                pinned: false,
+                item: track
+            })
+        }
+        if (catalog.length > 0) {
+            for (const entry of catalog[0].items || []) {
+                add("c:" + entry.kind + ":" + entry.id, {
+                    kind: "catalog",
+                    title: entry.title,
+                    artwork: entry.artwork || null,
+                    icon: entry.kind === "CATALOG_ITEM_ARTIST" ? "person" : entry.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
+                    pinned: false,
+                    item: entry
+                })
+            }
+        }
+        for (const album of added) {
+            add("a:" + album.id, {
+                kind: "album",
+                title: album.title,
+                artwork: album.artwork || null,
+                icon: "album",
+                pinned: false,
+                item: album
+            })
+        }
+        return out
+    }
     Component.onCompleted: load()
 
     readonly property int generation: Store.generation("TABLE_RECENTS") + Store.generation("TABLE_ALBUMS")
@@ -111,6 +184,14 @@ ScrollPage {
             Layout.column: 0
             visible: !UiPrefs.values.hiddenHome.includes("hero") && page.kopuz && !Store.track && !!page.lead
             album: page.lead
+        }
+
+        QuickDial {
+            Layout.row: page.order("dial")
+            Layout.column: 0
+            visible: !UiPrefs.values.hiddenHome.includes("dial") && page.dialItems.length > 0
+            items: page.dialItems
+            showHistory: page.recents.length > 0
         }
 
         ColumnLayout {
