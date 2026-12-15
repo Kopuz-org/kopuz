@@ -4,15 +4,39 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use api::{ApiError, ArtworkRef, ListenLogEntry};
+use api::{
+    ApiError, ArtworkRef, ListenLogEntry, ListeningRecap, RecapEntry, RecapPeriod, RecapUnit,
+};
 use config::{MusicService, Source};
 
 use super::{LibraryService, db_error};
 
+const TOP: u32 = 10;
+const DAY: i64 = 86_400;
 const REMOTE_LISTEN_TTL: Duration = Duration::from_secs(300);
 const REMOTE_LISTEN_TIMEOUT: Duration = Duration::from_secs(120);
 const REMOTE_LISTEN_INLINE_WAIT: Duration = Duration::from_secs(3);
 const MAX_SEEN_KEYS: usize = 500;
+
+/// The window `period` reads, ending at `now` (Unix seconds) inclusive.
+fn window(period: RecapPeriod, now: i64) -> db::RecapWindow {
+    let days = match period {
+        RecapPeriod::Day => Some(1),
+        RecapPeriod::Week => Some(7),
+        RecapPeriod::Month => Some(30),
+        RecapPeriod::Year => Some(365),
+        RecapPeriod::AllTime => None,
+    };
+    db::RecapWindow {
+        since: days.map(|days| now - days * DAY),
+        until: now + 1,
+        bucket: match period.peak_unit() {
+            RecapUnit::Hour => db::RecapBucket::Hour,
+            RecapUnit::Day => db::RecapBucket::Day,
+            RecapUnit::Month => db::RecapBucket::Month,
+        },
+    }
+}
 
 fn service_slug(service: MusicService) -> &'static str {
     match service {
@@ -308,6 +332,162 @@ impl LibraryService {
         Ok(out)
     }
 
+    pub async fn listening_recap(
+        &self,
+        period: RecapPeriod,
+        all_sources: bool,
+        source_filter: Option<String>,
+    ) -> Result<ListeningRecap, ApiError> {
+        let (active_source, scope) = self.resolve_scope(all_sources, source_filter);
+        self.refresh_remote_listens(scope.as_ref()).await;
+
+        let now = utils::unix_now();
+        let recap = self
+            .db
+            .listening_recap(scope.as_ref(), window(period, now), TOP)
+            .await
+            .map_err(db_error)?;
+        let meta = self.source_metadata().await;
+        let label_for = |source: &str, stored: &str| -> (String, String) {
+            meta.get(source)
+                .cloned()
+                .unwrap_or_else(|| fallback_source_label(source, stored))
+        };
+
+        let track_art = self
+            .resolve_tracks_artwork(
+                &active_source,
+                recap.top_tracks.iter().filter_map(|e| {
+                    let key = e.key.as_deref()?;
+                    Some((e.source.as_str(), key))
+                }),
+            )
+            .await?;
+
+        let top_tracks = recap
+            .top_tracks
+            .into_iter()
+            .map(|entry| {
+                let artwork = entry
+                    .key
+                    .as_ref()
+                    .and_then(|key| track_art.get(&(entry.source.clone(), key.clone())))
+                    .cloned();
+                let (source_name, _) = label_for(&entry.source, &entry.source_label);
+                let safe_key = (entry.source == active_source.as_str())
+                    .then(|| entry.key.clone())
+                    .flatten();
+                wire_entry(entry, safe_key, artwork, source_name)
+            })
+            .collect();
+
+        let mut top_albums = Vec::with_capacity(recap.top_albums.len());
+        for entry in recap.top_albums {
+            let src = Source::from_column(&entry.source);
+            let artwork = match &entry.key {
+                Some(id) => self
+                    .db
+                    .album(&src, id)
+                    .await
+                    .map_err(db_error)?
+                    .as_ref()
+                    .and_then(|album| {
+                        crate::artwork::source_album_ref(&src, &active_source, album)
+                    }),
+                None => None,
+            };
+            let (source_name, _) = label_for(&entry.source, &entry.source_label);
+            // Only advertise a navigable album key when it resolves on the active source.
+            let safe_key = (entry.source == active_source.as_str())
+                .then(|| entry.key.clone())
+                .flatten();
+            top_albums.push(wire_entry(entry, safe_key, artwork, source_name));
+        }
+
+        let artist_images = if recap.top_artists.is_empty() {
+            None
+        } else {
+            Some(self.db.artist_images().await.map_err(db_error)?)
+        };
+        let mut top_artists = Vec::with_capacity(recap.top_artists.len());
+        for entry in recap.top_artists {
+            let src = Source::from_column(&entry.source);
+            let artwork = match (&entry.key, &artist_images) {
+                (Some(key), Some(images)) => {
+                    let fallback = self
+                        .db
+                        .artist_fallback_cover(&src, key)
+                        .await
+                        .map_err(db_error)?;
+                    crate::artwork::source_artist_ref(
+                        &src,
+                        &active_source,
+                        key,
+                        images,
+                        fallback.as_ref(),
+                    )
+                }
+                _ => None,
+            };
+            let (source_name, _) = label_for(&entry.source, &entry.source_label);
+            // Only advertise a navigable artist key when it resolves on the active source.
+            let safe_key = (entry.source == active_source.as_str())
+                .then(|| entry.key.clone())
+                .flatten();
+            top_artists.push(wire_entry(entry, safe_key, artwork, source_name));
+        }
+
+        let by_source = recap
+            .by_source
+            .into_iter()
+            .map(|s| {
+                let (source_name, service) = label_for(&s.source, &s.source_label);
+                api::RecapSourceShare {
+                    source: s.source,
+                    source_name,
+                    service,
+                    plays: s.plays,
+                    listened_ms: s.listened_ms,
+                }
+            })
+            .collect();
+        let timeline = recap
+            .timeline
+            .into_iter()
+            .map(|p| api::RecapPoint {
+                label: p.label,
+                plays: p.plays,
+                listened_ms: p.listened_ms,
+            })
+            .collect();
+
+        Ok(ListeningRecap {
+            period,
+            listened_ms: recap.listened_ms,
+            plays: recap.plays,
+            tracks: recap.tracks,
+            artists: recap.artists,
+            albums: recap.albums,
+            top_tracks,
+            top_artists,
+            top_albums,
+            peak: recap.peak.map(|peak| api::RecapPeak {
+                unit: period.peak_unit(),
+                year: u16::try_from(peak.year).unwrap_or_default(),
+                month: peak.month,
+                day: peak.day,
+                hour: peak.hour,
+                plays: peak.plays,
+            }),
+            longest_streak_days: recap.longest_streak_days,
+            active_days: recap.active_days,
+            by_hour: recap.by_hour,
+            by_weekday: recap.by_weekday,
+            timeline,
+            by_source,
+        })
+    }
+
     pub async fn listening_log(
         &self,
         all_sources: bool,
@@ -362,5 +542,23 @@ impl LibraryService {
                 }
             })
             .collect())
+    }
+}
+
+fn wire_entry(
+    entry: db::RecapEntry,
+    key: Option<String>,
+    artwork: Option<ArtworkRef>,
+    source_name: String,
+) -> RecapEntry {
+    RecapEntry {
+        key,
+        title: entry.title,
+        subtitle: entry.subtitle,
+        plays: entry.plays,
+        listened_ms: entry.listened_ms,
+        artwork,
+        source: entry.source,
+        source_name,
     }
 }

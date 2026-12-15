@@ -2176,6 +2176,127 @@ async fn folders_and_stats_agree_across_transports() {
     assert_eq!(local_stats, wire_stats);
 }
 
+#[tokio::test]
+async fn a_listening_recap_agrees_across_transports() {
+    let pair = spawn_pair().await;
+    let listen = db::Listen {
+        track_key: "/lib/seed-0.flac".into(),
+        title: "Seed".into(),
+        artist: "Ada".into(),
+        album: "First".into(),
+        duration_ms: 1000,
+        ..Default::default()
+    };
+    pair.database
+        .record_listen(&config::Source::default(), &listen)
+        .await
+        .unwrap();
+
+    for period in api::RecapPeriod::ALL {
+        let local = pair
+            .local
+            .listening_recap(period, false, None)
+            .await
+            .expect("recap locally");
+        let wire = pair
+            .wire
+            .listening_recap(period, false, None)
+            .await
+            .expect("recap over the wire");
+        assert_eq!(local, wire);
+        assert_eq!(wire.period, period);
+        assert_eq!((wire.plays, wire.listened_ms), (1, 1000));
+        assert_eq!(wire.top_tracks[0].key.as_deref(), Some("/lib/seed-0.flac"));
+        let peak = wire.peak.expect("a busiest stretch");
+        assert_eq!((peak.unit, peak.plays), (period.peak_unit(), 1));
+    }
+
+    // Add a foreign-source listen and track with artwork to verify cross-source totals,
+    // cross-source artwork resolution, and safe navigation keys (foreign IDs must stay None).
+    let foreign = config::Source::Server("foreign-1".into());
+    let now = utils::unix_now();
+    pair.database
+        .import_listens(&[db::ListenRow {
+            id: 0,
+            source: foreign.as_str().into(),
+            track_key: "foreign-track-1".into(),
+            played_at: now - 30,
+            utc_offset: 3 * 3600,
+            duration_ms: 120_000,
+            title: "Foreign Song".into(),
+            artist: "Foreign Artist".into(),
+            artist_key: Some("foreign-artist-id".into()),
+            album: "Foreign Album".into(),
+            album_artist: "Foreign Artist".into(),
+            album_id: "foreign-album-id".into(),
+            origin: "sync".into(),
+            source_label: "Spotify".into(),
+            undated: false,
+        }])
+        .await
+        .unwrap();
+
+    let unified_local = pair
+        .local
+        .listening_recap(api::RecapPeriod::AllTime, true, None)
+        .await
+        .expect("unified recap locally");
+    let unified_wire = pair
+        .wire
+        .listening_recap(api::RecapPeriod::AllTime, true, None)
+        .await
+        .expect("unified recap over the wire");
+    assert_eq!(unified_local, unified_wire);
+    assert_eq!(unified_wire.plays, 2);
+    assert_eq!(unified_wire.by_source.len(), 2);
+    let foreign_artist = unified_wire
+        .top_artists
+        .iter()
+        .find(|e| e.title == "Foreign Artist")
+        .expect("foreign artist in unified recap");
+    assert_eq!(
+        foreign_artist.key, None,
+        "foreign artist key must never be exposed on an active-source route"
+    );
+    assert_eq!(foreign_artist.source_name, "Spotify");
+    let foreign_album = unified_wire
+        .top_albums
+        .iter()
+        .find(|e| e.title == "Foreign Album")
+        .expect("foreign album in unified recap");
+    assert_eq!(
+        foreign_album.key, None,
+        "foreign album key must never be exposed on an active-source route"
+    );
+
+    // Explicit per-source filter narrows both recap and log.
+    let scoped = pair
+        .wire
+        .listening_recap(
+            api::RecapPeriod::AllTime,
+            true,
+            Some(foreign.as_str().into()),
+        )
+        .await
+        .expect("scoped recap");
+    assert_eq!(scoped.plays, 1);
+
+    let log_local = pair
+        .local
+        .listening_log(true, None, 50, 0)
+        .await
+        .expect("log locally");
+    let log_wire = pair
+        .wire
+        .listening_log(true, None, 50, 0)
+        .await
+        .expect("log over the wire");
+    assert_eq!(log_local, log_wire);
+    assert_eq!(log_wire.len(), 2);
+    assert_eq!(log_wire[0].title, "Seed");
+    assert_eq!(log_wire[1].source_name, "Spotify");
+}
+
 /// The TCP transport is the same API with no credentials: a client that
 /// presents nothing is served, and reads agree with the socket.
 #[tokio::test]
