@@ -102,7 +102,7 @@ ScrollPage {
                         anchors.bottom: parent.bottom
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: Math.max(2, Math.min(28, columns.slot * 0.62))
-                        height: Math.max(4, parent.height * (bar.modelData.plays || 0) / chart.peak)
+                        height: (bar.modelData.plays || 0) > 0 ? Math.max(4, parent.height * bar.modelData.plays / chart.peak) : 0
                         radius: Math.min(width / 2, 6)
                         color: chart.hovered === bar.index ? Theme.tertiary : Theme.primary
                         Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial } }
@@ -123,7 +123,7 @@ ScrollPage {
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: !!page.stats && page.stats.plays > 0
         spacing: 12
-        Ranking { title: qsTr("Top songs"); rows: page.stats ? (page.stats.tracks || []).slice(0, 10).map(row => ({ name: row.title, detail: row.artist, plays: row.plays })) : [] }
+        Ranking { title: Api.t("listening_top_tracks"); rows: page.stats ? (page.stats.tracks || []).slice(0, 10).map(row => ({ name: row.title, detail: row.artist, plays: row.plays })) : [] }
         Ranking { title: Api.t("listening_top_artists"); rows: page.stats ? (page.stats.artists || []).slice(0, 10) : [] }
         Ranking { title: Api.t("listening_top_albums"); rows: page.stats ? (page.stats.albums || []).slice(0, 10) : [] }
     }

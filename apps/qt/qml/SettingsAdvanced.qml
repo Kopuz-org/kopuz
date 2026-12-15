@@ -17,7 +17,7 @@ SettingsPane {
             TextInputField {
                 Layout.preferredWidth: 220
                 text: Store.config.listenAddress || ""
-                placeholder: Api.t("crossfade_off")
+                placeholder: qsTr("Local only")
                 onCommitted: value => Store.setConfig("listenAddress", value)
             }
         }
@@ -84,7 +84,7 @@ SettingsPane {
         SettingRow {
             visible: !!pane.status
             title: Api.t("track_version")
-            subtitle: pane.status ? pane.status.version || Api.t("unknown_genre") : ""
+            subtitle: pane.status ? pane.status.version || qsTr("Unknown") : ""
         }
         SettingRow {
             visible: !!pane.status

@@ -68,7 +68,7 @@ SettingsCard {
             TextButton {
                 visible: Store.config.theme !== modelData
                 kind: "tonal"
-                text: Api.t("browser_session_use")
+                text: Api.t("marketplace_theme_apply")
                 onClicked: Store.setConfig("theme", modelData)
             }
         }
@@ -97,7 +97,7 @@ SettingsCard {
             TextButton {
                 visible: Store.config.theme !== localId
                 kind: "tonal"
-                text: have ? Api.t("browser_session_use") : qsTr("Try")
+                text: have ? Api.t("marketplace_theme_apply") : qsTr("Try")
                 onClicked: card.install(modelData)
             }
         }

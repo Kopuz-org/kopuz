@@ -233,7 +233,7 @@ SettingsPane {
         }
         SettingRow {
             title: qsTr("Status")
-            subtitle: pane.source ? pane.stateTitle(pane.source.state) || Api.t("unknown_genre") : ""
+            subtitle: pane.source ? pane.stateTitle(pane.source.state) || qsTr("Unknown") : ""
             IconButton {
                 icon: "refresh"
                 size: 36
@@ -348,7 +348,10 @@ SettingsPane {
         }
         TextButton {
             text: Api.t("save")
-            onClicked: Api.call("SetSourceSettings", { id: pane.source.id, values: Api.formValues(pane.source.settings, pane.answers, false) }, () => Store.loadSources())
+            onClicked: Api.call("SetSourceSettings", {
+                id: pane.source.id,
+                values: Api.formValues(pane.source.settings, pane.answers, false).concat(Api.formValues(pane.source.settings, pane.answers, true))
+            }, () => Store.loadSources())
         }
     }
 

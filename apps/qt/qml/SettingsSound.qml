@@ -42,10 +42,10 @@ SettingsPane {
         footer: Store.lockFor("replayGain")
         enabled: !Store.lockFor("replayGain")
         SettingChoice {
-            title: Api.t("browser_session_use")
+            title: qsTr("Mode")
             value: pane.gain.mode || "REPLAY_GAIN_MODE_OFF"
             options: [
-                { value: "REPLAY_GAIN_MODE_OFF", label: Api.t("crossfade_off") },
+                { value: "REPLAY_GAIN_MODE_OFF", label: Api.t("replay_gain_mode_off") },
                 { value: "REPLAY_GAIN_MODE_TRACK", label: qsTr("Track gain") },
                 { value: "REPLAY_GAIN_MODE_ALBUM", label: qsTr("Album gain") },
                 { value: "REPLAY_GAIN_MODE_AUTO", label: qsTr("Album gain for albums, track gain otherwise") }
@@ -109,7 +109,7 @@ SettingsPane {
             }
         }
         SettingSlider {
-            title: Api.t("replay_gain_preamp")
+            title: Api.t("eq_preamp")
             from: -12
             to: 6
             step: 0.5

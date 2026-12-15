@@ -2,7 +2,7 @@ import QtQuick
 
 SettingsPane {
     SettingsCard {
-        title: Api.t("sources")
+        title: Api.t("lyrics")
         SettingSwitch {
             title: qsTr("Prefer word-by-word lyrics")
             subtitle: qsTr("Use lyrics timed per word when a provider has them.")
