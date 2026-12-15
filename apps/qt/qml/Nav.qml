@@ -801,14 +801,14 @@ QtObject {
             if (outputs === null || devices === null)
                 return
             const remote = devices.some(device => device.active)
-            const chosen = Store.config.audioOutputDevice || ""
+            const chosen = Store.config.outputDevice || ""
             const returnHome = () => {
                 if (remote && Store.activeSource)
                     Api.call("SelectExternalDevice", { sourceId: Store.activeSource.id }, () => {}, () => {})
             }
-            const pickLocal = name => {
+            const pickLocal = id => {
                 returnHome()
-                Store.setConfig("audioOutputDevice", name)
+                Store.setConfig("outputDevice", id ? { value: id } : {})
             }
             const entries = [{
                 label: Api.t("output_device_system_default"),
@@ -817,14 +817,15 @@ QtObject {
                 action: () => pickLocal("")
             }]
             for (const item of outputs) {
-                const name = item.name || ""
-                if (!name)
+                const id = item.id || item.name || ""
+                const name = item.name || id
+                if (!id)
                     continue
                 entries.push({
                     label: name,
                     icon: outputIcon(item.kind),
-                    checked: !remote && chosen === name,
-                    action: () => pickLocal(name)
+                    checked: !remote && chosen === id,
+                    action: () => pickLocal(id)
                 })
             }
             if (devices.length > 0) {

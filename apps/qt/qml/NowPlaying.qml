@@ -17,7 +17,9 @@ Rectangle {
 
     Playhead { id: playhead }
 
-    property string side: UiPrefs.values.sheetTab
+    readonly property string preferredTab: UiPrefs.values.sheetTab
+    property string side: preferredTab
+    onPreferredTabChanged: if (side) side = preferredTab
     Connections {
         target: Nav
         function onSheetRequested(name) { player.side = player.side === name ? "" : name }

@@ -176,7 +176,7 @@ Item {
             iconColor: row.favorite ? (Theme.material ? Theme.tertiary : Theme.primary) : Theme.m3onSurfaceVariant
             tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
             focusable: true
-            opacity: row.favorite || area.containsMouse || containsMouse || activeFocus ? 1 : 0
+            opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0
             onClicked: Store.setFavorite(row.track.key, !row.favorite)
         }
 

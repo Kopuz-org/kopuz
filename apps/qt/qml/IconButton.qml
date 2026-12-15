@@ -14,6 +14,7 @@ Item {
     property bool disabled: false
     property string tip
     readonly property bool containsMouse: area.containsMouse
+    readonly property bool focused: area.activeFocus
     property bool focusable: true
     readonly property bool dot: !Theme.material && toggle && checked
     property color iconColor: {
