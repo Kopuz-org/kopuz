@@ -328,21 +328,24 @@ fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 @Composable
 fun SearchField(query: String, onQueryChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     if (!kopuzLook()) {
-        androidx.compose.material3.SearchBar(
-            state = androidx.compose.material3.rememberSearchBarState(),
-            inputField = {
-                androidx.compose.material3.SearchBarDefaults.InputField(
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    onSearch = { },
-                    expanded = false,
-                    onExpandedChange = { },
-                    placeholder = { androidx.compose.material3.Text(placeholder) },
-                    leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Search, null) },
-                )
-            },
+        // A collapsed Material SearchBar suppresses the keyboard until it expands.
+        // Our results stay inline, so the input needs its own surface.
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        androidx.compose.material3.Surface(
             modifier = modifier,
-        )
+            shape = androidx.compose.material3.SearchBarDefaults.inputFieldShape,
+            color = androidx.compose.material3.SearchBarDefaults.colors().containerColor,
+        ) {
+            androidx.compose.material3.SearchBarDefaults.InputField(
+                query = query,
+                onQueryChange = onQueryChange,
+                onSearch = { focus.clearFocus() },
+                expanded = false,
+                onExpandedChange = { },
+                placeholder = { androidx.compose.material3.Text(placeholder) },
+                leadingIcon = { androidx.compose.material3.Icon(Icons.Rounded.Search, null) },
+            )
+        }
         return
     }
     val shape = RoundedCornerShape(8.dp)
