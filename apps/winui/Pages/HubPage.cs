@@ -7,7 +7,7 @@ using Windows.ApplicationModel.DataTransfer;
 namespace Kopuz.Pages;
 
 /// <summary>Kopuz Hub: account sign-in, sync, end-to-end encryption key, devices, remote control, and Jam sessions.</summary>
-public sealed class HubPage : KopuzPage
+public sealed partial class HubPage : KopuzPage
 {
     private readonly StackPanel _body = new() { Spacing = 12, Padding = new Thickness(36, 16, 36, 40) };
 
