@@ -15,6 +15,7 @@ ScrollPage {
     property var genreAlbums: []
     property var artists: []
     property var catalog: []
+    property var daemonDial: null
     readonly property bool hasCatalog: UiPrefs.catalog
     onHasCatalogChanged: refresh.restart()
     property bool loaded: false
@@ -49,6 +50,40 @@ ScrollPage {
                 pinned: true,
                 item: pin
             })
+        }
+        if (daemonDial !== null) {
+            for (const entry of daemonDial) {
+                if (entry.album) {
+                    add("a:" + entry.album.id, {
+                        kind: "album",
+                        title: entry.album.title,
+                        artwork: entry.album.artwork || null,
+                        icon: "album",
+                        pinned: false,
+                        item: entry.album
+                    })
+                } else if (entry.track) {
+                    add("t:" + entry.track.key, {
+                        kind: "track",
+                        title: entry.track.title,
+                        artwork: entry.track.artwork || null,
+                        icon: "note",
+                        pinned: false,
+                        item: entry.track
+                    })
+                } else if (entry.catalog) {
+                    const c = entry.catalog
+                    add("c:" + c.kind + ":" + c.id, {
+                        kind: "catalog",
+                        title: c.title,
+                        artwork: c.artwork || null,
+                        icon: c.kind === "CATALOG_ITEM_ARTIST" ? "person" : c.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album",
+                        pinned: false,
+                        item: c
+                    })
+                }
+            }
+            return out
         }
         for (const album of jumpBackIn) {
             add("a:" + album.id, {
@@ -128,6 +163,8 @@ ScrollPage {
             Api.call("GetListeningStats", {}, reply => page.artists = (reply.artists || []).slice(0, 18), () => {})
         if (hasCatalog && !hidden.includes("catalog"))
             Api.call("GetCatalog", {}, reply => page.catalog = reply.shelves || [], () => {})
+        if (!hidden.includes("dial"))
+            Api.call("GetQuickDial", { limit: 36 }, reply => page.daemonDial = reply.items || [], () => page.daemonDial = null)
         Api.call("GetRecentTracks", { limit: 60 }, reply => {
             const tracks = reply.items || []
             const order = []

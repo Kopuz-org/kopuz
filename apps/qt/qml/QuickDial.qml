@@ -6,7 +6,7 @@ ColumnLayout {
     property var items: []
     property bool showHistory: true
 
-    readonly property int columns: width >= 1080 ? 6 : width >= 860 ? 5 : width >= 660 ? 4 : 3
+    readonly property int columns: Math.max(3, Math.min(8, Math.floor((width + 12) / 160)))
     readonly property int perPage: columns * 2
     readonly property int pageCount: Math.max(1, Math.ceil(items.length / perPage))
     property int currentPage: 0
@@ -62,18 +62,19 @@ ColumnLayout {
         id: grid
         Layout.fillWidth: true
         columns: dial.columns
-        columnSpacing: 14
-        rowSpacing: 14
+        columnSpacing: 12
+        rowSpacing: 12
 
-        readonly property real tileSize: Math.max(96, Math.floor((width - columnSpacing * (columns - 1)) / columns))
+        readonly property real tileSize: Math.min(168, Math.max(96, Math.floor((width - columnSpacing * (columns - 1)) / columns)))
 
         Repeater {
             model: dial.shown
             delegate: Item {
                 id: tile
                 required property var modelData
-                Layout.fillWidth: true
+                Layout.preferredWidth: grid.tileSize
                 Layout.preferredHeight: grid.tileSize
+                Layout.maximumWidth: grid.tileSize
                 readonly property real radius: Theme.material ? Theme.rounding.normal : Theme.rounding.small
                 readonly property bool hovered: area.containsMouse || playArea.containsMouse
                 readonly property bool collection: modelData.kind === "album" || modelData.kind === "playlist" || modelData.kind === "artist"
@@ -199,10 +200,10 @@ ColumnLayout {
                     id: playButton
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 8
-                    width: 38
-                    height: 38
-                    radius: playArea.pressed ? 12 : 19
+                    anchors.margins: 6
+                    width: 34
+                    height: 34
+                    radius: playArea.pressed ? 10 : 17
                     color: Theme.primaryContainer
                     opacity: tile.hovered ? 1 : 0
                     scale: tile.hovered ? 1 : 0.7
@@ -217,7 +218,7 @@ ColumnLayout {
                     Icon {
                         anchors.centerIn: parent
                         name: "play"
-                        size: 20
+                        size: 18
                         color: Theme.m3onPrimaryContainer
                     }
                     MouseArea {
@@ -233,16 +234,16 @@ ColumnLayout {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    anchors.bottomMargin: 8
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 6
+                    anchors.bottomMargin: 6
                     spacing: 2
 
                     AppText {
                         Layout.fillWidth: true
                         text: tile.modelData.title || ""
                         color: "#ffffff"
-                        font.pixelSize: Theme.font.normal
+                        font.pixelSize: Theme.font.smaller
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
                         maximumLineCount: 1
@@ -251,7 +252,7 @@ ColumnLayout {
                     Icon {
                         visible: tile.collection
                         name: "chevron_right"
-                        size: 16
+                        size: 14
                         color: "#ffffff"
                     }
                 }
