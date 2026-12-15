@@ -5,8 +5,21 @@ use std::sync::OnceLock;
 const EN_FTL: &str = include_str!("../../common/i18n/locales/en.ftl");
 
 struct ReverseIndex {
-    exact: HashMap<String, String>,
-    lower: HashMap<String, String>,
+    exact: HashMap<String, Option<String>>,
+    lower: HashMap<String, Option<String>>,
+}
+
+fn insert_unique(map: &mut HashMap<String, Option<String>>, text: String, key: &str) {
+    match map.get_mut(&text) {
+        None => {
+            map.insert(text, Some(key.to_owned()));
+        }
+        Some(existing) => {
+            if existing.as_deref() != Some(key) {
+                *existing = None;
+            }
+        }
+    }
 }
 
 fn index() -> &'static ReverseIndex {
@@ -32,12 +45,8 @@ fn index() -> &'static ReverseIndex {
             {
                 continue;
             }
-            exact
-                .entry(val.to_owned())
-                .or_insert_with(|| key.to_owned());
-            lower
-                .entry(val.to_lowercase())
-                .or_insert_with(|| key.to_owned());
+            insert_unique(&mut exact, val.to_owned(), key);
+            insert_unique(&mut lower, val.to_lowercase(), key);
         }
         ReverseIndex { exact, lower }
     })
@@ -45,10 +54,11 @@ fn index() -> &'static ReverseIndex {
 
 pub fn lookup(source: &str) -> Option<String> {
     let idx = index();
-    let key = idx
-        .exact
-        .get(source)
-        .or_else(|| idx.lower.get(&source.to_lowercase()))?;
+    let key = match idx.exact.get(source) {
+        Some(Some(key)) => key,
+        Some(None) => return None,
+        None => idx.lower.get(&source.to_lowercase())?.as_ref()?,
+    };
     let translated = i18n::t(key);
     if translated.is_empty() || translated == *key {
         None
@@ -87,10 +97,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resolves_known_english_labels() {
+    fn resolves_unique_labels_and_skips_ambiguous_ones() {
         i18n::init("en");
-        assert_eq!(lookup("Play").as_deref(), Some("Play"));
         assert_eq!(lookup("Settings").as_deref(), Some("Settings"));
+        assert_eq!(lookup("Unknown"), None);
+        assert_eq!(lookup("System Default"), None);
         assert_eq!(lookup("definitely_not_a_real_label_xyz"), None);
     }
 }

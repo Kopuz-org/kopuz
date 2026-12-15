@@ -15,7 +15,7 @@ SettingsPane {
             title: Api.t("output_device")
             setting: "outputDevice"
             value: Store.config.outputDevice || ""
-            options: [{ value: "", label: qsTr("System Default") }].concat(pane.devices.map(device => ({ value: device.id, label: device.name })))
+            options: [{ value: "", label: Api.t("output_device_system_default") }].concat(pane.devices.map(device => ({ value: device.id, label: device.name })))
             encode: value => value ? { value: value } : {}
         }
         SettingSwitch {

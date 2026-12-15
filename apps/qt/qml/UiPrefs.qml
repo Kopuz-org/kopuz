@@ -35,7 +35,7 @@ QtObject {
         { id: "JOB_KIND_LIBRARY_SYNC", label: qsTr("Library sync") },
         { id: "JOB_KIND_FAVORITES_SYNC", label: qsTr("Favorites sync") },
         { id: "JOB_KIND_PLAYLIST_SYNC", label: qsTr("Playlist sync") },
-        { id: "JOB_KIND_DOWNLOAD", label: qsTr("Downloads") },
+        { id: "JOB_KIND_DOWNLOAD", label: Api.t("downloads") },
         { id: "JOB_KIND_URL_DOWNLOAD", label: qsTr("Link downloads") },
         { id: "JOB_KIND_AUDIO_RIP", label: qsTr("Audio extraction") }
     ]
