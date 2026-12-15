@@ -34,8 +34,8 @@ pub use sources::{
 pub use artwork::{ArtworkData, ArtworkRef, ArtworkRequest, ArtworkTarget};
 pub use catalog::{
     CatalogActions, CatalogChip, CatalogDetail, CatalogDetailRequest, CatalogHeader, CatalogItem,
-    CatalogItemKind, CatalogPage, CatalogShelf, DiscoverRows, ForYou, ForYouUnavailable, Rating,
-    ReleaseKind, ShelfLayout,
+    CatalogItemKind, CatalogPage, CatalogShelf, DiscoverRows, ForYou, ForYouUnavailable, QuickDial,
+    QuickDialItem, Rating, ReleaseKind, ShelfLayout,
 };
 pub use error::{ApiError, ErrorBody, ErrorCode, ErrorReason};
 pub use events::{
@@ -327,6 +327,9 @@ pub trait LibraryApi: Send + Sync {
 
     /// Throw the rows away and build them again: the source's mixes fetched anew, the play-stat rows picked afresh.
     async fn refresh_discover_rows(&self) -> Result<DiscoverRows, ApiError>;
+
+    /// The active source's Home "Quick dial" grid: recent listens, leading catalog items, and recent additions.
+    async fn quick_dial(&self, limit: u32) -> Result<QuickDial, ApiError>;
 
     /// Every station the configured registries hold, pinned ones marked.
     async fn radio_stations(&self) -> Result<Vec<RadioStationInfo>, ApiError>;

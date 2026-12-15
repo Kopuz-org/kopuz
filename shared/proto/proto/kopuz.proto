@@ -70,6 +70,7 @@ service Kopuz {
   rpc RefreshForYou(RefreshForYouRequest) returns (ForYou);
   rpc GetDiscoverRows(GetDiscoverRowsRequest) returns (DiscoverRows);
   rpc RefreshDiscoverRows(RefreshDiscoverRowsRequest) returns (DiscoverRows);
+  rpc GetQuickDial(GetQuickDialRequest) returns (QuickDial);
   rpc GetRadioStations(GetRadioStationsRequest) returns (RadioStationList);
   rpc SearchRadio(SearchRadioRequest) returns (RadioStationList);
   rpc PinRadioStation(PinRadioStationRequest) returns (Unit);
@@ -1770,6 +1771,23 @@ message ForYou {
 
 message GetDiscoverRowsRequest {}
 message RefreshDiscoverRowsRequest {}
+
+message GetQuickDialRequest {
+  // Maximum number of entries to return; 0 uses the daemon default (36).
+  uint32 limit = 1;
+}
+
+message QuickDial {
+  repeated QuickDialItem items = 1;
+}
+
+message QuickDialItem {
+  oneof target {
+    AlbumInfo album = 1;
+    TrackInfo track = 2;
+    CatalogItem catalog = 3;
+  }
+}
 
 // The active source's Discover rows; a row the source cannot fill is empty.
 message DiscoverRows {
