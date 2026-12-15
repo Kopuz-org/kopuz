@@ -776,4 +776,85 @@ QtObject {
         else
             open("CatalogPage", { kind: item.kind, itemId: item.id, title: item.title })
     }
+
+    function outputIcon(kind) {
+        switch (kind) {
+        case "OUTPUT_KIND_BLUETOOTH": return "bluetooth"
+        case "OUTPUT_KIND_AIRPLAY": return "airplay"
+        case "OUTPUT_KIND_CAST": return "cast"
+        case "OUTPUT_KIND_DISPLAY": return "tv"
+        case "OUTPUT_KIND_WIRED": return "headphones"
+        default: return "speaker"
+        }
+    }
+
+    function outputTip() {
+        if (Store.output && Store.output.name)
+            return Store.output.name
+        return Api.t("external_play_on")
+    }
+
+    function openOutputMenu(anchor) {
+        let outputs = null
+        let devices = Store.activeSource ? null : []
+        const finish = () => {
+            if (outputs === null || devices === null)
+                return
+            const remote = devices.some(device => device.active)
+            const chosen = Store.config.audioOutputDevice || ""
+            const returnHome = () => {
+                if (remote && Store.activeSource)
+                    Api.call("SelectExternalDevice", { sourceId: Store.activeSource.id }, () => {}, () => {})
+            }
+            const pickLocal = name => {
+                returnHome()
+                Store.setConfig("audioOutputDevice", name)
+            }
+            const entries = [{
+                label: Api.t("output_device_system_default"),
+                icon: "speaker",
+                checked: !remote && !chosen,
+                action: () => pickLocal("")
+            }]
+            for (const item of outputs) {
+                const name = item.name || ""
+                if (!name)
+                    continue
+                entries.push({
+                    label: name,
+                    icon: outputIcon(item.kind),
+                    checked: !remote && chosen === name,
+                    action: () => pickLocal(name)
+                })
+            }
+            if (devices.length > 0) {
+                entries.push({ divider: true })
+                for (const device of devices) {
+                    entries.push({
+                        label: device.name,
+                        icon: device.output ? outputIcon(device.output) : Api.glyph(device.icon, "speaker"),
+                        checked: !!device.active,
+                        action: () => Api.call("SelectExternalDevice", { sourceId: Store.activeSource.id, deviceId: device.id })
+                    })
+                }
+            }
+            menu(entries, anchor, 0, anchor.height + 4)
+        }
+        Api.call("GetOutputDevices", {}, reply => {
+            outputs = reply.devices || []
+            finish()
+        }, () => {
+            outputs = []
+            finish()
+        })
+        if (Store.activeSource) {
+            Api.call("GetExternalDevices", { sourceId: Store.activeSource.id }, reply => {
+                devices = reply.devices || []
+                finish()
+            }, () => {
+                devices = []
+                finish()
+            })
+        }
+    }
 }

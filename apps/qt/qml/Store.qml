@@ -20,6 +20,7 @@ Item {
     property real queueEpoch: 0
     property real speed: 1
     property real latencyMs: 0
+    property var output: null
 
     property var sources: []
     property var activeSource: null
@@ -185,6 +186,9 @@ Item {
         sleepAt = sleep.deadline ? sleep.deadline.atMs - clockOffset : 0
         sleepMinutes = sleep.deadline ? sleep.deadline.durationMs / 60000 : 0
         latencyMs = state.outputLatencyMs || 0
+        const route = state.output || null
+        if (JSON.stringify(route) !== JSON.stringify(output))
+            output = route
     }
 
     function bump(tables) {
