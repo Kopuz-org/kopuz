@@ -75,7 +75,11 @@ SettingsPane {
             value: Store.config.theme || "default"
             options: Palettes.order.map(name => ({ value: name, label: name }))
                 .concat(Object.keys(Store.config.customThemes || {}).map(name => ({ value: name, label: name })))
-                .concat([{ value: "album-art", label: qsTr("From the cover") }, { value: "live", label: Api.t("live_theme") }])
+                .concat([
+                    { value: "system", label: Api.t("system_colors") },
+                    { value: "album-art", label: qsTr("From the cover") },
+                    { value: "live", label: Api.t("live_theme") }
+                ])
         }
         PathRow {
             visible: !Theme.material && Store.config.theme === "live"

@@ -242,10 +242,13 @@ TestCase {
 
     function test_contrast() {
         const palette = { onSurface: "#ffffff", surface: "#141218", onSurfaceVariant: "#ddddee",
-            surfaceContainerLow: "#1d1b20", primary: "#d0bcff", onPrimary: "#381e72",
+            surfaceContainerLow: "#1d1b20", surfaceContainer: "#211f26", primary: "#d0bcff", onPrimary: "#381e72",
             onPrimaryContainer: "#eaddff", primaryContainer: "#4f378b",
             onSecondaryContainer: "#e8def8", secondaryContainer: "#4a4458" }
         verify(Theme.legible(palette))
+        palette.onSurfaceVariant = "#3b383e"
+        verify(!Theme.legible(palette))
+        palette.onSurfaceVariant = "#ddddee"
         palette.primary = palette.surface
         verify(!Theme.legible(palette))
         verify(!Theme.legible({}))
