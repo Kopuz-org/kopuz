@@ -54,7 +54,8 @@ pub use jobs::{
 pub use library::{
     AlbumInfo, AlbumPage, AlbumQuery, ArtistCredit, ArtistDetail, ArtistInfo, ArtistInfoView,
     ArtistPage, ArtistQuery, DEFAULT_PAGE_LIMIT, DayPlays, LetterOffset, ListenLogEntry,
-    ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked, RankedTrack,
+    ListeningRecap, ListeningStats, LyricChunkView, LyricLineView, LyricsView, Page, Ranked,
+    RankedTrack, RecapEntry, RecapPeak, RecapPeriod, RecapPoint, RecapSourceShare, RecapUnit,
     SearchRequest, SearchResults, SearchSuggestion, SimilarArtist, StatsView, TrackCounterpart,
     TrackFilter, TrackInfo, TrackPage, TrackSort, TrackVersion, jump_letter, letter_offsets,
     total_duration_secs,
@@ -353,6 +354,15 @@ pub trait LibraryApi: Send + Sync {
     async fn lyrics(&self, key: String) -> Result<LyricsView, ApiError>;
 
     async fn stats(&self) -> Result<StatsView, ApiError>;
+
+    /// Listens over `period`, ending now (`all_sources = true` unifies every connected music source,
+    /// unless `source` pins one specific partition key such as `"local"` or `"server:<id>"`).
+    async fn listening_recap(
+        &self,
+        period: RecapPeriod,
+        all_sources: bool,
+        source: Option<String>,
+    ) -> Result<ListeningRecap, ApiError>;
 
     /// Chronological listening log (`all_sources = true` unifies every connected music source,
     /// unless `source` pins one specific partition key).

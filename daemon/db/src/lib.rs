@@ -297,6 +297,92 @@ pub struct Listen {
     pub duration_ms: u64,
 }
 
+/// One ranked track, artist or album of a recap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecapEntry {
+    /// The track key, artist key or album id; `None` where the listens named none.
+    pub key: Option<String>,
+    pub title: String,
+    /// The artist of a track or album; empty for an artist.
+    pub subtitle: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+    /// The source partition (`local`, `server:<id>`, etc.) of the winning listen.
+    pub source: String,
+    /// Optional stored fallback label (e.g. from E2EE sync when the server isn't configured locally).
+    pub source_label: String,
+}
+
+/// What the busiest stretch of a recap is measured in, on the listener's local clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecapBucket {
+    /// An hour of the day, whatever the date.
+    Hour,
+    Day,
+    Month,
+}
+
+/// The listens a recap reads: `since` (unbounded when `None`) up to before `until`, in Unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecapWindow {
+    pub since: Option<i64>,
+    pub until: i64,
+    pub bucket: RecapBucket,
+}
+
+/// The busiest bucket of a recap, in local time; the fields finer than the bucket are any listen's in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecapPeak {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub plays: u64,
+}
+
+/// A source's listens over one window, summed up.
+/// One time bucket in the Recap activity timeline.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecapPoint {
+    pub label: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+/// Per-source share inside a unified Recap.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecapSourceShare {
+    pub source: String,
+    pub source_label: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListeningRecap {
+    pub listened_ms: u64,
+    pub plays: u64,
+    pub tracks: u64,
+    pub artists: u64,
+    pub albums: u64,
+    pub top_tracks: Vec<RecapEntry>,
+    pub top_artists: Vec<RecapEntry>,
+    pub top_albums: Vec<RecapEntry>,
+    pub peak: Option<RecapPeak>,
+    /// Local days in a row with a listen, inside the window.
+    pub longest_streak_days: u32,
+    /// Distinct calendar days with at least one listen inside the window.
+    pub active_days: u32,
+    /// Plays per hour of day (24 entries, 00..=23).
+    pub by_hour: Vec<u64>,
+    /// Plays per weekday (7 entries, Monday=0..=Sunday=6).
+    pub by_weekday: Vec<u64>,
+    /// Chronological activity buckets (hour / day / month) inside the window.
+    pub timeline: Vec<RecapPoint>,
+    /// Plays and duration grouped by music source, descending by plays.
+    pub by_source: Vec<RecapSourceShare>,
+}
+
 /// One persisted listen row (used for unified listening logs and E2EE Kopuzer sync).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListenRow {
@@ -599,6 +685,14 @@ pub trait ReadStore: Send + Sync {
 
     /// Every played track of `source`, most played first.
     async fn play_history(&self, source: &Source) -> Result<Vec<PlayRecord>, DbError>;
+
+    /// `source`'s listens inside `window` (`None` = all sources unified), with `top` entries per ranking.
+    async fn listening_recap(
+        &self,
+        source: Option<&Source>,
+        window: RecapWindow,
+        top: u32,
+    ) -> Result<ListeningRecap, DbError>;
 
     /// Chronological listening log (`None` = all sources unified), newest first.
     async fn recent_listens(
