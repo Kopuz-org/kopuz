@@ -19,10 +19,6 @@ Rectangle {
     Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
     Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
 
-    function tracks() {
-        return picked ? picked.tracks() : []
-    }
-
     RowLayout {
         id: row
         anchors.centerIn: parent
@@ -30,12 +26,12 @@ Rectangle {
 
         IconButton {
             icon: "close"
-            tip: qsTr("Clear selection")
+            tip: Api.t("cancel")
             onClicked: Nav.clearSelection()
         }
         AppText {
             Layout.rightMargin: 8
-            text: Api.plural(qsTr("%1 song selected"), qsTr("%1 songs selected"), bar.count)
+            text: Api.t("library_selected", { count: bar.count })
             color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
@@ -43,50 +39,43 @@ Rectangle {
         IconButton {
             icon: "play"
             tip: Api.t("play")
-            onClicked: {
-                Store.playTracks(bar.tracks(), 0)
-                Nav.clearSelection()
-            }
+            onClicked: bar.picked.perform(items => Store.playTracks(items, 0))
         }
         IconButton {
             icon: "queue"
             tip: Api.t("play_next")
-            onClicked: {
-                Store.enqueue(bar.tracks(), true)
-                Store.raise(qsTr("Playing %1 songs next").arg(bar.count))
-                Nav.clearSelection()
-            }
+            onClicked: bar.picked.perform(items => Store.enqueue(items, true))
         }
         IconButton {
             icon: "playlist"
             tip: Api.t("add_to_queue")
-            onClicked: {
-                Store.enqueue(bar.tracks(), false)
-                Store.raise(qsTr("Added %1 songs to the queue").arg(bar.count))
-                Nav.clearSelection()
-            }
+            onClicked: bar.picked.perform(items => Store.enqueue(items, false))
         }
         IconButton {
             id: add
             visible: Store.canEditPlaylists
             icon: "playlist_add"
             tip: Api.t("add_to_playlist")
+            onClicked: bar.picked.perform(items => {
+                Nav.menuPoint = add.mapToItem(null, 0, 0)
+                Nav.addToPlaylist(items)
+            })
+        }
+        IconButton {
+            id: remove
+            visible: !!bar.picked && (bar.picked.canDelete || !!bar.picked.remove)
+            icon: bar.picked && bar.picked.remove ? "remove" : "delete"
+            tip: Api.t(bar.picked && bar.picked.remove ? "remove_from_playlist" : "delete")
             onClicked: {
-                Nav.menuPoint = add.mapToItem(null, 0, -8)
-                Nav.addToPlaylist(bar.tracks())
+                Nav.menuPoint = remove.mapToItem(null, 0, 0)
+                bar.picked.removeSelected()
             }
         }
         IconButton {
             id: more
             icon: "more"
             tip: qsTr("More")
-            onClicked: {
-                const picked = bar.picked
-                if (!picked)
-                    return
-                const entries = Nav.tracksMenu(bar.tracks(), () => picked.clear())
-                Nav.menu(entries, more, 0, -Math.min(entries.length * 42, 400))
-            }
+            onClicked: bar.picked.showMenu(more, 0, 0)
         }
     }
 }

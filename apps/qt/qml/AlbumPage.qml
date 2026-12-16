@@ -83,6 +83,15 @@ ScrollPage {
             onClicked: Store.play({ album: { id: page.albumId } }, null, true)
         }
         IconButton {
+            visible: page.tracks.length > 0
+            icon: "check"
+            toggle: true
+            objectName: "pickAll"
+            checked: column.selection.everything
+            tip: Api.t(checked ? "deselect_all_tracks" : "select_all_tracks")
+            onClicked: checked ? column.selection.clear() : column.selection.all()
+        }
+        IconButton {
             id: more
             icon: Theme.material ? "more" : "more_horiz"
             kind: "outlined"
@@ -92,6 +101,9 @@ ScrollPage {
     }
 
     TrackColumn {
+        primaryList: true
+        canDelete: !!Store.capabilities.deleteFromDisk
+        id: column
         tracks: page.tracks
         context: { "album": { "id": page.albumId } }
         numbered: true

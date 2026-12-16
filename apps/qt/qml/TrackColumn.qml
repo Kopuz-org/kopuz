@@ -9,10 +9,24 @@ ColumnLayout {
     property bool showsAlbum: true
     property var extraMenu: null
     property var actions: []
-    property Selection selection: Selection { rows: column.tracks }
+    property bool primaryList: false
+    property bool canDelete: false
+    property var removeRows: null
+    property Selection selection: Selection {
+        rows: column.tracks
+        active: column.visible && column.primaryList && column.tracks.length > 0
+        canDelete: column.canDelete
+        remove: column.removeRows
+        onCursor: index => {
+            column.forceActiveFocus()
+            column.move(index)
+        }
+    }
+    onActiveFocusChanged: if (activeFocus) Nav.listFocus = selection
+    Keys.onShortcutOverride: event => event.accepted = selection.handles(event)
     property int current: 0
     onTracksChanged: {
-        selection.clear()
+        Qt.callLater(selection.retain)
         current = Math.min(current, Math.max(0, tracks.length - 1))
     }
 
@@ -24,6 +38,10 @@ ColumnLayout {
     Keys.onEnterPressed: event => Nav.activateRow(rows.itemAt(column.current), event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(rows.itemAt(column.current))
     Keys.onPressed: event => {
+        if (column.selection.handles(event)) {
+            column.selection.key(event, column.current)
+            return
+        }
         if (event.key === Qt.Key_Home)
             column.move(0)
         else if (event.key === Qt.Key_End)

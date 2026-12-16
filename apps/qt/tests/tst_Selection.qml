@@ -1,0 +1,157 @@
+import QtQuick
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "Selection"
+    width: 900
+    height: 680
+    visible: true
+    when: windowShown
+    readonly property var songs: ["a", "b", "c", "d", "e"].map(key => ({ key, title: key }))
+    Component { id: model; Selection { rows: test.songs } }
+    Component { id: column; TrackColumn { width: test.width; tracks: test.songs; primaryList: true } }
+    Component { id: listing; PagedList { width: test.width; height: test.height; call: "GetTracks"; items: reply => reply.items } }
+    Component { id: pill; SelectionBar {} }
+
+    function init() {
+        Api.waiting = []
+        Store.favorites = {}
+        Nav.clearSelection()
+    }
+
+    function test_ranges() {
+        const picked = createTemporaryObject(model, test)
+        verify(!picked.click(2, Qt.ShiftModifier))
+        picked.click(0, Qt.ControlModifier)
+        picked.click(2, Qt.ControlModifier)
+        picked.click(4, Qt.ShiftModifier)
+        compare(picked.tracks(), [songs[0], songs[2], songs[3], songs[4]])
+        picked.click(3, Qt.ShiftModifier)
+        compare(picked.tracks(), [songs[0], songs[2], songs[3]])
+        picked.click(2, Qt.NoModifier)
+        compare(picked.tracks(), [songs[0], songs[3]])
+        picked.rows = songs.slice(1)
+        picked.retain()
+        compare(picked.tracks(), [songs[3]])
+        picked.all()
+        picked.click(4, Qt.NoModifier)
+        compare(picked.count, 4)
+        picked.click(2, Qt.NoModifier)
+        compare(picked.count, 3)
+    }
+
+    function test_select_all_resolves_on_action() {
+        const list = createTemporaryObject(listing, test)
+        const first = Api.waiting.pop()
+        first.done({ total: 5, items: songs.slice(0, 2) })
+        const picked = list.selection
+        Api.waiting = []
+        picked.all()
+        compare(picked.count, 5)
+        compare(Api.waiting.length, 0)
+        let received = []
+        picked.perform(items => received = items)
+        Api.waiting.pop().fail({ message: "Failed" })
+        compare(received.length, 0)
+        compare(Store.notice, "Failed")
+        compare(picked.count, 5)
+        picked.perform(items => received = items)
+        Api.waiting.pop().done({ total: 5, items: songs })
+        compare(received, songs)
+        compare(picked.count, 0)
+        picked.all()
+        picked.perform(items => received = [])
+        picked.clear()
+        Api.waiting.pop().done({ total: 5, items: songs })
+        compare(received, songs)
+    }
+
+    function test_undo_duplicate_playlist_slots() {
+        Nav.removePlaylistRows({ id: "p", trackKeys: ["a", "b", "a", "c", "d"] }, [0, 2], true)
+        const requests = []
+        function answer() {
+            const call = Api.waiting.shift()
+            requests.push([call.name, call.request])
+            if (call.done)
+                call.done({})
+        }
+        answer()
+        answer()
+        compare(Store.noticeAction.label, "undo")
+        Store.noticeAction.run()
+        answer()
+        answer()
+        answer()
+        compare(requests, [
+            ["RemovePlaylistTrack", { id: "p", index: 2 }],
+            ["RemovePlaylistTrack", { id: "p", index: 0 }],
+            ["AddPlaylistTracks", { id: "p", keys: ["a", "a"] }],
+            ["ReorderPlaylist", { id: "p", from: 3, to: 0 }],
+            ["ReorderPlaylist", { id: "p", from: 4, to: 2 }]
+        ])
+    }
+
+    Component { id: album; AlbumPage { width: test.width; height: test.height; albumId: "a" } }
+    Component { id: playlist; PlaylistPage { width: test.width; height: test.height; playlistId: "p" } }
+
+    function test_hero_data() {
+        return [{ tag: "album", page: album }, { tag: "playlist", page: playlist }]
+    }
+    function test_hero(data) {
+        Store.capabilities = { deleteFromDisk: true, playlists: "PLAYLIST_CAPABILITY_REORDER" }
+        Store.playlists = [{ id: "p", name: "Songs", trackKeys: ["a", "b", "a"] }]
+        const page = createTemporaryObject(data.page, test)
+        verify(page)
+        if (data.page === album)
+            page.tracks = songs
+        else
+            Api.waiting.filter(call => call.name === "GetTracksByKeys").pop().done({ items: songs })
+        const action = findChild(page, "pickAll")
+        verify(action.visible)
+        action.clicked()
+        compare(Nav.selectionCount, page.tracks.length)
+        compare(Nav.selection.canDelete, data.page === album)
+        if (data.page === playlist) {
+            Nav.selection.click(0, Qt.NoModifier)
+            compare(Nav.selectionCount, 2)
+            compare(Nav.selection.tracks().map(item => item.key), ["b", "a"])
+        }
+    }
+
+    function test_cursor_data() {
+        return [{ tag: "kopuz", look: "kopuz" }, { tag: "material", look: "material" }]
+    }
+    function test_cursor(data) {
+        Theme.forced = data.look
+        const list = createTemporaryObject(column, test)
+        const bar = createTemporaryObject(pill, test)
+        waitForRendering(list)
+        compare(Nav.listFocus, list.selection)
+        const row = list.children[2]
+        verify(row.track)
+        mouseClick(row, row.width / 2, row.height / 2)
+        compare(list.current, 2)
+        verify(list.activeFocus)
+        mousePress(row, row.width / 2, row.height / 2)
+        tryCompare(list.selection, "count", 1, 1200)
+        mouseRelease(row, row.width / 2, row.height / 2)
+        compare(bar.count, 1)
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(bar.count, 2)
+        keyClick(Qt.Key_Return, Qt.ShiftModifier)
+        const request = Api.waiting.filter(call => call.name === "SetQueue").pop().request
+        compare(request.mode, "QUEUE_MODE_PLAY_NEXT")
+        compare(request.context.tracks.keys, ["c", "d"])
+        compare(bar.count, 0)
+        keyClick(Qt.Key_D, Qt.ControlModifier)
+        verify(Store.isFavorite("d"))
+        list.selection.all()
+        let removed = []
+        list.removeRows = indices => removed = indices
+        keyClick(Qt.Key_Delete)
+        compare(removed, [0, 1, 2, 3, 4])
+    }
+}

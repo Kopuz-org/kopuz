@@ -154,6 +154,8 @@ ScrollPage {
             font.weight: Font.Bold
         }
         TrackColumn {
+            primaryList: true
+            canDelete: !!Store.capabilities.deleteFromDisk
             tracks: page.expanded ? page.tracks : page.tracks.slice(0, 5)
             context: page.expanded && page.tracks.length === page.trackTotal ? { artistKey: page.artistKey } : null
         }

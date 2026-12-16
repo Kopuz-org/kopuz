@@ -129,6 +129,49 @@ QtObject {
         })
     }
 
+    function removePlaylistRows(playlist, slots, reorderable) {
+        const id = playlist.id
+        const before = playlist.trackKeys
+        const removed = []
+        function undo() {
+            const keys = removed.map(i => before[i])
+            Api.call("AddPlaylistTracks", { id, keys }, () => {
+                if (!reorderable)
+                    return
+                function restore(i) {
+                    if (i === removed.length)
+                        return
+                    const from = before.length - removed.length + i
+                    const to = removed[i]
+                    if (from === to)
+                        return
+                    Api.call("ReorderPlaylist", { id, from, to }, () => restore(i + 1))
+                }
+                restore(0)
+            })
+        }
+        function finish() {
+            if (removed.length)
+                Store.raise(Api.t("tracks_removed_from_playlist", { count: removed.length }),
+                    "NOTICE_LEVEL_INFO", { label: Api.t("undo"), run: undo })
+        }
+        // Each removal shifts the later slots. Work backwards even when keys repeat.
+        function next(i) {
+            if (i < 0) {
+                finish()
+                return
+            }
+            Api.call("RemovePlaylistTrack", { id, index: slots[i] }, () => {
+                removed.unshift(slots[i])
+                next(i - 1)
+            }, error => {
+                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+                finish()
+            })
+        }
+        next(slots.length - 1)
+    }
+
     function addToPlaylist(tracks) {
         const entries = [{ label: qsTr("New playlist…"), icon: "add", action: () => nav.newPlaylist(tracks) }]
         if (Store.playlists.length > 0)
@@ -174,7 +217,12 @@ QtObject {
         const target = rowTarget(item)
         if (!target)
             return
-        if (target.track && (modifiers & Qt.ShiftModifier))
+        if (target.track && target.selection && target.selection.count) {
+            if (modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
+                target.selection.perform(items => Store.enqueue(items, !!(modifiers & Qt.ShiftModifier)))
+            else
+                target.selection.click(target.position, Qt.NoModifier)
+        } else if (target.track && (modifiers & Qt.ShiftModifier))
             Store.enqueue([target.track], true)
         else if (target.track && (modifiers & Qt.ControlModifier))
             Store.enqueue([target.track], false)

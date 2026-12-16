@@ -12,7 +12,17 @@ ListView {
     onFolderChanged: reset()
 
     property var rows: []
-    property Selection selection: Selection { rows: list.rows }
+    property Selection selection: Selection {
+        rows: list.rows
+        total: list.total
+        active: list.visible
+        fetchAll: list.folder ? null : (done, fail) => Api.all(list.call, list.request,
+            reply => ({ items: list.items(reply), total: reply.total || 0 }), done, fail)
+        onCursor: index => {
+            list.forceActiveFocus()
+            list.currentIndex = index
+        }
+    }
     property int total: 0
     property bool loading: false
     property int serial: 0
@@ -39,23 +49,26 @@ ListView {
     highlightMoveDuration: Theme.anim.small
     highlight: FocusHighlight { view: list }
     Accessible.role: Accessible.List
-    Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+    Keys.onShortcutOverride: event => event.accepted = selection.handles(event) || (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
     Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+        if (selection.handles(event))
+            selection.key(event, currentIndex)
+        else if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
             event.accepted = true
             Nav.rowMenu(currentItem)
         }
     }
 
     onRequestChanged: reset()
-    onStampChanged: reset()
+    onStampChanged: reset(true)
     Component.onCompleted: reset()
 
-    function reset() {
-        selection.clear()
+    function reset(refresh = false) {
+        if (!refresh)
+            selection.clear()
         serial += 1
         loading = false
         done = false
@@ -80,6 +93,7 @@ ListView {
                 list.total = list.rows.length
                 list.loading = false
                 list.done = true
+                list.selection.retain()
             }, error => {
                 if (list && mine === list.serial) {
                     list.loading = false
@@ -102,6 +116,7 @@ ListView {
             list.failure = ""
             if (got.length === 0)
                 list.total = list.rows.length
+            list.selection.retain()
         }, error => {
             if (!list || mine !== list.serial)
                 return

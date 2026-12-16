@@ -12,8 +12,9 @@ Item {
     property bool indexed: !Theme.material && !numbered
 
     property var selection: null
+    readonly property bool picking: !!selection && selection.count > 0
     property bool keyed: false
-    readonly property bool selected: !!selection && selection.count > 0 && selection.has(track.key)
+    readonly property bool selected: !!selection && selection.count > 0 && selection.has(selection.idFor(track))
 
     signal play
     signal menu(real x, real y)
@@ -57,19 +58,28 @@ Item {
             focusable: false
             radius: parent.radius
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onDoubleClicked: row.play()
+            pressAndHoldInterval: 600
+            onPressAndHold: mouse => {
+                if (mouse.button === Qt.LeftButton && row.selection && !row.picking)
+                    row.selection.click(row.position, Qt.ControlModifier)
+            }
+            onDoubleClicked: mouse => {
+                if (mouse.button === Qt.LeftButton && !row.picking && mouse.modifiers === Qt.NoModifier)
+                    row.play()
+            }
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton) {
                     if (row.selected && row.selection.count > 1) {
-                        const picked = row.selection
-                        Nav.menu(Nav.tracksMenu(picked.tracks(), () => picked.clear()), row, mouse.x, mouse.y)
+                        row.selection.showMenu(row, mouse.x, mouse.y)
                         return
                     }
                     if (row.selection && !row.selected)
                         row.selection.clear()
                     row.menu(mouse.x, mouse.y)
-                } else if (row.selection)
-                    row.selection.click(row.position, mouse.modifiers)
+                } else if ((!row.selection || !row.selection.click(row.position, mouse.modifiers))
+                           && mouse.source === Qt.MouseEventSynthesizedByQt) {
+                    row.play()
+                }
             }
         }
     }
@@ -80,8 +90,18 @@ Item {
         anchors.rightMargin: 12
         spacing: 14
 
+        IconButton {
+            visible: row.picking
+            icon: row.selected ? "check" : "add"
+            toggle: true
+            checked: row.selected
+            focusable: false
+            size: Theme.spacing.extraLarge
+            tip: row.track.title || ""
+            onClicked: row.selection.click(row.position, Qt.ControlModifier)
+        }
         AppText {
-            visible: row.indexed
+            visible: row.indexed && !row.picking
             Layout.preferredWidth: 24
             horizontalAlignment: Text.AlignRight
             text: row.position + 1

@@ -21,15 +21,23 @@ ScrollPage {
     }
 
     function nudge(by) {
-        const picked = column.selection.tracks()[0]
-        const at = page.tracks.indexOf(picked)
+        const at = column.current
         if (at >= 0 && at + by >= 0 && at + by < page.tracks.length)
             page.move(at, at + by)
     }
-    Shortcut { sequence: "Alt+Up"; enabled: page.reorderable && column.selection.count === 1; onActivated: page.nudge(-1) }
-    Shortcut { sequence: "Alt+Down"; enabled: page.reorderable && column.selection.count === 1; onActivated: page.nudge(1) }
+    Shortcut { sequence: "Alt+Up"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(-1) }
+    Shortcut { sequence: "Alt+Down"; enabled: page.reorderable && column.activeFocus && column.selection.count <= 1; onActivated: page.nudge(1) }
     readonly property real totalMs: tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0)
 
+    function removeTracks(indices) {
+        if (!editable || !playlist)
+            return
+        const slots = indices.map(i => positions[i]).filter(i => i !== undefined).sort((a, b) => a - b)
+        if (slots.length)
+            Nav.removePlaylistRows(playlist, slots, reorderable)
+    }
+
+    property int serial: 0
     onPlaylistChanged: load()
     Connections {
         target: Store
@@ -38,6 +46,7 @@ ScrollPage {
     Component.onCompleted: load()
 
     function load() {
+        const mine = ++serial
         failure = ""
         const keys = playlist ? playlist.trackKeys || [] : []
         if (keys.length === 0) {
@@ -47,14 +56,19 @@ ScrollPage {
             return
         }
         Api.call("GetTracksByKeys", { keys: keys }, reply => {
+            if (!page || mine !== page.serial)
+                return
             const byKey = {}
             for (const track of reply.items || [])
                 byKey[track.key] = track
             const shown = []
+            const occurrences = new Map()
             const at = []
             keys.forEach((key, index) => {
                 if (byKey[key]) {
-                    shown.push(byKey[key])
+                    const occurrence = occurrences.get(key) || 0
+                    occurrences.set(key, occurrence + 1)
+                    shown.push(Object.assign({}, byKey[key], { selectionId: occurrence + ":" + key }))
                     at.push(index)
                 }
             })
@@ -62,6 +76,8 @@ ScrollPage {
             page.positions = at
             page.loaded = true
         }, error => {
+            if (!page || mine !== page.serial)
+                return
             page.failure = error.message || qsTr("Something went wrong")
             page.loaded = true
         })
@@ -109,6 +125,15 @@ ScrollPage {
             onClicked: Store.play({ playlistRadio: { id: page.playlistId } })
         }
         IconButton {
+            visible: page.tracks.length > 0
+            icon: "check"
+            toggle: true
+            objectName: "pickAll"
+            checked: column.selection.everything
+            tip: Api.t(checked ? "deselect_all_tracks" : "select_all_tracks")
+            onClicked: checked ? column.selection.clear() : column.selection.all()
+        }
+        IconButton {
             id: more
             visible: !!page.playlist
             icon: "more"
@@ -118,6 +143,8 @@ ScrollPage {
     }
 
     TrackColumn {
+        primaryList: true
+        removeRows: page.editable ? indices => page.removeTracks(indices) : null
         id: column
         tracks: page.tracks
         context: page.tracks.length === (page.playlist ? (page.playlist.trackKeys || []).length : 0) ? { "playlist": { "id": page.playlistId } } : null
@@ -129,7 +156,7 @@ ScrollPage {
                 entries.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => page.move(index, index + 1) })
             entries.push({
                 label: Api.t("remove_from_playlist"), icon: "remove",
-                action: () => Api.call("RemovePlaylistTrack", { id: page.playlistId, index: page.positions[index] })
+                action: () => page.removeTracks([index])
             })
             return entries
         } : null

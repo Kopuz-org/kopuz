@@ -74,6 +74,7 @@ ScrollPage {
     }
 
     TrackColumn {
+        primaryList: true
         tracks: page.tracks
         context: page.context
     }
