@@ -10,6 +10,8 @@ Item {
 
     implicitWidth: size
     implicitHeight: size
+    // Qt's software Shape renderer paints fully clipped paths outside a Flickable.
+    layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
 
     Item {
         width: 24

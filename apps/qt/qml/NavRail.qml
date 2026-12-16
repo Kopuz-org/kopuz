@@ -53,7 +53,7 @@ Rectangle {
 
         Flickable {
             id: scroller
-            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            Controls.ScrollBar.vertical: ThemedScrollBar { surface: rail.color }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: 0
@@ -61,6 +61,7 @@ Rectangle {
             clip: true
             implicitHeight: more.implicitHeight
             contentHeight: more.implicitHeight
+            bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
             boundsBehavior: Flickable.StopAtBounds
 
             Column {

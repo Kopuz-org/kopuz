@@ -127,6 +127,34 @@ TestCase {
         tryVerify(() => page.Controls.ScrollBar.vertical.visible)
     }
 
+    Component {
+        id: clipped
+        Rectangle {
+            width: 156
+            height: 96
+            color: Theme.surface
+            Flickable {
+                x: 80
+                width: 76
+                height: 96
+                contentWidth: 200
+                contentX: 68
+                clip: true
+                Icon { name: "album"; y: 16; size: 64; color: Theme.m3onSurface }
+                Icon { name: "album"; x: 68; y: 16; size: 64; color: Theme.m3onSurface }
+            }
+        }
+    }
+
+    function test_clippedIcon() {
+        const view = createTemporaryObject(clipped, test)
+        waitForRendering(view)
+        const picture = grabImage(view)
+        const scale = picture.width / view.width
+        compare(picture.pixel(24 * scale, 48 * scale), view.color)
+        verify(picture.pixel(92 * scale, 48 * scale) !== view.color)
+    }
+
     function test_horizontal() {
         Desktop.hints = { alwaysShowScrollbars: true }
         const shelf = createTemporaryObject(horizontal, test)

@@ -77,45 +77,30 @@ Item {
             }
             if (at !== view.active) {
                 view.active = at
-                if (!view.trackingOnly && at >= 0 && !list.moving && !browsing.running)
+                if (!view.trackingOnly && at >= 0 && !list.moving && !timedBar.pressed && !browsing.running)
                     view.follow(at)
             }
         }
     }
 
-    Item {
-        id: fade
-        anchors.fill: parent
-        visible: false
-        layer.enabled: true
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0; color: "transparent" }
-                GradientStop { position: 0.2; color: "white" }
-                GradientStop { position: 0.85; color: "white" }
-                GradientStop { position: 1; color: "transparent" }
-            }
-        }
-    }
+    readonly property ScrollEdges scrollEdges: synced ? timedBar.edges : plainBar.edges
 
     ListView {
         id: list
-        Controls.ScrollBar.vertical: ThemedScrollBar {}
+        Controls.ScrollBar.vertical: ThemedScrollBar {
+            id: timedBar
+            onPressedChanged: {
+                glide.stop()
+                browsing.restart()
+            }
+        }
         anchors.fill: parent
         visible: view.synced
         model: view.trackingOnly ? [] : view.lines
         clip: true
-        spacing: 14
-        layer.enabled: true
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskSource: fade
-            maskThresholdMin: 0.5
-            maskSpreadAtMin: 1
-        }
-        topMargin: height / 3
-        bottomMargin: height / 2
+        spacing: Theme.spacing.larger
+        topMargin: contentHeight > height ? height / 3 : 0
+        bottomMargin: contentHeight > height ? height / 2 : 0
         highlightMoveDuration: Theme.anim.normal
         onMovementStarted: {
             glide.stop()
@@ -129,13 +114,15 @@ Item {
             required property int index
             readonly property bool current: index === view.active
             width: ListView.view.width
+            leftPadding: Theme.spacing.large
+            rightPadding: Theme.spacing.large
             text: modelData.text || "♪"
             wrapMode: Text.Wrap
             horizontalAlignment: view.centered ? Text.AlignHCenter : Text.AlignLeft
             color: current ? (Theme.followsCover ? Theme.primary : Theme.m3onSurface) : Theme.m3onSurfaceVariant
             font.pixelSize: view.scaledSize
             font.weight: Font.Bold
-            layer.enabled: !!Store.config.lyricsDepthBlur && view.active >= 0 && !current
+            layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software && !!Store.config.lyricsDepthBlur && view.active >= 0 && !current
             layer.effect: MultiEffect {
                 blurEnabled: true
                 blurMax: 16
@@ -155,16 +142,17 @@ Item {
 
     Flickable {
         id: plainScroll
-        Controls.ScrollBar.vertical: ThemedScrollBar {}
+        Controls.ScrollBar.vertical: ThemedScrollBar { id: plainBar }
         property Wheel wheel: Wheel { flick: plainScroll }
         anchors.fill: parent
         visible: !view.synced && !!(view.lyrics && view.lyrics.plain)
-        contentHeight: plain.implicitHeight + (plain.implicitHeight > height ? 120 : 0)
+        contentHeight: plain.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         AppText {
             id: plain
             width: parent.width
+            padding: Theme.spacing.large
             text: view.lyrics && view.lyrics.plain || ""
             wrapMode: Text.Wrap
             horizontalAlignment: view.centered ? Text.AlignHCenter : Text.AlignLeft

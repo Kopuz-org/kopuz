@@ -73,7 +73,8 @@ PaneSurface {
         anchors.margins: Theme.spacing.small
         spacing: Theme.unit
 
-        RowLayout {
+        ScrollHeader {
+            edges: panelBar.edges
             visible: !panel.collapsed
             Layout.fillWidth: true
             spacing: 0
@@ -129,7 +130,8 @@ PaneSurface {
             activeFocusOnTab: count > 0
             keyNavigationEnabled: false
             property Wheel wheel: Wheel { flick: list }
-            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
+            Controls.ScrollBar.vertical: ThemedScrollBar { id: panelBar }
             model: panel.rows
             Keys.onPressed: event => {
                 if (!count || currentIndex < 0)

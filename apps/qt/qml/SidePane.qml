@@ -36,7 +36,8 @@ PaneSlot {
         ColumnLayout {
             anchors.fill: parent
             spacing: Theme.spacing.small
-            RowLayout {
+            ScrollHeader {
+                edges: side.kind === "queue" ? null : content.item?.scrollEdges ?? null
                 Layout.fillWidth: true
                 Layout.margins: Theme.spacing.small
                 spacing: Theme.spacing.smaller
@@ -64,6 +65,7 @@ PaneSlot {
                 }
             }
             Loader {
+                id: content
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 active: side.visible
@@ -112,12 +114,14 @@ PaneSlot {
     }
     Component {
         id: lyricsPage
-        LyricsView { fontSize: Theme.font.title }
+        LyricsView {
+            fontSize: Theme.font.title
+        }
     }
     Component {
         id: pluginsPage
         ScrollPage {
-            topPadding: 20
+            topPadding: Theme.spacing.large
             EmptyState {
                 Layout.alignment: Qt.AlignHCenter
                 visible: !panels.loading && !panels.rendered.length

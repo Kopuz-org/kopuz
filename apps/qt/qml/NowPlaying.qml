@@ -305,8 +305,9 @@ Rectangle {
             }
         }
 
-        Item {
+        PaneSurface {
             id: pane
+            floating: true
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: player.side !== ""
@@ -316,25 +317,10 @@ Rectangle {
                 visible: player.side === "lyrics"
                 fontSize: Math.round(Theme.font.headline * player.zoom)
             }
-            Rectangle {
+            Loader {
                 anchors.fill: parent
-                visible: player.side === "queue"
-                radius: Theme.rounding.extraLarge
-                color: Theme.alpha(Theme.surfaceContainer, 0.7)
-                RoundedMask {
-                    id: queueMask
-                    radius: parent.radius
-                }
-                Loader {
-                    anchors.fill: parent
-                    active: player.side === "queue"
-                    layer.enabled: active
-                    layer.effect: MultiEffect {
-                        maskEnabled: true
-                        maskSource: queueMask
-                    }
-                    sourceComponent: QueuePane { onCloseRequested: player.side = "" }
-                }
+                active: player.side === "queue"
+                sourceComponent: QueuePane { onCloseRequested: player.side = "" }
             }
         }
     }

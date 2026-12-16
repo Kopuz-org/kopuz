@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 Item {
     id: queuePane
+    readonly property alias scrollEdges: indicator.edges
     property bool heading: true
     property bool historyOpen: false
     property bool following: true
@@ -141,10 +142,11 @@ Item {
                 Tooltip { text: Api.t("jump_to_current_song"); shown: summaryHover.hovered }
             }
         }
-        RowLayout {
+        ScrollHeader {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.normal
             Layout.rightMargin: Theme.spacing.normal
+            edges: indicator.edges
             visible: queuePane.total > 0
             spacing: Theme.spacing.small
             IconButton {
@@ -183,7 +185,7 @@ Item {
             model: queuePane.entries
             clip: true
             spacing: Theme.unit / 2
-            bottomMargin: Theme.spacing.large
+            bottomMargin: contentHeight > height ? Theme.spacing.large : 0
             boundsBehavior: Flickable.StopAtBounds
             activeFocusOnTab: true
             keyNavigationEnabled: true
@@ -193,7 +195,10 @@ Item {
                 flick: list
                 onWheel: queuePane.following = false
             }
-            ScrollBar.vertical: ThemedScrollBar { onPressedChanged: if (pressed) queuePane.following = false }
+            ScrollBar.vertical: ThemedScrollBar {
+                id: indicator
+                onPressedChanged: if (pressed) queuePane.following = false
+            }
             Keys.onShortcutOverride: event => {
                 if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_Return, Qt.Key_Enter].includes(event.key))
                     event.accepted = true

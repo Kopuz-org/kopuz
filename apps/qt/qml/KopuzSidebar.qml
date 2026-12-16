@@ -35,11 +35,11 @@ Rectangle {
         id: scroller
         anchors.fill: parent
         anchors.rightMargin: 1
-        contentHeight: column.implicitHeight + 16
+        contentHeight: column.implicitHeight + column.y * 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         property Wheel wheel: Wheel { flick: scroller }
-        Controls.ScrollBar.vertical: ThemedScrollBar {}
+        Controls.ScrollBar.vertical: ThemedScrollBar { surface: sidebar.color }
 
         ColumnLayout {
             id: column
