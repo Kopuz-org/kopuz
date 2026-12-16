@@ -1,0 +1,398 @@
+import Foundation
+import KopuzProto
+import Testing
+import SwiftUI
+@testable import Kopuz
+
+@Test func sleepTimerReflectsTheDaemonClockAndOriginalChoice() {
+    var state = Kopuz_V1_PlayerState()
+    #expect(SleepTimer(state).choice == nil)
+    state.sleep.endOfTrack = .init()
+    #expect(SleepTimer(state).choice == .endOfTrack)
+    state.nowMs = 285_000
+    state.sleep.deadline = .with { $0.atMs = 300_000; $0.durationMs = 300_000 }
+    let timer = SleepTimer(state)
+    #expect(timer.choice == .minutes(5))
+    #expect(abs((timer.deadline?.timeIntervalSinceNow ?? 0) - 15) < 1)
+    state.clearSleep()
+    #expect(SleepTimer(state).deadline == nil)
+}
+
+@Test func playlistInputsPreserveRelativePathsAndUnicode() {
+    let url = URL(fileURLWithPath: "/Music/Lists/Çağrı.M3U8")
+    let input = PlaylistInput(url: url, data: Data("\u{feff}#EXTM3U\n../one.wav".utf8))
+    #expect(input == .file(.with {
+        $0.name = "Çağrı"
+        $0.m3U = "#EXTM3U\n../one.wav"
+        $0.baseDir = "/Music/Lists"
+    }))
+    let csv = PlaylistInput(url: URL(fileURLWithPath: "/Lists/Artists.CSV"), data: Data("Artist,Title".utf8))
+    #expect(csv == .external(.with { $0.csv = .with {
+        $0.name = "Artists"
+        $0.text = "Artist,Title"
+    } }))
+}
+
+@Test @MainActor func jobSnapshotExcludesFinishedAndKeepsUnknownTotals() {
+    let jobs = Daemon.runningJobs(in: .with {
+        $0.jobs = [
+            .with { $0.id = "a"; $0.state = .finished },
+            .with { $0.id = "b"; $0.state = .cancelled },
+            .with { $0.id = "c"; $0.state = .running; $0.current = 5; $0.kind = .scan },
+        ]
+    })
+    #expect(Set(jobs.keys) == ["c"])
+    #expect(jobs["c"]?.current == 5)
+    #expect(jobs["c"]?.hasTotal == false)
+}
+
+@Test @MainActor func navigationLeavesSearchAndPlayer() {
+    let shell = Shell()
+    shell.query = "artist"
+    shell.open(.playlist("1"))
+    shell.fullPlayer = true
+    shell.select(.home)
+    #expect(shell.path.isEmpty)
+    #expect(!shell.searching)
+    #expect(!shell.fullPlayer)
+}
+
+@Test func linksDecodeKeysOnceAndRejectInvalidActions() throws {
+    func parse(_ string: String) throws -> DeepLink? { DeepLink(try #require(URL(string: string))) }
+    #expect(try parse("kopuz://album/a%2Fb%20c") == .detail(.album(id: "a/b c", title: "")))
+    #expect(try parse("kopuz://search?q=a+b%2Bc") == .search("a b+c"))
+    #expect(try parse("kopuz://queue/track/t1") == .queue("t1"))
+    #expect(try parse("kopuz://play/genre/rock") == nil)
+    #expect(try parse("kopuz://album/a/b") == nil)
+    #expect(try parse("https://open/library") == nil)
+    #expect(try parse("kopuz://search?q=%20") == nil)
+}
+
+@Test func uploadUsesBoundedChunks() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let bytes = Data(repeating: 1, count: 256 * 1024 + 1)
+    try bytes.write(to: url)
+    let file = try UploadFile(url)
+    var chunks: [Data] = []
+    try await file.stream { chunks.append($0) }
+    #expect(chunks.map(\.count) == [256 * 1024, 1])
+    #expect(chunks.reduce(Data(), +) == bytes)
+}
+
+@Test @MainActor func forwardHistoryTracksPopsAndNewBranches() {
+    let shell = Shell()
+    shell.open(.playlist("1"))
+    shell.open(.playlist("2"))
+    shell.path = []
+    shell.goForward()
+    #expect(shell.path == [.playlist("1")])
+    shell.goForward()
+    #expect(shell.path == [.playlist("1"), .playlist("2")])
+    shell.path.removeLast()
+    shell.open(.playlist("3"))
+    #expect(!shell.canGoForward)
+}
+
+@Test func publicHubRemoteControlRequiresOptIn() {
+    var config = Kopuz_V1_Config()
+    #expect(config.usesPublicHub)
+    config.hubRemoteControlEnabled = true
+    #expect(!config.allowsRemoteControl)
+    config.hubURL = " https://PUBLIC-SYNC.KOPUZ.MOE.:443/hub "
+    #expect(config.usesPublicHub)
+    config.hubPublicRemoteControlEnabled = true
+    #expect(config.allowsRemoteControl)
+    config.hubURL = "https://public-sync.kopuz.moe.example.org"
+    config.hubRemoteControlEnabled = false
+    #expect(!config.usesPublicHub)
+    #expect(!config.allowsRemoteControl)
+}
+
+@Test func shuffledPlaylistMatchesBothIdentityAndOrder() {
+    let songs = ["one", "two", "one"].map { key in Track.with { $0.key = key } }
+    var queue = Kopuz_V1_QueueSnapshot.with {
+        $0.context = .playlist("first")
+        $0.items = [songs[2], songs[0], songs[1]]
+        $0.shuffleOrder = [2, 0, 1]
+        $0.position = 0
+    }
+    #expect(queue.matches(.playlist("first"), tracks: songs))
+    #expect(!queue.matches(.playlist("second"), tracks: songs))
+    #expect(!queue.matches(.playlist("first"), tracks: queue.items))
+    #expect(queue.physicalIndex == 2)
+    queue.shuffleOrder[0] = 4
+    #expect(queue.physicalIndex == nil)
+    #expect(!queue.matches(.playlist("first"), tracks: songs))
+}
+
+@Test func bundledDaemonPrefersTheAppHelper() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let macOS = root.appendingPathComponent("MacOS")
+    let sibling = macOS.appendingPathComponent("kopuzd")
+    let helper = root.appendingPathComponent("Helpers/Kopuz.app/Contents/MacOS/kopuzd")
+    #expect(Daemon.bundledDaemon(in: macOS) == nil)
+    for file in [sibling, helper] {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        #expect(Daemon.bundledDaemon(in: macOS) == file)
+    }
+}
+
+@Test @MainActor func songAndVideoVersionsAndReadLimits() {
+    var track = Track()
+    #expect(track.cut == nil)
+    track.counterpart.version = .video
+    #expect(track.cut == .song)
+    track.counterpart.version = .song
+    #expect(track.cut == .video)
+    #expect(VideoFeed.length(at: 0, end: .max) == 2 * 1024 * 1024)
+    #expect(VideoFeed.length(at: 50, end: 75) == 25)
+    #expect(VideoFeed.length(at: 76, end: 75) == 0)
+}
+
+@Test @MainActor func languageSelectionUsesSharedCatalogs() {
+    let original = Strings.selected
+    defer { Strings.useLanguage(original) }
+    #expect(Strings.language(for: "pt_BR.UTF-8") == "pt-BR")
+    #expect(Strings.language(for: "el-GR") == "gr")
+    #expect(Strings.language(for: "vi") == "vi-VN")
+    #expect(Strings.language(for: "C") == nil)
+    #expect(Strings.language(for: "zh-Hans") == "zh-CN")
+    Strings.useLanguage("ru")
+    #expect(fluent("playlist_track_count", ["count": "22"]) == "22 трека")
+    #expect(fluent("playlist_track_count", ["count": "11"]) == "11 треков")
+    Strings.useLanguage("ar")
+    #expect(fluent("is_rtl") == "true")
+    Strings.useLanguage("tr")
+    #expect(fluent("home") == "Ana Sayfa")
+    Strings.useLanguage("en")
+    #expect(fluent("home") == "Home")
+}
+
+@Test func themesReadKopuzAndWallpaperColors() throws {
+    for item in ThemeColors.builtIns {
+        #expect(Set(item.vars.keys) == Set(ThemeColors.keys))
+    }
+    let flat = try ThemeColors.parse(Data(##"{"bg":"#202020","accent":"#1255ee","danger":"oops","unknown":"#ff0000"}"##.utf8))
+    #expect(flat == ["bg": "#202020", "accent": "#1255ee"])
+    let wal = try ThemeColors.parse(Data(##"{"special":{"background":"#010203"},"colors":{"color4":"#ff1122"}}"##.utf8))
+    #expect(wal["bg"] == "#010203")
+    #expect(wal["accent"] == "#ff1122")
+    #expect(throws: CocoaError.self) { try ThemeColors.parse(Data("{}".utf8)) }
+}
+
+@Test func systemAndTheDaemonDefaultFollowMacAppearance() {
+    var config = Kopuz_V1_Config()
+    for id in ["", "system", "default", "album-art", "unknown", "live"] {
+        config.theme = id
+        #expect(ThemeColors.background(for: config, live: [:]) == nil)
+    }
+    config.theme = "amoled"
+    #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
+    config.theme = "live"
+    #expect(ThemeColors.background(for: config, live: ["bg": "#123456"]) == "#123456")
+}
+
+@Test func fragmentedVideoFindsThePictureAtTheAudioClock() throws {
+    var bytes = Data()
+    func word(_ value: UInt32) {
+        withUnsafeBytes(of: value.bigEndian) { bytes.append(contentsOf: $0) }
+    }
+    word(8)
+    bytes.append(Data("moov".utf8))
+    word(56)
+    bytes.append(Data("sidx".utf8))
+    for value: UInt32 in [0, 1, 1000, 0, 5, 2, 3000, 5000, 0x90000000, 1000, 2500, 0x90000000] {
+        word(value)
+    }
+    let index = try #require(VideoIndex(bytes, total: 4069))
+    #expect(index.initialization.count == 8)
+    #expect(index.segments.count == 2)
+    #expect(index.segments[0].offset == 69)
+    #expect(index.segments[1].offset == 3069)
+    #expect(index.segments[1].duration == 2.5)
+    #expect(index.index(at: 4.99) == 0)
+    #expect(index.index(at: 5) == 1)
+    #expect(index.index(at: 7.5) == 1)
+    #expect(VideoIndex(bytes, total: 4068) == nil)
+    for count in bytes.indices {
+        #expect(VideoIndex(bytes.prefix(count), total: 4069) == nil)
+    }
+    bytes[52] = 0x80
+    #expect(VideoIndex(bytes, total: 4069) == nil)
+}
+
+@Test func fullScreenShelvesDistributeSpareSpaceWithoutResizingCovers() {
+    #expect(shelfSpacing(width: 1367, tile: 170) * 6 + 7 * 170 == 1367)
+    #expect(shelfSpacing(width: 1170, tile: 150) == 20)
+    #expect(shelfSpacing(width: 0, tile: 170) == 18)
+    #expect(shelfSpacing(width: 480, tile: 170) == 18)
+}
+
+@Test @MainActor func homeBannerFollowsPlaybackWithoutWaitingForHistory() throws {
+    let old = Album.with {
+        $0.id = "old"
+        $0.artwork.target.album = $0.id
+    }
+    let feed = HomePage.Feed(jumpBackIn: [old])
+    var track = Track.with {
+        $0.key = "new"
+        $0.albumID = "new-album"
+        $0.artwork.target.track = $0.key
+    }
+    #expect(feed.banner(for: nil)?.artwork == old.artwork)
+    #expect(feed.banner(for: track)?.artwork == track.artwork)
+    #expect(HomePage.Feed().banner(for: track)?.artwork == track.artwork)
+    track.key = "next"
+    track.artwork.target.track = track.key
+    let banner = try #require(feed.banner(for: track))
+    #expect(banner.artwork == track.artwork)
+    #expect(banner.albumID == track.albumID)
+    guard case .song(let row, _) = banner else {
+        Issue.record("The current song should take precedence over listening history")
+        return
+    }
+    #expect(row.key == "next")
+    #expect(HomePage.Feed().banner(for: nil) == nil)
+}
+
+@Test @MainActor func homeBannerNeverSubstitutesUnrelatedAlbumArtwork() {
+    let album = Album.with {
+        $0.id = "matching"
+        $0.artwork.target.album = $0.id
+    }
+    let feed = HomePage.Feed(jumpBackIn: [.with { $0.id = "other" }, album])
+    var track = Track.with { $0.key = "stream" }
+    #expect(feed.banner(for: track)?.artwork == nil)
+    track.albumID = album.id
+    #expect(feed.banner(for: track)?.artwork == album.artwork)
+    track.artwork.target.track = track.key
+    #expect(feed.banner(for: track)?.artwork == track.artwork)
+}
+
+@Test @MainActor func lyricScrollFitsBetweenRapidLines() {
+    let lines = [3000, 3100, 3100, 5200].map { time in
+        Kopuz_V1_LyricLine.with { $0.startMs = UInt64(time) }
+    }
+    #expect(LyricsPane.transitionDuration(for: -1, in: lines) == 0.35)
+    #expect(LyricsPane.transitionDuration(for: 0, in: lines) == 0.05)
+    #expect(LyricsPane.transitionDuration(for: 1, in: lines) == 0)
+    #expect(LyricsPane.transitionDuration(for: 3, in: lines) == 0.35)
+}
+
+@Test @MainActor func videoFrameFitsWideAndPortraitPictures() {
+    let bounds = CGSize(width: 480, height: 480)
+    #expect(MusicVideo.fittedSize(CGSize(width: 1920, height: 1080), in: bounds) == CGSize(width: 480, height: 270))
+    #expect(MusicVideo.fittedSize(CGSize(width: 1080, height: 1920), in: bounds) == CGSize(width: 270, height: 480))
+    #expect(MusicVideo.fittedSize(bounds, in: bounds) == bounds)
+}
+
+@Test func artworkAccentAdaptsToTheWindowAppearance() throws {
+    #expect(ThemeColors.artworkAccent([.white, .black], scheme: .dark) == nil)
+    let warm = Color(red: 1, green: 0.2, blue: 0.1)
+    let dark = try #require(ThemeColors.artworkAccent([.gray, warm], scheme: .dark))
+    let light = try #require(ThemeColors.artworkAccent([.gray, warm], scheme: .light))
+    #expect(ThemeColors.hex(dark) != ThemeColors.hex(light))
+    #expect(ThemeColors.hex(dark) != ThemeColors.hex(try #require(ThemeColors.artworkAccent([.blue], scheme: .dark))))
+}
+
+@Test func coverAccentsKeepContrastAcrossHues() throws {
+    for hue in stride(from: 0.0, to: 1, by: 1.0 / 12) {
+        let sample = Color(hue: hue, saturation: 1, brightness: 1)
+        let dark = try #require(ThemeColors.artworkAccent([sample], scheme: .dark))
+        let light = try #require(ThemeColors.artworkAccent([sample], scheme: .light))
+        #expect(ThemeColors.luminance(dark) >= 0.419)
+        #expect(ThemeColors.luminance(light) <= 0.131)
+    }
+}
+
+@Test func attributesAndCardinalCategories() {
+    let catalog = Strings.parse("""
+        greeting = Hello
+            .tooltip = A hint
+                with more detail
+        next = Next
+        """)
+    #expect(catalog == ["greeting": "Hello", "next": "Next"])
+    #expect([0, 1, 2, 3, 11, 100].map { Strings.cardinal($0, language: "ar") }
+            == ["zero", "one", "two", "few", "many", "other"])
+    #expect(Strings.cardinal(21, language: "pl") == "many")
+    #expect(Strings.cardinal(21, language: "uk") == "one")
+    #expect(Strings.cardinal(1, language: "zh-CN") == "other")
+}
+
+@Test func linksRouteAliasesAndKeepSignInSeparateFromTheSourceDraft() throws {
+    func parse(_ value: String) throws -> DeepLink? { DeepLink(try #require(URL(string: "kopuz://" + value))) }
+    #expect(try parse("open/downloader") == .page(.downloads))
+    #expect(try parse("open/search") == .search(""))
+    for (alias, tab) in ["audio": "sound", "library": "general", "hub": "account", "connectivity": "advanced"] {
+        #expect(try parse("open/settings/" + alias) == .settings(tab))
+    }
+    #expect(try parse("open/settings/bogus") == nil)
+    guard case .addSource(let offer) = try parse("add-source/test?username=a%2Bb&password=p%26q&name=Demo") else {
+        Issue.record("Missing source offer")
+        return
+    }
+    #expect(offer.values == ["name": "Demo"])
+    #expect(offer.username == "a+b")
+    #expect(offer.password == "p&q")
+}
+
+@Test func pinsUseKindForIdentityAndKeepTheStoredID() throws {
+    let album = Pins.Pin(kind: .album, id: "1", name: "A")
+    let folder = Pins.Pin(kind: .folder, id: "1", name: "F")
+    #expect(album.id != folder.id)
+    let data = try JSONEncoder().encode(folder)
+    let values = try JSONDecoder().decode([String: String].self, from: data)
+    #expect(values == ["kind": "folder", "id": "1", "name": "F"])
+}
+
+@Test func wordTimingKeepsProviderSpacingAndFillsEachChunkUntilTheNext() {
+    let line = Kopuz_V1_LyricLine.with {
+        $0.endMs = 900
+        $0.chunks = [.with { $0.text = "one "; $0.startMs = 100 }, .with { $0.text = "two"; $0.startMs = 500 }]
+    }
+    let spans = line.sungSpans
+    #expect(spans.map(\.text).joined() == "one two")
+    #expect(spans.map(\.span) == [SungSpan(start: 100, end: 500), SungSpan(start: 500, end: 900)])
+    #expect(SungFill.progress(spans[0].span, at: 50) == 0)
+    #expect(SungFill.progress(spans[0].span, at: 300) == 0.5)
+    #expect(SungFill.progress(spans[0].span, at: 700) == 1)
+    let held = Kopuz_V1_LyricLine.with { $0.chunks = [.with { $0.text = "la"; $0.startMs = 0 }, .with { $0.text = "la"; $0.startMs = 9000 }] }
+    #expect(held.sungSpans.map(\.span.end) == [2000, 9600])
+}
+
+@Test func videoIndexReadsLargeBoxesAndPresentationTime() throws {
+    var bytes = Data()
+    func word(_ value: UInt32) {
+        withUnsafeBytes(of: value.bigEndian) { bytes.append(contentsOf: $0) }
+    }
+    word(1)
+    bytes.append(Data("moov".utf8))
+    word(0)
+    word(70000)
+    bytes.append(Data(count: 70000 - bytes.count))
+    word(1)
+    bytes.append(Data("sidx".utf8))
+    for value: UInt32 in [0, 60, 0x01000000, 1, 1000, 0, 2500, 0, 0, 1, 500, 4000, 0x90000000] {
+        word(value)
+    }
+    var needsMore = false
+    #expect(VideoIndex(bytes.prefix(65536), total: 70560, needsMore: &needsMore) == nil)
+    #expect(needsMore)
+    let index = try #require(VideoIndex(bytes, total: 70560))
+    #expect(index.segments.first?.start == 2.5)
+    #expect(index.segments.first?.offset == 70060)
+    bytes[8] = 0xff
+    #expect(VideoIndex(bytes, total: .max) == nil)
+}
+
+@Test func outputKindsDrawTheirOwnGlyph() {
+    #expect(Kopuz_V1_OutputKind.airPlay.symbol == "airplayaudio")
+    #expect(Kopuz_V1_OutputKind.bluetooth.symbol == "headphones")
+    #expect(Kopuz_V1_OutputKind.builtIn.symbol == "hifispeaker")
+    #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
+}

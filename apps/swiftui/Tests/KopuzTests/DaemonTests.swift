@@ -1,0 +1,183 @@
+import Foundation
+import GRPCCore
+import KopuzProto
+import Testing
+@testable import Kopuz
+
+private let binary = ProcessInfo.processInfo.environment["KOPUZ_TEST_DAEMON"]
+
+@MainActor
+private func eventually(_ condition: () async throws -> Bool) async throws {
+    for _ in 0..<150 {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    throw CocoaError(.executableRuntimeMismatch, userInfo: [NSLocalizedDescriptionKey: "Daemon timed out"])
+}
+
+@Test(.enabled(if: binary != nil)) @MainActor
+func localLibraryRoundTrip() async throws {
+    let root = URL(fileURLWithPath: "/tmp/kopuz-\(UUID().uuidString)")
+    let music = root.appendingPathComponent("Music")
+    let socket = root.appendingPathComponent("test.sock").path
+    try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let daemon = Process()
+    daemon.executableURL = URL(fileURLWithPath: try #require(binary))
+    daemon.arguments = ["--socket", socket, "--db-path", root.appendingPathComponent("test.db").path, "--offline"]
+    daemon.environment = ["HOME": root.path, "KOPUZ_RUNTIME_DIR": root.path]
+    try daemon.run()
+    defer {
+        if daemon.isRunning { daemon.terminate() }
+        daemon.waitUntilExit()
+    }
+    try await eventually { FileManager.default.fileExists(atPath: socket) }
+    let player = Daemon()
+    let client = Task { await player.run(socket: socket, launchIfNeeded: false) }
+    defer { client.cancel() }
+    try await eventually { player.connected }
+    let api = try #require(player.api)
+    #expect(try await api.getStatus(.init()).protoRevision == Contract.wireRevision)
+    #expect(Daemon.socketTaken(socket))
+    #expect(!Daemon.socketTaken(root.appendingPathComponent("absent.sock").path))
+    let song = music.appendingPathComponent("Silence.wav")
+    try silentWave().write(to: song)
+    let draft = Kopuz_V1_SourceDraft.with {
+        $0.service = "folders"
+        $0.name = "Tests"
+        $0.values = [.with { $0.key = "directories"; $0.value = "[\"\(music.path)\"]" }]
+    }
+    let probe = try await api.probeSourceDraft(draft)
+    let folder = try #require(probe.folders.folders.first)
+    #expect(folder.exists && folder.readable)
+    #expect(folder.audioFiles == 1)
+    let source = try await api.upsertSource(draft)
+    _ = try await api.selectSource(.with { $0.id = source.id })
+    _ = try await api.startJob(.with { $0.kind = .scan })
+    try await eventually { try await api.getTracks(.init()).total == 1 }
+    let track = try #require(try await api.getTracks(.init()).items.first)
+    _ = try await api.getAlbumLetters(.init())
+    _ = try await api.getArtistLetters(.init())
+    _ = try await api.getStats(.init())
+    let daily = try await api.getListeningStats(.with { $0.days = 1 })
+    #expect(daily.plays == 0)
+    _ = try await api.getTopGenre(.init())
+    let report = try await api.editConfig(.with {
+        $0.edits = [
+            .with { $0.language = "tr" },
+            .with { $0.customThemes.put.name = "custom-test"; $0.customThemes.put.theme.name = "Test"; $0.customThemes.put.theme.vars = ThemeColors.builtIns[0].vars },
+            .with { $0.theme = "custom-test" },
+        ]
+    })
+    #expect(report.view.config.language == "tr")
+    #expect(report.view.config.customThemes["custom-test"]?.name == "Test")
+    #expect(report.view.config.theme == "custom-test")
+    let input = PlaylistInput(url: music.appendingPathComponent("List.m3u8"), data: Data("Silence.wav\n".utf8))
+    let result = try await input.send(to: api)
+    #expect(result.matched == 1)
+    try await eventually { player.playlists.contains { $0.id == result.id && $0.trackKeys == [track.key] } }
+    let empty = try await api.createPlaylistFolder(.with { $0.name = "Empty" })
+    try await eventually { player.folders.contains { $0.id == empty.id && $0.playlistIds.isEmpty } }
+    _ = try await api.renamePlaylistFolder(.with { $0.id = empty.id; $0.name = "Renamed" })
+    try await eventually { player.folders.contains { $0.id == empty.id && $0.name == "Renamed" } }
+    player.setFavorite(track.key, true)
+    try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
+    player.play(.playlist(result.id))
+    try await eventually { player.track?.key == track.key }
+    try await eventually { player.output != nil }
+    let output = try #require(player.output)
+    #expect(output.systemDefault)
+    let outputs = try await api.getOutputDevices(.init()).devices
+    #expect(outputs.contains { $0.id == output.id && $0.kind == output.kind })
+    let queue = try await api.getQueueSnapshot(.init())
+    #expect(queue.matches(.playlist(result.id), tracks: [track]))
+    #expect(Int(player.queueLength) == queue.items.count)
+    player.setSpeed(1.25)
+    try await eventually { player.speed == 1.25 }
+    player.toggleMute()
+    try await eventually { try await api.getPlayerState(.init()).muted }
+    player.setVolume(0.25)
+    try await eventually { try await api.getPlayerState(.init()).volume == 0.25 }
+    _ = try await api.pause(.init())
+    try await eventually { !player.playing }
+    player.stop()
+    try await eventually {
+        if case .stopped = player.state.intent.kind { return player.position() == 0 }
+        return false
+    }
+}
+
+private func silentWave() -> Data {
+    let size: UInt32 = 44_100 * 2 * 30
+    var bytes = Data("RIFF".utf8)
+    func append<T: FixedWidthInteger>(_ value: T) {
+        withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
+    }
+    append(size + 36)
+    bytes.append(contentsOf: "WAVEfmt ".utf8)
+    append(UInt32(16))
+    append(UInt16(1))
+    append(UInt16(1))
+    append(UInt32(44_100))
+    append(UInt32(88_200))
+    append(UInt16(2))
+    append(UInt16(16))
+    bytes.append(contentsOf: "data".utf8)
+    append(size)
+    bytes.append(Data(count: Int(size)))
+    return bytes
+}
+
+@Test @MainActor func playerRejectsStaleRevisionsAndFollowsTheOutgoingToken() async throws {
+    let player = Daemon()
+    try await player.handle(.with {
+        $0.playerState.rev = 8
+        $0.playerState.intent.committed.token = 20
+        $0.playerState.row.key = "new"
+        $0.playerState.fading.row.key = "old"
+        $0.playerState.fading.fromToken = 19
+        $0.playerState.external.device = "Kitchen"
+        $0.playerState.position.ms = 5000
+    })
+    try await player.handle(.with { $0.playerState.rev = 7 })
+    #expect(player.track?.key == "old")
+    #expect(player.external?.device == "Kitchen")
+    try await player.handle(.with { $0.position.token = 20; $0.position.positionMs = 100 })
+    #expect(player.position() == 5)
+    try await player.handle(.with { $0.position.token = 19; $0.position.positionMs = 7000 })
+    #expect(player.position() == 7)
+    try await player.handle(.with { $0.buffered.token = 20; $0.buffered.ranges = [.with { $0.end = 300 }] })
+    #expect(player.state.buffered.first?.end == 300)
+    try await player.handle(.with { $0.playerState.rev = 9; $0.playerState.row.key = "new" })
+    #expect(player.track?.key == "new")
+    #expect(player.external == nil)
+}
+
+@Test @MainActor func seekIgnoresLatePositionsAndReanchorsOnLanding() async throws {
+    let player = Daemon()
+    try await player.handle(.with {
+        $0.playerState.intent.committed.token = 4
+        $0.playerState.nowMs = 3000
+        $0.playerState.position.ms = 800
+    })
+    player.seek(to: 50)
+    try await player.handle(.with { $0.position.token = 4; $0.position.atMs = 2999; $0.position.positionMs = 810 })
+    #expect(player.position() == 50)
+    try await player.handle(.with {
+        $0.position.token = 4
+        $0.position.atMs = 1_000_000
+        $0.position.positionMs = 50_100
+        $0.position.playing = true
+    })
+    #expect((51.09...51.5).contains(player.position(at: ProcessInfo.processInfo.systemUptime + 1)))
+}
+
+@Test @MainActor func rpcDetailTakesPrecedenceOverStatusCode() throws {
+    let detail = Kopuz_V1_ErrorDetail.with { $0.reason = .settingLocked }
+    var metadata = Metadata()
+    metadata.addBinary(Array(try detail.serializedData()), forKey: "grpc-status-details-bin")
+    let locked = RPCError(code: .invalidArgument, message: "raw", metadata: metadata)
+    #expect(Daemon.describe(locked) == fluent("error_setting_locked"))
+    let conflict = RPCError(code: .alreadyExists, message: "name")
+    #expect(Daemon.describe(conflict) == fluent("error_code_conflict", ["detail": "name"]))
+}
