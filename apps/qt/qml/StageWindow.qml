@@ -3,6 +3,7 @@ import QtQuick
 Window {
     id: stage
     property var hostScreen
+    readonly property Menu popup: Menu { parent: stage.contentItem }
     title: Api.t("player_on_other_display")
     color: Theme.surface
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -29,7 +30,7 @@ Window {
                 stage.close()
         }
     }
-    Shortcut { sequence: "Escape"; enabled: stage.visible && stage.active; onActivated: stage.close() }
+    Shortcut { sequence: "Escape"; enabled: stage.visible && stage.active && !stage.popup.visible; onActivated: stage.close() }
     Loader {
         anchors.fill: parent
         active: stage.visible

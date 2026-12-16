@@ -5,20 +5,24 @@ Item {
     id: backdrop
     readonly property string custom: Store.config.customBackgroundPath || ""
     readonly property var art: Store.track ? Store.track.artwork || null : null
-    readonly property string image: !Theme.backdrop ? "" : custom ? Api.fileUrl(custom) : Api.art(art, true)
-    readonly property real darkening: Math.max(0, Math.min(95, Store.config.coverArtDarkening === undefined ? 60 : Store.config.coverArtDarkening)) / 100
-    readonly property real blurPixels: Math.max(0, Math.min(100, Store.config.coverArtBlur || 0))
+    property string image: !Theme.backdrop ? "" : custom ? Api.fileUrl(custom) : Api.art(art, true)
+    property real darkening: Math.max(0, Math.min(95, Store.config.coverArtDarkening === undefined ? 60 : Store.config.coverArtDarkening)) / 100
+    property real blurPixels: Math.max(0, Math.min(100, Store.config.coverArtBlur || 0))
 
-    visible: Theme.backdrop
+    readonly property bool ready: picture.status === Image.Ready
+    visible: !!image
     clip: true
 
     Image {
         id: picture
         anchors.fill: parent
         source: backdrop.image
-        sourceSize: Qt.size(1440, 1440)
+        sourceSize: backdrop.blurPixels > 0 && GraphicsInfo.api === GraphicsInfo.Software
+            ? Qt.size(Math.max(4, Math.round(width / backdrop.blurPixels)), Math.max(4, Math.round(height / backdrop.blurPixels)))
+            : Qt.size(1440, 1440)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
+        smooth: true
         cache: true
         visible: backdrop.blurPixels === 0 || GraphicsInfo.api === GraphicsInfo.Software
         opacity: status === Image.Ready ? 1 : 0

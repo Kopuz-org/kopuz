@@ -22,6 +22,9 @@ QtObject {
         pane = name === "panels" && !Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length ? "queue" : name
     }
 
+    function playerPaneOpen(name) {
+        return nowPlaying ? !UiPrefs.values.sheetFolded && UiPrefs.values.sheetTab === name : paneOpen(name)
+    }
     function paneOpen(name) {
         return pane === name || (paired && canPair && (name === "queue" || name === "lyrics"))
     }
@@ -411,7 +414,7 @@ QtObject {
         if (Store.canEditPlaylists)
             entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist([track]) })
         if (Store.capabilities.dontRecommend)
-            entries.push({ label: Api.t("dont_recommend"), icon: "remove", action: () => Api.call("DontRecommend", { key: track.key }, () => Store.raise(qsTr("You'll hear less like this"))) })
+            entries.push({ label: Api.t("dont_recommend"), icon: "remove", disabled: favorite, action: () => nav.dontRecommend(track) })
         entries.push({ divider: true })
         if (track.albumId)
             entries.push({ label: qsTr("Go to Album"), icon: "album", action: () => nav.openAlbum(track.albumId, track.album) })
@@ -558,13 +561,40 @@ QtObject {
             }) }]
     }
 
-    function playbackMenu() {
+    function playingFrom(song) {
+        const context = Store.queueContext
+        const playlist = context.playlist?.id
+        if (playlist) {
+            const name = Store.playlists.find(item => item.id === playlist)?.name || playlist
+            return { name, open: () => Nav.open("PlaylistPage", { playlistId: playlist, title: name }) }
+        }
+        const album = context.album?.id
+        if (album) {
+            const name = song?.album || album
+            return { name, open: () => Nav.openAlbum(album, name) }
+        }
+        const genre = context.genre?.name
+        if (genre) return { name: genre, open: () => Nav.open("GenrePage", { genre }) }
+        const artist = context.artistKey
+        const credit = artist && song?.credits?.find(item => item.key === artist)
+        if (credit) return { name: credit.name, open: () => Nav.openArtist(artist, credit.name) }
+        return null
+    }
+
+    function dontRecommend(track) {
+        if (track && !Store.isFavorite(track.key) && Store.capabilities.dontRecommend)
+            Api.call("DontRecommend", { key: track.key }, () => Store.raise(qsTr("You'll hear less like this")))
+    }
+
+    function miniAction() {
+        return { label: Api.t("mini_player"), icon: "unfold", action: () => nav.mini = true }
+    }
+    function playbackMenu(includeMini = true) {
         const left = Store.sleepArmed && !Store.sleepEndOfTrack ? Math.max(1, Math.ceil((Store.sleepAt - Date.now()) / 60000)) : 0
         return [
             { label: qsTr("Speed: %1×").arg(Store.speed), icon: "timer", submenu: true, action: () => nav.submenu(nav.speedMenu()) },
-            { label: Store.sleepEndOfTrack ? qsTr("Sleep after this song") : left > 0 ? qsTr("Sleep in %1 min").arg(left) : qsTr("Sleep Timer"), icon: "timer", submenu: true, action: () => nav.submenu(nav.sleepMenu()) },
-            { label: qsTr("Mini Player"), icon: "unfold", action: () => nav.mini = true }
-        ].concat(Application.screens.length > 1 ? [
+            { label: Store.sleepEndOfTrack ? qsTr("Sleep after this song") : left > 0 ? qsTr("Sleep in %1 min").arg(left) : qsTr("Sleep Timer"), icon: "timer", submenu: true, action: () => nav.submenu(nav.sleepMenu()) }
+        ].concat(includeMini ? [miniAction()] : [], Application.screens.length > 1 ? [
             { label: Api.t("player_on_other_display"), icon: "open_full", action: () => nav.stageRequested() }
         ] : [])
     }
@@ -937,7 +967,7 @@ QtObject {
 
     signal sheetRequested(string name)
     function togglePane(name) {
-        if (nowPlaying && (name === "lyrics" || name === "queue")) {
+        if (nowPlaying && ["lyrics", "queue", "panels"].includes(name)) {
             sheetRequested(name)
             return
         }

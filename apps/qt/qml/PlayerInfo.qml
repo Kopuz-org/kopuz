@@ -8,25 +8,7 @@ RowLayout {
     property real buttonSize: Theme.spacing.large * 2
     readonly property var song: Store.track
     readonly property bool liked: !!song && Store.isFavorite(song.key)
-    readonly property var sourceLink: {
-        const context = Store.queueContext
-        const playlist = context.playlist?.id
-        if (playlist) {
-            const name = Store.playlists.find(item => item.id === playlist)?.name || playlist
-            return { name, open: () => Nav.open("PlaylistPage", { playlistId: playlist, title: name }) }
-        }
-        const album = context.album?.id
-        if (album) {
-            const name = song?.album || album
-            return { name, open: () => Nav.openAlbum(album, name) }
-        }
-        const genre = context.genre?.name
-        if (genre) return { name: genre, open: () => Nav.open("GenrePage", { genre }) }
-        const artist = context.artistKey
-        const credit = artist && song?.credits?.find(item => item.key === artist)
-        if (credit) return { name: credit.name, open: () => Nav.openArtist(artist, credit.name) }
-        return null
-    }
+    readonly property var sourceLink: Nav.playingFrom(song)
     property var current: null
     property var leaving: null
     property real reveal: 1

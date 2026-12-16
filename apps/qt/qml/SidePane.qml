@@ -9,10 +9,6 @@ PaneSlot {
     Keys.onEscapePressed: if (side.open) Nav.togglePane(side.kind)
     required property real available
     required property real otherWidth
-    readonly property var pluginTabs: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").map(panel => ({
-        label: panel.title, value: JSON.stringify([panel.plugin, panel.id])
-    }))
-    readonly property string pluginTab: pluginTabs.find(tab => tab.value === UiPrefs.values.dockPlugin)?.value || pluginTabs[0]?.value || ""
     readonly property bool lyrics: kind === "lyrics"
     property bool onLeft: UiPrefs.values.queueSide === "left"
     readonly property string preference: lyrics ? "lyricsWidth" : "queueWidth"
@@ -35,62 +31,10 @@ PaneSlot {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         objectName: "dockSurface." + side.kind
-        ColumnLayout {
+        PlayerPanel {
             anchors.fill: parent
-            spacing: Theme.spacing.small
-            ScrollHeader {
-                edges: side.kind === "queue" ? null : content.item?.scrollEdges ?? null
-                Layout.fillWidth: true
-                Layout.margins: Theme.spacing.small
-                spacing: Theme.spacing.smaller
-                objectName: "dockTabs"
-                id: tabs
-                readonly property var options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
-                    .concat(side.pluginTabs)
-                readonly property string value: side.kind === "panels" ? side.pluginTab : side.kind
-                function chosen(value) {
-                    if (value === tabs.value)
-                        return
-                    if (value === "queue" || value === "lyrics")
-                        Nav.openDock(value)
-                    else {
-                        UiPrefs.set("dockPlugin", value)
-                        Nav.openDock("panels")
-                    }
-                }
-                Segmented {
-                    objectName: "dockSegments"
-                    visible: Theme.material
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    options: tabs.options
-                    value: tabs.value
-                    onChosen: value => tabs.chosen(value)
-                }
-                Flow {
-                    visible: !Theme.material
-                    Layout.fillWidth: true
-                    spacing: Theme.unit
-                    Repeater {
-                        model: Theme.material ? [] : tabs.options
-                        delegate: Chip {
-                            required property var modelData
-                            objectName: "dockChip." + modelData.value
-                            width: Math.min(implicitWidth, parent.width)
-                            text: modelData.label
-                            selected: modelData.value === tabs.value
-                            onClicked: tabs.chosen(modelData.value)
-                        }
-                    }
-                }
-            }
-            Loader {
-                id: content
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                active: side.visible
-                sourceComponent: side.lyrics ? lyricsPage : side.kind === "panels" ? pluginsPage : queuePage
-            }
+            kind: side.kind
+            onChosen: tab => Nav.openDock(tab)
         }
     }
 
@@ -125,37 +69,6 @@ PaneSlot {
             radius: width / 2
             color: drag.containsMouse || drag.pressed ? Theme.primary : Theme.outlineVariant
             Behavior on height { NumberAnimation { duration: Theme.anim.small } }
-        }
-    }
-
-    Component {
-        id: queuePage
-        QueuePane { heading: false }
-    }
-    Component {
-        id: lyricsPage
-        LyricsView {
-            fontSize: Theme.font.title
-        }
-    }
-    Component {
-        id: pluginsPage
-        ScrollPage {
-            topPadding: Theme.spacing.large
-            EmptyState {
-                Layout.alignment: Qt.AlignHCenter
-                visible: !panels.loading && !panels.rendered.length
-                title: Api.t("catalog_page_empty")
-                icon: "extension"
-            }
-            PluginPanels {
-                id: panels
-                selected: side.pluginTab
-                Layout.leftMargin: 12
-                Layout.rightMargin: 12
-                place: "PANEL_PLACE_NOW_PLAYING"
-                target: Store.track ? { trackKey: Store.track.key } : ({})
-            }
         }
     }
 }

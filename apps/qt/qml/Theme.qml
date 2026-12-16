@@ -22,11 +22,13 @@ Item {
         return material && !Store.lockFor("theme") ? "cover" : "palette"
     }
     readonly property bool system: source === "desktop"
-    readonly property bool backdrop: source === "palette" && (!!Store.config.coverArtBackground || !!Store.config.customBackgroundPath)
+    readonly property bool supportsBackdrop: source !== "live" && source !== "desktop"
+    readonly property bool backdrop: supportsBackdrop && (!!Store.config.coverArtBackground || !!Store.config.customBackgroundPath)
     readonly property var families: Qt.fontFamilies()
     readonly property string materialFont: ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"]
         .find(name => families.includes(name)) || Desktop.family
-    readonly property string namedFont: families.find(name => name.toLowerCase() === UiPrefs.values.font.toLowerCase()) || ""
+    readonly property string preferredFamily: UiPrefs.values.font.toLowerCase()
+    readonly property string namedFont: preferredFamily ? Qt.fontFamilies().find(name => name.toLowerCase() === preferredFamily) || "" : ""
     readonly property string interfaceFont: namedFont || loadedFont.name || (material && !system ? materialFont : Desktop.family)
 
     FontLoader {

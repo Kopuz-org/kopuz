@@ -14,8 +14,8 @@ Rectangle {
     readonly property real gap: Theme.unit * factor
     readonly property real stride: buttonSize + gap
     readonly property real level: Theme.font.normal * 7 * factor
-    readonly property bool wantsQueue: UiPrefs.values.queue || Nav.paneOpen("queue")
-    readonly property bool wantsLyrics: UiPrefs.values.lyrics || Nav.paneOpen("lyrics")
+    readonly property bool wantsQueue: UiPrefs.values.queue || Nav.playerPaneOpen("queue")
+    readonly property bool wantsLyrics: UiPrefs.values.lyrics || Nav.playerPaneOpen("lyrics")
     readonly property bool plugins: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
     readonly property bool quick: integration.list.length > 0
     readonly property int fixed: 2 + Number(Store.connected) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
@@ -30,9 +30,9 @@ Rectangle {
     function menu() {
         const entries = Nav.playbackMenu()
         if (wantsQueue && !showQueue)
-            entries.push({ label: Api.t("up_next"), icon: "queue", checked: Nav.paneOpen("queue"), action: () => Nav.togglePane("queue") })
+            entries.push({ label: Api.t("up_next"), icon: "queue", checked: Nav.playerPaneOpen("queue"), action: () => Nav.togglePane("queue") })
         if (wantsLyrics && !showLyrics)
-            entries.push({ label: Api.t("lyrics"), icon: "lyrics", checked: Nav.paneOpen("lyrics"), action: () => Nav.togglePane("lyrics") })
+            entries.push({ label: Api.t("lyrics"), icon: "lyrics", checked: Nav.playerPaneOpen("lyrics"), action: () => Nav.togglePane("lyrics") })
         return Store.track ? entries.concat([{ divider: true }], Nav.trackMenu(Store.track)) : entries
     }
 
@@ -98,7 +98,7 @@ Rectangle {
             icon: "extension"
             size: bar.buttonSize
             toggle: true
-            checked: Nav.pane === "panels"
+            checked: Nav.playerPaneOpen("panels")
             tip: Api.t("plugins")
             onClicked: Nav.togglePane("panels")
         }
@@ -120,7 +120,7 @@ Rectangle {
             icon: "lyrics"
             size: bar.buttonSize
             toggle: true
-            checked: Nav.paneOpen("lyrics")
+            checked: Nav.playerPaneOpen("lyrics")
             tip: Api.t("lyrics")
             onClicked: Nav.togglePane("lyrics")
         }
@@ -131,7 +131,7 @@ Rectangle {
             icon: "queue"
             size: bar.buttonSize
             toggle: true
-            checked: Nav.paneOpen("queue")
+            checked: Nav.playerPaneOpen("queue")
             tip: Api.t("up_next")
             onClicked: Nav.togglePane("queue")
         }

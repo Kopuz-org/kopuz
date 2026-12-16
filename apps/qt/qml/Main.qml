@@ -98,12 +98,14 @@ ApplicationWindow {
             clipboard.text = ""
         }
         function onMenuRequested(entries, point) {
-            menu.entries = entries
-            menu.x = Math.max(8, Math.min(point.x, window.width - menu.width - 8))
-            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : 42), 16), window.height - 16)
-            const below = window.height - point.y - 8
-            menu.y = below >= tall ? Math.max(8, point.y) : Math.max(8, Math.min(point.y - tall, window.height - tall - 8))
-            menu.open()
+            const host = stage.active && stage.visible ? stage : window
+            const popup = host === stage ? stage.popup : menu
+            popup.entries = entries
+            popup.x = Math.max(8, Math.min(point.x, host.width - popup.width - 8))
+            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : 42), 16), host.height - 16)
+            const below = host.height - point.y - 8
+            popup.y = below >= tall ? Math.max(8, point.y) : Math.max(8, Math.min(point.y - tall, host.height - tall - 8))
+            popup.open()
         }
     }
 

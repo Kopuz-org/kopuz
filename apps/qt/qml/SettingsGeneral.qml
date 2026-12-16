@@ -128,9 +128,9 @@ SettingsPane {
             setting: "customFontPath"
             filter: "Fonts (*.ttf *.otf *.woff *.woff2)"
         }
-        SettingSwitch { visible: Theme.source === "palette"; title: Api.t("cover_art_background"); setting: "coverArtBackground" }
+        SettingSwitch { visible: Theme.supportsBackdrop; title: Api.t("cover_art_background"); subtitle: Api.t("cover_art_background_description"); setting: "coverArtBackground" }
         PathRow {
-            visible: Theme.source === "palette"
+            visible: Theme.supportsBackdrop
             title: Api.t("custom_background")
             actionText: Api.t("choose_image")
             setting: "customBackgroundPath"

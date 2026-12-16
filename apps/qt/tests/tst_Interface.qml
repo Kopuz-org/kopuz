@@ -60,8 +60,8 @@ TestCase {
         verify(!Api.waiting.some(call => call.name === "Pause"))
     }
 
-    function test_material_default_preserves_kopuz_appearance() {
-        const saved = { theme: "gruvbox-dark-soft", customBackgroundPath: "/cover.png", reduceAnimations: true }
+    function test_shared_backdrop_preserves_kopuz_palette() {
+        const saved = { theme: "gruvbox-dark-soft", customBackgroundPath: Api.localPath(Qt.resolvedUrl("../assets/logo.png")), reduceAnimations: true }
         const material = Object.assign({}, saved, { uiStyle: "UI_STYLE_MATERIAL3" })
         Store.configView = { config: material }
         const view = createTemporaryObject(general, test)
@@ -69,7 +69,8 @@ TestCase {
         const backdrop = createTemporaryObject(background, test)
         verify(!picker.visible)
         verify(!Api.waiting.some(call => call.name === "GetCommunityThemes"))
-        compare(backdrop.image, "")
+        compare(backdrop.image, Api.fileUrl(saved.customBackgroundPath))
+        tryVerify(() => backdrop.ready)
         compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")
         Store.track = { artwork: { target: { track: "example" } } }
         const cover = Theme.kopuzScheme(Object.assign({}, Palettes.named["default"], { bg: "#123456", accent: "#ffddaa" }))
@@ -79,6 +80,7 @@ TestCase {
         compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")
 
         Store.configView = { config: saved }
+        compare(backdrop.image, Api.fileUrl(saved.customBackgroundPath))
         tryVerify(() => picker.visible)
         compare(picker.value, "gruvbox-dark-soft")
         compare(String(Theme.surface), "#32302f")

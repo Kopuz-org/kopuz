@@ -1,167 +1,168 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 
 Rectangle {
     id: player
     property var stageWindow: null
     color: Theme.surface
-
-    MouseArea {
-        anchors.fill: parent
-        enabled: Nav.nowPlaying || !!player.stageWindow
-        hoverEnabled: true
-        acceptedButtons: Qt.AllButtons
-        preventStealing: true
-        onWheel: wheel => wheel.accepted = true
-    }
-
-
-    readonly property string preferredTab: UiPrefs.values.sheetTab
-    property string side: preferredTab
-    onSideChanged: if (side && side !== preferredTab && !stageWindow) UiPrefs.set("sheetTab", side)
-    onPreferredTabChanged: if (side) side = preferredTab
-    Connections {
-        target: Nav
-        function onSheetRequested(name) { player.side = player.side === name ? "" : name }
-    }
-    readonly property bool useBar: !!Store.config.fullscreenUsePlayerBar
+    readonly property var song: Store.track
+    readonly property bool liked: !!song && Store.isFavorite(song.key)
+    readonly property var origin: Nav.playingFrom(song)
+    readonly property bool useBar: !stageWindow && !!Store.config.fullscreenUsePlayerBar
+    readonly property bool onLeft: UiPrefs.values.sheetSide === "left"
+    readonly property bool stacked: height > width * 1.2
+    readonly property bool folded: UiPrefs.values.sheetFolded
+    readonly property string side: UiPrefs.values.sheetTab === "panels" && !panel.pluginTabs.length ? "queue" : UiPrefs.values.sheetTab
     readonly property real artLimit: ({ small: 260, medium: 380, large: 520, xl: 740 })[UiPrefs.values.heroSize] || Infinity
     readonly property real zoom: Store.nowPlayingScale * Math.max(1, Math.min(1.4, height / 900))
+    readonly property real inset: Math.min(Theme.spacing.large, width / 40)
+    readonly property bool tight: column.height < Theme.font.normal * 43
+    readonly property real buttonSize: tight ? Theme.toolbarButton : Theme.spacing.large * 2
+    readonly property string stats: UiPrefs.values.quality ? UiPrefs.quality
+        : song?.bitrate ? Api.t("bitrate_kbps", { kbps: song.bitrate }) : ""
+    property var current: null
+    property var leaving: null
+    property real reveal: 1
 
+    onSongChanged: {
+        if (current && song && current.key !== song.key && Theme.spatial) {
+            leaving = current
+            fade.restart()
+        }
+        current = song
+    }
+    NumberAnimation {
+        id: fade
+        target: player
+        property: "reveal"
+        from: 0
+        to: 1
+        duration: Theme.anim.large
+        onFinished: player.leaving = null
+    }
+
+    function close() {
+        if (stageWindow) stageWindow.close()
+        Nav.nowPlaying = false
+    }
+    function choose(tab) {
+        UiPrefs.save({ sheetFolded: false, sheetTab: tab })
+    }
+    function menu() {
+        const extras = Nav.playbackMenu(false)
+        return (song ? Nav.trackMenu(song).concat([{ divider: true }]) : [])
+            .concat([Nav.miniAction(), { divider: true }], extras)
+    }
+    Connections {
+        target: Nav
+        enabled: !player.stageWindow
+        function onSheetRequested(name) {
+            if (player.side === name && !player.folded) UiPrefs.set("sheetFolded", true)
+            else player.choose(name)
+        }
+    }
     Shortcut { sequence: "Ctrl+="; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
     Shortcut { sequence: "Ctrl++"; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale + 0.1) }
     Shortcut { sequence: "Ctrl+-"; enabled: player.visible; onActivated: Store.setNowPlayingScale(Store.nowPlayingScale - 0.1) }
     Shortcut { sequence: "Ctrl+0"; enabled: player.visible; onActivated: Store.setNowPlayingScale(1) }
 
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        onWheel: wheel => wheel.accepted = true
+    }
     Rectangle {
         anchors.fill: parent
+        id: tintLayer
         visible: UiPrefs.values.backdrop === "palette"
+        property color tint: Theme.primaryContainer
+        Behavior on tint { ColorAnimation { duration: Theme.anim.large } }
         gradient: Gradient {
-            GradientStop { position: 0; color: Theme.primaryContainer }
+            GradientStop { position: 0; color: tintLayer.tint }
             GradientStop { position: 1; color: Theme.surface }
         }
     }
-
-    Item {
-        visible: UiPrefs.values.backdrop === "artwork"
+    component Wash: Backdrop {
+        property var track
         anchors.fill: parent
-        clip: true
-        Item {
-            id: blurred
-            readonly property real span: Math.max(player.width, player.height) * 1.2
-            width: 80
-            height: 80
-            anchors.centerIn: parent
-            scale: span / width
-            Image {
-                id: wash
-                anchors.fill: parent
-                source: Api.art(Store.track ? Store.track.artwork || null : null, false)
-                sourceSize: Qt.size(80, 80)
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                visible: false
-            }
-            MultiEffect {
-                anchors.fill: parent
-                source: wash
-                autoPaddingEnabled: false
-                blurEnabled: true
-                blur: 1
-                blurMax: 32
-                blurMultiplier: 1
-                saturation: 0.25
-                brightness: -0.2
-                opacity: 0.85
-            }
-        }
-        Rectangle {
-            anchors.fill: parent
-            color: Theme.alpha(Theme.surface, 0.55)
-        }
+        image: UiPrefs.values.backdrop === "artwork" ? Api.art(track?.artwork || null, false) : ""
+        darkening: 0.68
+        blurPixels: 48
     }
+    Wash { track: player.leaving }
+    Wash { track: player.song; opacity: player.reveal }
 
     IconButton {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.margins: 20
+        id: closeButton
+        x: player.inset
+        y: player.inset
         icon: "expand_more"
         kind: "tonal"
-        size: 48
+        size: Theme.toolbarButton
         tip: Api.t("close")
-        onClicked: player.stageWindow ? player.stageWindow.close() : Nav.nowPlaying = false
+        onClicked: player.close()
     }
 
-    Row {
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.margins: 20
-        spacing: 4
-        IconButton {
-            icon: "lyrics"
-            size: 44
-            toggle: true
-            checked: player.side === "lyrics"
-            tip: Api.t("lyrics")
-            onClicked: player.side = player.side === "lyrics" ? "" : "lyrics"
-        }
-        IconButton {
-            icon: "queue"
-            size: 44
-            toggle: true
-            checked: player.side === "queue"
-            tip: qsTr("Up next")
-            onClicked: {
-                player.side = player.side === "queue" ? "" : "queue"
-            }
-        }
-    }
-
-    RowLayout {
+    Item {
+        id: layout
         anchors.fill: parent
-        anchors.margins: 40
-        anchors.topMargin: 84
-        anchors.bottomMargin: 24
-        layoutDirection: UiPrefs.values.sheetSide === "left" ? Qt.RightToLeft : Qt.LeftToRight
-        spacing: 56
+        anchors.margins: player.inset
+        anchors.topMargin: closeButton.y + closeButton.height + Theme.unit
+        property real fraction: player.folded ? 0 : 1
+        Behavior on fraction { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
+        readonly property real extent: ((player.stacked ? height * 0.4 : width * 0.47) + player.inset) * fraction
 
         ColumnLayout {
             id: column
-            visible: player.side === "" || player.width > 900
-            Layout.fillHeight: true
-            Layout.fillWidth: !pane.visible
-            Layout.preferredWidth: pane.visible ? Math.min(player.width * 0.5, Math.max(440, player.width * 0.3) * player.zoom) : -1
-            Layout.maximumWidth: Math.max(640, player.width * 0.55)
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 18
+            objectName: "sheetStage"
+            readonly property real available: layout.width - (player.stacked ? 0 : layout.extent)
+            width: Math.min(available, Theme.font.normal * 44 * Math.min(1.4, player.zoom))
+            x: (available - width) / 2 + (player.onLeft && !player.stacked ? layout.extent : 0)
+            height: layout.height - (player.stacked ? layout.extent + (player.folded ? revealButton.height : 0) : 0)
+            spacing: player.tight ? Theme.unit / 2 : Theme.spacing.small
 
             Item {
                 id: room
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 120
-
+                Layout.minimumHeight: Theme.spacing.large
                 Loader {
                     anchors.centerIn: parent
                     width: room.width
                     height: Math.min(room.height, room.width * 9 / 16)
                     active: Store.trackVersion === "TRACK_VERSION_VIDEO" && player.visible
-                    sourceComponent: MusicVideo { key: Store.track ? Store.track.key : "" }
+                    sourceComponent: MusicVideo { key: player.song?.key || "" }
                 }
-
-                Cover {
+                Item {
                     id: art
+                    objectName: "sheetCover"
                     visible: Store.trackVersion !== "TRACK_VERSION_VIDEO"
                     anchors.centerIn: parent
                     width: Math.min(room.width, room.height, player.artLimit)
                     height: width
-                    artwork: Store.track ? Store.track.artwork || null : null
-                    hq: true
-                    radius: Theme.rounding.extraLarge
-                    scale: Store.playing ? 1 : 0.92
-                    Behavior on scale {
-                        NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial }
+                    scale: Store.playing ? 1 : 0.94
+                    Behavior on scale { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }
+                    Cover {
+                        anchors.fill: parent
+                        visible: !!player.leaving
+                        artwork: player.leaving?.artwork || null
+                        hq: true
+                        radius: Theme.rounding.extraLarge
+                    }
+                    Cover {
+                        anchors.fill: parent
+                        opacity: player.reveal
+                        artwork: player.song?.artwork || null
+                        hq: true
+                        radius: Theme.rounding.extraLarge
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        enabled: !!player.song
+                        onClicked: mouse => Nav.menu(Nav.trackMenu(player.song).concat(Nav.imageMenu(player.song.artwork)), art, mouse.x, mouse.y)
                     }
                 }
             }
@@ -174,92 +175,178 @@ Rectangle {
                     { value: "TRACK_VERSION_VIDEO", label: Api.t("track_version_video") }
                 ]
                 value: Store.trackVersion
-                onChosen: value => {
-                    if (value !== Store.trackVersion)
-                        Store.setVersion(value)
-                }
+                onChosen: value => { if (value !== Store.trackVersion) Store.setVersion(value) }
             }
-
-            ColumnLayout {
+            Item {
                 Layout.fillWidth: true
-                spacing: 4
-                RowLayout {
-                    Layout.fillWidth: true
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        AppText {
-                            Layout.fillWidth: true
-                            text: Store.track ? Store.track.title : ""
-                            color: Theme.m3onSurface
-                            font.pixelSize: Math.round(Theme.font.headline * player.zoom)
-                            font.weight: Font.Bold
-                            elide: Text.ElideRight
-                        }
-                        AppText {
-                            Layout.fillWidth: true
-                            text: Store.track ? Store.track.artist : ""
-                            color: Theme.m3onSurfaceVariant
-                            font.pixelSize: Math.round(Theme.font.large * player.zoom)
-                            elide: Text.ElideRight
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Nav.openArtistOf(Store.track)
-                            }
-                        }
-                    }
-                    IconButton {
-                        tip: Store.track && Store.isFavorite(Store.track.key) ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
-                        visible: !!Store.track && !player.useBar
-                        icon: Store.track && Store.isFavorite(Store.track.key) ? "favorite" : "favorite_border"
-                        iconColor: Store.track && Store.isFavorite(Store.track.key) ? Theme.tertiary : Theme.m3onSurfaceVariant
-                        size: 48
-                        onClicked: Store.setFavorite(Store.track.key, !Store.isFavorite(Store.track.key))
-                    }
+                implicitHeight: title.implicitHeight
+                Heading {
+                    visible: !!player.leaving
+                    opacity: 1 - player.reveal
+                    text: player.leaving?.title || ""
                 }
-
-                AppText {
-                    Layout.fillWidth: true
-                    visible: UiPrefs.values.quality && !!text
-                    text: UiPrefs.quality
-                    font.pixelSize: Theme.font.normal
-                    color: Theme.m3onSurfaceVariant
-                    elide: Text.ElideRight
-                }
-                SeekRow {
-                    visible: !player.useBar
-                    remaining: true
-                    Layout.topMargin: Theme.spacing.smaller
-                    hit: Theme.spacing.extraLarge
+                Heading {
+                    id: title
+                    objectName: "sheetTitle"
+                    opacity: player.reveal
+                    text: player.song?.title || Api.t("nothing_playing")
                 }
             }
-
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: false
+                Layout.maximumWidth: column.width
+                spacing: Theme.unit
+                Link {
+                    objectName: "sheetArtist"
+                    horizontalAlignment: Text.AlignRight
+                    text: player.song?.artist || ""
+                    onOpen: Nav.openArtistOf(player.song)
+                }
+                AppText {
+                    visible: !!player.song?.album && !!player.song?.artist
+                    text: "·"
+                    color: Theme.m3onSurfaceVariant
+                }
+                Link {
+                    objectName: "sheetAlbum"
+                    text: player.song?.album || ""
+                    onOpen: Nav.openAlbum(player.song.albumId, player.song.album)
+                }
+            }
+            Link {
+                objectName: "sheetOrigin"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: column.width
+                text: player.origin ? Api.t("playing_from") + " " + player.origin.name : ""
+                onOpen: player.origin.open()
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Theme.unit
+                IconButton {
+                    tip: Api.t(player.liked ? "remove_from_favorites" : "add_to_favorites")
+                    disabled: !player.song
+                    icon: player.liked ? "favorite" : "favorite_border"
+                    iconColor: player.liked ? Theme.error : Theme.m3onSurfaceVariant
+                    size: player.buttonSize
+                    onClicked: Store.setFavorite(player.song.key, !player.liked)
+                }
+                IconButton {
+                    objectName: "sheetDislike"
+                    visible: !!Store.capabilities.dontRecommend
+                    disabled: !player.song || player.liked
+                    tip: Api.t("dont_recommend")
+                    icon: "remove"
+                    size: player.buttonSize
+                    onClicked: Nav.dontRecommend(player.song)
+                }
+                IconButton {
+                    tip: Api.t("share")
+                    disabled: !player.song
+                    icon: "link"
+                    size: player.buttonSize
+                    onClicked: Nav.copyLink(player.song)
+                }
+                IconButton {
+                    id: more
+                    objectName: "sheetMore"
+                    icon: "more_horiz"
+                    size: player.buttonSize
+                    tip: Api.t("more_actions_for", { name: player.song?.title || "" })
+                    onClicked: Nav.menu(player.menu(), more, 0, more.height)
+                }
+            }
+            AppText {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: column.width
+                visible: !!text
+                text: player.stats
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.smaller
+                elide: Text.ElideRight
+            }
+            SeekRow {
+                objectName: "sheetSeek"
+                Layout.fillHeight: false
+                Layout.maximumHeight: implicitHeight
+                visible: !player.useBar
+                remaining: true
+                hit: Theme.spacing.extraLarge
+            }
             Transport {
                 large: true
                 visible: !player.useBar
-                Layout.bottomMargin: Theme.spacing.small
+                spacing: player.tight ? Theme.spacing.small : Theme.spacing.larger
+            }
+            VolumeControl {
+                objectName: "sheetVolume"
+                Layout.alignment: Qt.AlignHCenter
+                visible: !player.useBar
+                sliderWidth: Math.min(column.width * 0.6, Theme.font.normal * 18)
+                buttonSize: player.buttonSize
             }
         }
 
         PaneSurface {
             id: pane
+            objectName: "sheetPanel"
             floating: true
-            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
-            Keys.onEscapePressed: player.side = ""
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            visible: player.side !== ""
-
-            LyricsView {
+            width: player.stacked ? layout.width : layout.width * 0.47
+            height: player.stacked ? layout.height * 0.4 : layout.height
+            x: player.stacked ? 0 : player.onLeft ? layout.extent - player.inset - width : layout.width - layout.extent + player.inset
+            y: player.stacked ? layout.height - layout.extent + player.inset : 0
+            visible: layout.fraction > 0
+            opacity: layout.fraction
+            PlayerPanel {
+                id: panel
                 anchors.fill: parent
-                visible: player.side === "lyrics"
-                fontSize: Math.round(Theme.font.headline * player.zoom)
+                kind: player.side
+                sheet: true
+                stacked: player.stacked
+                onLeft: player.onLeft
+                lyricSize: Theme.font.headline * player.zoom
+                onChosen: tab => player.choose(tab)
+                onFold: UiPrefs.set("sheetFolded", true)
             }
-            Loader {
-                anchors.fill: parent
-                active: player.side === "queue"
-                sourceComponent: QueuePane {}
+        }
+        IconButton {
+            id: revealButton
+            objectName: "revealPanel"
+            x: player.stacked ? (layout.width - width) / 2 : player.onLeft ? 0 : layout.width - width
+            y: player.stacked ? layout.height - height : (layout.height - height) / 2
+            visible: player.folded
+            icon: player.stacked ? "arrow_up" : player.onLeft ? "chevron_right" : "chevron_left"
+            tip: Api.t("show_side_panel")
+            kind: "tonal"
+            onClicked: UiPrefs.set("sheetFolded", false)
+        }
+    }
+    component Heading: AppText {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+        color: Theme.m3onSurface
+        font.pixelSize: Math.min(Theme.font.headline * player.zoom, player.tight ? Theme.font.title : Theme.font.display)
+        font.weight: Font.Bold
+    }
+    component Link: AppText {
+        id: link
+        signal open()
+        visible: !!text
+        Layout.minimumWidth: 0
+        color: hit.containsMouse ? Theme.m3onSurface : Theme.m3onSurfaceVariant
+        font.pixelSize: player.tight ? Theme.font.normal : Theme.font.larger
+        font.underline: hit.containsMouse
+        elide: Text.ElideRight
+        StateLayer {
+            id: hit
+            label: link.text
+            onActivated: {
+                player.close()
+                link.open()
             }
         }
     }

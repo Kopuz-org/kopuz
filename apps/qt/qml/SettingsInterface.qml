@@ -250,6 +250,7 @@ SettingsPane {
             title: Api.t("interface_sheet_tab")
             preference: "sheetTab"
             options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
+                .concat(Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length ? [{ value: "panels", label: Api.t("plugins") }] : [])
         }
         SettingChoice { title: Api.t("interface_sheet_side"); preference: "sheetSide"; options: pane.sides }
         SettingChoice { title: Api.t("interface_queue_side"); preference: "queueSide"; options: pane.sides }
