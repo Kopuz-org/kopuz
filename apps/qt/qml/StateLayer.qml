@@ -25,12 +25,9 @@ MouseArea {
     Accessible.focusable: focusable && enabled
     Accessible.onPressAction: if (stateLayer.enabled) stateLayer.activated()
 
-    Connections {
-        target: stateLayer
-        function onClicked(mouse) {
-            if (mouse.button === Qt.LeftButton)
-                stateLayer.activated()
-        }
+    onClicked: mouse => {
+        if (mouse.button === Qt.LeftButton)
+            stateLayer.activated()
     }
 
     Keys.onShortcutOverride: event => event.accepted = stateLayer.isPress(event)

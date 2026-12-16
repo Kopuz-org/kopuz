@@ -20,6 +20,34 @@ TestCase {
         Theme.forced = ""
     }
 
+    Component {
+        id: action
+        StateLayer {
+            property int clicks: 0
+            property int activations: 0
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: ++clicks
+            onActivated: ++activations
+        }
+    }
+
+    function test_activation() {
+        const area = createTemporaryObject(action, test)
+        mouseClick(area, 20, 20, Qt.LeftButton)
+        compare(area.clicks, 1)
+        compare(area.activations, 1)
+        mouseClick(area, 20, 20, Qt.RightButton)
+        compare(area.clicks, 2)
+        compare(area.activations, 1)
+        area.forceActiveFocus()
+        keyClick(Qt.Key_Return)
+        compare(area.activations, 2)
+        test.forceActiveFocus()
+        area.disabled = true
+        mouseClick(area, 20, 20, Qt.LeftButton)
+        compare(area.activations, 2)
+    }
+
     function test_reduced_motion() {
         Store.configView = { config: { uiStyle: "UI_STYLE_MATERIAL3" } }
         const view = createTemporaryObject(slider, test)
