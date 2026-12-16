@@ -238,7 +238,7 @@ private struct StationCard: View {
                     Button(action: toggle) {
                         Label(fluent(pinned ? "radio_unpin" : "radio_pin"),
                               systemImage: id.group == .pinned && pinned ? "trash" : pinned ? "checkmark" : "plus")
-                        .foregroundStyle(pinned && id.group != .pinned ? AnyShapeStyle(.green) : AnyShapeStyle(.primary))
+                        .foregroundStyle(pinned && id.group != .pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
                     }
                     .labelStyle(.iconOnly)
                     .help(fluent(pinned ? "radio_unpin" : "radio_pin"))
@@ -540,7 +540,7 @@ private struct ListeningChart: View {
             )
             .foregroundStyle(bar.plays == 0 ? Color.secondary.opacity(0.5) : Color.accentColor)
             .cornerRadius(2)
-            .accessibilityValue(Text(fluent("mac_arg1_plays", ["v1": "\(bar.plays)"])))
+            .accessibilityValue(Text(counted(bar.plays, .play)))
         }
         .chartYAxis { AxisMarks(position: .leading) }
         .frame(height: 180)

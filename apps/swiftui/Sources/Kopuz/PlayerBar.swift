@@ -213,7 +213,7 @@ extension Track {
     var qualityLine: String {
         var parts = [format.uppercased()]
         if bitDepth > 0 { parts.append(fluent("mac_arg1_bit", ["v1": "\(bitDepth)"])) }
-        if khz > 0 { parts.append(String(format: "%.1f kHz", Double(khz) / 1000)) }
+        if khz > 0 { parts.append(sampleRateText(khz)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

@@ -227,3 +227,8 @@ extension Kopuz_V1_Text {
         kind == .key ? fluent(value) : value
     }
 }
+
+func sampleRateText(_ hz: some BinaryInteger) -> String {
+    let value = (Double(hz) / 1_000).formatted(.number.precision(.fractionLength(1)).locale(Strings.locale))
+    return value + " kHz"
+}

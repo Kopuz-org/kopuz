@@ -37,6 +37,7 @@ struct BatchMetadataEditor: View {
     let tracks: [Track]
     @State private var artist = ""
     @State private var album = ""
+    @State private var total = 0
     @State private var done = 0
     @State private var saving = false
     @State private var error: String?
@@ -74,14 +75,12 @@ struct BatchMetadataEditor: View {
                 if saving {
                     ProgressView()
                         .controlSize(.small)
-                    Text(fluent("mac_saving_arg1_of_arg2", ["v1": "\(done + 1)", "v2": "\(tracks.count)"]) + "…")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
                 }
                 Spacer()
                 Button(fluent("cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(fluent("save"), action: save)
+                Button(saving ? fluent("mac_saving_arg1_of_arg2", ["v1": String(done), "v2": String(total)]) + "…" : fluent("save"), action: save)
+                    .monospacedDigit()
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave)
             }
@@ -122,6 +121,8 @@ struct BatchMetadataEditor: View {
                 if let album { $0.album = album }
             }
         }
+        guard !patches.isEmpty else { dismiss(); return }
+        total = patches.count
         saving = true
         error = nil
         done = 0
@@ -137,7 +138,7 @@ struct BatchMetadataEditor: View {
                 }
             }
             saving = false
-            daemon.raise(Notice(level: .info, text: fluent("mac_updated_arg1_songs", ["v1": "\(tracks.count)"])))
+            daemon.raise(Notice(level: .info, text: fluent("metadata_batch_saved", ["count": String(done)])))
             dismiss()
         }
     }
@@ -290,7 +291,7 @@ private struct TagEditor: View {
                 TextField(fluent("artist") + ":", text: $draft.artist)
                 TextField(fluent("album") + ":", text: $draft.album)
                 HStack {
-                    TextField(fluent("replay_gain_mode_track") + ":", text: $draft.number, prompt: Text(fluent("library_group_none")))
+                    TextField(fluent("track_number") + ":", text: $draft.number, prompt: Text(fluent("library_group_none")))
                     TextField(fluent("mac_disc") + ":", text: $draft.disc, prompt: Text(fluent("library_group_none")))
                 }
             }
@@ -392,10 +393,10 @@ private struct TrackFacts: View {
         add(fluent("title"), track.title)
         add(fluent("artist"), TagDraft(track).artist)
         add(fluent("album"), track.album)
-        if track.hasTrackNumber { add(fluent("replay_gain_mode_track"), "\(track.trackNumber)") }
+        if track.hasTrackNumber { add(fluent("track_number"), "\(track.trackNumber)") }
         if track.hasDiscNumber { add(fluent("mac_disc"), "\(track.discNumber)") }
         if track.durationMs > 0 { add(fluent("duration"), track.durationText) }
-        if track.khz > 0 { add(Strings.label("sample_rate", "Sample Rate"), String(format: "%.1f kHz", Double(track.khz) / 1000)) }
+        if track.khz > 0 { add(Strings.label("sample_rate", "Sample Rate"), sampleRateText(track.khz)) }
         if track.bitDepth > 0 { add(Strings.label("bit_depth", "Bit Depth"), fluent("mac_arg1_bit", ["v1": "\(track.bitDepth)"])) }
         if track.bitrate > 0 { add(fluent("bitrate"), "\(track.bitrate) kbps") }
         if track.hasMusicbrainzReleaseID { add(Strings.label("musicbrainz_release", "MusicBrainz Release"), track.musicbrainzReleaseID) }
