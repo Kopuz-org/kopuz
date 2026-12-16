@@ -1,3 +1,4 @@
+import GRPCCore
 import KopuzProto
 import Testing
 @testable import Kopuz
@@ -68,4 +69,14 @@ import Testing
     #expect(changes.rating(item) == .like)
     changes.clear()
     #expect(changes.rating(item) == .dislike)
+}
+
+@Test @MainActor func onlyMissingOrUnsupportedPlaylistsTryAnAlbum() {
+    for code: RPCError.Code in [.notFound, .unimplemented] {
+        #expect(CatalogCache.canTryAlbum(after: RPCError(code: code, message: "missing")))
+    }
+    for code: RPCError.Code in [.permissionDenied, .unauthenticated, .deadlineExceeded, .unavailable] {
+        #expect(!CatalogCache.canTryAlbum(after: RPCError(code: code, message: "retry")))
+    }
+    #expect(!CatalogCache.canTryAlbum(after: CancellationError()))
 }

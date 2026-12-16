@@ -62,6 +62,11 @@ final class CatalogCache {
         }
     }
 
+    static func canTryAlbum(after error: any Error) -> Bool {
+        guard let rpc = error as? RPCError else { return false }
+        return rpc.code == .notFound || rpc.code == .unimplemented
+    }
+
     func fetch(_ key: Key, api: KopuzClient, refresh: Bool = false) async throws -> CatalogDetail {
         guard !Daemon.shared.switching else { throw CancellationError() }
         if !refresh, let page = pages[key], page.fresh() { return page.detail }
@@ -71,7 +76,8 @@ final class CatalogCache {
             result = try await api.getCatalogDetail(.with { $0.kind = key.kind; $0.id = key.id })
         } catch {
             // Some sources route albums through the playlist link.
-            guard key.kind == .playlist, !Task.isCancelled, ticket == epoch else { throw error }
+            guard key.kind == .playlist, Self.canTryAlbum(after: error),
+                  !Task.isCancelled, ticket == epoch else { throw error }
             result = try await api.getCatalogDetail(.with { $0.kind = .album; $0.id = key.id })
         }
         try Task.checkCancellation()

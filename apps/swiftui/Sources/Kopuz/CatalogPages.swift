@@ -968,6 +968,9 @@ struct DiscoverPage: View {
             if case .mix(let mix)? = forYou?.outcome, !mix.items.isEmpty {
                 ForYouCard(tracks: mix.items)
             }
+            if let failure = failures["forYou"] {
+                CatalogRecovery(failure: failure) { retry += 1 }
+            }
             if let failure = failures["discover"] {
                 CatalogRecovery(failure: failure) { retry += 1 }
             }
@@ -1028,9 +1031,13 @@ struct DiscoverPage: View {
                 record(error, at: "discover")
             }
             guard !Task.isCancelled else { return }
-            let mix = try? await (refresh ? api.refreshForYou(.init()) : api.getForYou(.init()))
-            guard !Task.isCancelled else { return }
-            forYou = mix
+            do {
+                let mix = try await (refresh ? api.refreshForYou(.init()) : api.getForYou(.init()))
+                guard !Task.isCancelled else { return }
+                forYou = mix
+            } catch {
+                record(error, at: "forYou")
+            }
         } else {
             rows = nil
             forYou = nil
