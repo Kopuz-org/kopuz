@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
 ColumnLayout {
@@ -73,6 +74,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: shelf.rowHeight
         orientation: ListView.Horizontal
+        Controls.ScrollBar.horizontal: ThemedScrollBar {}
         spacing: 18
         leftMargin: Theme.spacing.extraLarge
         rightMargin: Theme.spacing.extraLarge

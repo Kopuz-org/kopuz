@@ -1,0 +1,105 @@
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "OverlayScrollBar"
+    width: 660
+    height: 480
+    visible: true
+    when: windowShown
+    Component {
+        id: sample
+        ScrollPage {
+            id: scroll
+            width: 520
+            height: 400
+            topPadding: 0
+            property real rows: 399
+            Item { implicitHeight: scroll.rows }
+        }
+    }
+    Component {
+        id: horizontal
+        Flickable {
+            width: 500
+            height: 120
+            contentWidth: 1500
+            Controls.ScrollBar.horizontal: ThemedScrollBar {}
+        }
+    }
+    function init() {
+        Store.configView = { config: { reduceAnimations: true } }
+        Desktop.hints = {}
+    }
+    function cleanup() {
+        Store.configView = {}
+        Store.playlists = []
+        Api.waiting = []
+        Theme.forced = ""
+        Desktop.hints = {}
+    }
+
+    function test_overlay_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
+    function test_overlay(data) {
+        Theme.forced = data.tag
+        const page = createTemporaryObject(sample, test)
+        const bar = page.Controls.ScrollBar.vertical
+        const thumb = findChild(bar, "scrollThumb")
+        tryCompare(page, "contentHeight", 399)
+        Desktop.hints = { alwaysShowScrollbars: true }
+        verify(!bar.visible)
+        page.rows = 400
+        tryCompare(page, "contentHeight", 400)
+        verify(!bar.visible)
+        page.rows = 1200
+        tryVerify(() => bar.visible && bar.contentItem.opacity === 1)
+        verify(thumb.width < bar.width && thumb.height < page.height / 2)
+        verify(thumb.mapToItem(page, 0, 0).y >= Theme.paneRadius)
+        verify(thumb.mapToItem(page, thumb.width, 0).x < page.width)
+        Desktop.hints = {}
+        const narrow = thumb.width
+        mouseMove(bar, bar.width / 2, bar.contentItem.y + 10)
+        tryVerify(() => thumb.width > narrow)
+        mouseDrag(bar, bar.width / 2, bar.contentItem.y + 10, 0, 60)
+        verify(page.contentY > 0)
+        mouseMove(test, 605, 420)
+        page.contentY = page.contentHeight - page.height
+        tryVerify(() => thumb.width === narrow)
+        verify(thumb.mapToItem(page, 0, thumb.height).y <= page.height - Theme.paneRadius + 1)
+        compare(bar.contentItem.opacity, 1)
+        tryCompare(bar.contentItem, "opacity", 0, 2000)
+        page.rows = 300
+        tryVerify(() => !bar.visible)
+    }
+
+    Component { id: playlist; PlaylistPage { playlistId: "p" } }
+    function test_playlist_data() { return test_overlay_data() }
+    function test_playlist(data) {
+        Theme.forced = data.tag
+        Desktop.hints = { alwaysShowScrollbars: true }
+        const items = [1, 2, 3, 4, 5].map(i => ({ key: String(i), title: "Song " + i, artist: "Band 00" }))
+        Store.playlists = [{ id: "p", name: "Weekend mix", trackKeys: items.map(t => t.key) }]
+        const page = createTemporaryObject(playlist, test, { width: Theme.material ? 896 : 1014, height: Theme.material ? 708 : 676 })
+        Api.waiting.filter(c => c.name === "GetTracksByKeys").pop().done({ items })
+        tryVerify(() => page.loaded && page.tracks.length === 5)
+        waitForRendering(page)
+        verify(page.bodyHeight <= page.height)
+        verify(!page.Controls.ScrollBar.vertical.visible)
+        page.height -= 140
+        tryVerify(() => page.Controls.ScrollBar.vertical.visible)
+    }
+
+    function test_horizontal() {
+        Desktop.hints = { alwaysShowScrollbars: true }
+        const shelf = createTemporaryObject(horizontal, test)
+        const bar = shelf.Controls.ScrollBar.horizontal
+        const thumb = findChild(bar, "scrollThumb")
+        tryVerify(() => bar.visible && thumb.width > 0)
+        verify(thumb.width < shelf.width && thumb.height < bar.height)
+        shelf.contentWidth = 480
+        tryVerify(() => !bar.visible)
+    }
+}

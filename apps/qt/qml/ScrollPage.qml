@@ -9,7 +9,9 @@ Flickable {
     property real gap: 32
 
     contentWidth: width
-    contentHeight: column.implicitHeight + topPadding + 40
+    // Trailing breathing room should never make a short page scroll.
+    readonly property real bodyHeight: column.implicitHeight + topPadding
+    contentHeight: bodyHeight > height ? bodyHeight + Theme.spacing.large * 2 : bodyHeight
     boundsBehavior: Flickable.StopAtBounds
     flickDeceleration: 4000
     maximumFlickVelocity: 6000

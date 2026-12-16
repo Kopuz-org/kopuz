@@ -27,6 +27,9 @@ public:
             {"family", font.family()},
             {"pixels", QFontInfo(font).pixelSize()},
             {"spacing", style->pixelMetric(QStyle::PM_LayoutVerticalSpacing)},
+            // Fusion is the generic fallback and carries no desktop scrollbar preference.
+            {"alwaysShowScrollbars", style->name().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) != 0
+                                         && !style->styleHint(QStyle::SH_ScrollBar_Transient)},
             {"animations", style->styleHint(QStyle::SH_Widget_Animation_Duration) != 0},
             {"session", qEnvironmentVariable("XDG_CURRENT_DESKTOP",
                                              qEnvironmentVariable("XDG_SESSION_DESKTOP"))}

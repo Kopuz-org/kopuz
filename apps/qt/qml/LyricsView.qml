@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
@@ -100,6 +101,7 @@ Item {
 
     ListView {
         id: list
+        Controls.ScrollBar.vertical: ThemedScrollBar {}
         anchors.fill: parent
         visible: view.synced
         model: view.trackingOnly ? [] : view.lines
@@ -153,10 +155,11 @@ Item {
 
     Flickable {
         id: plainScroll
+        Controls.ScrollBar.vertical: ThemedScrollBar {}
         property Wheel wheel: Wheel { flick: plainScroll }
         anchors.fill: parent
         visible: !view.synced && !!(view.lyrics && view.lyrics.plain)
-        contentHeight: plain.implicitHeight + 120
+        contentHeight: plain.implicitHeight + (plain.implicitHeight > height ? 120 : 0)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         AppText {

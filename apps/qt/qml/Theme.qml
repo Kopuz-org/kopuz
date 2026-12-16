@@ -292,6 +292,7 @@ Item {
     readonly property real unit: system ? Math.max(4, Math.min(10, Desktop.hints.spacing || 6)) : 6
     // Leave room for the cover, title and actions in a detail header.
     readonly property real minimumPageWidth: 560
+    readonly property real paneRadius: corner(material ? 24 : 0)
     readonly property real paneGap: material ? spacing.smaller : unit
     readonly property real toolbarButton: material ? 40 : 32
     readonly property real navRowHeight: material ? 52 : 34

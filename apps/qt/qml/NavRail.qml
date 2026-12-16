@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -52,6 +53,7 @@ Rectangle {
 
         Flickable {
             id: scroller
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: 0
