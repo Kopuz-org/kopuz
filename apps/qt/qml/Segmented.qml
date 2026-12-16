@@ -9,7 +9,7 @@ Rectangle {
 
     implicitHeight: 40
     implicitWidth: 320
-    radius: height / 2
+    radius: Theme.corner(Math.max(0, height / 2))
     color: "transparent"
     border.width: 1
     border.color: Theme.outline
@@ -31,10 +31,11 @@ Rectangle {
                     anchors.fill: parent
                     anchors.margins: 1
                     color: segment.selected ? Theme.secondaryContainer : "transparent"
-                    topLeftRadius: segment.index === 0 ? height / 2 : 0
-                    bottomLeftRadius: segment.index === 0 ? height / 2 : 0
-                    topRightRadius: segment.index === group.options.length - 1 ? height / 2 : 0
-                    bottomRightRadius: segment.index === group.options.length - 1 ? height / 2 : 0
+                    readonly property real endRadius: Math.max(0, group.radius - 1)
+                    topLeftRadius: segment.index === 0 ? endRadius : 0
+                    bottomLeftRadius: topLeftRadius
+                    topRightRadius: segment.index === group.options.length - 1 ? endRadius : 0
+                    bottomRightRadius: topRightRadius
                     Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                     StateLayer {
                         label: segment.modelData.label
