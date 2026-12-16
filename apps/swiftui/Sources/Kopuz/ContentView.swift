@@ -87,12 +87,16 @@ struct ContentView: View {
             }
         }
         .overlay {
-            if Palette.shared.isOpen {
-                PaletteView()
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            // A result can push a route in the same transaction that closes the palette.
+            // Keep the panel's transition out of NavigationStack and the split view.
+            ZStack {
+                if Palette.shared.isOpen {
+                    PaletteView()
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                }
             }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
         .overlay {
             if !daemon.connected {
                 Connecting()
@@ -110,9 +114,9 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, shell.fullPlayer ? 16 : PlayerBar.clearance + 4)
+                .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
             }
         }
-        .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
