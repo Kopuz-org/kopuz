@@ -41,6 +41,14 @@ QtObject {
                                                 : scheme === Qt.ColorScheme.Dark
     }
 
+    function windowButtons(layout, side) {
+        const parts = (layout || "").split(":")
+        const group = parts.length === 2 ? parts[side] : side === 1 ? "close" : ""
+        return group.split(",").filter(name => ["close", "minimize", "maximize"].includes(name))
+    }
+    readonly property string buttonLayout: portal["button-layout"] || "appmenu:close"
+    readonly property string doubleClick: gnome ? portal["action-double-click-titlebar"] || "toggle-maximize" : "toggle-maximize"
+
     function decoration(session, hyprland) {
         const names = session.toLowerCase().split(":")
         if (hyprland || names.some(name => ["hyprland", "sway", "i3", "niri", "river", "bspwm", "awesome", "dwl",

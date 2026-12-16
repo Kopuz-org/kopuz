@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtQuick.Effects
 import QtCore
 import Kopuz
 
@@ -9,12 +10,15 @@ ApplicationWindow {
     id: window
     property var desktopHints: ({})
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
-    width: 1280
-    height: 820
-    minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760
-    minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560
+    readonly property int shadowMargin: Desktop.gnome && customTitle && !compactWindow.active
+        && Qt.platform.pluginName.startsWith("wayland") && visibility === Window.Windowed ? 24 : 0
+    readonly property int inputInset: Math.max(0, shadowMargin - 6)
+    width: 1280 + 2 * shadowMargin
+    height: 820 + 2 * shadowMargin
+    minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760 + 2 * shadowMargin
+    minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560 + 2 * shadowMargin
     visible: true
-    color: Theme.chrome
+    color: shadowMargin ? "transparent" : Theme.chrome
     palette.window: Theme.chrome
     palette.windowText: Theme.m3onSurface
     palette.base: Theme.surface
@@ -25,7 +29,7 @@ ApplicationWindow {
     palette.buttonText: Theme.m3onSurface
     palette.highlight: Theme.primary
     palette.highlightedText: Theme.m3onPrimary
-    palette.link: Theme.primary
+    palette.link: Theme.primaryText
     palette.toolTipBase: Theme.inverseSurface
     palette.toolTipText: Theme.inverseOnSurface
     title: Application.displayName
@@ -33,8 +37,8 @@ ApplicationWindow {
     readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
-    readonly property int playerHeight: UiPrefs.playerHeight(width / uiScale)
-    readonly property real uiScale: Math.min(width / 760, height / 560, UiPrefs.values.scale / 100)
+    readonly property int playerHeight: UiPrefs.playerHeight(scene.width / uiScale)
+    readonly property real uiScale: Math.min(scene.width / 760, scene.height / 560, UiPrefs.values.scale / 100)
     readonly property real floatingInset: Nav.nowPlaying || !picked.visible ? 0
         : Math.ceil((picked.height + picked.anchors.bottomMargin - bottomInset) / uiScale)
     Binding {
@@ -267,8 +271,8 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 0
-        x: contentArea.rightPanel ? window.width - width - Theme.paneGap : Theme.paneGap
-        y: contentArea.y * window.uiScale + Theme.paneGap
+        x: scene.x + (contentArea.rightPanel ? scene.width - width - Theme.paneGap : Theme.paneGap)
+        y: scene.y + contentArea.y * window.uiScale + Theme.paneGap
         width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth)
         height: contentArea.height * window.uiScale - Theme.paneGap * 2
         background: null
@@ -308,13 +312,43 @@ ApplicationWindow {
             showMaximized()
     }
 
+    // Blur a static silhouette, so playback never invalidates the window shadow.
+    Rectangle {
+        anchors.fill: scene
+        visible: window.shadowMargin > 0
+        radius: Desktop.radius
+        color: Theme.shadow
+        layer.enabled: visible
+        layer.effect: MultiEffect {
+            shadowEnabled: true
+            shadowBlur: 0.85
+            blurMax: 18
+            shadowVerticalOffset: 5
+            shadowOpacity: window.active ? 0.45 : 0.22
+        }
+    }
+
     // Item grabs exclude the native window clear color. Paint the gaps between panes too.
     Rectangle {
         id: scene
         objectName: "scene"
         visible: !compactWindow.active
         anchors.fill: parent
-        color: window.color
+        anchors.margins: window.shadowMargin
+        color: Theme.chrome
+        layer.enabled: window.shadowMargin > 0
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: windowMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1
+        }
+    }
+    RoundedMask {
+        id: windowMask
+        parent: scene
+        radius: Desktop.radius
+        layer.enabled: window.shadowMargin > 0
     }
 
     Repeater {
@@ -326,10 +360,12 @@ ApplicationWindow {
             readonly property bool horizontal: !!(modelData & (Qt.LeftEdge | Qt.RightEdge))
             readonly property bool vertical: !!(modelData & (Qt.TopEdge | Qt.BottomEdge))
             z: 50
-            width: horizontal ? (vertical ? 9 : 5) : parent.width
-            height: vertical ? (horizontal ? 9 : 5) : parent.height
-            x: modelData & Qt.RightEdge ? parent.width - width : 0
-            y: modelData & Qt.BottomEdge ? parent.height - height : 0
+            readonly property int inset: window.inputInset
+            readonly property int grip: window.shadowMargin ? 7 : 5
+            width: horizontal ? (vertical ? grip * 2 : grip) : parent.width - 2 * inset
+            height: vertical ? (horizontal ? grip * 2 : grip) : parent.height - 2 * inset
+            x: modelData & Qt.RightEdge ? parent.width - width - inset : inset
+            y: modelData & Qt.BottomEdge ? parent.height - height - inset : inset
             cursorShape: !horizontal ? Qt.SizeVerCursor : !vertical ? Qt.SizeHorCursor
                 : (modelData === (Qt.LeftEdge | Qt.TopEdge) || modelData === (Qt.RightEdge | Qt.BottomEdge))
                     ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
@@ -357,6 +393,7 @@ ApplicationWindow {
             spacing: 0
             visible: window.customTitle || Nav.hasBar
 
+            WindowButtons { id: leftButtons; side: 0; host: window }
             TopBar {
                 objectName: "kopuzToolbar"
                 Layout.fillWidth: true
@@ -383,8 +420,10 @@ ApplicationWindow {
                 Layout.preferredHeight: 44
                 AppText {
                     anchors.verticalCenter: parent.verticalCenter
-                    x: controls.width + 12
-                    width: Math.max(0, parent.width - x - 12)
+                    readonly property real balance: (rightButtons.visible ? rightButtons.width + 12 : 0)
+                        + (controls.visible ? controls.width + 8 : 0) - (leftButtons.visible ? leftButtons.width + 12 : 0)
+                    x: Math.max(0, balance) + 12
+                    width: Math.max(0, parent.width - Math.abs(balance) - 24)
                     horizontalAlignment: Text.AlignHCenter
                     text: window.title
                     elide: Text.ElideRight
@@ -394,9 +433,10 @@ ApplicationWindow {
                 }
                 WindowDrag {}
             }
+            WindowButtons { id: rightButtons; side: 1; host: window }
             RowLayout {
                 id: controls
-                visible: window.customTitle
+                visible: window.customTitle && !Desktop.gnome
                 Layout.rightMargin: 8
                 spacing: 4
                 IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
@@ -1022,6 +1062,7 @@ ApplicationWindow {
 
     SelectionBar {
         id: picked
+        parent: scene
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.bottomInset + 16

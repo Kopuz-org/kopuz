@@ -7,6 +7,9 @@
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
 #include <QtGui/QScreen>
+#include <QtGui/QWindow>
+#include <QtQml/QQmlProperty>
+#include <QtQuick/QQuickWindow>
 #endif
 #include <QtCore/QSaveFile>
 #include <QtCore/QTranslator>
@@ -34,6 +37,24 @@ public:
     {
         root->installEventFilter(this);
 #ifdef Q_OS_LINUX
+        if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
+            auto *window = qobject_cast<QWindow *>(root);
+            if (!window)
+                return;
+            // On Wayland a window mask sets the input region independently of painted pixels.
+            auto *update = new QTimer(window);
+            update->setSingleShot(true);
+            auto resize = [window] {
+                const int inset = window->property("inputInset").toInt();
+                const QRect area(QPoint(), window->size());
+                window->setMask(inset ? QRegion(area.adjusted(inset, inset, -inset, -inset)) : QRegion());
+            };
+            connect(update, &QTimer::timeout, window, resize);
+            QQmlProperty(window, "inputInset").connectNotifySignal(update, SLOT(start()));
+            connect(window, &QWindow::widthChanged, window, resize);
+            connect(window, &QWindow::heightChanged, window, resize);
+            resize();
+        }
         if (!session.split(':').contains("KDE", Qt::CaseInsensitive))
             return;
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
@@ -68,6 +89,17 @@ public:
         });
         watcher->addPath(dir);
         refresh();
+#endif
+    }
+
+    void prepareWindow() const
+    {
+#ifdef Q_OS_LINUX
+        if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
+            QIcon::setFallbackThemeName(QStringLiteral("Adwaita"));
+            if (QApplication::platformName().startsWith("wayland"))
+                QQuickWindow::setDefaultAlphaBuffer(true);
+        }
 #endif
     }
 
@@ -184,6 +216,7 @@ extern "C" int kopuz_exec(const char *url, const char *open)
     QQmlApplicationEngine engine;
     g_engine = &engine;
     DesktopHints hints;
+    hints.prepareWindow();
     engine.setInitialProperties({{"desktopHints", hints.values()}});
     engine.load(QUrl(QString::fromUtf8(url)));
     if (engine.rootObjects().isEmpty()) {

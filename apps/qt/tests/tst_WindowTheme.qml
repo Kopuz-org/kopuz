@@ -10,6 +10,30 @@ TestCase {
     Component { id: dialog; Dialog {} }
     Component { id: menu; Menu {} }
 
+    function test_button_layout() {
+        Daemon.page = "nosetup"
+        const view = createTemporaryObject(shell, test, { desktopHints: { session: "GNOME" } })
+        const root = view.contentItem
+        verify(!!findChild(root, "window.close"))
+        verify(!findChild(root, "window.minimize"))
+        for (const style of ["kopuz", "material"]) {
+            Theme.forced = style
+            Daemon.portal = JSON.stringify({ "button-layout": "close,minimize:maximize",
+                "action-double-click-titlebar": "minimize" })
+            compare(Desktop.doubleClick, "minimize")
+            const close = findChild(root, "window.close")
+            const minimize = findChild(root, "window.minimize")
+            const maximize = findChild(root, "window.maximize")
+            verify(!!close && !!minimize && !!maximize)
+            compare(close.parent, minimize.parent)
+            verify(close.parent !== maximize.parent)
+            compare(close.icon.name, "window-close-symbolic")
+            compare(maximize.icon.name, "window-maximize-symbolic")
+            Daemon.portal = JSON.stringify({ "button-layout": "close,minimize,maximize:appmenu" })
+            compare(findChild(root, "window.maximize").parent, findChild(root, "window.close").parent)
+        }
+    }
+
     function test_surfaces_data() {
         const cases = []
         for (const style of ["kopuz", "material"])
@@ -83,6 +107,8 @@ TestCase {
     }
 
     function cleanup() {
+        Daemon.portal = ""
+        Theme.forced = ""
         Desktop.colorScheme = Qt.binding(() => Qt.styleHints.colorScheme)
         UiPrefs.load([])
         Store.track = null
