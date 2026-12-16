@@ -16,11 +16,32 @@ SettingRow {
 
     function snap(fraction) {
         const raw = from + fraction * (to - from)
-        return Math.round(raw / step) * step
+        return Math.max(from, Math.min(to, Number((from + Math.round((raw - from) / step) * step).toFixed(6))))
+    }
+
+    function commit(value) {
+        held = NaN
+        if (preference) UiPrefs.set(preference, value)
+        committed(value)
+    }
+
+    function nudge(direction) {
+        commit(snap((shown + step * direction - from) / (to - from)))
+    }
+
+    IconButton {
+        objectName: "decrease"
+        size: Theme.toolbarButton
+        icon: "remove"
+        tip: row.title + " −"
+        disabled: row.shown <= row.from
+        onClicked: row.nudge(-1)
     }
 
     WavySlider {
-        Layout.preferredWidth: Math.max(60, Math.min(200, row.width * 0.32))
+        Layout.fillWidth: true
+        Layout.preferredWidth: Theme.font.normal * 12
+        Layout.minimumWidth: Theme.spacing.large * 2
         label: row.title
         keyStep: row.to > row.from ? Math.max(row.step / (row.to - row.from), 0.01) : 0.05
         value: (row.shown - row.from) / (row.to - row.from)
@@ -30,16 +51,18 @@ SettingRow {
                 row.held_(next)
             row.held = next
         }
-        onCommitted: fraction => {
-            const snappedValue = row.snap(fraction)
-            row.held = NaN
-            if (row.preference)
-                UiPrefs.set(row.preference, snappedValue)
-            row.committed(snappedValue)
-        }
+        onCommitted: fraction => row.commit(row.snap(fraction))
+    }
+    IconButton {
+        objectName: "increase"
+        size: Theme.toolbarButton
+        icon: "add"
+        tip: row.title + " +"
+        disabled: row.shown >= row.to
+        onClicked: row.nudge(1)
     }
     AppText {
-        Layout.preferredWidth: 64
+        Layout.minimumWidth: Math.max(implicitWidth, Theme.font.normal * 5)
         horizontalAlignment: Text.AlignRight
         text: row.format(row.shown)
         color: Theme.m3onSurfaceVariant

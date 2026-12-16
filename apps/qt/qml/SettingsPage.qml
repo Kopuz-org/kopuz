@@ -6,6 +6,16 @@ import QtQuick.Controls.Basic as Controls
 Item {
     id: page
     readonly property ScrollEdges scrollEdges: pages.itemAt(categories.indexOf(current))?.item?.scrollEdges ?? null
+    readonly property bool available: !!Store.configView.config
+    readonly property var locks: Store.configView.locks || []
+    readonly property var lockNotices: {
+        const notices = []
+        if (locks.some(lock => lock.managedFile)) notices.push(Api.t("settings_managed_notice"))
+        if (locks.some(lock => lock.dropIn)) notices.push(Api.t("settings_dropin_notice"))
+        if (locks.some(lock => lock.envVar)) notices.push(Api.t("settings_env_notice"))
+        return notices
+    }
+    Component.onDestruction: Store.flushConfig()
     property string category: Nav.settings
     onCategoryChanged: Nav.settings = category
 
@@ -42,6 +52,7 @@ Item {
 
     function choose(entry) {
         category = entry.section.id
+        if (entry.card) entry.card.collapsed = false
         search.text = ""
         if (entry.shortcutQuery) {
             Nav.shortcutQuery = entry.shortcutQuery
@@ -50,7 +61,18 @@ Item {
             pages.itemAt(categories.indexOf(entry.section)).item.reveal(entry.target)
     }
 
+    EmptyState {
+        objectName: "settingsUnavailable"
+        visible: !page.available
+        anchors.centerIn: parent
+        error: true
+        title: Api.t("settings_unavailable")
+        detail: Api.t("settings_unavailable_hint")
+        onAction: Store.loadConfig()
+    }
+
     GridLayout {
+        visible: page.available
         anchors.fill: parent
         anchors.leftMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
         anchors.rightMargin: page.compact ? 12 : Math.max(16, (page.width - 1100) / 2)
@@ -74,6 +96,26 @@ Item {
                 font.pixelSize: Theme.font.headline
                 font.weight: Font.DemiBold
                 color: Theme.m3onSurface
+            }
+            TextButton {
+                objectName: "settingsLocks"
+                Layout.fillWidth: true
+                visible: page.locks.length > 0
+                kind: "tonal"
+                icon: "lock"
+                text: Api.t("settings_locked_count", { count:page.locks.length })
+                onClicked: Nav.prompt({title:text, icon:"lock", text:page.lockNotices.join("\n\n"), confirm:Api.t("done_editing")})
+            }
+            Repeater {
+                model: page.compact || page.height < Theme.font.normal * 45 ? [] : page.lockNotices
+                delegate: AppText {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    color: Theme.m3onSurfaceVariant
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Theme.font.small
+                    text: modelData
+                }
             }
             ScrollHeader {
                 edges: page.compact ? page.scrollEdges : navigationPane.item?.scrollEdges ?? null
@@ -125,7 +167,8 @@ Item {
                     readonly property bool current: modelData.id === page.current.id
                     objectName: current ? "settingsPane" : ""
                     anchors.fill: parent
-                    active: current || !!page.query
+                    readonly property bool filtering: !!page.query
+                    active: page.available && (current || filtering)
                     asynchronous: !current
                     source: modelData.page
                     enabled: current && !(page.compact && page.query)
@@ -148,7 +191,18 @@ Item {
             id: list
             readonly property alias scrollEdges: indicator.edges
             clip: true
+            objectName: "settingsRail"
             model: page.entries
+            activeFocusOnTab: true
+            keyNavigationWraps: true
+            onActiveFocusChanged: if (activeFocus && !page.query)
+                currentIndex = page.categories.indexOf(page.current)
+            Keys.onDownPressed: incrementCurrentIndex()
+            Keys.onUpPressed: decrementCurrentIndex()
+            Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Space].includes(event.key)
+            Keys.onReturnPressed: if (currentItem) page.choose(currentItem.modelData)
+            Keys.onEnterPressed: if (currentItem) page.choose(currentItem.modelData)
+            Keys.onSpacePressed: if (currentItem) page.choose(currentItem.modelData)
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
@@ -163,6 +217,8 @@ Item {
             }
             delegate: Controls.ItemDelegate {
                 id: entry
+                focusPolicy: Qt.NoFocus
+                readonly property bool cursor: list.activeFocus && index === list.currentIndex
                 required property var modelData
                 required property int index
                 readonly property bool selected: !page.query && page.category === modelData.section.id
@@ -184,7 +240,9 @@ Item {
                     topRightRadius: topLeftRadius
                     bottomLeftRadius: entry.tail || entry.selected ? outer : 5
                     bottomRightRadius: bottomLeftRadius
-                    color: entry.selected ? Theme.secondaryContainer : entry.hovered || entry.visualFocus
+                    border.width: entry.cursor ? Theme.unit / 2 : 0
+                    border.color: Theme.primaryIndicator
+                    color: entry.selected ? Theme.secondaryContainer : entry.hovered || entry.cursor
                         ? Theme.surfaceContainerHighest : Theme.surfaceContainerLow
                     Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                     Behavior on topLeftRadius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }

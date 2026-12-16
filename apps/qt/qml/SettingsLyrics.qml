@@ -34,10 +34,10 @@ SettingsPane {
             disabled: !!Store.config.lyricsOffsetAuto
             from: -1000
             to: 1000
-            step: 100
-            value: Store.config.lyricsOffsetMs || 0
-            format: value => value === 0 ? Api.t("library_group_none") : (value > 0 ? "+" : "") + (value / 1000).toFixed(1) + " s"
-            onCommitted: value => Store.setConfig("lyricsOffsetMs", value)
+            step: 50
+            value: disabled ? Math.round(Store.latencyMs) : Store.config.lyricsOffsetMs || 0
+            format: value => (!disabled && value > 0 ? "+" : "") + value + " ms"
+            onCommitted: value => Store.queueSetting("lyricsOffsetMs", value)
         }
     }
 
@@ -55,7 +55,7 @@ SettingsPane {
             to: 200
             step: 5
             format: value => value + "%"
-            onCommitted: value => Store.setConfig("lyricsDepthBlurStrength", value)
+            onCommitted: value => Store.queueSetting("lyricsDepthBlurStrength", value)
         }
     }
 }

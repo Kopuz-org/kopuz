@@ -8,7 +8,7 @@ QtObject {
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
         pins: true, playlists: true, playlistCovers: false,
-        playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true,
+        playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true, wheelVolumeOff: false,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetPlugin: "", sheetFolded: false, dockTab: "queue", dockPlugin: "", sheetSide: "right", queueSide: "right", queueStyle: "classic",
         lyricsSize: 100, backdrop: "artwork", heroSize: "auto",

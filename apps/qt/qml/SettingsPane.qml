@@ -5,6 +5,7 @@ ScrollPage {
     id: pane
     default property alias cards: column.data
     gap: 0
+    readonly property bool searching: !!parent?.filtering
 
     function matches(query, section) {
         const found = []
@@ -15,8 +16,8 @@ ScrollPage {
                 if (!target || !target.visible || !target.title)
                     continue
                 const labels = (target.options || []).map(option => option.label)
-                if ([target.title, ...labels].some(label => label && label.toLowerCase().includes(query)))
-                    found.push({ section, label: target.title, target })
+                if ([target.title, target.subtitle, ...labels].some(label => label && label.toLowerCase().includes(query)))
+                    found.push({ section, label: target.title, target, card })
             }
         }
         return found
@@ -46,13 +47,14 @@ ScrollPage {
 
     ColumnLayout {
         id: column
+        readonly property bool searching: pane.searching
         Layout.fillWidth: true
         Layout.maximumWidth: 760
-        Layout.leftMargin: 12
-        Layout.rightMargin: Theme.spacing.extraLarge
+        Layout.leftMargin: Theme.spacing.normal
+        Layout.rightMargin: Theme.spacing.normal
         Layout.preferredWidth: 760
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: 8
-        spacing: 28
+        spacing: Theme.spacing.large
     }
 }

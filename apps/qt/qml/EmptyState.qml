@@ -6,7 +6,7 @@ ColumnLayout {
     property string icon: "note"
     property string title
     property string detail
-    property string actionLabel
+    property string actionLabel: error ? Api.t("retry_now") : ""
     property bool error: false
     signal action()
 

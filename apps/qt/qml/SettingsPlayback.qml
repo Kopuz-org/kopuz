@@ -63,7 +63,7 @@ SettingsPane {
             step: 1
             value: Store.config.crossfadeSeconds || 0
             format: value => value === 0 ? Api.t("crossfade_off") : qsTr("%1 s").arg(value)
-            onCommitted: value => Store.setConfig("crossfadeSeconds", value)
+            onCommitted: value => Store.queueSetting("crossfadeSeconds", value)
         }
         SettingSwitch {
             title: Api.t("smart_crossfade")
@@ -80,15 +80,18 @@ SettingsPane {
             ]
         }
         SettingSlider {
-            title: qsTr("Volume step")
-            subtitle: qsTr("How far one notch of the scroll wheel moves the volume.")
+            title: Api.t("volume_scroll_step")
+            subtitle: Api.t("volume_scroll_step_description")
             setting: "volumeScrollStep"
             from: 0
-            to: 0.2
+            to: 0.5
             step: 0.01
             value: Store.volumeStep
             format: value => Math.round(value * 100) + "%"
-            onCommitted: value => Store.setConfig("volumeScrollStep", value)
+            onCommitted: value => {
+                UiPrefs.set("wheelVolumeOff", value === 0)
+                if (value) Store.queueSetting("volumeScrollStep", value)
+            }
         }
     }
 

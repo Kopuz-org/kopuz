@@ -17,7 +17,7 @@ Item {
     readonly property string shuffleLabel: Api.t(shuffle ? "shuffle_on" : "shuffle_off")
     readonly property string repeatLabel: Api.t(loop === "LOOP_MODE_QUEUE" ? "repeat_queue"
         : loop === "LOOP_MODE_TRACK" ? "repeat_track" : "repeat_off")
-    readonly property real volumeStep: config.volumeScrollStep ?? 0.05
+    readonly property real volumeStep: UiPrefs.values.wheelVolumeOff ? 0 : config.volumeScrollStep ?? 0.05
     property bool external: false
     property real volume: 1
     property bool muted: false
@@ -122,7 +122,24 @@ Item {
         onTriggered: store.refreshDownloads()
     }
     property var configView: ({})
-    readonly property var config: configView.config || ({})
+    property var delayedConfig: ({})
+    readonly property var config: Object.assign({}, configView.config || {}, delayedConfig)
+    signal configSaved(string name)
+    property Timer configTimer: Timer {
+        interval: 600
+        onTriggered: store.flushConfig()
+    }
+    function queueSetting(name, value) {
+        delayedConfig = Object.assign({}, delayedConfig, { [name]: value })
+        configTimer.restart()
+    }
+    function flushConfig() {
+        configTimer.stop()
+        const changes = delayedConfig
+        if (!Object.keys(changes).length) return
+        writeConfig(changes)
+        delayedConfig = {}
+    }
     property var update: ({})
     property bool updateRequested: false
     signal restartRequested()
@@ -488,25 +505,25 @@ Item {
 
     property int pendingConfigEdits: 0
     function setConfig(name, value) {
-        pendingConfigEdits++
-        const view = Object.assign({}, configView)
-        view.config = Object.assign({}, config)
-        view.config[name] = value
-        configView = view
-        const edit = {}
-        edit[name] = value
-        Api.call("EditConfig", { edits: [edit] }, report => {
-            if (report.view)
-                configView = report.view
-            pendingConfigEdits--
-            for (const outcome of report.outcomes || []) {
-                if (outcome.locked !== undefined)
-                    raise(qsTr("That setting is locked by a settings file."), "NOTICE_LEVEL_WARNING")
+        writeConfig({ [name]: value })
+    }
+    function writeConfig(changes) {
+        ++pendingConfigEdits
+        const names = Object.keys(changes)
+        const edits = names.map(name => ({ [name]: changes[name] }))
+        configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, changes)})
+        Api.call("EditConfig", { edits }, report => {
+            if (report.view) configView = report.view
+            --pendingConfigEdits
+            for (const [index, outcome] of (report.outcomes || []).entries()) {
+                if (outcome.applied !== undefined) configSaved(names[index])
+                else if (outcome.locked !== undefined)
+                    raise(Api.t("error_setting_locked"), "NOTICE_LEVEL_WARNING")
                 else if (outcome.invalid)
                     raise(outcome.invalid.reason, "NOTICE_LEVEL_ERROR")
             }
         }, error => {
-            pendingConfigEdits--
+            --pendingConfigEdits
             raise(error.message, "NOTICE_LEVEL_ERROR")
             loadConfig()
         })
@@ -518,11 +535,11 @@ Item {
         if (!lock)
             return ""
         if (lock.managedFile)
-            return qsTr("Set in %1, which Kopuz can't write").arg(lock.managedFile)
+            return Api.t("setting_locked_by_file", {path:lock.managedFile})
         if (lock.dropIn)
-            return qsTr("Set by the drop-in %1").arg(lock.dropIn)
+            return Api.t("setting_locked_by_dropin", {path:lock.dropIn})
         if (lock.envVar)
-            return qsTr("Set by the %1 environment variable").arg(lock.envVar)
+            return Api.t("setting_locked_by_env", {var:lock.envVar})
         return qsTr("Locked")
     }
 

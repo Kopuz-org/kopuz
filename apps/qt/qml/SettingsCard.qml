@@ -5,6 +5,13 @@ ColumnLayout {
     id: card
     property string title
     property bool resettable: false
+    property bool collapsed: false
+    readonly property bool searching: !!parent?.searching
+    readonly property bool expanded: !collapsed || searching
+    function requestReset() {
+        Nav.prompt({title: Api.t("reset_section", {section:title}), text: Api.t("reset_section_confirm", {section:title}),
+            icon:"refresh", confirm:Api.t("reset_home"), done:() => card.reset()})
+    }
     signal reset()
     property string footer
     default property alias rows: body.data
@@ -12,28 +19,41 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 8
 
-    RowLayout {
+    Item {
         Layout.fillWidth: true
-        Layout.leftMargin: 4
+        implicitHeight: Math.max(Theme.toolbarButton, heading.implicitHeight)
         visible: card.title.length > 0
-        AppText {
-            Layout.fillWidth: true
-            text: card.title
-            color: Theme.primaryText
-            font.pixelSize: Theme.font.normal
-            font.weight: Font.DemiBold
+        StateLayer {
+            objectName: "sectionToggle"
+            radius: Theme.rounding.small
+            label: card.title
+            Accessible.checkable: true
+            Accessible.checked: card.expanded
+            onActivated: if (!card.searching) card.collapsed = !card.collapsed
         }
-        TextButton {
-            visible: card.resettable
-            text: Api.t("reset_home")
-            kind: "text"
-            height_: 32
-            onClicked: card.reset()
+        RowLayout {
+            id: heading
+            anchors.fill: parent
+            anchors.leftMargin: Theme.spacing.small
+            anchors.rightMargin: Theme.spacing.small
+            AppText {
+                Layout.fillWidth: true
+                text: card.title
+                color: Theme.primaryText
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Icon {
+                name: card.expanded ? "expand_more" : "chevron_right"
+                size: Theme.font.larger
+                color: Theme.m3onSurfaceVariant
+            }
         }
     }
     Rectangle {
         Layout.fillWidth: true
-        implicitHeight: body.implicitHeight + 8
+        visible: card.expanded
+        implicitHeight: body.implicitHeight + Theme.spacing.small
         radius: Theme.rounding.large
         color: Theme.surfaceContainerLow
         ColumnLayout {
@@ -47,10 +67,18 @@ ColumnLayout {
     AppText {
         Layout.fillWidth: true
         Layout.leftMargin: 4
-        visible: card.footer.length > 0
+        visible: card.expanded && card.footer.length > 0
         text: card.footer
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.smaller
         wrapMode: Text.Wrap
+    }
+    TextButton {
+        objectName: "resetSection"
+        Layout.alignment: Qt.AlignRight
+        visible: card.resettable && card.expanded && !card.searching
+        text: Api.t("reset_section", {section:card.title})
+        kind: "text"
+        onClicked: card.requestReset()
     }
 }

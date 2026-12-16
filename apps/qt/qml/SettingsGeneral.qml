@@ -5,6 +5,11 @@ import Kopuz
 SettingsPane {
     id: pane
     property var cache: null
+    property string cacheFailure: ""
+    property int cacheRequest: 0
+    readonly property string usage: cache ? Api.t("offline_cache_used", {
+        used: Api.bytes(cache.usedBytes), max: Api.bytes(Store.config.offlineCacheMaxBytes)
+    }) : ""
     property string checking: ""
 
     readonly property var job: Object.values(Store.jobs)[0] || null
@@ -12,7 +17,13 @@ SettingsPane {
 
     Component.onCompleted: loadCache()
     function loadCache() {
-        Api.call("GetOfflineCacheStatus", {}, reply => pane.cache = reply, () => {})
+        const mine = ++cacheRequest
+        cacheFailure = ""
+        Api.call("GetOfflineCacheStatus", {}, reply => {
+            if (mine === pane.cacheRequest) pane.cache = reply
+        }, error => {
+            if (mine === pane.cacheRequest) pane.cacheFailure = error.message || Api.t("settings_read_failed")
+        })
     }
     Connections {
         target: Store
@@ -46,7 +57,10 @@ SettingsPane {
         SettingChoice {
             title: Api.t("language")
             setting: "language"
-            options: JSON.parse(Daemon.languages()).map(pair => ({ value: pair[0], label: pair[1] }))
+            objectName: "settingsLanguage"
+            value: Store.config.language || "auto"
+            options: [{value:"auto", label:Api.t("language_auto")}].concat(
+                JSON.parse(Daemon.languages()).map(pair => ({value: pair[0], label: pair[1]})))
         }
         SettingChoice {
             title: qsTr("Style")
@@ -133,7 +147,7 @@ SettingsPane {
             step: 5
             to: 95
             format: value => value + "%"
-            onCommitted: value => Store.setConfig("coverArtDarkening", value)
+            onCommitted: value => Store.queueSetting("coverArtDarkening", value)
         }
         SettingSlider {
             visible: Theme.backdrop
@@ -142,7 +156,7 @@ SettingsPane {
             step: 5
             to: 100
             format: value => value + " px"
-            onCommitted: value => Store.setConfig("coverArtBlur", value)
+            onCommitted: value => Store.queueSetting("coverArtBlur", value)
         }
         SettingRow {
             title: qsTr("Setup")
@@ -203,17 +217,22 @@ SettingsPane {
             setting: "autoFetchCovers"
         }
         SettingChoice {
-            visible: !!Store.capabilities.sync
-            title: qsTr("Sync with the server")
+            objectName: "syncInterval"
+            visible: !!Store.capabilities.sync || !!Store.capabilities.scanFolders
+            title: Api.t("sync_interval")
             setting: "syncIntervalMinutes"
-            options: [
-                { value: 0, label: Api.t("sync_interval_never") },
-                { value: 15, label: qsTr("Every 15 minutes") },
-                { value: 30, label: qsTr("Every 30 minutes") },
-                { value: 60, label: qsTr("Every hour") },
-                { value: 360, label: qsTr("Every 6 hours") },
-                { value: 1440, label: qsTr("Every day") }
-            ]
+            value: Store.config.syncIntervalMinutes || 0
+            options: {
+                const times = [0, 15, 30, 60, 360, 720, 1440, 10080]
+                if (!times.includes(value)) times.push(value)
+                return times.sort((a,b) => a - b).map(minutes => ({
+                    value: minutes,
+                    label: !minutes ? Api.t("sync_interval_never")
+                        : minutes % 60 ? Api.t("sync_interval_minutes", {count:minutes})
+                        : minutes % 1440 ? Api.t("sync_interval_hours", {count:minutes / 60})
+                        : Api.t("sync_interval_days", {count:minutes / 1440})
+                }))
+            }
         }
         SettingRow {
             visible: !!Store.capabilities.scanFolders || !!Store.capabilities.sync
@@ -262,15 +281,15 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: Api.t("offline_mark")
+        title: Api.t("offline_cache")
         SettingSwitch {
-            title: qsTr("Keep recently played songs offline")
-            subtitle: qsTr("Streamed songs stay on this computer so they play without a connection.")
+            title: Api.t("offline_cache_enabled")
+            subtitle: Api.t("offline_cache_description")
             setting: "offlineCacheEnabled"
             fallback: true
         }
         SettingChoice {
-            title: qsTr("Use up to")
+            title: Api.t("offline_cache_max_size")
             setting: "offlineCacheMaxBytes"
             options: {
                 const list = [1, 2, 5, 10, 20, 50].map(gigabytes => ({ value: gigabytes * 1073741824, label: Api.bytes(gigabytes * 1073741824) }))
@@ -294,14 +313,23 @@ SettingsPane {
         }
         SettingRow {
             visible: !!pane.cache
-            title: qsTr("In use")
-            subtitle: pane.cache ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), pane.cache.tracks) + ", " + Api.bytes(pane.cache.usedBytes) : ""
+            title: pane.usage
             TextButton {
+                objectName: "clearCache"
                 kind: "outlined"
-                text: Api.t("clear")
-                disabled: !pane.cache || pane.cache.tracks === 0
-                onClicked: Api.call("ClearOfflineCache", {}, () => pane.loadCache())
+                text: Api.t("offline_cache_clear")
+                disabled: !pane.cache?.usedBytes
+                onClicked: Nav.prompt({title:text, text:pane.usage, icon:"delete", destructive:true, confirm:Api.t("clear"),
+                    done:() => Api.call("ClearOfflineCache", {}, () => pane.loadCache())})
             }
+        }
+        EmptyState {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !!pane.cacheFailure
+            title: Api.t("settings_read_failed")
+            detail: pane.cacheFailure
+            error: true
+            onAction: pane.loadCache()
         }
     }
 

@@ -81,6 +81,10 @@ pub mod qobject {
         );
 
         #[qinvokable]
+        #[cxx_name = "buildInfo"]
+        fn build_info(self: &Daemon) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "openLogs"]
         fn open_logs(self: &Daemon) -> QString;
 
@@ -367,6 +371,10 @@ impl qobject::Daemon {
             },
         ));
         self.wallpaper.replace(Some(task));
+    }
+
+    fn build_info(&self) -> QString {
+        QString::from(utils::build_info::summary())
     }
 
     fn open_logs(&self) -> QString {

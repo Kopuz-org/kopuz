@@ -46,11 +46,25 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: qsTr("Diagnostics")
+        title: Api.t("logs")
         SettingSwitch {
-            title: qsTr("Detailed logging")
-            subtitle: qsTr("Write a trace of what the music service does, for bug reports.")
+            title: Api.t("enable_tracing")
+            subtitle: Api.t("enable_tracing_description")
             setting: "tracingEnabled"
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
+            Layout.bottomMargin: Theme.spacing.normal
+            spacing: Theme.spacing.small
+            Icon { name: "error"; color: Theme.warning; size: Theme.font.larger }
+            AppText {
+                Layout.fillWidth: true
+                text: Api.t("tracing_warning")
+                wrapMode: Text.Wrap
+                color: Theme.m3onSurfaceVariant
+            }
         }
         SettingRow {
             title: Api.t("open_logs_folder")
@@ -81,9 +95,24 @@ SettingsPane {
                 })
             }
         }
+    }
+
+    SettingsCard {
+        title: Api.t("track_version")
+        SettingRow {
+            readonly property string info: Daemon.buildInfo()
+            title: info.split("\n")[0]
+            subtitle: info.split("\n").slice(1).join("\n")
+            IconButton {
+                objectName: "copyBuildInfo"
+                icon: "copy"
+                tip: Api.t("copy")
+                onClicked: Nav.copy(Daemon.buildInfo(), Api.t("playback_details_copied"))
+            }
+        }
         SettingRow {
             visible: !!pane.status
-            title: Api.t("track_version")
+            title: Api.t("daemon_version")
             subtitle: pane.status ? pane.status.version || qsTr("Unknown") : ""
         }
         SettingRow {

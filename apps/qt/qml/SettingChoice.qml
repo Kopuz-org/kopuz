@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 
 SettingRow {
     id: row
@@ -11,7 +12,10 @@ SettingRow {
 
     Dropdown {
         id: button
-        text: row.current ? row.current.label : (row.options.length > 0 ? row.options[0].label : "")
+        objectName: "choice"
+        Layout.fillWidth: row.stacked
+        Layout.preferredWidth: Theme.font.normal * 16
+        text: row.current ? row.current.label : Api.t("choose")
         onClicked: Nav.menu(row.options.map(option => ({
             label: option.label,
             checked: option.value === row.value,

@@ -13,21 +13,33 @@ SettingsPane {
         { value: "large", label: Api.t("interface_player_cover_large") }
     ]
 
+    function resetInterface() {
+        const changes = {}
+        for (const group of Array.from(cards)) {
+            if (group.resettable) Object.assign(changes, group.defaults())
+        }
+        UiPrefs.save(changes)
+        Nav.setPosition(Theme.material ? "left" : "top")
+        Store.setMaterialTopBar(false)
+    }
+
     component Group: SettingsCard {
         id: group
         objectName: "interfaceGroup." + title
         property var extraKeys: []
         resettable: true
-        onReset: {
-            if (extraKeys.includes(UiPrefs.homeOrderKey)) {
-                UiPrefs.resetHome()
-                return
-            }
+        function defaults() {
             const changes = {}
-            const keys = Array.from(rows).filter(row => row && row.visible && row.preference).map(row => row.preference)
-            for (const key of keys.concat(extraKeys))
-                changes[key] = UiPrefs.defaults[key]
-            UiPrefs.save(changes)
+            const keys = Array.from(rows).filter(row => row?.preference).map(row => row.preference)
+            for (const key of keys.concat(extraKeys)) changes[key] = UiPrefs.defaults[key]
+            return changes
+        }
+        onReset: {
+            UiPrefs.save(defaults())
+            if (extraKeys.includes("navOrder")) {
+                Nav.setPosition(Theme.material ? "left" : "top")
+                Store.setMaterialTopBar(false)
+            }
         }
     }
 
@@ -390,5 +402,14 @@ SettingsPane {
                 onToggled: value => UiPrefs.show("mutedJobs", modelData.id, value)
             }
         }
+    }
+
+    TextButton {
+        objectName: "resetInterface"
+        visible: !pane.searching
+        Layout.alignment: Qt.AlignRight
+        text: Api.t("reset_section", {section:Api.t("settings_interface")})
+        onClicked: Nav.prompt({title:text, text:Api.t("reset_section_confirm", {section:Api.t("settings_interface")}),
+            icon:"refresh", confirm:Api.t("reset_home"), done:() => pane.resetInterface()})
     }
 }

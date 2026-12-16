@@ -19,6 +19,7 @@ QtObject {
     property string phase: ""
     property int attempt: 0
     property int retries: 0
+    function buildInfo() { return "Kopuz 1.2.1\nCommit: abcdef" }
     function pid() { return 4123 }
     function retry() { ++retries }
     property string base: ""

@@ -14,59 +14,86 @@ Item {
     readonly property string lock: lockKey ? Store.lockFor(lockKey) : ""
     readonly property bool inactive: disabled || lock.length > 0
 
-    Layout.fillWidth: true
-    implicitHeight: Math.max(56, text.implicitHeight + 24)
-
-    ColumnLayout {
-        id: text
-        anchors.left: parent.left
-        anchors.right: end.left
-        anchors.leftMargin: 20
-        anchors.rightMargin: 16
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 2
-        opacity: row.inactive ? 0.5 : 1
-
-        AppText {
-            Layout.fillWidth: true
-            text: row.title
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.larger
-            wrapMode: Text.Wrap
-        }
-        AppText {
-            Layout.fillWidth: true
-            visible: row.subtitle.length > 0
-            text: row.subtitle
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.normal
-            wrapMode: Text.Wrap
-        }
-        RowLayout {
-            visible: row.lock.length > 0
-            spacing: 6
-            Icon {
-                name: "lock"
-                size: 14
-                color: Theme.m3onSurfaceVariant
-            }
-            AppText {
-                Layout.fillWidth: true
-                text: row.lock
-                color: Theme.m3onSurfaceVariant
-                font.pixelSize: Theme.font.smaller
-                wrapMode: Text.Wrap
-            }
+    readonly property bool stacked: width < Theme.font.normal * 40
+    readonly property bool striped: !!parent && Array.from(parent.visibleChildren).indexOf(row) % 2 === 1
+    readonly property bool saved: indicator.running
+    property Timer indicator: Timer { interval: 2000 }
+    property Connections writes: Connections {
+        target: Store
+        function onConfigSaved(name) {
+            if (row.lockKey && name === row.lockKey) row.indicator.restart()
         }
     }
 
-    RowLayout {
-        id: end
+    Layout.fillWidth: true
+    implicitHeight: Math.max(Theme.toolbarButton + Theme.spacing.normal, layout.implicitHeight + Theme.spacing.large)
+    HoverHandler { id: hover }
+    Rectangle {
+        anchors.fill: parent
+        radius: Theme.rounding.normal
+        color: Theme.alpha(Theme.m3onSurface, hover.hovered ? 0.07 : row.striped ? 0.026 : 0)
+        Behavior on color { ColorAnimation { duration: Theme.anim.small } }
+    }
+    GridLayout {
+        id: layout
+        anchors.left: parent.left
         anchors.right: parent.right
-        anchors.rightMargin: 16
+        anchors.leftMargin: Theme.spacing.large
+        anchors.rightMargin: Theme.spacing.large
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 8
-        enabled: !row.inactive
-        opacity: row.inactive ? 0.38 : 1
+        columns: row.stacked ? 1 : 2
+        columnSpacing: Theme.spacing.normal
+        rowSpacing: Theme.spacing.small
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: Theme.unit / 2
+            opacity: row.inactive ? 0.5 : 1
+            AppText {
+                Layout.fillWidth: true
+                text: row.title
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.larger
+                wrapMode: Text.Wrap
+            }
+            AppText {
+                Layout.fillWidth: true
+                visible: row.subtitle.length > 0
+                text: row.subtitle
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.normal
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                visible: row.lock.length > 0
+                spacing: 6
+                Icon {
+                    name: "lock"
+                    size: 14
+                    color: Theme.m3onSurfaceVariant
+                }
+                AppText {
+                    Layout.fillWidth: true
+                    text: row.lock
+                    color: Theme.m3onSurfaceVariant
+                    font.pixelSize: Theme.font.smaller
+                    wrapMode: Text.Wrap
+                }
+            }
+            RowLayout {
+                visible: row.saved
+                spacing: Theme.spacing.small
+                Icon { name: "check"; color: Theme.success; size: Theme.font.normal }
+                AppText { text: Api.t("setting_saved"); color: Theme.success; font.pixelSize: Theme.font.small }
+            }
+        }
+        RowLayout {
+            id: end
+            Layout.fillWidth: row.stacked
+            Layout.maximumWidth: row.stacked ? layout.width : layout.width * 0.65
+            spacing: Theme.spacing.small
+            enabled: !row.inactive
+            opacity: row.inactive ? 0.38 : 1
+        }
     }
 }
