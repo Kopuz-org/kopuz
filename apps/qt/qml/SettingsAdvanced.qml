@@ -24,28 +24,6 @@ SettingsPane {
     }
 
     SettingsCard {
-        title: qsTr("Kopuz Hub")
-        SettingRow {
-            title: Api.t("server")
-            setting: "hubUrl"
-            TextInputField {
-                Layout.preferredWidth: 260
-                text: Store.config.hubUrl || ""
-                placeholder: "https://public-sync.kopuz.moe"
-                onCommitted: value => Store.setConfig("hubUrl", value)
-            }
-        }
-        SettingSwitch {
-            title: qsTr("Sync favorites and playlists")
-            setting: "hubSyncEnabled"
-        }
-        SettingSwitch {
-            title: qsTr("Allow remote control from other devices")
-            setting: Hub.remoteSetting
-        }
-    }
-
-    SettingsCard {
         title: Api.t("logs")
         SettingSwitch {
             title: Api.t("enable_tracing")

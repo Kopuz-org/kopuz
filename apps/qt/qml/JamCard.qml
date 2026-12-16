@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
@@ -17,7 +18,7 @@ ColumnLayout {
 
     SettingsCard {
         title: Api.t("hub_jam")
-        footer: Hub.jam.lastError || (jam.room ? "" : qsTr("Listen along with friends: everyone hears the same queue at the same moment, from their own source."))
+        footer: Hub.jam.lastError || (jam.room ? "" : Api.t("hub_jam_description"))
 
         SettingRow {
             visible: !!jam.room
@@ -25,12 +26,12 @@ ColumnLayout {
             subtitle: jam.room ? qsTr("Invite code %1").arg(jam.room.inviteCode) : ""
             TextButton {
                 kind: "tonal"
-                text: qsTr("Copy Invite")
-                onClicked: Nav.copy(jam.room.inviteUrl || jam.room.inviteCode, qsTr("Invite copied"))
+                text: Api.t("hub_jam_copy_invite")
+                onClicked: Nav.copy(jam.room.inviteUrl || jam.room.inviteCode, Api.t("hub_jam_invite_copied"))
             }
             TextButton {
                 kind: "outlined"
-                text: qsTr("Leave")
+                text: Api.t("hub_jam_leave")
                 onClicked: Api.call("JamLeave", {}, () => Hub.loadJam())
             }
         }
@@ -41,13 +42,13 @@ ColumnLayout {
         }
         SettingRow {
             visible: !!jam.room
-            title: qsTr("People")
+            title: Api.t("hub_jam_members")
             subtitle: jam.room ? (jam.room.members || []).map(member => member.isHost ? member.displayName + " (" + qsTr("host") + ")" : member.displayName).join(", ") : ""
         }
 
         SettingRow {
             visible: !jam.room
-            title: qsTr("Room name")
+            title: Api.t("jam_name")
             TextInputField {
                 id: roomName
                 Layout.preferredWidth: 240
@@ -63,13 +64,13 @@ ColumnLayout {
         }
         SettingSwitch {
             visible: !jam.room
-            title: qsTr("Start with my queue")
+            title: Api.t("jam_seed_queue")
             value: jam.seed
             onToggled: value => jam.seed = value
         }
         SettingRow {
             visible: !jam.room
-            title: qsTr("Start a Jam")
+            title: Api.t("hub_jam_start")
             TextButton {
                 icon: "group"
                 text: Api.t("hub_jam_start")
@@ -78,15 +79,15 @@ ColumnLayout {
         }
         SettingRow {
             visible: !jam.room
-            title: qsTr("Join a Jam")
+            title: Api.t("hub_jam_join")
             TextInputField {
                 id: invite
                 Layout.preferredWidth: 180
-                placeholder: qsTr("Invite code")
+                placeholder: Api.t("hub_jam_invite_code")
             }
             TextButton {
                 kind: "tonal"
-                text: qsTr("Join")
+                text: Api.t("hub_jam_join")
                 disabled: !invite.text.trim()
                 onClicked: Api.call("JamJoin", { inviteCode: invite.text.trim() }, () => {
                     invite.text = ""
@@ -109,6 +110,7 @@ ColumnLayout {
         Repeater {
             model: jam.room && jam.room.playback && jam.room.playback.queue ? jam.room.playback.queue : []
             delegate: SettingRow {
+                id: entry
                 required property var modelData
                 required property int index
                 readonly property bool current: !!jam.room && !!jam.room.playback && index === jam.room.playback.currentIndex
@@ -119,20 +121,20 @@ ColumnLayout {
                     icon: "play"
                     size: 36
                     tip: Api.t("play")
-                    onClicked: Api.call("JamSetPlayback", { currentIndex: index, playing: true, positionMs: 0 }, () => Hub.loadJam())
+                    onClicked: Api.call("JamSetPlayback", { currentIndex: entry.index, playing: true, positionMs: 0 }, () => Hub.loadJam())
                 }
                 IconButton {
                     visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
                     icon: "close"
                     size: 36
                     tip: Api.t("remove")
-                    onClicked: Api.call("JamRemoveTrack", { entryId: modelData.entryId }, () => Hub.loadJam())
+                    onClicked: Api.call("JamRemoveTrack", { entryId: entry.modelData.entryId }, () => Hub.loadJam())
                 }
             }
         }
         SettingRow {
             visible: !!jam.room && (jam.room.isHost || jam.room.policy !== "JAM_CONTROL_POLICY_HOST_ONLY")
-            title: qsTr("Add the song that's playing")
+            title: Api.t("hub_jam_add_current")
             TextButton {
                 kind: "tonal"
                 icon: "add"

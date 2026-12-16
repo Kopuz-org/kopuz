@@ -92,8 +92,7 @@ QtObject {
             qsTr("Look"), Api.t("lyrics_depth_blur"), Api.t("lyrics_depth_blur_strength")
         ],
         advanced: [
-            qsTr("Remote access"), qsTr("Address"), qsTr("Kopuz Hub"), Api.t("server"),
-            qsTr("Sync favorites and playlists"), qsTr("Allow remote control from other devices"), Api.t("logs"),
+            qsTr("Remote access"), qsTr("Address"), Api.t("logs"),
             Api.t("enable_tracing"), Api.t("open_logs_folder"), Api.t("export_logs"), Api.t("track_version"),
             Api.t("daemon_version"), qsTr("Running for")
         ],
@@ -109,8 +108,9 @@ QtObject {
         sources: Store.activeSource ? [qsTr("Service"), qsTr("Status"),
             Store.activeSource.capabilities?.uploads && Api.t("upload_music"),
             !Store.activeSource.permanent && qsTr("Remove this source")] : [],
-        account: [qsTr("Kopuz Hub"), Hub.signedIn && Api.t("hub_passkeys"), Hub.signedIn && qsTr("Sync"),
-            Hub.signedIn && qsTr("Account key"), Hub.signedIn && Api.t("hub_devices")]
+        account: [Api.t("hub_account"), Api.t("hub_server_url"), Api.t("hub_sync_enabled"),
+            Api.t("hub_remote_control_enabled"), Hub.signedIn && !Hub.isPublic && Api.t("hub_passkeys"),
+            Hub.signedIn && Api.t("hub_key_title"), Hub.signedIn && Api.t("hub_devices")]
     })
 
     readonly property var entries: {
