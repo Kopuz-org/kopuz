@@ -449,9 +449,52 @@ private struct QueueRow: View {
     }
 }
 
-/// Lyrics the way Music sets them: large bold lines, the current one bright and every other one
-/// dimmed and softened. Synced lyrics follow the playhead and a click on a line seeks there;
-/// plain lyrics read as one block of the same type.
+extension Kopuz_V1_Lyrics {
+    var plainLines: [(text: String, reading: String)] {
+        plain.components(separatedBy: "\n").enumerated().map { index, text in
+            (text, plainRomanized.indices.contains(index) ? plainRomanized[index] : "")
+        }
+    }
+
+    /// The wire references singers by index. Insert pauses only between complete
+    /// vocal groups and translate the backing lines' parent indices with them.
+    mutating func insertInterludes() {
+        var lines: [Kopuz_V1_LyricLine] = []
+        var positions: [UInt32] = []
+        var end: UInt64 = 0
+        for line in synced {
+            if !line.background, line.startMs >= end, line.startMs - end >= 5000 {
+                lines.append(.with { $0.startMs = end; $0.endMs = line.startMs })
+            }
+            positions.append(UInt32(lines.count))
+            lines.append(line)
+            let estimate = line.hasEndMs ? line.endMs : line.chunks.last.map { $0.startMs &+ 600 } ?? (line.startMs &+ 7000)
+            end = max(line.background ? end : line.startMs, estimate)
+        }
+        for index in lines.indices where lines[index].hasParentLineIndex {
+            let parent = Int(lines[index].parentLineIndex)
+            if positions.indices.contains(parent) { lines[index].parentLineIndex = positions[parent] }
+        }
+        synced = lines
+    }
+}
+
+private struct LyricsRequest: Equatable {
+    let key: String
+    let epoch: Int
+    let local: Bool
+    let words: Bool
+    let romanized: Bool
+
+    @MainActor static var current: Self? {
+        let daemon = Daemon.shared
+        guard daemon.connected, let key = daemon.track?.key else { return nil }
+        let config = Preferences.shared.config
+        return Self(key: key, epoch: daemon.queueEpoch, local: config.preferLocalLyrics,
+                    words: config.preferWordSyncedLyrics, romanized: config.romanizeLyrics)
+    }
+}
+
 struct LyricsPane: View {
     static func transitionDuration(for index: Int, in lines: [Kopuz_V1_LyricLine]) -> TimeInterval {
         guard lines.indices.contains(index + 1) else { return 0.35 }
@@ -463,39 +506,59 @@ struct LyricsPane: View {
     private var daemon: Daemon { .shared }
     var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
+    @AppStorage("lyrics.size") private var percent = 100.0
+    @State private var failure: String?
+    @State private var retry = 0
     @State private var loading = false
 
     /// The last song's lyrics, so a pane that opens shows them on its first frame and travels in
     /// with Now Playing or the inspector instead of popping in after the fetch.
-    @MainActor private static var cache: (key: String, lyrics: Kopuz_V1_Lyrics?)?
+    @MainActor private static var cache: (request: LyricsRequest, lyrics: Kopuz_V1_Lyrics)?
 
     init(large: Bool = false) {
         self.large = large
-        if let cache = Self.cache, cache.key == Daemon.shared.track?.key {
+        if let cache = Self.cache, cache.request == LyricsRequest.current {
             _lyrics = State(initialValue: cache.lyrics)
         }
     }
 
     var body: some View {
+        let request = LyricsRequest.current
+        let scale = CGFloat(min(300, max(80, percent))) / 100
         Group {
             if let lyrics, !lyrics.synced.isEmpty {
-                SyncedLyrics(lines: lyrics.synced, large: large)
+                SyncedLyrics(lines: lyrics.synced, large: large, scale: scale, words: request?.words == true)
                     .id(daemon.track?.key)
             } else if let lyrics, lyrics.hasPlain, !lyrics.plain.isEmpty {
                 ScrollView {
-                    Text(lyrics.plain)
-                        .font(LyricsType.font(large: large))
-                        .lineSpacing(large ? 12 : 8)
-                        .foregroundStyle(.primary.opacity(0.92))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, LyricsType.inset(large: large))
-                        .padding(.vertical, 36)
+                    let lines = lyrics.plainLines
+                    VStack(alignment: .leading, spacing: large ? 12 : 8) {
+                        ForEach(lines.indices, id: \.self) { index in
+                            let line = lines[index]
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(line.text)
+                                    .font(LyricsType.font(large: large, scale: scale))
+                                if !line.reading.isEmpty {
+                                    Text(line.reading)
+                                        .font(LyricsType.font(large: large, scale: scale * 0.6))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, LyricsType.inset(large: large))
+                    .padding(.vertical, 36)
                 }
                 .scrollIndicators(.never)
                 .lyricsEdgeFade()
+            } else if let failure {
+                ContentUnavailableView {
+                    Label("Couldn’t Load Lyrics", systemImage: "exclamationmark.triangle")
+                } description: { Text(failure) } actions: { Button("Retry") { retry += 1 } }
             } else if loading {
-                ProgressView()
+                ProgressView("Loading Lyrics…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
@@ -508,23 +571,35 @@ struct LyricsPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: daemon.track?.key) {
-            guard let key = daemon.track?.key, let api = daemon.api else {
-                lyrics = nil
-                return
-            }
-            if let cache = Self.cache, cache.key == key {
-                lyrics = cache.lyrics
-                return
-            }
-            lyrics = nil
-            loading = true
-            let fetched = try? await api.getLyrics(.with { $0.key = key })
-            loading = false
-            guard !Task.isCancelled else { return }
-            lyrics = fetched
-            if fetched != nil { Self.cache = (key, fetched) }
+        .task(id: Lookup(request: request, retry: retry)) { await load(request) }
+    }
+
+    private struct Lookup: Equatable {
+        let request: LyricsRequest?
+        let retry: Int
+    }
+
+    private func load(_ request: LyricsRequest?) async {
+        failure = nil
+        loading = false
+        guard let request, let api = daemon.api else { lyrics = nil; return }
+        if let cache = Self.cache, cache.request == request {
+            lyrics = cache.lyrics
+            return
         }
+        lyrics = nil
+        loading = true
+        do {
+            var fetched = try await api.getLyrics(.with { $0.key = request.key })
+            guard !Task.isCancelled, request == LyricsRequest.current else { return }
+            fetched.insertInterludes()
+            lyrics = fetched
+            Self.cache = (request, fetched)
+        } catch {
+            guard !Task.isCancelled, request == LyricsRequest.current else { return }
+            failure = Daemon.describe(error)
+        }
+        loading = false
     }
 }
 
@@ -537,8 +612,8 @@ private func lyricsInView(large: Bool) -> Bool {
 }
 
 private enum LyricsType {
-    static func font(large: Bool) -> Font {
-        .system(size: large ? 34 : 22, weight: .bold)
+    static func font(large: Bool, scale: CGFloat) -> Font {
+        .system(size: (large ? 34 : 22) * scale, weight: .bold)
     }
 
     static func inset(large: Bool) -> CGFloat {
@@ -569,6 +644,9 @@ private struct SyncedLyrics: View {
     private var daemon: Daemon { .shared }
     let lines: [Kopuz_V1_LyricLine]
     let large: Bool
+    let scale: CGFloat
+    let words: Bool
+    @Environment(\.artworkAccent) private var accent
     @State private var active: Int?
     /// Off until the column has scrolled to the current line, so it is never seen getting there.
     @State private var placed = false
@@ -591,18 +669,17 @@ private struct SyncedLyrics: View {
 
     private var inView: Bool { lyricsInView(large: large) }
 
-    /// The song opens on a gap long enough to show the waiting dots above the first line.
-    private var intro: Bool { (lines.first?.startMs ?? 0) >= 3000 }
-
-    init(lines: [Kopuz_V1_LyricLine], large: Bool) {
+    init(lines: [Kopuz_V1_LyricLine], large: Bool, scale: CGFloat, words: Bool) {
         self.lines = lines
         self.large = large
+        self.scale = scale
+        self.words = words
         _active = State(initialValue: line(at: Daemon.shared.position()))
     }
 
     private func line(at position: TimeInterval) -> Int? {
         let now = UInt64(max(0, position - delay) * 1000)
-        return lines.lastIndex { $0.startMs <= now } ?? (intro ? -1 : nil)
+        return lines.lastIndex { !$0.background && $0.startMs <= now }
     }
 
     var body: some View {
@@ -610,19 +687,13 @@ private struct SyncedLyrics: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: large ? 30 : 22) {
-                        if intro {
-                            LyricLineView(
-                                line: nil,
-                                large: large,
-                                style: style(-1),
-                                seek: { daemon.seek(to: 0) }
-                            )
-                            .id(-1)
-                        }
                         ForEach(lines.indices, id: \.self) { index in
                             LyricLineView(
                                 line: lines[index],
                                 large: large,
+                                scale: scale,
+                                words: words,
+                                accent: accent ?? .primary,
                                 style: style(index),
                                 delay: delay,
                                 seek: {
@@ -712,7 +783,10 @@ private struct SyncedLyrics: View {
         guard let active else {
             return .init(current: false, browsing: browsing, opacity: 0.42, blur: 0)
         }
-        if index == active { return .init(current: true, browsing: browsing, opacity: 1, blur: 0) }
+        let line = lines[index]
+        if index == active || (line.background && line.hasParentLineIndex && line.parentLineIndex == active) {
+            return .init(current: true, browsing: browsing, opacity: 1, blur: 0)
+        }
         let distance = abs(index - active)
         let passed = index < active
         let opacity = browsing ? (passed ? 0.5 : 0.6) : (passed ? 0.22 : max(0.42 - Double(distance - 1) * 0.04, 0.24))
@@ -819,9 +893,11 @@ private struct LyricLineView: View {
         var blur: CGFloat
     }
 
-    /// The line, or nil for the gap before the first one.
-    let line: Kopuz_V1_LyricLine?
+    let line: Kopuz_V1_LyricLine
     let large: Bool
+    let scale: CGFloat
+    let words: Bool
+    let accent: Color
     let style: Style
     var delay: TimeInterval = 0
     let seek: () -> Void
@@ -830,10 +906,11 @@ private struct LyricLineView: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let line, !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+        let size = line.background ? scale * 0.75 : scale
+        VStack(alignment: line.oppositeTurn ? .trailing : .leading, spacing: 4) {
+            if !line.text.trimmingCharacters(in: .whitespaces).isEmpty {
                 Group {
-                    if Preferences.shared.config.preferWordSyncedLyrics, !line.chunks.isEmpty {
+                    if words, !line.chunks.isEmpty {
                         // One view whether the line is current or not, so becoming current
                         // animates instead of swapping the text. Every frame while it is sung.
                         let sung = style.current
@@ -844,29 +921,46 @@ private struct LyricLineView: View {
                                 rightToLeft: layoutDirection == .rightToLeft,
                                 opacity: style.opacity
                             ))
+                            .foregroundStyle(sung ? accent : .primary)
                         }
                     } else {
                         Text(line.text).foregroundStyle(.primary.opacity(style.opacity))
                     }
                 }
-                .font(LyricsType.font(large: large))
+                .font(LyricsType.font(large: large, scale: size))
                 .lineSpacing(large ? 4 : 2)
                 if line.hasRomanized, !line.romanized.isEmpty {
                     Text(line.romanized)
                         .foregroundStyle(.primary.opacity(style.opacity))
-                        .font(large ? .title3.weight(.semibold) : .callout.weight(.semibold))
+                        .font(LyricsType.font(large: large, scale: size * 0.6))
                 }
             } else {
-                PulsingDots(large: large, active: style.current)
-                    .foregroundStyle(.primary.opacity(style.opacity))
+                HStack {
+                    Image(systemName: "music.note")
+                    if line.hasEndMs, line.endMs > line.startMs {
+                        let running = style.current && Daemon.shared.playing && lyricsInView(large: large)
+                        TimelineView(.animation(minimumInterval: 0.1, paused: !running)) { _ in
+                            let elapsed = style.current ? (Daemon.shared.position() - delay) * 1000 - Double(line.startMs) : 0
+                            let length = Double(line.endMs - line.startMs)
+                            ProgressView(value: min(1, max(0, elapsed / length)))
+                                .progressViewStyle(.linear).frame(width: large ? 150 : 96)
+                        }
+                    }
+                }
+                .opacity(style.opacity)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Instrumental")
             }
         }
+        .opacity(line.background ? 0.7 : 1)
+        .italic(line.oppositeTurn)
+        .multilineTextAlignment(line.oppositeTurn ? .trailing : .leading)
         .blur(radius: style.blur)
         // Inside the line-change animation so that, when both change at once, browsing's
         // timing wins: sharpening for reading has to start the moment the pointer arrives.
         .animation(reduceMotion ? nil : style.browsing ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3), value: style.browsing)
         .animation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.3), value: style)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: line.oppositeTurn ? .trailing : .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background {
@@ -882,34 +976,5 @@ private struct LyricLineView: View {
 
     private var reduceMotion: Bool {
         Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
-    }
-}
-
-/// Three dots that breathe while an instrumental gap plays, still when it is not the current one.
-private struct PulsingDots: View {
-    let large: Bool
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
-    var body: some View {
-        let size: CGFloat = large ? 12 : 9
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !pulsing)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: size * 0.7) {
-                ForEach(0..<3) { index in
-                    let phase = pulsing ? (sin(t * 3.2 - Double(index) * 0.7) + 1) / 2 : 1
-                    Circle()
-                        .frame(width: size, height: size)
-                        .opacity(0.45 + phase * 0.55)
-                        .scaleEffect(0.8 + phase * 0.25)
-                }
-            }
-        }
-        .frame(height: large ? 40 : 28, alignment: .leading)
-        .accessibilityLabel("Instrumental")
-    }
-
-    private var pulsing: Bool {
-        active && lyricsInView(large: large) && !(Preferences.shared.config.reduceAnimations || accessibilityReduceMotion)
     }
 }

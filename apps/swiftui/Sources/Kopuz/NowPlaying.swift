@@ -11,6 +11,7 @@ struct NowPlayingSettings: View {
     @AppStorage("sheet.left") private var sheetLeft = false
     @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
     @AppStorage("sheet.hero") private var hero = 0
+    @AppStorage("lyrics.size") private var lyricsSize = 100.0
 
     var body: some View {
         @Bindable var shell = Shell.shared
@@ -32,6 +33,12 @@ struct NowPlayingSettings: View {
             Picker("Queue style", selection: $classic) {
                 Text("Sections").tag(false)
                 Text("Classic").tag(true)
+            }
+            LabeledContent("Lyrics size") {
+                Slider(value: $lyricsSize, in: 80...300, step: 10)
+                    .accessibilityLabel("Lyrics size")
+                    .accessibilityValue(Text("\(Int(lyricsSize))%"))
+                Text("\(Int(lyricsSize))%").monospacedDigit().frame(width: 44, alignment: .trailing)
             }
             Picker("Backdrop", selection: $backdrop) {
                 ForEach(SheetBackdrop.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }

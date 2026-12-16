@@ -670,3 +670,28 @@ import SwiftUI
     #expect(contents.items.map(\.index) == [0, 1])
     #expect(contents.duration == 3000)
 }
+
+@Test func lyricGapsRespectBackingVocalsAndPreserveParentIndices() {
+    var lyrics = Kopuz_V1_Lyrics()
+    lyrics.synced = [
+        .with { $0.startMs = 5000; $0.endMs = 6000; $0.text = "A" },
+        .with { $0.startMs = 5500; $0.endMs = 8000; $0.background = true; $0.parentLineIndex = 0 },
+        .with { $0.startMs = 12999; $0.text = "B" },
+        .with { $0.startMs = 24999; $0.text = "C"; $0.oppositeTurn = true },
+        .with { $0.startMs = 25000; $0.background = true; $0.parentLineIndex = 3 },
+    ]
+    lyrics.insertInterludes()
+    #expect(lyrics.synced.map(\.startMs) == [0, 5000, 5500, 12999, 19999, 24999, 25000])
+    #expect(lyrics.synced[0].endMs == 5000)
+    #expect(lyrics.synced[2].parentLineIndex == 1)
+    #expect(lyrics.synced[5].oppositeTurn)
+    #expect(lyrics.synced[6].parentLineIndex == 5)
+}
+
+@Test func plainReadingsKeepBlankLinesAndTolerateShortLists() {
+    var lyrics = Kopuz_V1_Lyrics()
+    lyrics.plain = "あ\n\nえ\nお"
+    lyrics.plainRomanized = ["a", "", "e"]
+    #expect(lyrics.plainLines.map(\.text) == ["あ", "", "え", "お"])
+    #expect(lyrics.plainLines.map(\.reading) == ["a", "", "e", ""])
+}
