@@ -9,6 +9,10 @@ QtObject {
     function livePalette(path) { return liveJson }
     property string page: ""
     property string status: ""
+    property string phase: ""
+    property int attempt: 0
+    property int retries: 0
+    function retry() { ++retries }
     property string base: ""
     property bool connected: false
     signal received(string json)

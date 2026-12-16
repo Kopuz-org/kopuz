@@ -42,6 +42,7 @@ fn main() {
         return;
     };
     let code = unsafe { kopuz_exec(c"qrc:/qt/qml/Kopuz/qml/Main.qml".as_ptr(), payload.as_ptr()) };
+    daemon::pause_on_quit();
     std::process::exit(code);
 }
 

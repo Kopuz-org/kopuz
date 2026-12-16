@@ -339,6 +339,7 @@ ApplicationWindow {
 
     GridLayout {
         id: frame
+        enabled: Store.connected
         parent: scene
         width: parent.width / window.uiScale
         height: parent.height / window.uiScale
@@ -652,6 +653,7 @@ ApplicationWindow {
 
     Loader {
         id: full
+        enabled: Store.connected
         parent: scene
         anchors.fill: parent
         anchors.topMargin: Store.config.fullscreenUsePlayerBar && window.topPlayer ? (frame.height - contentArea.height) * window.uiScale : 0
@@ -783,6 +785,7 @@ ApplicationWindow {
     Loader {
         anchors.fill: parent
         z: 30
+        parent: scene
         active: window.setupOpen
         sourceComponent: Setup {
             step: window.setupStep
@@ -900,8 +903,10 @@ ApplicationWindow {
                 miniLoader.active = false
                 compactWindow.restore()
                 if (!window.visible) window.show()
-                window.raise()
-                window.requestActivate()
+                if (Store.connected) {
+                    window.raise()
+                    window.requestActivate()
+                }
             }
         }
     }
@@ -1112,73 +1117,9 @@ ApplicationWindow {
         ]
     }
 
-    Rectangle {
-        id: offline
+    ConnectionState {
+        parent: scene
         anchors.fill: parent
-        z: 30
-        color: Theme.surface
-        opacity: Store.connected ? 0 : 1
-        visible: opacity > 0
-        property bool stalled: false
-        property bool wasConnected: false
-        property bool copied: false
-        readonly property string reason: Daemon.base ? Daemon.status : Daemon.status || qsTr("Kopuz couldn't open its local endpoint.")
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }
-        Connections {
-            target: Store
-            function onConnectedChanged() {
-                offline.stalled = false
-                offline.copied = false
-                if (Store.connected)
-                    offline.wasConnected = true
-                else
-                    stall.restart()
-            }
-        }
-        Component.onCompleted: if (!Store.connected) stall.start()
-        Timer {
-            id: stall
-            interval: 8000
-            onTriggered: offline.stalled = !Store.connected
-        }
-        MouseArea { anchors.fill: parent; hoverEnabled: true }
-        ColumnLayout {
-            anchors.centerIn: parent
-            width: Math.min(460, parent.width - 48)
-            spacing: 18
-            Loading {
-                Layout.alignment: Qt.AlignHCenter
-                size: 64
-                visible: !offline.stalled
-            }
-            AppText {
-                Layout.fillWidth: true
-                visible: !offline.stalled
-                horizontalAlignment: Text.AlignHCenter
-                text: offline.wasConnected ? qsTr("Reconnecting to Kopuz…") : Daemon.status || qsTr("Starting Kopuz")
-                color: Theme.m3onSurfaceVariant
-                font.pixelSize: Theme.font.larger
-                wrapMode: Text.Wrap
-            }
-            EmptyState {
-                Layout.alignment: Qt.AlignHCenter
-                visible: offline.stalled
-                error: true
-                title: qsTr("Kopuz can't reach its background service")
-                detail: (offline.reason ? offline.reason + "\n\n" : "") + qsTr("It keeps trying on its own. If this lasts, quit any other Kopuz that is running, or start kopuzd yourself to see why it stops.")
-                actionLabel: offline.copied ? qsTr("Copied") : qsTr("Copy Details")
-                onAction: {
-                    Nav.copy([
-                        "Kopuz for Qt",
-                        "platform: " + Qt.platform.os,
-                        "endpoint: " + (Daemon.base ? "open" : "closed"),
-                        "was connected: " + offline.wasConnected,
-                        "status: " + (Daemon.status || "(none)"),
-                        "at: " + new Date().toISOString()
-                    ].join("\n"))
-                    offline.copied = true
-                }
-            }
-        }
+        z: 40
     }
 }

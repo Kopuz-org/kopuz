@@ -1,4 +1,7 @@
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tokio::time::timeout;
 
 use cxx_qt::{CxxQtThread, Threading as _};
 use cxx_qt_lib::{QByteArray, QString};
@@ -21,9 +24,14 @@ pub mod qobject {
         #[qml_singleton]
         #[qproperty(bool, connected)]
         #[qproperty(QString, status)]
+        #[qproperty(QString, phase)]
+        #[qproperty(i32, attempt)]
         #[qproperty(QString, base)]
         #[qproperty(QString, page)]
         type Daemon = super::DaemonRust;
+
+        #[qinvokable]
+        fn retry(self: &Daemon);
 
         #[qsignal]
         fn received(self: Pin<&mut Daemon>, json: QString);
@@ -95,6 +103,8 @@ pub mod qobject {
 pub struct DaemonRust {
     connected: bool,
     status: QString,
+    phase: QString,
+    attempt: i32,
     base: QString,
     page: QString,
 }
@@ -103,8 +113,13 @@ impl cxx_qt::Initialize for qobject::Daemon {
     fn initialize(mut self: Pin<&mut Self>) {
         self.as_mut()
             .set_page(QString::from(crate::launch::current().page.as_str()));
-        let Some(link) = link() else {
-            return;
+        let link = match crate::link::endpoint() {
+            Ok(link) => link,
+            Err(reason) => {
+                self.as_mut().set_status(QString::from(reason));
+                self.as_mut().set_phase(QString::from("fatal"));
+                return;
+            }
         };
         let thread = self.qt_thread();
         link.runtime.spawn(async move {
@@ -113,7 +128,10 @@ impl cxx_qt::Initialize for qobject::Daemon {
                     let base = QString::from(base);
                     queue(&thread, move |mut daemon| daemon.as_mut().set_base(base));
                 }
-                Err(error) => tracing::error!(%error, "could not open the local endpoint"),
+                Err(error) => {
+                    report(&thread, "fatal", &error.to_string(), 0);
+                    return;
+                }
             }
             follow(link, thread).await;
         });
@@ -129,29 +147,90 @@ fn queue(
     }
 }
 
-async fn follow(link: &'static Link, thread: CxxQtThread<qobject::Daemon>) {
-    loop {
-        let answers = || async { link.call("GetStatus", "{}").await.is_ok() };
-        if link.managed
-            && let client::Address::Socket(socket) = &link.address
-            && let Err(reason) = client::launch::start(socket.clone(), answers).await
-        {
-            report(&thread, false, &reason);
-            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-            continue;
+static RETRY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+static OWNED: AtomicBool = AtomicBool::new(false);
+const PROBE: Duration = Duration::from_secs(3);
+
+pub(crate) fn pause_on_quit() {
+    if OWNED.load(Ordering::Acquire)
+        && let Some(link) = link()
+    {
+        link.runtime.block_on(async {
+            let _ = timeout(Duration::from_secs(1), link.call("Pause", "{}")).await;
+        });
+    }
+}
+
+fn protocol(status: &str) -> &'static str {
+    let revision = serde_json::from_str::<serde_json::Value>(status)
+        .ok()
+        .and_then(|value| value["protoRevision"].as_u64())
+        .unwrap_or_default();
+    match revision.cmp(&u64::from(api::WIRE_REVISION)) {
+        std::cmp::Ordering::Less => "daemon_older",
+        std::cmp::Ordering::Greater => "daemon_newer",
+        std::cmp::Ordering::Equal => "connected",
+    }
+}
+
+async fn probe(link: &Link) -> Result<String, String> {
+    timeout(PROBE, link.call("GetStatus", "{}"))
+        .await
+        .map_err(|_| i18n::t("daemon_not_answering"))?
+        .map_err(|failure| failure.message)
+}
+
+type Thread = CxxQtThread<qobject::Daemon>;
+
+async fn connect(link: &Link, thread: &Thread, attempt: i32) -> Result<(), (&'static str, String)> {
+    let mut status = probe(link).await;
+    if status.is_err()
+        && link.managed
+        && let client::Address::Socket(socket) = &link.address
+    {
+        if client::launch::socket_taken(socket) {
+            return Err(("blocked", i18n::t("daemon_not_answering")));
         }
-        let mut events = match link.stream("Subscribe", "{}").await {
-            Ok(events) => events,
-            Err(failure) => {
-                report(&thread, false, &failure.message);
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                continue;
-            }
-        };
-        report(&thread, true, "");
-        while let Some(envelope) = events.next().await {
-            match envelope {
-                Ok(envelope) => {
+        report(thread, "starting", "", attempt);
+        client::launch::start(socket.clone(), || async { probe(link).await.is_ok() })
+            .await
+            .map_err(|reason| ("failed", reason))?;
+        OWNED.store(true, Ordering::Release);
+        status = probe(link).await;
+    }
+    let status = status.map_err(|reason| ("failed", reason))?;
+    let phase = protocol(&status);
+    if phase != "connected" {
+        return Err((phase, String::new()));
+    }
+    Ok(())
+}
+
+async fn follow(link: &'static Link, thread: Thread) {
+    let mut attempt: i32 = 0;
+    loop {
+        attempt = attempt.saturating_add(1);
+        let result = async {
+            connect(link, &thread, attempt).await?;
+            timeout(PROBE, link.stream("Subscribe", "{}"))
+                .await
+                .map_err(|_| ("blocked", i18n::t("daemon_not_answering")))?
+                .map_err(|failure| ("failed", failure.message))
+        }
+        .await;
+        match result {
+            Ok(mut events) => {
+                attempt = 0;
+                report(&thread, "connected", "", attempt);
+                let mut reason = i18n::t("daemon_unreachable");
+                while let Some(envelope) = events.next().await {
+                    let envelope = match envelope {
+                        Ok(envelope) => envelope,
+                        Err(status) => {
+                            reason = status.message().to_owned();
+                            break;
+                        }
+                    };
                     let Some(event) = envelope.get_field_by_name("event") else {
                         continue;
                     };
@@ -161,26 +240,33 @@ async fn follow(link: &'static Link, thread: CxxQtThread<qobject::Daemon>) {
                     let json = QString::from(to_json(event));
                     queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
-                Err(status) => {
-                    tracing::debug!(%status, "the event stream ended");
-                    break;
-                }
+                OWNED.store(false, Ordering::Release);
+                report(&thread, "failed", &reason, attempt);
             }
+            Err((phase, reason)) => report(&thread, phase, &reason, attempt),
         }
-        report(&thread, false, "kopuzd closed the connection");
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        tokio::select! {
+            () = RETRY.notified() => {}
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
     }
 }
 
-fn report(thread: &CxxQtThread<qobject::Daemon>, connected: bool, status: &str) {
-    let status = QString::from(status);
+fn report(thread: &Thread, phase: &'static str, reason: &str, attempt: i32) {
+    let reason = QString::from(reason);
     queue(thread, move |mut daemon| {
-        daemon.as_mut().set_connected(connected);
-        daemon.as_mut().set_status(status);
+        daemon.as_mut().set_status(reason);
+        daemon.as_mut().set_attempt(attempt);
+        daemon.as_mut().set_phase(QString::from(phase));
+        daemon.as_mut().set_connected(phase == "connected");
     });
 }
 
 impl qobject::Daemon {
+    fn retry(&self) {
+        RETRY.notify_one();
+    }
+
     fn notify_track(&self, title: &QString, artist: &QString) {
         let Some(link) = link() else { return };
         let (title, artist) = (title.to_string(), artist.to_string());
@@ -324,5 +410,21 @@ impl qobject::Daemon {
             })
             .collect();
         QString::from(i18n::t_with(&key, &values))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mismatch_names_the_peer_to_update() {
+        for (revision, expected) in [
+            (0, "daemon_older"),
+            (api::WIRE_REVISION, "connected"),
+            (api::WIRE_REVISION + 1, "daemon_newer"),
+        ] {
+            let status = serde_json::json!({ "protoRevision": revision });
+            assert_eq!(super::protocol(&status.to_string()), expected);
+        }
+        assert_eq!(super::protocol("{}"), "daemon_older");
     }
 }

@@ -56,28 +56,29 @@ pub fn socket() -> Option<PathBuf> {
 }
 
 pub fn link() -> Option<&'static Link> {
-    static LINK: OnceLock<Option<Link>> = OnceLock::new();
+    endpoint().ok()
+}
+
+pub fn endpoint() -> Result<&'static Link, &'static str> {
+    static LINK: OnceLock<Result<Link, String>> = OnceLock::new();
     LINK.get_or_init(|| {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(4)
             .enable_all()
             .build()
-            .inspect_err(|error| tracing::error!(%error, "could not start the client runtime"))
-            .ok()?;
+            .map_err(|error| error.to_string())?;
         let _context = runtime.enter();
         let pool = DescriptorPool::decode(proto::FILE_DESCRIPTOR_SET)
-            .inspect_err(
-                |error| tracing::error!(%error, "the contract's descriptors do not decode"),
-            )
-            .ok()?;
-        let service = pool.get_service_by_name(SERVICE)?;
+            .map_err(|error| error.to_string())?;
+        let service = pool
+            .get_service_by_name(SERVICE)
+            .ok_or_else(|| SERVICE.to_owned())?;
         let (channel, address, managed) = if let Ok(host) = std::env::var("KOPUZ_DAEMON_ADDR") {
             let endpoint = Endpoint::from_shared(format!("http://{host}"))
-                .inspect_err(|_| tracing::error!("invalid daemon address"))
-                .ok()?;
+                .map_err(|error| error.to_string())?;
             (endpoint.connect_lazy(), client::Address::Tcp(host), false)
         } else {
-            let path = socket()?;
+            let path = socket().ok_or_else(|| i18n::t("daemon_unreachable"))?;
             let managed = std::env::var_os("KOPUZ_SOCKET").is_none();
             (
                 channel(path.clone()),
@@ -85,7 +86,7 @@ pub fn link() -> Option<&'static Link> {
                 managed,
             )
         };
-        Some(Link {
+        Ok(Link {
             channel,
             runtime,
             address,
@@ -94,6 +95,7 @@ pub fn link() -> Option<&'static Link> {
         })
     })
     .as_ref()
+    .map_err(String::as_str)
 }
 
 fn channel(path: PathBuf) -> Channel {
