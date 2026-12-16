@@ -2,12 +2,36 @@ import KopuzProto
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum TrackShortcut: Equatable {
+    case selectAll, clear, play, playNext, enqueue, favorite, delete
+
+    init?(_ key: KeyEquivalent, modifiers: EventModifiers) {
+        let flags = modifiers.intersection([.command, .control, .shift, .option])
+        switch (key, flags) {
+        case ("a", .command), ("a", .control): self = .selectAll
+        case (.escape, []): self = .clear
+        case (.return, []): self = .play
+        case (.return, .shift): self = .playNext
+        case (.return, .command), (.return, .control): self = .enqueue
+        case ("d", .command), ("d", .control): self = .favorite
+        case (.delete, []), (.deleteForward, []): self = .delete
+        default: return nil
+        }
+    }
+}
+
 /// Positions distinguish repeated occurrences of a song in one playlist.
 struct RowSelection: Equatable {
     private(set) var picked = IndexSet()
     private var anchor: Int?
     private var base = IndexSet()
     var cursor: Int?
+
+    func movableRow(by step: Int, count: Int) -> Int? {
+        guard picked.count <= 1, let row = picked.first ?? cursor, (0..<count).contains(row),
+              (0..<count).contains(row + step) else { return nil }
+        return row
+    }
 
     mutating func clear() {
         picked = []
@@ -245,49 +269,59 @@ private struct TrackSelection: ViewModifier {
         guard !tracks.isEmpty else { return .ignored }
         let flags = press.modifiers
         let index = selection.cursor ?? 0
-        let indexes = selection.picked.isEmpty ? IndexSet(integer: index) : selection.picked
-        let command = flags.contains(.command) || flags.contains(.control)
-        switch press.key {
-        case .escape where !selection.picked.isEmpty:
-            selection.clear()
-        case "a" where command:
-            selectAll()
-        case .upArrow, .downArrow:
-            guard !command else { return .ignored }
+        if press.key == .upArrow || press.key == .downArrow {
+            guard flags.intersection([.command, .control]).isEmpty else { return .ignored }
             let step = press.key == .downArrow ? 1 : -1
-            let target = selection.cursor == nil ? 0 : min(max(index + step, 0), tracks.count - 1)
             if flags.contains(.option) {
-                guard let move, selection.cursor != nil, indexes.count == 1, target != index else { return .ignored }
+                guard let move, let row = selection.movableRow(by: step, count: tracks.count) else { return .ignored }
                 selection.clear()
-                move(index, target)
-            } else if flags.contains(.shift) {
-                if selection.picked.isEmpty { selection.pick(index, extending: false) }
-                selection.pick(target, extending: true)
-            }
-            selection.cursor = target
-            scroll(target)
-            return .handled
-        case .return:
-            if command || flags.contains(.shift) {
-                daemon.enqueue(songs(indexes), next: !command)
-                selection.clear()
-            } else if selection.picked.isEmpty {
-                play(index)
+                selection.cursor = row + step
+                move(row, row + step)
+                scroll(row + step)
             } else {
-                selection.pick(index, extending: false)
+                let target = selection.cursor == nil ? 0 : min(max(index + step, 0), tracks.count - 1)
+                if flags.contains(.shift) {
+                    if selection.picked.isEmpty { selection.pick(index, extending: false) }
+                    selection.pick(target, extending: true)
+                }
+                selection.cursor = target
+                scroll(target)
             }
-        case "d" where command:
+            return .handled
+        }
+        guard press.phase == .down, let shortcut = TrackShortcut(press.key, modifiers: flags) else { return .ignored }
+        let indexes = selection.picked.isEmpty ? IndexSet(integer: index) : selection.picked
+        switch shortcut {
+        case .clear:
+            guard !selection.picked.isEmpty else { return .ignored }
+            selection.clear()
+        case .selectAll:
+            selectAll()
+        case .play:
+            play(index)
+        case .playNext, .enqueue:
+            daemon.enqueue(songs(indexes), next: shortcut == .playNext)
+            selection.clear()
+        case .favorite:
             let keys = Set(songs(indexes).map(\.key))
             let favorite = !keys.allSatisfy { daemon.isFavorite($0) }
             for key in keys { daemon.setFavorite(key, favorite) }
             selection.clear()
-        case .delete, .deleteForward:
-            if let remove { remove(indexes) }
-            else if deletable && daemon.capabilities.deleteFromDisk { daemon.confirmDelete(songs(indexes)) }
-            else { return .ignored }
+        case .delete:
+            guard selection.cursor != nil || !selection.picked.isEmpty else { return .ignored }
+            if let remove {
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Remove \(counted(indexes.count, "song")) from the playlist?")
+                alert.informativeText = String(localized: "The files will stay in your library.")
+                alert.addButton(withTitle: String(localized: "Remove"))
+                alert.addButton(withTitle: String(localized: "Cancel"))
+                alert.buttons.first?.hasDestructiveAction = true
+                guard alert.runModal() == .alertFirstButtonReturn else { return .handled }
+                remove(indexes)
+            } else if deletable && daemon.capabilities.deleteFromDisk {
+                daemon.confirmDelete(songs(indexes))
+            } else { return .ignored }
             selection.clear()
-        default:
-            return .ignored
         }
         return .handled
     }

@@ -461,6 +461,36 @@ import SwiftUI
     #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
 }
 
+@Test func trackShortcutsRequireExactModifiers() {
+    #expect(TrackShortcut(.return, modifiers: []) == .play)
+    #expect(TrackShortcut(.return, modifiers: .shift) == .playNext)
+    #expect(TrackShortcut(.escape, modifiers: []) == .clear)
+    #expect(TrackShortcut(.delete, modifiers: []) == .delete)
+    #expect(TrackShortcut(.deleteForward, modifiers: []) == .delete)
+    #expect(TrackShortcut(.delete, modifiers: .command) == nil)
+    #expect(TrackShortcut(.return, modifiers: [.control, .shift]) == nil)
+    #expect(TrackShortcut("d", modifiers: []) == nil)
+    for modifier in [EventModifiers.control, .command] {
+        #expect(TrackShortcut(.return, modifiers: modifier) == .enqueue)
+        #expect(TrackShortcut("a", modifiers: modifier) == .selectAll)
+        #expect(TrackShortcut("d", modifiers: modifier) == .favorite)
+    }
+}
+
+@Test func optionArrowMovesOnlyOneRowWithinThePlaylist() {
+    var selection = RowSelection()
+    #expect(selection.movableRow(by: 1, count: 3) == nil)
+    selection.cursor = 0
+    #expect(selection.movableRow(by: -1, count: 3) == nil)
+    #expect(selection.movableRow(by: 1, count: 3) == 0)
+    selection.pick(2, extending: false)
+    selection.cursor = 0
+    #expect(selection.movableRow(by: -1, count: 3) == 2)
+    #expect(selection.movableRow(by: 1, count: 3) == nil)
+    selection.pick(1, extending: false)
+    #expect(selection.movableRow(by: 1, count: 3) == nil)
+}
+
 @Test func selectionReplacesOnlyTheExtendedRange() {
     var selection = RowSelection()
     selection.pick(0, extending: false)

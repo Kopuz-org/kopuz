@@ -152,6 +152,7 @@ struct LibraryGridPage: View {
     @State private var retry = 0
     @State private var selection = RowSelection()
     @State private var gridColumns = 4
+    @State private var compactControls = true
     @State private var typed = ""
     @State private var lastTyped = ContinuousClock.now
     @FocusState private var focused: Bool
@@ -189,6 +190,8 @@ struct LibraryGridPage: View {
                 header
                 LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
                 controls(proxy)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
                 if let error {
                     ContentUnavailableView {
                         Label("Couldn’t Load Library", systemImage: "exclamationmark.triangle")
@@ -230,42 +233,69 @@ struct LibraryGridPage: View {
             if let folder {
                 MoreActionsMenu { FolderMenu(folder: folder) }
             } else if facet == .playlists, folderID == nil {
-                if daemon.capabilities.folders {
-                    Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
-                }
-                if daemon.capabilities.playlists != .none {
-                    Button("New Playlist…", systemImage: "plus") { Shell.shared.prompt = .newPlaylist([]) }
-                    Button("Import Playlist…", systemImage: "square.and.arrow.down") { Shell.shared.importingPlaylist = true }
+                if compactControls {
+                    playlistActions.labelStyle(.iconOnly)
+                } else {
+                    playlistActions
                 }
             }
         }
     }
 
+    @ViewBuilder private var playlistActions: some View {
+        if daemon.capabilities.folders {
+            Button("New Folder…", systemImage: "folder.badge.plus") { daemon.newFolder() }
+                .help("New Folder…")
+        }
+        if daemon.capabilities.playlists != .none {
+            Button("New Playlist…", systemImage: "plus") { Shell.shared.prompt = .newPlaylist([]) }
+                .help("New Playlist…")
+            Button("Import Playlist…", systemImage: "square.and.arrow.down") { Shell.shared.importingPlaylist = true }
+                .help("Import Playlist…")
+        }
+    }
+
     private func controls(_ proxy: ScrollViewProxy) -> some View {
         HStack {
-            if let cards { Text(counted(cards.count, facet.noun)).foregroundStyle(.secondary) }
+            if let cards { Text(counted(cards.count, facet.noun)).foregroundStyle(.secondary).lineLimit(1) }
             Spacer()
             if !letters.isEmpty {
-                Menu("Jump to Letter", systemImage: "textformat.abc") {
+                let jumpMenu = Menu("Jump to Letter", systemImage: "textformat.abc") {
                     ForEach(letters, id: \.letter) { item in
                         Button(item.letter) { jump(Int(item.offset), proxy: proxy, anchor: .top) }
                     }
                 }.fixedSize()
+                if compactControls {
+                    jumpMenu.labelStyle(.iconOnly).help("Jump to Letter")
+                } else {
+                    jumpMenu
+                }
             }
             if folderID == nil {
                 LibraryRefresh(playlists: facet == .playlists)
-                Picker("Sort By", selection: $sort) {
-                    ForEach(facet.sorting, id: \.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().fixedSize()
-                Button(descending ? "Descending" : "Ascending", systemImage: descending ? "arrow.down" : "arrow.up") {
-                    descending.toggle()
-                }.labelStyle(.iconOnly)
+                if !compactControls {
+                    sortPicker.labelsHidden().fixedSize()
+                    Button(descending ? "Descending" : "Ascending", systemImage: descending ? "arrow.down" : "arrow.up") {
+                        descending.toggle()
+                    }.labelStyle(.iconOnly)
+                }
             }
             Menu("View", systemImage: "slider.horizontal.3") {
+                if compactControls, folderID == nil {
+                    sortPicker
+                    Toggle("Descending", isOn: $descending)
+                    Divider()
+                }
                 GridOptions(list: $list, size: $size)
-            }.labelStyle(.iconOnly).fixedSize()
+            }.labelStyle(.iconOnly).fixedSize().help("View Options")
         }
         .padding(.horizontal, 28).padding(.vertical, 8)
+    }
+
+    private var sortPicker: some View {
+        Picker("Sort By", selection: $sort) {
+            ForEach(facet.sorting, id: \.self) { Text($0.rawValue).tag($0) }
+        }
     }
 
     private func grid(_ cards: [LibraryCard], proxy: ScrollViewProxy) -> some View {
@@ -373,8 +403,8 @@ struct LibraryGridPage: View {
 
     private func handle(_ key: KeyPress, cards: [LibraryCard], proxy: ScrollViewProxy) -> KeyPress.Result {
         let cursor = selection.cursor ?? 0
-        if key.modifiers.contains(.command) {
-            guard key.key == "a" else { return .ignored }
+        if !key.modifiers.intersection([.command, .control]).isEmpty {
+            guard TrackShortcut(key.key, modifiers: key.modifiers) == .selectAll else { return .ignored }
             selection.selectAll(cards.count)
             return .handled
         }

@@ -295,21 +295,24 @@ struct SongsTable: View {
         } primaryAction: { indexes in
             if let index = indexes.min() { play(window, row: index) }
         }
-        .onKeyPress(.escape) {
-            guard !selection.isEmpty else { return .ignored }
-            selection.removeAll()
-            return .handled
-        }
-        .onKeyPress(keys: [.return], phases: .down) { key in
-            guard !selection.isEmpty, !key.modifiers.intersection([.command, .control, .shift]).isEmpty else { return .ignored }
-            perform(selected, window: window) { daemon.enqueue($0, next: key.modifiers.contains(.shift)) }
-            return .handled
-        }
-        .onKeyPress(keys: ["d"], phases: .down) { key in
-            guard !selection.isEmpty, key.modifiers.contains(.command) else { return .ignored }
-            perform(selected, window: window) { tracks in
-                let liked = tracks.allSatisfy { favorites.contains($0.key) }
-                for track in tracks { daemon.setFavorite(track.key, !liked) }
+        .onKeyPress(phases: .down) { key in
+            guard let shortcut = TrackShortcut(key.key, modifiers: key.modifiers) else { return .ignored }
+            guard !selected.isEmpty || shortcut == .selectAll else { return .ignored }
+            switch shortcut {
+            case .selectAll: selection = Set(0..<window.total)
+            case .clear: selection.removeAll()
+            case .play:
+                if let index = selected.min() { play(window, row: index) }
+            case .playNext, .enqueue:
+                perform(selected, window: window) { daemon.enqueue($0, next: shortcut == .playNext) }
+            case .favorite:
+                perform(selected, window: window) { tracks in
+                    let liked = tracks.allSatisfy { favorites.contains($0.key) }
+                    for track in tracks { daemon.setFavorite(track.key, !liked) }
+                }
+            case .delete:
+                guard daemon.capabilities.deleteFromDisk else { return .ignored }
+                perform(selected, window: window) { daemon.confirmDelete($0) }
             }
             return .handled
         }
