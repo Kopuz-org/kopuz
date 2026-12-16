@@ -1,7 +1,10 @@
+#include <QtCore/QEvent>
 #include <QtCore/QTranslator>
+#include <QtGui/QFontInfo>
 #include <QtGui/QIcon>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QStyle>
 
 extern "C" {
 char *kopuz_translate_text(const char *source);
@@ -11,6 +14,38 @@ void kopuz_free_string(char *ptr);
 namespace {
 
 QQmlApplicationEngine *g_engine = nullptr;
+
+class DesktopHints final : public QObject {
+public:
+    QVariantMap values() const
+    {
+        const QFont font = QApplication::font();
+        auto *style = QApplication::style();
+        return {
+            {"family", font.family()},
+            {"pixels", QFontInfo(font).pixelSize()},
+            {"spacing", style->pixelMetric(QStyle::PM_LayoutVerticalSpacing)},
+            {"animations", style->styleHint(QStyle::SH_Widget_Animation_Duration) != 0},
+            {"session", qEnvironmentVariable("XDG_CURRENT_DESKTOP",
+                                             qEnvironmentVariable("XDG_SESSION_DESKTOP"))}
+        };
+    }
+
+    bool eventFilter(QObject *window, QEvent *event) override
+    {
+        switch (event->type()) {
+        case QEvent::ApplicationFontChange:
+        case QEvent::ApplicationPaletteChange:
+        case QEvent::ThemeChange:
+        case QEvent::StyleChange:
+            window->setProperty("desktopHints", values());
+            break;
+        default:
+            break;
+        }
+        return false;
+    }
+};
 
 class KopuzTranslator final : public QTranslator {
 public:
@@ -58,11 +93,14 @@ extern "C" int kopuz_exec(const char *url)
     app.installTranslator(&translator);
     QQmlApplicationEngine engine;
     g_engine = &engine;
+    DesktopHints hints;
+    engine.setInitialProperties({{"desktopHints", hints.values()}});
     engine.load(QUrl(QString::fromUtf8(url)));
     if (engine.rootObjects().isEmpty()) {
         g_engine = nullptr;
         return 1;
     }
+    engine.rootObjects().first()->installEventFilter(&hints);
     int code = app.exec();
     g_engine = nullptr;
     return code;

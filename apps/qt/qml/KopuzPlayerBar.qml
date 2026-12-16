@@ -16,6 +16,8 @@ Rectangle {
         color: Theme.outlineVariant
     }
 
+    CoverGlow {}
+
     Item {
         id: trackInfo
         anchors.left: parent.left

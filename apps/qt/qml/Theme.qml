@@ -1,4 +1,5 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 import QtQuick
 import Kopuz
 
@@ -7,45 +8,64 @@ Item {
     visible: false
 
     readonly property bool material: forced ? forced === "material" : Store.config.uiStyle === "UI_STYLE_MATERIAL3"
-    readonly property bool backdrop: !material && (!!Store.config.coverArtBackground || !!Store.config.customBackgroundPath)
     property string forced: ""
-    readonly property string materialFont: {
-        const families = Qt.fontFamilies()
-        return ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"]
-            .find(name => families.includes(name)) || Qt.application.font.family
+    readonly property string themeName: Store.config.theme || "default"
+    readonly property string source: {
+        if (!Store.lockFor("theme") && UiPrefs.values.themeSource !== "style")
+            return UiPrefs.values.themeSource
+        if (themeName === "live")
+            return "live"
+        if (themeName === "album-art")
+            return "gradient"
+        if (themeName === "system")
+            return "cover"
+        return material && !Store.lockFor("theme") ? "cover" : "palette"
     }
-    readonly property string interfaceFont: material ? materialFont : UiPrefs.values.font || loadedFont.name || Qt.application.font.family
+    readonly property bool system: source === "desktop"
+    readonly property bool backdrop: source === "palette" && (!!Store.config.coverArtBackground || !!Store.config.customBackgroundPath)
+    readonly property var families: Qt.fontFamilies()
+    readonly property string materialFont: ["Roboto Flex", "Roboto", "Noto Sans", "Segoe UI", "Helvetica Neue", "DejaVu Sans"]
+        .find(name => families.includes(name)) || Desktop.family
+    readonly property string namedFont: families.find(name => name.toLowerCase() === UiPrefs.values.font.toLowerCase()) || ""
+    readonly property string interfaceFont: namedFont || loadedFont.name || (material && !system ? materialFont : Desktop.family)
 
     FontLoader {
         id: loadedFont
-        source: theme.material ? "" : Api.fileUrl(Store.config.customFontPath)
+        source: Api.fileUrl(Store.config.customFontPath)
         onStatusChanged: if (status === FontLoader.Error) Store.raise(Api.t("interface_font_load_failed"), "NOTICE_LEVEL_ERROR")
     }
 
-    readonly property string themeName: material ? "" : Store.config.theme || "default"
-    readonly property bool followsCover: material
-        ? UiPrefs.values.accent === "on" || (UiPrefs.values.accent === "sheet" && Nav.nowPlaying)
-        : themeName === "album-art" || themeName === "system"
+    readonly property string accentMode: UiPrefs.values.accent === "auto" ? (source === "cover" ? "on" : "off") : UiPrefs.values.accent
+    readonly property bool followsCover: accentMode === "on" || (accentMode === "sheet" && Nav.nowPlaying)
+    readonly property string livePath: Store.config.liveThemePath || ""
     property var liveColors: null
+    property string liveJson: ""
+    onLivePathChanged: {
+        liveJson = ""
+        liveColors = null
+        if (source === "live")
+            refreshPalette()
+    }
+    function refreshPalette() {
+        const json = Daemon.livePalette(livePath)
+        // The bridge distinguishes a missing file from a generator mid-write.
+        if (!json || json === liveJson)
+            return
+        liveJson = json
+        liveColors = JSON.parse(json)
+    }
     Timer {
-        interval: 1500
+        interval: 400
         repeat: true
         triggeredOnStart: true
-        running: theme.themeName === "live"
-        onTriggered: {
-            const json = Daemon.livePalette(Store.config.liveThemePath || "")
-            if (json) {
-                try {
-                    theme.liveColors = JSON.parse(json)
-                } catch (ignored) {
-                }
-            }
-        }
+        running: theme.source === "live"
+        onTriggered: theme.refreshPalette()
     }
 
     property bool easing: false
     readonly property bool still: !!Store.config.reduceAnimations || UiPrefs.values.motion === "off"
-    readonly property bool reduced: UiPrefs.values.motion === "reduced"
+    readonly property bool reduced: Desktop.reducedMotion || UiPrefs.values.motion === "reduced"
+    readonly property bool spatial: !still && !reduced
     Component.onCompleted: settle.start()
     Timer {
         id: settle
@@ -53,13 +73,42 @@ Item {
         onTriggered: theme.easing = true
     }
 
-    readonly property var artwork: followsCover && Store.track ? Store.track.artwork || null : null
-    property var coverScheme: null
-    // An empty scheme uses the Material role defaults below, including while artwork loads.
-    readonly property var scheme: coverScheme || (material ? ({}) : kopuzScheme(kopuzColors()))
+    readonly property bool gradient: source === "gradient"
+    readonly property string ambient: gradient ? "full" : accentMode === "on" ? UiPrefs.values.ambient : "off"
+    property color wash: ambient !== "off" && coverPalette ? coverPalette.source : "transparent"
+    Behavior on wash {
+        enabled: theme.spatial
+        ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
+    }
+    readonly property var artwork: (gradient || followsCover) && Store.track ? Store.track.artwork || null : null
+    property var coverPalette: null
+    readonly property var coverScheme: coverPalette ? (Desktop.dark ? coverPalette.dark : coverPalette.light) : null
+    readonly property var copper: JSON.parse(Daemon.copperPalette())
+    readonly property var scheme: {
+        if (source === "cover") {
+            if (coverScheme && legible(coverScheme))
+                return coverScheme
+            if (themeName === "system" || UiPrefs.values.themeSource === "cover")
+                return Desktop.dark ? copper.dark : copper.light
+            return Desktop.dark ? ({}) : Palettes.materialLight
+        }
+        if (gradient) {
+            const base = Palettes.named["default"]
+            return kopuzScheme(wash.a ? Object.assign({}, base, {
+                bg: tint(base.bg, wash, 0.06), raised: tint(base.raised, wash, 0.1)
+            }) : base)
+        }
+        if (system)
+            return desktopScheme(Desktop.colors, Desktop.dark)
+        return kopuzScheme(source === "live" ? Palettes.merge(liveColors) : Palettes.get(themeName))
+    }
     onArtworkChanged: {
-        coverScheme = null
-        paletteDelay.restart()
+        if (artwork)
+            paletteDelay.restart()
+        else {
+            paletteDelay.stop()
+            coverPalette = null
+        }
     }
     Timer {
         id: paletteDelay
@@ -69,18 +118,28 @@ Item {
             if (ref)
                 Api.palette(ref, palette => {
                     if (theme.artwork === ref)
-                        theme.coverScheme = theme.legible(palette.dark) ? palette.dark : null
+                        theme.coverPalette = palette
                 })
         }
     }
 
-    function kopuzColors() {
-        if (themeName === "live" && liveColors)
-            return Object.assign({}, Palettes.named["default"], liveColors)
-        const custom = (Store.config.customThemes || {})[themeName]
-        if (custom && custom.vars && custom.vars.bg)
-            return Object.assign({}, Palettes.named["default"], custom.vars)
-        return Palettes.named[themeName] || Palettes.named["default"]
+    function desktopScheme(palette, dark) {
+        // A portal may supply the preference without a matching platform palette.
+        const matched = (palette.window.hslLightness < 0.5) === dark
+        const base = Palettes.named[dark ? "default" : "default-light"]
+        const bg = matched ? palette.window : base.bg
+        const ink = matched ? palette.windowText : base.text
+        const raised = matched ? palette.base : base.raised
+        const accent = palette.accent.a ? palette.accent : palette.highlight
+        const selection = mix(bg, accent, dark ? 0.30 : 0.16)
+        const result = kopuzScheme({
+            bg, raised, text: ink, accent, "accent-alt": accent,
+            "text-muted": mix(bg, ink, 0.72), "accent-deep": selection, "accent-soft": ink,
+            surface: mix(bg, ink, 0.55), highlight: accent, "highlight-dark": selection, danger: base.danger
+        })
+        result.secondaryContainer = selection
+        result.onPrimary = palette.highlightedText
+        return result
     }
 
     function contrast(a, b) {
@@ -104,19 +163,29 @@ Item {
             && contrast(colors[ink], colors[fill]) >= 4.5)
     }
 
-    function luminance(color) {
-        const c = Qt.color(color)
-        return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-    }
-
     function mix(from, to, amount) {
         const a = Qt.color(from)
         const b = Qt.color(to)
         return Qt.rgba(a.r + (b.r - a.r) * amount, a.g + (b.g - a.g) * amount, a.b + (b.b - a.b) * amount, 1)
     }
 
+    function readable(ink, fill, minimum = 4.5) {
+        if (contrast(ink, fill) >= minimum)
+            return ink
+        const end = contrast("white", fill) > contrast("black", fill) ? "white" : "black"
+        let lo = 0, hi = 1
+        for (let i = 0; i < 10; ++i) {
+            const mid = (lo + hi) / 2
+            if (contrast(mix(ink, end, mid), fill) < minimum + 0.05)
+                lo = mid
+            else
+                hi = mid
+        }
+        return mix(ink, end, hi)
+    }
+
     function inkOn(fill, colors) {
-        return luminance(fill) > 0.55 ? (luminance(colors.bg) < 0.5 ? colors.bg : "#111111") : "#ffffff"
+        return contrast(colors.bg, fill) >= 4.5 ? colors.bg : contrast("black", fill) > contrast("white", fill) ? "black" : "white"
     }
 
     function kopuzScheme(c) {
@@ -143,37 +212,44 @@ Item {
 
     // Hyprland only: its active border color stands in for the accent when asked to.
     readonly property string hyprAccent: Hyprland.available && UiPrefs.values.hyprAccent ? Hyprland.accent : ""
-    property color primary: hyprAccent || scheme.primary || "#d0bcff"
-    property color m3onPrimary: hyprAccent ? (luminance(hyprAccent) > 0.55 ? "#111111" : "#ffffff") : scheme.onPrimary || "#381e72"
-    property color primaryContainer: scheme.primaryContainer || "#4f378b"
-    property color m3onPrimaryContainer: scheme.onPrimaryContainer || "#eaddff"
-    property color secondary: scheme.secondary || "#ccc2dc"
-    property color m3onSecondary: scheme.onSecondary || "#332d41"
+    readonly property color textGround: contrast(surface, scheme.onSurface || "#e6e0e9") < contrast(surfaceContainerHighest, scheme.onSurface || "#e6e0e9")
+        ? surface : surfaceContainerHighest
+    readonly property color artworkAccent: coverPalette && coverPalette.chroma >= 15
+        ? (surface.hslLightness < 0.5 ? coverPalette.dark.primary : coverPalette.light.primary) : "transparent"
+    readonly property bool useArtworkAccent: followsCover && source !== "cover" && artworkAccent.a
+        && contrast(artworkAccent, surface) >= 3
+    readonly property color accent: hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
+    property color primary: readable(accent, textGround)
+    property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)
+    property color primaryContainer: useArtworkAccent ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
+    property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
+    property color secondary: readable(scheme.secondary || "#ccc2dc", textGround)
+    property color m3onSecondary: readable(scheme.onSecondary || "#332d41", secondary)
     property color secondaryContainer: scheme.secondaryContainer || "#4a4458"
-    property color m3onSecondaryContainer: scheme.onSecondaryContainer || "#e8def8"
-    property color tertiary: scheme.tertiary || "#efb8c8"
-    property color m3onTertiary: scheme.onTertiary || "#492532"
+    property color m3onSecondaryContainer: readable(scheme.onSecondaryContainer || "#e8def8", secondaryContainer)
+    property color tertiary: readable(scheme.tertiary || "#efb8c8", textGround)
+    property color m3onTertiary: readable(scheme.onTertiary || "#492532", tertiary)
     property color tertiaryContainer: scheme.tertiaryContainer || "#633b48"
-    property color m3onTertiaryContainer: scheme.onTertiaryContainer || "#ffd8e4"
+    property color m3onTertiaryContainer: readable(scheme.onTertiaryContainer || "#ffd8e4", tertiaryContainer)
     readonly property color success: surface.hslLightness > 0.5 ? "#2e7d32" : "#7fd37f"
-    property color error: scheme.error || "#f2b8b5"
-    property color m3onError: scheme.onError || "#601410"
+    property color error: readable(scheme.error || "#f2b8b5", textGround)
+    property color m3onError: readable(scheme.onError || "#601410", error)
     property color errorContainer: scheme.errorContainer || "#8c1d18"
-    property color m3onErrorContainer: scheme.onErrorContainer || "#f9dedc"
+    property color m3onErrorContainer: readable(scheme.onErrorContainer || "#f9dedc", errorContainer)
     property color surface: scheme.surface || "#141218"
     property color surfaceDim: scheme.surfaceDim || "#141218"
     property color surfaceBright: scheme.surfaceBright || "#3b383e"
-    property color m3onSurface: scheme.onSurface || "#e6e0e9"
-    property color m3onSurfaceVariant: scheme.onSurfaceVariant || "#cac4d0"
+    property color m3onSurface: readable(scheme.onSurface || "#e6e0e9", textGround)
+    property color m3onSurfaceVariant: readable(scheme.onSurfaceVariant || "#cac4d0", textGround)
     property color surfaceContainerLowest: scheme.surfaceContainerLowest || "#0f0d13"
     property color surfaceContainerLow: scheme.surfaceContainerLow || "#1d1b20"
     property color surfaceContainer: scheme.surfaceContainer || "#211f26"
     property color surfaceContainerHigh: scheme.surfaceContainerHigh || "#2b2930"
     property color surfaceContainerHighest: scheme.surfaceContainerHighest || "#36343b"
-    property color outline: scheme.outline || "#938f99"
+    property color outline: readable(scheme.outline || "#938f99", textGround, 3)
     property color outlineVariant: scheme.outlineVariant || "#49454f"
     property color inverseSurface: scheme.inverseSurface || "#e6e0e9"
-    property color inverseOnSurface: scheme.inverseOnSurface || "#322f35"
+    property color inverseOnSurface: readable(scheme.inverseOnSurface || "#322f35", inverseSurface)
     property color inversePrimary: scheme.inversePrimary || "#6750a4"
     property color scrim: "#000000"
     property color shadow: "#000000"
@@ -186,73 +262,60 @@ Item {
         return Qt.tint(base, alpha(over, opacity))
     }
 
-    Behavior on primary { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onPrimary { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on primaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onPrimaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on secondary { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on secondaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSecondaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on tertiary { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on tertiaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onTertiaryContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surface { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceBright { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSurface { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on m3onSurfaceVariant { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerLowest { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerLow { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainer { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerHigh { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on surfaceContainerHighest { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on outline { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-    Behavior on outlineVariant { enabled: theme.easing && !theme.still; ColorAnimation { duration: theme.anim.large; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard } }
-
-    // Hyprland only: its window rounding becomes the normal radius and the others scale with it.
-    readonly property real hyprRounding: Hyprland.available && UiPrefs.values.hyprRounding ? Hyprland.rounding : -1
-    // A container's own radius, or Hyprland's when matching it; flat containers stay flat.
-    function corner(fallback) {
-        return fallback > 0 && hyprRounding >= 0 ? hyprRounding : fallback
+    Behavior on primary {
+        enabled: theme.easing && theme.spatial && theme.followsCover
+        ColorAnimation { duration: 600; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
     }
-    readonly property QtObject rounding: QtObject {
-        readonly property real small: theme.hyprRounding >= 0 ? Math.round(theme.hyprRounding * 0.6) : theme.material ? 12 : 6
-        readonly property real normal: theme.hyprRounding >= 0 ? theme.hyprRounding : theme.material ? 17 : 8
-        readonly property real large: theme.hyprRounding >= 0 ? Math.round(theme.hyprRounding * 1.5) : theme.material ? 25 : 12
-        readonly property real extraLarge: theme.hyprRounding >= 0 ? theme.hyprRounding * 2 : theme.material ? 32 : 16
+
+    readonly property real desktopRadius: Hyprland.available && (UiPrefs.values.hyprRounding || system) ? Hyprland.rounding : system ? Desktop.radius : -1
+    function corner(fallback) {
+        return fallback > 0 && desktopRadius >= 0 ? desktopRadius : fallback
+    }
+    readonly property Rounding rounding: Rounding {}
+    component Rounding: QtObject {
+        readonly property real small: theme.desktopRadius >= 0 ? Math.round(theme.desktopRadius * 0.6) : theme.material ? 12 : 6
+        readonly property real normal: theme.desktopRadius >= 0 ? theme.desktopRadius : theme.material ? 17 : 8
+        readonly property real large: theme.desktopRadius >= 0 ? Math.round(theme.desktopRadius * 1.5) : theme.material ? 25 : 12
+        readonly property real extraLarge: theme.desktopRadius >= 0 ? theme.desktopRadius * 2 : theme.material ? 32 : 16
         readonly property real full: 1000
     }
 
-    readonly property QtObject spacing: QtObject {
-        readonly property real small: 7
-        readonly property real smaller: 10
-        readonly property real normal: 12
-        readonly property real larger: 15
-        readonly property real large: 20
-        readonly property real extraLarge: 28
+    readonly property real unit: system ? Math.max(4, Math.min(10, Desktop.hints.spacing || 6)) : 6
+    readonly property Spacing spacing: Spacing {}
+    component Spacing: QtObject {
+        readonly property real small: theme.unit + 2
+        readonly property real smaller: theme.unit + 4
+        readonly property real normal: theme.unit + 6
+        readonly property real larger: theme.unit + 10
+        readonly property real large: theme.unit + 14
+        readonly property real extraLarge: theme.unit + 22
     }
 
-    readonly property QtObject font: QtObject {
-        readonly property real small: 11
-        readonly property real smaller: 12
-        readonly property real normal: 13
-        readonly property real larger: 15
-        readonly property real large: 18
-        readonly property real title: 22
-        readonly property real headline: 30
-        readonly property real display: 44
+    readonly property FontScale font: FontScale {}
+    component FontScale: QtObject {
+        readonly property real normal: Math.max(theme.system ? 12 : 14, Desktop.pixels)
+        readonly property real small: Math.max(12, normal - 2)
+        readonly property real smaller: Math.max(12, normal - 1)
+        readonly property real larger: normal + 1
+        readonly property real large: normal + 4
+        readonly property real title: normal + 8
+        readonly property real headline: normal + 16
+        readonly property real display: normal + 24
     }
 
-    readonly property QtObject anim: QtObject {
-        readonly property int small: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 200 : 150
-        readonly property int normal: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 400 : 250
-        readonly property int large: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 600 : 400
-        readonly property int extraLarge: theme.still ? 0 : theme.reduced ? 100 : 1000
-        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 350 : 180
-        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 500 : 280
+    readonly property Durations anim: Durations {}
+    component Durations: QtObject {
+        readonly property int small: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 150 : 120
+        readonly property int normal: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 240 : 180
+        readonly property int large: theme.still ? 0 : theme.reduced ? 100 : theme.material ? 280 : 240
+        readonly property int extraLarge: theme.still ? 0 : theme.reduced ? 100 : 280
+        readonly property int fastSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 180 : 140
+        readonly property int defaultSpatial: theme.still ? 0 : theme.reduced ? 0 : theme.material ? 260 : 200
         readonly property int effects: theme.still ? 0 : theme.reduced ? 100 : 200
     }
 
-    readonly property QtObject curve: QtObject {
+    readonly property Curves curve: Curves {}
+    component Curves: QtObject {
         readonly property var emphasized: [0.05, 0, 2 / 15, 0.06, 1 / 6, 0.4, 5 / 24, 0.82, 0.25, 1, 1, 1]
         readonly property var emphasizedAccel: [0.3, 0, 0.8, 0.15, 1, 1]
         readonly property var emphasizedDecel: [0.05, 0.7, 0.1, 1, 1, 1]

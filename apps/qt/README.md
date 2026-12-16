@@ -95,9 +95,17 @@ In Material 3 Expressive, the menu button expands the navigation rail to show
 sources, pinned items and playlists. Open both lyrics and the queue on wide windows.
 Drag a panel divider to change its width or double-click it to restore the default.
 
-Material 3 Expressive uses artwork colors or the built-in Material palette. The
-Kopuz style keeps its own palette, font and background controls in Settings → General.
-Switching styles preserves the saved Kopuz appearance.
+Choose a theme source in Settings → General for either style. Follow system uses
+the Qt palette, accent, light or dark preference, UI font and spacing. Live theme
+reads a matugen or pywal JSON file every 400 ms and keeps the previous colors
+during incomplete writes. Kopuz themes opens a gallery you can navigate with
+the arrow keys and Enter. Album artwork and Album art gradient use the playing
+cover. An explicit font family in Settings → Interface overrides a font file.
+
+By default, the window uses Qt decorations on Plasma, an integrated header on
+GNOME and no titlebar on supported tiling desktops. Override this in Settings →
+Interface. Qt has no standard corner radius hint, so Follow system uses desktop
+defaults or the compositor's rounding value on Hyprland.
 
 The Qt layout lives in the daemon's `qt` frontend preferences. Changing it leaves the
 GPUI layout intact. The optional Home sections start hidden.

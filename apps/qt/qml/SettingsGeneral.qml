@@ -22,16 +22,17 @@ SettingsPane {
     component PathRow: SettingRow {
         id: pathRow
         required property string filter
+        property string actionText: Api.t("choose")
         subtitle: Store.config[setting] || ""
         TextButton {
-            visible: !!pathRow.subtitle
+            visible: !!Store.config[pathRow.setting]
             kind: "text"
             text: Api.t("clear")
             onClicked: Store.setConfig(pathRow.setting, "")
         }
         TextButton {
             kind: "tonal"
-            text: Api.t("choose")
+            text: pathRow.actionText
             onClicked: {
                 const key = pathRow.setting
                 Nav.fileRequested({ title: pathRow.title, nameFilters: [pathRow.filter],
@@ -49,7 +50,6 @@ SettingsPane {
         }
         SettingChoice {
             title: qsTr("Style")
-            subtitle: qsTr("Kopuz is the original look; Material 3 Expressive follows the cover that's playing.")
             setting: "uiStyle"
             value: Store.config.uiStyle === "UI_STYLE_MATERIAL3" ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL"
             options: [
@@ -68,52 +68,77 @@ SettingsPane {
             onChosen: value => Nav.setPosition(value)
         }
         SettingChoice {
-            visible: !Theme.material
+            objectName: "themeSource"
+            title: qsTr("Theme source")
+            preference: "themeSource"
+            lockKey: "theme"
+            value: Theme.source
+            options: [
+                { value: "desktop", label: qsTr("Follow system") },
+                { value: "palette", label: qsTr("Kopuz themes") },
+                { value: "cover", label: qsTr("Album artwork") },
+                { value: "gradient", label: Api.t("album_art_gradient") },
+                { value: "live", label: Api.t("live_theme") }
+            ]
+            onChosen: choice => {
+                if (choice === "cover" || choice === "desktop" || choice === "live")
+                    UiPrefs.set("accent", "auto")
+            }
+            subtitle: Theme.system ? qsTr("Use the desktop palette, accent and system font.")
+                : Theme.source === "live" ? qsTr("Colors update when the palette file changes.") : ""
+        }
+        SettingRow {
+            id: picker
             objectName: "themePicker"
+            visible: Theme.source === "palette"
             title: Api.t("settings_group_theme")
+            subtitle: Api.t("theme_description")
             setting: "theme"
-            value: Store.config.theme || "default"
-            options: Palettes.order.map(name => ({ value: name, label: name }))
-                .concat(Object.keys(Store.config.customThemes || {}).map(name => ({ value: name, label: name })))
-                .concat([
-                    { value: "system", label: Api.t("system_colors") },
-                    { value: "album-art", label: qsTr("From the cover") },
-                    { value: "live", label: Api.t("live_theme") }
-                ])
+            readonly property string value: gallery.names.includes(Theme.themeName) ? Theme.themeName : "default"
+            Dropdown {
+                text: gallery.label(picker.value)
+                onClicked: gallery.open()
+            }
+            ThemeGallery { id: gallery }
         }
         PathRow {
-            visible: !Theme.material && Store.config.theme === "live"
+            visible: Theme.source === "live"
             title: Api.t("live_theme_file")
             setting: "liveThemePath"
+            actionText: Api.t("choose_palette")
+            subtitle: Store.config.liveThemePath || (visible ? Daemon.defaultPalettePath() : "")
             filter: "JSON (*.json)"
         }
         PathRow {
-            visible: !Theme.material
             title: Api.t("custom_font")
+            subtitle: Store.config.customFontPath && Theme.namedFont
+                ? Api.t("custom_font_overridden", { font: Theme.namedFont }) : Store.config.customFontPath || ""
+            actionText: Api.t("choose_font")
             setting: "customFontPath"
             filter: "Fonts (*.ttf *.otf *.woff *.woff2)"
         }
-        SettingSwitch { visible: !Theme.material; title: Api.t("cover_art_background"); setting: "coverArtBackground" }
+        SettingSwitch { visible: Theme.source === "palette"; title: Api.t("cover_art_background"); setting: "coverArtBackground" }
         PathRow {
-            visible: !Theme.material
+            visible: Theme.source === "palette"
             title: Api.t("custom_background")
+            actionText: Api.t("choose_image")
             setting: "customBackgroundPath"
             filter: "Images (*.jpg *.jpeg *.png *.webp *.avif)"
         }
         SettingSlider {
-            visible: !Theme.material
+            visible: Theme.backdrop
             title: Api.t("cover_art_darkening")
             setting: "coverArtDarkening"
-            disabled: !Store.config.coverArtBackground && !Store.config.customBackgroundPath
+            step: 5
             to: 95
             format: value => value + "%"
             onCommitted: value => Store.setConfig("coverArtDarkening", value)
         }
         SettingSlider {
-            visible: !Theme.material
+            visible: Theme.backdrop
             title: Api.t("cover_art_blur")
             setting: "coverArtBlur"
-            disabled: !Store.config.coverArtBackground && !Store.config.customBackgroundPath
+            step: 5
             to: 100
             format: value => value + " px"
             onCommitted: value => Store.setConfig("coverArtBlur", value)
@@ -224,7 +249,7 @@ SettingsPane {
 
     Loader {
         Layout.fillWidth: true
-        active: !Theme.material
+        active: Theme.source === "palette"
         visible: active
         sourceComponent: CommunityThemes {}
     }
@@ -315,6 +340,7 @@ SettingsPane {
         SettingSwitch {
             title: qsTr("Reduce animations")
             setting: "reduceAnimations"
+            subtitle: on ? Api.t("interface_motion_overridden") : qsTr("Turn off transitions and animated playback indicators.")
         }
     }
 

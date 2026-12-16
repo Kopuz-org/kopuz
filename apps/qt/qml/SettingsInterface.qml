@@ -56,7 +56,7 @@ SettingsPane {
 
     Group {
         title: Api.t("interface_general")
-        extraKeys: Theme.material ? [] : ["font"]
+        extraKeys: ["font", "automaticFrame"]
         SettingChoice {
             title: Api.t("interface_motion")
             subtitle: disabled ? Api.t("interface_motion_overridden") : ""
@@ -69,8 +69,8 @@ SettingsPane {
             ]
         }
         SettingChoice {
-            visible: Theme.material
             title: Api.t("interface_accent")
+            value: Theme.accentMode
             preference: "accent"
             options: [
                 { value: "on", label: Api.t("interface_accent_on") },
@@ -79,6 +79,7 @@ SettingsPane {
             ]
         }
         SettingChoice {
+            visible: Theme.accentMode === "on"
             title: Api.t("interface_ambient")
             preference: "ambient"
             options: [
@@ -105,8 +106,9 @@ SettingsPane {
             ]
         }
         SettingRow {
-            visible: !Theme.material
             title: Api.t("interface_font")
+            subtitle: UiPrefs.values.font && !Theme.namedFont ? Api.t("interface_font_missing", { font: UiPrefs.values.font })
+                : Theme.namedFont && Store.config.customFontPath ? Api.t("interface_font_overrides_file") : ""
             TextInputField {
                 Layout.preferredWidth: 200
                 placeholder: Api.t("interface_font_placeholder")
@@ -128,8 +130,14 @@ SettingsPane {
         }
         SettingChoice {
             title: Api.t("titlebar_mode")
-            setting: "titlebarMode"
+            lockKey: "titlebarMode"
+            value: Desktop.automatic ? "auto" : Store.config.titlebarMode || "TITLEBAR_MODE_CUSTOM"
+            onChosen: choice => {
+                UiPrefs.set("automaticFrame", choice === "auto")
+                Store.setConfig("titlebarMode", choice === "auto" ? "TITLEBAR_MODE_CUSTOM" : choice)
+            }
             options: [
+                { value: "auto", label: qsTr("Follow system") },
                 { value: "TITLEBAR_MODE_CUSTOM", label: Api.t("titlebar_custom") },
                 { value: "TITLEBAR_MODE_SYSTEM", label: Api.t("titlebar_system") },
                 { value: "TITLEBAR_MODE_OFF", label: Api.t("titlebar_off") }
@@ -269,6 +277,7 @@ SettingsPane {
             title: Api.t("library_density")
             preference: "density"
             options: [
+                { value: "system", label: qsTr("Follow system") },
                 { value: "comfortable", label: Api.t("library_density_comfortable") },
                 { value: "compact", label: Api.t("library_density_compact") }
             ]

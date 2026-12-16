@@ -7,18 +7,7 @@ Item {
     property bool dragWindow: false
     implicitHeight: 64
 
-    MouseArea {
-        anchors.fill: parent
-        visible: bar.dragWindow
-        onPressed: {
-            if (bar.Window.window)
-                bar.Window.window.startSystemMove()
-        }
-        onDoubleClicked: {
-            if (bar.Window.window)
-                bar.Window.window.toggleMaximized()
-        }
-    }
+    WindowDrag { visible: bar.dragWindow }
 
     RowLayout {
         anchors.fill: parent
@@ -53,7 +42,9 @@ Item {
             Layout.preferredWidth: 520
             Layout.minimumWidth: 0
             Layout.preferredHeight: 48
-            radius: 24
+            radius: Theme.corner(24)
+            border.width: field.activeFocus ? 2 : 0
+            border.color: Theme.primary
             color: field.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
             Behavior on color { ColorAnimation { duration: Theme.anim.small } }
 

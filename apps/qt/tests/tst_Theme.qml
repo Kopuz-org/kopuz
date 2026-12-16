@@ -1,0 +1,125 @@
+import QtQuick
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "DesktopTheme"
+    visible: true
+    when: windowShown
+    width: 760
+    height: 560
+
+    Component { id: gallery; ThemeGallery {} }
+
+    function init() {
+        Store.configView = { config: { reduceAnimations: true } }
+        Store.track = null
+        UiPrefs.load([])
+        Desktop.hints = ({})
+        Daemon.liveJson = "null"
+        Nav.nowPlaying = false
+        Theme.forced = ""
+    }
+
+    function test_gallery_keys() {
+        const view = createTemporaryObject(gallery, test)
+        view.open()
+        tryVerify(() => view.opened)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !view.opened)
+        compare(Store.config.theme, Palettes.order[1])
+    }
+
+    function test_partial_light_palette() {
+        const colors = Palettes.merge({ bg: "#fafafa" })
+        verify(Theme.contrast(colors.text, colors.bg) >= 4.5)
+        verify(Theme.contrast(colors["text-muted"], colors.raised) >= 4.5)
+    }
+
+    function test_desktop_look() {
+        const dark = { window: Qt.color("#222222"), base: Qt.color("#292929"), windowText: Qt.color("#eeeeee"),
+            accent: Qt.color("#ffbb77"), highlight: Qt.color("#cc6600"), highlightedText: Qt.color("#111111") }
+        compare(Theme.desktopScheme(dark, true).surface, dark.window)
+        compare(Theme.desktopScheme(dark, true).primary, dark.accent)
+        compare(Theme.desktopScheme(dark, false).surface, Palettes.named["default-light"].bg)
+        verify(Desktop.isDark(Qt.ColorScheme.Unknown, dark.window))
+        verify(!Desktop.isDark(Qt.ColorScheme.Light, dark.window))
+        verify(Desktop.isDark(Qt.ColorScheme.Dark, Qt.color("white")))
+        UiPrefs.set("themeSource", "desktop")
+        Desktop.hints = { family: "Test UI", pixels: 17, spacing: 4, animations: false }
+        for (const style of ["kopuz", "material"]) {
+            Theme.forced = style
+            compare(Theme.interfaceFont, "Test UI")
+            compare(Theme.font.normal, 17)
+            verify(UiPrefs.compact)
+            compare(Theme.anim.fastSpatial, 0)
+            compare(Theme.source, "desktop")
+            verify(!Theme.followsCover)
+        }
+        UiPrefs.set("density", "comfortable")
+        verify(!UiPrefs.compact)
+        UiPrefs.set("font", "missing-font-family-kopuz")
+        compare(Theme.interfaceFont, "Test UI")
+    }
+
+    function test_frame() {
+        compare(Desktop.decoration("KDE", false), "system")
+        compare(Desktop.decoration("ubuntu:GNOME", false), "custom")
+        compare(Desktop.decoration("niri", false), "off")
+        compare(Desktop.decoration("", true), "off")
+        Desktop.hints = { session: "sway" }
+        compare(Desktop.titlebar, "off")
+        UiPrefs.set("automaticFrame", false)
+        compare(Desktop.titlebar, "custom")
+        Store.configView = { config: { titlebarMode: "TITLEBAR_MODE_SYSTEM" } }
+        compare(Desktop.titlebar, "system")
+    }
+
+    function test_live_updates() {
+        Daemon.liveJson = '{"bg":"#182635","accent":"#efbd82","text":"invalid"}'
+        UiPrefs.set("themeSource", "live")
+        tryCompare(Theme, "surface", Qt.color("#182635"))
+        compare(Theme.m3onSurface, Qt.color("white"))
+        Daemon.liveJson = ""
+        Theme.refreshPalette()
+        compare(Theme.surface, Qt.color("#182635"))
+        Theme.forced = "material"
+        Daemon.liveJson = '{"bg":"#252535","accent":"#88bbff"}'
+        tryCompare(Theme, "surface", Qt.color("#252535"), 1500)
+        compare(Theme.primary, Qt.color("#88bbff"))
+        Daemon.liveJson = "null"
+        Theme.refreshPalette()
+        compare(String(Theme.surface), Palettes.named["default"].bg)
+    }
+
+    function test_locked_theme() {
+        UiPrefs.set("themeSource", "desktop")
+        Store.configView = { config: { theme: "nord", reduceAnimations: true },
+            locks: [{ key: "SETTING_KEY_THEME", managedFile: "/managed" }] }
+        compare(Theme.source, "palette")
+        compare(String(Theme.surface), Palettes.named.nord.bg)
+    }
+
+    function test_named_palettes() {
+        for (const name of Palettes.order) {
+            Store.configView = { config: { theme: name, reduceAnimations: true } }
+            for (const ground of [Theme.surface, Theme.surfaceContainerLow, Theme.surfaceContainer, Theme.surfaceContainerHigh, Theme.surfaceContainerHighest]) {
+                for (const ink of [Theme.m3onSurface, Theme.m3onSurfaceVariant, Theme.primary])
+                    verify(Theme.contrast(ink, ground) >= 4.5, name + " " + ink + " / " + ground)
+            }
+            verify(Theme.contrast(Theme.primary, Theme.m3onPrimary) >= 4.5, name)
+            verify(Theme.contrast(Theme.primaryContainer, Theme.m3onPrimaryContainer) >= 4.5, name)
+        }
+    }
+
+    function test_accent_scope() {
+        UiPrefs.set("accent", "sheet")
+        verify(!Theme.followsCover)
+        Nav.nowPlaying = true
+        verify(Theme.followsCover)
+        UiPrefs.set("accent", "off")
+        verify(!Theme.followsCover)
+    }
+}

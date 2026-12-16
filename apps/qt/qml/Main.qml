@@ -7,6 +7,8 @@ import Kopuz
 
 ApplicationWindow {
     id: window
+    property var desktopHints: ({})
+    Binding { target: Desktop; property: "hints"; value: window.desktopHints }
     width: 1280
     height: 820
     minimumWidth: 760
@@ -15,24 +17,13 @@ ApplicationWindow {
     color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
-    readonly property string titlebarMode: Store.config.titlebarMode || "TITLEBAR_MODE_CUSTOM"
-    property bool titlebarReady: false
-    readonly property bool customTitle: titlebarMode === "TITLEBAR_MODE_CUSTOM" && !Hyprland.available && visibility !== Window.FullScreen
-    readonly property bool framelessDrag: titlebarMode === "TITLEBAR_MODE_OFF" && !Hyprland.available && visibility !== Window.FullScreen
+    readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen
+    readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
-    readonly property real uiScale: Math.min(width / 760, UiPrefs.values.scale / 100)
+    readonly property real uiScale: Math.min(width / 760, height / 560, UiPrefs.values.scale / 100)
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
-    flags: Qt.Window | (customTitle || titlebarMode === "TITLEBAR_MODE_OFF" ? Qt.FramelessWindowHint : 0)
-    onTitlebarModeChanged: {
-        if (titlebarReady && visible)
-            Qt.callLater(() => {
-                if (window.visible) {
-                    window.hide()
-                    window.show()
-                }
-            })
-    }
+    flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
 
     Tray { id: tray; window: window }
@@ -108,7 +99,6 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        titlebarReady = true
         if (Daemon.link)
             Api.call("OpenListenLink", { link: Daemon.link })
         const before = Nav.section
@@ -203,6 +193,26 @@ ApplicationWindow {
 
     Backdrop { anchors.fill: parent }
 
+    Repeater {
+        model: window.framelessDrag && window.visibility === Window.Windowed
+            ? [Qt.LeftEdge, Qt.TopEdge, Qt.RightEdge, Qt.BottomEdge, Qt.LeftEdge | Qt.TopEdge,
+               Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge] : []
+        delegate: MouseArea {
+            required property int modelData
+            readonly property bool horizontal: !!(modelData & (Qt.LeftEdge | Qt.RightEdge))
+            readonly property bool vertical: !!(modelData & (Qt.TopEdge | Qt.BottomEdge))
+            z: 50
+            width: horizontal ? (vertical ? 9 : 5) : parent.width
+            height: vertical ? (horizontal ? 9 : 5) : parent.height
+            x: modelData & Qt.RightEdge ? parent.width - width : 0
+            y: modelData & Qt.BottomEdge ? parent.height - height : 0
+            cursorShape: !horizontal ? Qt.SizeVerCursor : !vertical ? Qt.SizeHorCursor
+                : (modelData === (Qt.LeftEdge | Qt.TopEdge) || modelData === (Qt.RightEdge | Qt.BottomEdge))
+                    ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+            onPressed: window.startSystemResize(modelData)
+        }
+    }
+
     GridLayout {
         id: frame
         width: parent.width / window.uiScale
@@ -214,51 +224,60 @@ ApplicationWindow {
         columns: 1
 
         RowLayout {
-            visible: window.customTitle
             Layout.fillWidth: true
             Layout.row: 0
             Layout.column: 0
-            spacing: 2
-            Item {
+            spacing: 0
+            visible: window.customTitle || !Theme.material || Store.materialTopBar
+
+            TopBar {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 34
+                Layout.minimumWidth: 0
+                visible: !Theme.material
+                dragWindow: window.framelessDrag || window.customTitle
+            }
+            MaterialTopBar {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: Theme.material && Store.materialTopBar
+                dragWindow: window.framelessDrag || window.customTitle
+            }
+            Item {
+                visible: window.customTitle && Theme.material && !Store.materialTopBar
+                Layout.fillWidth: true
+                Layout.preferredHeight: 44
                 AppText {
-                    anchors.centerIn: parent
-                    width: parent.width - 32
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: controls.width + 12
+                    width: Math.max(0, parent.width - x - 12)
+                    horizontalAlignment: Text.AlignHCenter
                     text: window.title
                     elide: Text.ElideRight
-                    font.pixelSize: Theme.font.smaller
-                    color: Theme.m3onSurfaceVariant
+                    font.pixelSize: Theme.font.normal
+                    font.weight: Font.DemiBold
+                    color: Theme.m3onSurface
                 }
-                MouseArea {
-                    anchors.fill: parent
-                    onPressed: window.startSystemMove()
-                    onDoubleClicked: window.toggleMaximized()
-                }
+                WindowDrag {}
             }
-            IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
-            IconButton { icon: "open_full"; size: 32; tip: qsTr("Maximize"); onClicked: window.toggleMaximized() }
-            IconButton { icon: "close"; size: 32; tip: qsTr("Close"); onClicked: window.close() }
-        }
-
-        TopBar {
-            Layout.fillWidth: true
-            Layout.row: 1
-            Layout.column: 0
-            visible: !Theme.material
-            dragWindow: window.framelessDrag
-        }
-        MaterialTopBar {
-            Layout.fillWidth: true
-            Layout.row: 2
-            Layout.column: 0
-            visible: Theme.material && Store.materialTopBar
-            dragWindow: window.framelessDrag
+            RowLayout {
+                id: controls
+                visible: window.customTitle
+                Layout.rightMargin: 8
+                spacing: 4
+                IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
+                IconButton {
+                    icon: "open_full"
+                    size: 32
+                    tip: window.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
+                    onClicked: window.toggleMaximized()
+                }
+                IconButton { icon: "close"; kind: "tonal"; size: 32; tip: qsTr("Close"); onClicked: window.close() }
+            }
         }
 
         RowLayout {
             id: contentArea
-            Layout.row: window.topPlayer ? 4 : 3
+            Layout.row: window.topPlayer ? 2 : 1
             Layout.column: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -297,10 +316,11 @@ ApplicationWindow {
                     Rectangle {
                         anchors.fill: parent
                         radius: parent.radius
-                        visible: UiPrefs.values.ambient !== "off"
+                        visible: Theme.wash.a > 0
+                        opacity: Theme.wash.a
                         gradient: Gradient {
-                            GradientStop { position: 0; color: Theme.alpha(Theme.primary, 0.16) }
-                            GradientStop { position: 1; color: Theme.alpha(Theme.primary, UiPrefs.values.ambient === "glow" ? 0 : 0.08) }
+                            GradientStop { position: 0; color: Theme.alpha(Theme.wash, 0.16) }
+                            GradientStop { position: 1; color: Theme.alpha(Theme.wash, Theme.ambient === "glow" ? 0 : 0.08) }
                         }
                     }
                     PaneCorners { radius: parent.radius }
@@ -315,7 +335,7 @@ ApplicationWindow {
 
                         pushEnter: Transition {
                             ParallelAnimation {
-                                NumberAnimation { property: "x"; from: 60; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                                NumberAnimation { property: "x"; from: 24; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
                                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
                             }
                         }
@@ -327,16 +347,21 @@ ApplicationWindow {
                         }
                         popExit: Transition {
                             ParallelAnimation {
-                                NumberAnimation { property: "x"; from: 0; to: 60; duration: Theme.anim.small; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedAccel }
+                                NumberAnimation { property: "x"; from: 0; to: 24; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedAccel }
                                 NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
                             }
                         }
                     }
 
-                    ParallelAnimation {
+                    NumberAnimation {
                         id: arrive
-                        NumberAnimation { target: stack; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard }
-                        NumberAnimation { target: stack; property: "anchors.topMargin"; from: 18; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
+                        target: stack
+                        property: "opacity"
+                        from: 0
+                        to: 1
+                        duration: Theme.anim.small
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.curve.standard
                     }
 
                     StatusBanner {
@@ -383,7 +408,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.preferredHeight: window.playerHeight
             Layout.column: 0
-            Layout.row: window.topPlayer ? 3 : 4
+            Layout.row: window.topPlayer ? 1 : 2
             source: Theme.material ? "PlayerBar.qml" : "KopuzPlayerBar.qml"
         }
     }

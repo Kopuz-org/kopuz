@@ -8,18 +8,7 @@ Rectangle {
     implicitHeight: 48
     color: Theme.surface
 
-    MouseArea {
-        anchors.fill: parent
-        visible: bar.dragWindow
-        onPressed: {
-            if (bar.Window.window)
-                bar.Window.window.startSystemMove()
-        }
-        onDoubleClicked: {
-            if (bar.Window.window)
-                bar.Window.window.toggleMaximized()
-        }
-    }
+    WindowDrag { visible: bar.dragWindow }
 
     readonly property bool sidebar: Nav.position === "left"
     readonly property var sections: Nav.visibleDestinations.filter(item => ["search", "stats", "downloads"].indexOf(item.id) < 0)
@@ -29,6 +18,7 @@ Rectangle {
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.rightMargin: bar.parent ? bar.width - bar.parent.width : 0
         anchors.bottom: parent.bottom
         height: 1
         color: Theme.outlineVariant
@@ -97,8 +87,8 @@ Rectangle {
             Layout.preferredHeight: 32
             radius: Theme.rounding.small
             color: field.activeFocus ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
-            border.width: 1
-            border.color: field.activeFocus ? Theme.alpha(Theme.primary, 0.7) : Theme.outlineVariant
+            border.width: field.activeFocus ? 2 : 1
+            border.color: field.activeFocus ? Theme.primary : Theme.outlineVariant
 
             RowLayout {
                 anchors.fill: parent
@@ -141,7 +131,7 @@ Rectangle {
                     }
                 }
                 Rectangle {
-                    visible: !field.activeFocus && field.text.length === 0
+                    visible: search.width >= 160 && !field.activeFocus && field.text.length === 0
                     implicitWidth: keys.implicitWidth + 10
                     implicitHeight: 20
                     radius: 4
@@ -219,7 +209,8 @@ Rectangle {
         }
         SourceButton {
             visible: Store.config.showSourceToggle !== false
-            compact: true
+            compact: !railOnly
+            railOnly: bar.width < 840
             Layout.leftMargin: 4
         }
         IconButton {
@@ -248,8 +239,10 @@ Rectangle {
             radius: Theme.rounding.small
             color: tab.selected ? Theme.surfaceContainerHigh : "transparent"
             StateLayer {
+                id: tabArea
                 radius: parent.radius
                 label: tab.label
+                Tooltip { text: tab.label; shown: bar.width < 960 && (tabArea.containsMouse || tabArea.activeFocus) }
                 onActivated: tab.clicked()
             }
         }

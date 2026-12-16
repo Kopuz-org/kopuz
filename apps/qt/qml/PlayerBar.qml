@@ -20,6 +20,8 @@ Item {
         }
     }
 
+    CoverGlow {}
+
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 16
@@ -28,7 +30,7 @@ Item {
 
         RowLayout {
             Layout.fillWidth: false
-            Layout.preferredWidth: 300
+            Layout.preferredWidth: bar.narrow ? Math.floor(bar.width * 0.29) : 300
             Layout.minimumWidth: 160
             Layout.maximumWidth: 320
             spacing: bar.narrow ? 8 : 14

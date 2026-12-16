@@ -60,7 +60,7 @@ TestCase {
         verify(!Api.waiting.some(call => call.name === "Pause"))
     }
 
-    function test_material_ignores_kopuz_appearance() {
+    function test_material_default_preserves_kopuz_appearance() {
         const saved = { theme: "gruvbox-dark-soft", customBackgroundPath: "/cover.png", reduceAnimations: true }
         const material = Object.assign({}, saved, { uiStyle: "UI_STYLE_MATERIAL3" })
         Store.configView = { config: material }
@@ -70,12 +70,13 @@ TestCase {
         verify(!picker.visible)
         verify(!Api.waiting.some(call => call.name === "GetCommunityThemes"))
         compare(backdrop.image, "")
-        compare(String(Theme.surface), "#141218")
+        compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")
         Store.track = { artwork: { target: { track: "example" } } }
-        Theme.coverScheme = { surface: "#123456" }
+        const cover = Theme.kopuzScheme(Object.assign({}, Palettes.named["default"], { bg: "#123456", accent: "#ffddaa" }))
+        Theme.coverPalette = { dark: cover, light: cover }
         compare(String(Theme.surface), "#123456")
         UiPrefs.set("accent", "off")
-        compare(String(Theme.surface), "#141218")
+        compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")
 
         Store.configView = { config: saved }
         tryVerify(() => picker.visible)
@@ -84,7 +85,7 @@ TestCase {
         verify(Api.waiting.some(call => call.name === "GetCommunityThemes"))
         Store.configView = { config: material }
         verify(!picker.visible)
-        compare(String(Theme.surface), "#141218")
+        compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")
         compare(Store.config.theme, "gruvbox-dark-soft")
     }
 

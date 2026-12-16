@@ -38,6 +38,14 @@ pub mod qobject {
         fn languages(self: &Daemon) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "copperPalette"]
+        fn copper_palette(self: &Daemon) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "defaultPalettePath"]
+        fn default_palette_path(self: &Daemon) -> QString;
+
+        #[qinvokable]
         #[cxx_name = "livePalette"]
         fn live_palette(self: &Daemon, path: &QString) -> QString;
 
@@ -173,11 +181,21 @@ impl qobject::Daemon {
         QString::from(serde_json::json!(i18n::available_languages()).to_string())
     }
 
+    fn copper_palette(&self) -> QString {
+        QString::from(crate::palette::copper())
+    }
+
+    fn default_palette_path(&self) -> QString {
+        QString::from(utils::live_theme::resolve_path("").display().to_string())
+    }
+
     fn live_palette(&self, path: &QString) -> QString {
         let path = utils::live_theme::resolve_path(&path.to_string());
-        utils::live_theme::read(&path)
-            .and_then(|raw| utils::live_theme::parse(&raw, &path))
-            .and_then(|vars| serde_json::to_string(&vars).ok())
+        let Some(raw) = utils::live_theme::read(&path) else {
+            return QString::from("null");
+        };
+        utils::live_theme::parse(&raw, &path)
+            .map(|vars| serde_json::json!(vars).to_string())
             .map(QString::from)
             .unwrap_or_default()
     }

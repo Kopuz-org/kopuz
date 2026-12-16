@@ -4,14 +4,15 @@ import QtQuick
 QtObject {
     id: prefs
     readonly property var defaults: ({
-        motion: "full", accent: "on", ambient: "off", scale: 100, pageWidth: "full", font: "",
+        themeSource: "style", automaticFrame: true,
+        motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", railExpanded: false, panel: true, panelWidth: 236, panelSide: "left",
         pins: true, playlists: true, playlistCovers: false,
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetSide: "right", queueSide: "right", queueStyle: "classic",
         lyricsSize: 100, backdrop: "artwork", heroSize: "auto",
-        libraryView: {}, density: "comfortable", view: "grid", tileSize: "medium", similarArtists: true,
+        libraryView: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
         navOrder: [], hiddenNav: ["playlists", "favorites"], homeOrder: [], hiddenHome: ["listen", "releases", "genre", "artists", "lists", "catalog"], mutedJobs: []
@@ -40,7 +41,7 @@ QtObject {
         { id: "JOB_KIND_URL_DOWNLOAD", label: qsTr("Link downloads") },
         { id: "JOB_KIND_AUDIO_RIP", label: qsTr("Audio extraction") }
     ]
-    readonly property bool compact: values.density === "compact"
+    readonly property bool compact: values.density === "compact" || (values.density === "system" && Desktop.compact)
     readonly property bool table: values.view === "table"
     readonly property int tileWidth: values.tileSize === "small" ? 156 : values.tileSize === "large" ? 256 : 196
     readonly property int barHeight: values.playerSize === "small" ? 76 : values.playerSize === "large" ? 112 : 92

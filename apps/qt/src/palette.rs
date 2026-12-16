@@ -1,4 +1,6 @@
+use material_colors::color::Argb;
 use material_colors::dynamic_color::Variant;
+use material_colors::hct::Hct;
 use material_colors::image::{FilterType, ImageReader};
 use material_colors::theme::ThemeBuilder;
 
@@ -7,9 +9,24 @@ pub fn from_image(bytes: &[u8]) -> Option<String> {
         .inspect_err(|error| tracing::debug!(%error, "a cover did not decode"))
         .ok()?;
     image.resize(112, 112, FilterType::Triangle);
-    let source = ImageReader::extract_color(&image);
+    Some(schemes(
+        ImageReader::extract_color(&image),
+        Variant::Content,
+    ))
+}
+
+pub fn copper() -> String {
+    schemes(Argb::from_u32(0xffd9842f), Variant::TonalSpot)
+}
+
+fn schemes(source: Argb, variant: Variant) -> String {
+    let chroma = Hct::new(source).get_chroma();
     let theme = ThemeBuilder::with_source(source)
-        .variant(Variant::TonalSpot)
+        .variant(if chroma < 15.0 {
+            Variant::Monochrome
+        } else {
+            variant
+        })
         .build();
     let scheme = |scheme: material_colors::scheme::Scheme| {
         scheme
@@ -22,14 +39,13 @@ pub fn from_image(bytes: &[u8]) -> Option<String> {
             })
             .collect::<serde_json::Map<_, _>>()
     };
-    Some(
-        serde_json::json!({
-            "source": source.to_hex_with_pound(),
-            "dark": scheme(theme.schemes.dark),
-            "light": scheme(theme.schemes.light),
-        })
-        .to_string(),
-    )
+    serde_json::json!({
+        "source": source.to_hex_with_pound(),
+        "chroma": chroma,
+        "dark": scheme(theme.schemes.dark),
+        "light": scheme(theme.schemes.light),
+    })
+    .to_string()
 }
 
 fn camel(name: &str) -> String {

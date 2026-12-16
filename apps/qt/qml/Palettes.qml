@@ -32,4 +32,34 @@ QtObject {
         "gruvbox-light": { "bg": "#f2e5bc", "raised": "#f9f5d7", "surface": "#d5c4a1", "text": "#3c3836", "text-muted": "#665c54", "accent": "#458588", "accent-soft": "#076678", "accent-alt": "#458588", "accent-deep": "#ebdbb2", "highlight": "#8f3f71", "highlight-dark": "#b16286", "progress": "#79740e", "danger": "#cc241d" },
         "flexoki-light": { "bg": "#fffcf0", "raised": "#f2f0e5", "surface": "#cecdc3", "text": "#100f0f", "text-muted": "#575653", "accent": "#24837b", "accent-soft": "#3aa99f", "accent-alt": "#205ea6", "accent-deep": "#e6e4d9", "highlight": "#5e409d", "highlight-dark": "#4f3685", "progress": "#66800b", "danger": "#af3029" }
     })
+
+    readonly property var materialLight: ({
+        primary: "#6750a4", onPrimary: "#ffffff", primaryContainer: "#eaddff", onPrimaryContainer: "#4f378b",
+        secondary: "#625b71", onSecondary: "#ffffff", secondaryContainer: "#e8def8", onSecondaryContainer: "#4a4458",
+        tertiary: "#7d5260", onTertiary: "#ffffff", tertiaryContainer: "#ffd8e4", onTertiaryContainer: "#633b48",
+        error: "#b3261e", onError: "#ffffff", errorContainer: "#f9dedc", onErrorContainer: "#8c1d18",
+        surface: "#fef7ff", surfaceDim: "#ded8e1", surfaceBright: "#fef7ff", onSurface: "#1d1b20",
+        onSurfaceVariant: "#49454f", surfaceContainerLowest: "#ffffff", surfaceContainerLow: "#f7f2fa",
+        surfaceContainer: "#f3edf7", surfaceContainerHigh: "#ece6f0", surfaceContainerHighest: "#e6e0e9",
+        outline: "#79747e", outlineVariant: "#cac4d0", inverseSurface: "#322f35", inverseOnSurface: "#f5eff7",
+        inversePrimary: "#d0bcff"
+    })
+
+    function merge(vars) {
+        const valid = value => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value || "")
+        const light = vars && valid(vars.bg) && Qt.color(vars.bg).hslLightness >= 0.5
+        const colors = Object.assign({}, named[light ? "default-light" : "default"])
+        if (vars) {
+            for (const key of Object.keys(colors)) {
+                if (valid(vars[key]))
+                    colors[key] = vars[key]
+            }
+        }
+        return colors
+    }
+
+    function get(name) {
+        const custom = (Store.config.customThemes || {})[name]
+        return custom && custom.vars ? merge(custom.vars) : named[name] || named["default"]
+    }
 }
