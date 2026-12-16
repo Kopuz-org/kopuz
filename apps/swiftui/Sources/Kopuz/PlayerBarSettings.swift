@@ -32,6 +32,7 @@ struct PlayerBarSettings: View {
     var body: some View {
         Section("Mini Player") {
             Toggle("Hide the title bar", isOn: $frameless)
+            .settingTarget("mini")
             Toggle("Minimize Kopuz while Mini Player is open", isOn: $hideLibrary)
         }
         Section("Menu Bar") {
@@ -39,6 +40,7 @@ struct PlayerBarSettings: View {
                 Text("Show Kopuz in the menu bar")
                 Text("Control playback and reopen Kopuz after closing the library window.")
             }
+            .settingTarget("menu")
             .onChange(of: menuEnabled) { PlaybackMenu.shared.configure(openWindow) }
             Toggle("Show lyrics in the menu bar", isOn: $menuLyrics)
                 .disabled(!menuEnabled)
@@ -54,6 +56,7 @@ struct PlayerBarSettings: View {
             Picker("Bar size", selection: $size) {
                 ForEach(BarSize.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
             }
+            .settingTarget("bar")
             Picker("Cover size", selection: $cover) {
                 Text("Small").tag(34)
                 Text("Medium").tag(44)

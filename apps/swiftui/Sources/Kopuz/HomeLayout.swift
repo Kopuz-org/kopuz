@@ -78,6 +78,7 @@ struct HomeSettings: View {
         Section("Home") {
             ForEach(layout.order) { row in
                 ShelfEditor(row: row, layout: $layout)
+                    .settingTarget(row == layout.order.first ? "home" : "home.\(row.id)")
             }
             Button("Reset Home…") { confirmReset = true }
                 .confirmationDialog("Reset Home?", isPresented: $confirmReset) {

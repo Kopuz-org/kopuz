@@ -780,3 +780,13 @@ import SwiftUI
     #expect(reopened.combo(.previous) == Command.previous.standard)
     #expect(Set(Command.Group.allCases.flatMap(\.commands)) == Set(Command.allCases))
 }
+
+@Test func settingsIndexMatchesDescriptionsAndSeparatesCategories() {
+    let entries = SettingEntry.entries
+    #expect(Set(entries.map(\.id)).count == entries.count)
+    #expect(entries.filter { $0.matches("EMBEDDED lyrics") }.map(\.id) == ["preferLocalLyrics"])
+    #expect(entries.filter { $0.matches("shortcuts volume") }.count == 2)
+    #expect(entries.filter { $0.matches("not-a-setting") }.isEmpty)
+    #expect(String(describing: Kopuz_V1_SettingKey.lyricsOffsetMs) == "lyricsOffsetMs")
+    #expect(Kopuz_V1_ConfigEdit.OneOf_Edit.lyricsOffsetMs(50).settingKey == .lyricsOffsetMs)
+}

@@ -351,7 +351,7 @@ struct ShortcutsSettings: View {
                         ForEach(rows) { command in
                             LabeledContent(command.title) {
                                 ShortcutRecorder(command: command, focused: $focused, recording: $recording)
-                            }
+                            }.settingTarget("shortcut.\(command.rawValue)")
                         }
                     }
                 }

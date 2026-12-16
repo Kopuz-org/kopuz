@@ -75,6 +75,9 @@ if [[ -n "$version" ]]; then
   plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 fi
+if revision="$(git rev-parse --short HEAD 2>/dev/null)"; then
+  plutil -insert KopuzRevision -string "$revision" "$app/Contents/Info.plist"
+fi
 sign=(codesign --force --sign "${KOPUZ_SIGN_IDENTITY:--}")
 if [[ -n "${KOPUZ_SIGN_IDENTITY:-}" && "$KOPUZ_SIGN_IDENTITY" != "-" ]]; then
   sign+=(--options runtime --timestamp)

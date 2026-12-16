@@ -68,11 +68,13 @@ struct SidebarSettings: View {
             Picker("Start page", selection: $start) {
                 ForEach(Destination.roots, id: \.self) { page in Text(page.title).tag(page.key) }
             }
+            .settingTarget("start")
             Picker("Page width", selection: $layout.pageWidth) {
                 Text("Standard").tag(1400)
                 Text("Wide").tag(1920)
                 Text("Full").tag(0)
             }
+            .settingTarget("width")
             Toggle("Show source switcher", isOn: Preferences.shared.binding(\.showSourceToggle) { .showSourceToggle($0) })
                 .setting(.showSourceToggle)
         }
@@ -89,10 +91,12 @@ struct SidebarSettings: View {
                 }
                 Button("Restore Default Sidebar") { layout.order = []; layout.hidden = [] }
             }
+            .settingTarget("sidebar")
             PanelToggles()
         }
         Section("Playlists Panel") {
             Toggle("Show panel", isOn: $layout.panel)
+            .settingTarget("playlists")
             Picker("Side", selection: $layout.right) {
                 Text("Left").tag(false)
                 Text("Right").tag(true)

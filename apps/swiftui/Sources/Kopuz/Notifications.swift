@@ -73,6 +73,7 @@ struct NotificationSettings: View {
     var body: some View {
         Section("Notifications") {
             Toggle("Show errors", isOn: Binding(get: { !hideErrors }, set: { hideErrors = !$0 }))
+            .settingTarget("notifications")
             Picker("Song changes", selection: $track) {
                 Text("Off").tag(TrackNotification.off)
                 Text("In Kopuz").tag(TrackNotification.app)

@@ -477,7 +477,13 @@ struct PaletteView: View {
             ("plugins", "Plugins", "puzzlepiece.extension", ["install", "extensions"]),
             ("advanced", "Advanced Settings", "wrench.and.screwdriver", ["remote", "logging", "socket"]),
         ]
-        return tabs.map { tab, title, symbol, keywords in
+        let rows = SettingEntry.available.map { entry in
+            PaletteItem(id: "setting-\(entry.id)", section: .settings, title: entry.title, subtitle: entry.tab.capitalized,
+                        symbol: "gearshape", keywords: [entry.detail, "settings"], remembered: true) {
+                entry.open(openSettings)
+            }
+        }
+        return rows + tabs.map { tab, title, symbol, keywords in
             PaletteItem(id: "settings-\(tab)", section: .settings, title: String(localized: title), symbol: symbol, keywords: ["settings", "preferences"] + keywords, remembered: true) {
                 UserDefaults.standard.set(tab, forKey: "settings.tab")
                 openSettings()

@@ -1,5 +1,6 @@
 import KopuzProto
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The daemon's settings as it last reported them, and the one way to change them: a typed
 /// edit, applied here at once and then replaced by what the daemon says it stored.
@@ -14,6 +15,7 @@ final class Preferences {
         }
     }
     private(set) var error: String?
+    private(set) var saved: [Kopuz_V1_SettingKey: Date] = [:]
     private var daemon: Daemon { .shared }
 
     var config: Kopuz_V1_Config { view?.config ?? .init() }
@@ -65,8 +67,10 @@ final class Preferences {
                 return
             }
             view = report.view
-            for outcome in report.outcomes {
+            for (edit, outcome) in zip(edits, report.outcomes) {
                 switch outcome.outcome {
+                case .applied:
+                    if let key = edit.settingKey { saved[key] = .now }
                 case .locked:
                     daemon.raise(.init(level: .warning, text: String(localized: "That setting is locked by a settings file.")))
                 case .invalid(let invalid):
@@ -105,6 +109,54 @@ struct SettingsView: View {
     }()
 
     var body: some View {
+        @Bindable var selection = SettingsSelection.shared
+        Group {
+            if !daemon.connected || preferences.view == nil {
+                ContentUnavailableView {
+                    Label("Settings Unavailable", systemImage: "bolt.horizontal.circle")
+                } description: {
+                    Text(preferences.error ?? String(localized: "Settings appear once Kopuz connects to the music service."))
+                } actions: {
+                    Button("Retry") {
+                        if daemon.connected { Task { await preferences.load() } }
+                        else { daemon.retryNow() }
+                    }
+                }
+                .frame(width: 820, height: 500)
+            } else {
+                let query = selection.query.trimmingCharacters(in: .whitespacesAndNewlines)
+                tabs
+                    .accessibilityHidden(!query.isEmpty)
+                    .overlay {
+                        if !query.isEmpty {
+                            SettingResults(query: query).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.windowBackground)
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                                TextField("Search Settings", text: $selection.query).textFieldStyle(.plain)
+                                if !selection.query.isEmpty {
+                                    Button("Clear Search", systemImage: "xmark.circle.fill") { selection.query = "" }
+                                        .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(7).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+                            if let locks = preferences.view?.locks, !locks.isEmpty {
+                                ManagedSettings(locks: locks)
+                            }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .background(.windowBackground)
+                    }
+            }
+        }
+        .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
+    }
+
+    private var tabs: some View {
         TabView(selection: $tab) {
             Group {
                 Tab(value: "general") { GeneralSettings() } label: {
@@ -125,16 +177,7 @@ struct SettingsView: View {
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: "advanced") { AdvancedSettings() }
         }
         .frame(width: 820)
-        .overlay {
-            if !daemon.connected {
-                ContentUnavailableView("Kopuz Isn't Running", systemImage: "bolt.horizontal.circle", description: Text("Settings appear once the app connects to its music service."))
-                    .background(.windowBackground)
-            } else if preferences.view == nil, let error = preferences.error {
-                ContentUnavailableView("Couldn't Read Settings", systemImage: "exclamationmark.triangle", description: Text(error))
-                    .background(.windowBackground)
-            }
-        }
-        .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
+
     }
 }
 
@@ -173,8 +216,15 @@ struct SettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        GroupedSettingsForm { content }
-            .frame(minHeight: 460, idealHeight: 560)
+        ScrollViewReader { reader in
+            GroupedSettingsForm { content }
+                .frame(minHeight: 460, idealHeight: 560)
+                .task(id: SettingsSelection.shared.target) {
+                    guard let id = SettingsSelection.shared.target else { return }
+                    await Task.yield()
+                    if !Task.isCancelled { reader.scrollTo(id, anchor: .center) }
+                }
+        }
     }
 }
 
@@ -187,6 +237,7 @@ extension View {
 
 private struct SettingLockModifier: ViewModifier {
     let key: Kopuz_V1_SettingKey
+    @State private var saved = false
 
     func body(content: Content) -> some View {
         let lock = Preferences.shared.lock(key)
@@ -194,7 +245,18 @@ private struct SettingLockModifier: ViewModifier {
             content.disabled(lock != nil)
             if let lock {
                 LockNote(text: lock)
+            } else if saved {
+                Label("Saved", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
             }
+        }
+        .settingTarget(String(describing: key))
+        .task(id: Preferences.shared.saved[key]) {
+            guard let date = Preferences.shared.saved[key] else { return }
+            let remaining = 2 + date.timeIntervalSinceNow
+            guard remaining > 0 else { return }
+            saved = true
+            try? await Task.sleep(for: .seconds(remaining))
+            if !Task.isCancelled { saved = false }
         }
     }
 }
@@ -227,7 +289,7 @@ private struct GeneralSettings: View {
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
                     .setting(.autoCheckUpdates)
-                UpdateRow()
+                UpdateRow().settingTarget("version")
             }
             Section {
                 GridOptions(list: Binding(get: { list }, set: { value in
@@ -235,24 +297,32 @@ private struct GeneralSettings: View {
                 }), size: Binding(get: { size }, set: { value in
                     for facet in ["albums", "artists", "playlists"] { UserDefaults.standard.set(value, forKey: "\(facet).tile") }
                 }))
+                .settingTarget("grid")
                 Picker("Song Density", selection: $compact) {
                     Text("Comfortable").tag(false)
                     Text("Compact").tag(true)
                 }
+                .settingTarget("density")
                 Toggle("Show artwork in lists", isOn: preferences.binding(\.showRowImages) { .showRowImages($0) })
                     .setting(.showRowImages)
                 Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
                     .setting(.autoFetchCovers)
                 Button("Artwork Settings…") { artwork = true }
                     .sheet(isPresented: $artwork) { ServiceOptionsSheet(kind: .artwork) }
-                if daemon.capabilities.sync {
-                    Picker("Sync with the server", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
+                if daemon.capabilities.sync || daemon.capabilities.scanFolders {
+                    let current = preferences.config.syncIntervalMinutes
+                    Picker(daemon.capabilities.sync ? "Sync with the server" : "Rescan folders", selection: preferences.binding(\.syncIntervalMinutes) { .syncIntervalMinutes($0) }) {
                         Text("Never").tag(UInt32(0))
                         Text("Every 15 minutes").tag(UInt32(15))
                         Text("Every 30 minutes").tag(UInt32(30))
                         Text("Every hour").tag(UInt32(60))
                         Text("Every 6 hours").tag(UInt32(360))
+                        Text("Every 12 hours").tag(UInt32(720))
                         Text("Every day").tag(UInt32(1440))
+                        Text("Every week").tag(UInt32(10080))
+                        if ![0, 15, 30, 60, 360, 720, 1440, 10080].contains(current) {
+                            Text("Every \(current) minutes").tag(current)
+                        }
                     }
                     .setting(.syncIntervalMinutes)
                 }
@@ -278,7 +348,7 @@ private struct GeneralSettings: View {
                 Toggle("Work offline", isOn: Binding(
                     get: { daemon.network.offlineMode == .requested },
                     set: { daemon.setOffline($0) }
-                ))
+                )).settingTarget("offline")
             } header: {
                 Text("Network")
             } footer: {
@@ -301,6 +371,7 @@ private struct OfflineSection: View {
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var status: Kopuz_V1_OfflineCacheStatus?
+    @State private var confirmClear = false
 
     var body: some View {
         let config = preferences.config
@@ -338,16 +409,19 @@ private struct OfflineSection: View {
             .setting(.offlineQuality)
             if let status {
                 LabeledContent {
-                    Button("Clear") {
-                        Task {
-                            _ = await daemon.perform { try await $0.clearOfflineCache(.init()) }
-                            await load()
-                        }
-                    }
-                    .disabled(status.tracks == 0)
+                    Button("Clear Cache…") { confirmClear = true }
+                        .disabled(status.tracks == 0)
+                        .confirmationDialog("Clear cached songs?", isPresented: $confirmClear) {
+                            Button("Clear Cache", role: .destructive) {
+                                Task {
+                                    _ = await daemon.perform { try await $0.clearOfflineCache(.init()) }
+                                    await load()
+                                }
+                            }
+                        } message: { Text("Songs you downloaded will stay on this Mac.") }
                 } label: {
                     Text("In use")
-                    Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file))")
+                    Text("\(counted(status.tracks, "song")), \(ByteCountFormatter.string(fromByteCount: Int64(status.usedBytes), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(config.offlineCacheMaxBytes), countStyle: .file))")
                 }
             }
         } header: {
@@ -402,6 +476,13 @@ private struct UpdateRow: View {
     var body: some View {
         LabeledContent {
             HStack {
+                Button("Copy Version", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(LogReport.summary(version), forType: .string)
+                    daemon.raise(.init(level: .info, text: String(localized: "Version copied")))
+                }
+                .labelStyle(.iconOnly)
+                .help("Copy Version Information")
                 switch daemon.update?.state {
                 case .available(let update) where update.installable:
                     Button("Install \(update.version)") { daemon.installUpdate() }
@@ -421,7 +502,7 @@ private struct UpdateRow: View {
                 }
             }
         } label: {
-            Text(version.isEmpty ? "Kopuz" : "Kopuz \(version)")
+            Text(version.isEmpty ? "Kopuz" : "Kopuz \(version)\(LogReport.revision)")
             Text(statusText)
         }
         .task(id: daemon.connected) {
@@ -456,6 +537,8 @@ private struct PlaybackSettings: View {
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var devices: [Kopuz_V1_OutputDevice] = []
+    @State private var deviceFailure: String?
+    @State private var retry = 0
 
     var body: some View {
         let config = preferences.config
@@ -468,8 +551,18 @@ private struct PlaybackSettings: View {
                     ForEach(devices, id: \.id) { device in
                         Text(device.name).tag(device.id)
                     }
+                    if config.hasOutputDevice, !config.outputDevice.isEmpty,
+                       !devices.contains(where: { $0.id == config.outputDevice }) {
+                        Text("\(config.outputDevice) (Unavailable)").tag(config.outputDevice)
+                    }
                 }
                 .setting(.outputDevice)
+                if let deviceFailure {
+                    HStack {
+                        Text(deviceFailure).font(.callout).foregroundStyle(.secondary)
+                        Button("Retry") { retry += 1 }
+                    }
+                }
                 Toggle(isOn: preferences.binding(\.exclusiveOutput) { .exclusiveOutput($0) }) {
                     Text("Exclusive access")
                     Text("Take the device for Kopuz alone, so nothing else mixes into the signal.")
@@ -538,9 +631,13 @@ private struct PlaybackSettings: View {
                 }
             }
         }
-        .task {
-            if let list = await daemon.perform({ try await $0.getOutputDevices(.init()) }) {
-                devices = list.devices
+        .task(id: retry) {
+            guard let api = daemon.api else { return }
+            do {
+                devices = try await api.getOutputDevices(.init()).devices
+                deviceFailure = nil
+            } catch {
+                if !Task.isCancelled { deviceFailure = Daemon.describe(error) }
             }
         }
     }
@@ -591,6 +688,7 @@ private struct SoundSettings: View {
                     Text("Album gain").tag(Kopuz_V1_ReplayGainMode.album)
                     Text("Album gain for albums, track gain otherwise").tag(Kopuz_V1_ReplayGainMode.auto)
                 }
+                .settingTarget("gain")
                 Toggle("Prevent clipping", isOn: replayGain(\.preventClipping))
                     .disabled(gain.mode == .off)
                 Toggle(isOn: Binding(
@@ -623,7 +721,7 @@ private struct SoundSettings: View {
             }
             .disabled(gainLock != nil)
             Section {
-                Toggle("Equalizer", isOn: equalizerBinding(\.enabled))
+                Toggle("Equalizer", isOn: equalizerBinding(\.enabled)).settingTarget("equalizer")
                 Picker("Preset", selection: Binding(
                     get: { equalizer.preset },
                     set: { preset in
@@ -861,20 +959,21 @@ private struct LyricsSettings: View {
                     .setting(.lyricsDepthBlurStrength)
             }
             Section("Timing") {
+                let state = Daemon.shared.state
+                let latency = state.hasOutputLatencyMs ? Int(state.outputLatencyMs) : 0
                 Toggle(isOn: preferences.binding(\.lyricsOffsetAuto) { .lyricsOffsetAuto($0) }) {
                     Text("Adjust timing automatically")
-                    Text("Compensate for the output device's delay.")
+                    Text("Compensate for the measured output delay of \(latency) ms.")
                 }
                 .setting(.lyricsOffsetAuto)
+                let offset = config.lyricsOffsetAuto ? latency : Int(config.lyricsOffsetMs)
                 LabeledContent("Offset") {
-                    Stepper(
-                        value: preferences.binding(\.lyricsOffsetMs) { .lyricsOffsetMs($0) },
-                        in: -5000...5000,
-                        step: 100
-                    ) {
-                        Text(config.lyricsOffsetMs == 0 ? "None" : String(format: "%+.1f s", Double(config.lyricsOffsetMs) / 1000))
-                            .monospacedDigit()
-                    }
+                    Slider(value: Binding(get: { Double(offset) }, set: { value in
+                        preferences.edit(.lyricsOffsetMs(Int32(value))) { $0.lyricsOffsetMs = Int32(value) }
+                    }), in: -1000...1000, step: 50)
+                    .accessibilityLabel("Lyrics Offset")
+                    .accessibilityValue(Text("\(offset) ms"))
+                    Text("\(offset) ms").monospacedDigit().frame(width: 72, alignment: .trailing)
                 }
                 .disabled(config.lyricsOffsetAuto)
                 .setting(.lyricsOffsetMs)
@@ -924,6 +1023,7 @@ private struct AdvancedSettings: View {
                     Text("Write a trace of what the music service does, for bug reports.")
                 }
                 .setting(.tracingEnabled)
+                LogActions(version: status?.version ?? "").settingTarget("logs")
                 if let status {
                     LabeledContent("Version", value: status.version)
                     LabeledContent("Running for", value: Duration.seconds(Int64(status.uptimeSecs)).formatted(.units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 2)))
@@ -940,6 +1040,65 @@ private struct AdvancedSettings: View {
             listen = config.listenAddress
             hub = config.hasHubURL ? config.hubURL : ""
             status = await daemon.perform { try await $0.getStatus(.init()) }
+        }
+    }
+}
+
+enum LogReport {
+    static var directory: URL { URL.cachesDirectory.appending(path: "kopuz/logs") }
+    static var revision: String {
+        guard let revision = Bundle.main.object(forInfoDictionaryKey: "KopuzRevision") as? String else { return "" }
+        return " (\(revision))"
+    }
+
+    static func summary(_ version: String) -> String {
+        "Kopuz \(version)\(revision)\nSwiftUI · \(ProcessInfo.processInfo.operatingSystemVersionString)"
+    }
+
+    static func export(from folder: URL, to url: URL, version: String) async throws {
+        var report = Data((summary(version) + "\n").utf8)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let crash = files.filter { $0.lastPathComponent.hasPrefix("crash-") && $0.pathExtension == "log" }
+            .max { $0.lastPathComponent < $1.lastPathComponent }
+        let logs = ["app-latest.log", "daemon-latest.log"].map { folder.appending(path: $0) } + [crash].compactMap { $0 }
+        var found = false
+        for log in logs where FileManager.default.fileExists(atPath: log.path) {
+            found = true
+            report.append(Data("\n=== \(log.lastPathComponent) ===\n".utf8))
+            report.append(try Data(contentsOf: log))
+        }
+        guard found else { throw CocoaError(.fileReadNoSuchFile) }
+        try report.write(to: url, options: .atomic)
+    }
+}
+
+private struct LogActions: View {
+    let version: String
+    @State private var message: String?
+
+    var body: some View {
+        LabeledContent {
+            Button("Open Logs Folder") {
+                if !NSWorkspace.shared.open(LogReport.directory) { message = String(localized: "The log folder is unavailable.") }
+            }
+            Button("Export Logs…") {
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = "kopuz-logs.txt"
+                panel.allowedContentTypes = [.plainText]
+                panel.begin { response in
+                    guard response == .OK, let url = panel.url else { return }
+                    Task {
+                        do {
+                            try await LogReport.export(from: LogReport.directory, to: url, version: version)
+                            message = String(localized: "Logs exported")
+                            Daemon.shared.raise(.init(level: .info, text: String(localized: "Logs exported")))
+                        } catch { message = error.localizedDescription }
+                    }
+                }
+            }
+        } label: {
+            Text("Logs")
+            if let message { Text(message).foregroundStyle(.secondary) }
         }
     }
 }

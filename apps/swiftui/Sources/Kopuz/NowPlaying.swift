@@ -22,6 +22,7 @@ struct NowPlayingSettings: View {
                     Text(pane.title).tag(Optional(pane))
                 }
             }
+            .settingTarget("sheet")
             Picker("Panel side", selection: $sheetLeft) {
                 Text("Left").tag(true)
                 Text("Right").tag(false)

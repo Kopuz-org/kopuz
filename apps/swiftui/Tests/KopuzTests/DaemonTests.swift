@@ -38,7 +38,13 @@ func localLibraryRoundTrip() async throws {
     defer { client.cancel() }
     try await eventually { player.connected }
     let api = try #require(player.api)
-    #expect(try await api.getStatus(.init()).protoRevision == Contract.wireRevision)
+    let status = try await api.getStatus(.init())
+    #expect(status.protoRevision == Contract.wireRevision)
+    let exportURL = root.appending(path: "kopuz-logs.txt")
+    try await LogReport.export(from: root.appending(path: "Library/Caches/kopuz/logs"), to: exportURL, version: status.version)
+    let text = try String(contentsOf: exportURL, encoding: .utf8)
+    #expect(text.contains("daemon-latest.log"))
+    #expect(text.contains(status.version))
     #expect(Daemon.socketTaken(socket))
     #expect(!Daemon.socketTaken(root.appendingPathComponent("absent.sock").path))
     let song = music.appendingPathComponent("Silence.wav")
