@@ -70,6 +70,17 @@ enum PerfScenarios {
         }
 
         for _ in 0..<rounds {
+            if only?.contains("inspector-switch") == true {
+                shell.pane = .queue
+                shell.inspector = true
+                await h.frames(60)
+                for pane in [Pane.lyrics, .queue, .lyrics, .queue] {
+                    await h.measure("inspector-\(pane.rawValue)") {
+                        shell.pane = pane
+                        await h.frames(24)
+                    }
+                }
+            }
             await measureScroll("songs-scroll", .library, minHeight: 3000)
             if wanted("songs-hover"), let scroll = h.pageScrollView() {
                 h.scrollToTop(scroll)

@@ -26,6 +26,10 @@ into the app; a normal build leaves them out.
 speed in points per frame (default 40). `KOPUZ_PERF_SHOTS=<dir>` first saves the window at the top
 and part way down Songs and Albums, for checking that a change leaves the look alone.
 
+Set `KOPUZ_PERF_ONLY=inspector-switch` to measure the first Lyrics load separately from
+repeat switches. Each round switches between Lyrics and Up Next twice with 24 frames per
+selection. Start with a queued track that has synced lyrics for a representative first load.
+
 The app takes the screen for a minute or more: input is posted to its own window at the display's
 refresh rate, and other windows in front slow it down.
 
