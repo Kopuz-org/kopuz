@@ -506,7 +506,6 @@ Item {
 
     readonly property bool canEditPlaylists: !!capabilities.playlists && capabilities.playlists !== "PLAYLIST_CAPABILITY_NONE"
     property var playlistFolders: []
-    property var askedArtwork: ({})
 
     function setSpeed(value) {
         speed = value
@@ -540,10 +539,12 @@ Item {
         setPins(isPinned(pin.kind, pin.id) ? pins.filter(item => !(item.kind === pin.kind && item.id === pin.id)) : pins.concat([pin]))
     }
 
-    function resetPins() {
-        const previous = pins
-        setPins([])
-        raise(Api.t("panel_order_reset"), "NOTICE_LEVEL_INFO", { label: Api.t("undo"), run: () => store.setPins(previous) })
+    function resetPanelOrder() {
+        const previous = UiPrefs.values.panelOrder
+        UiPrefs.set("panelOrder", [])
+        raise(Api.t("panel_order_reset"), "NOTICE_LEVEL_INFO", {
+            label: Api.t("undo"), run: () => UiPrefs.set("panelOrder", previous)
+        })
     }
 
     function setPins(next) {
@@ -588,35 +589,22 @@ Item {
         }, () => {})
     }
 
-    property var openFolders: ({})
-
-    function toggleFolder(id) {
-        const next = Object.assign({}, openFolders)
-        next[id] = !next[id]
-        openFolders = next
-    }
-
-    readonly property var sidebarRows: {
+    readonly property var panelEntries: {
         const rows = []
-        for (const pin of pins)
-            rows.push({ kind: "pin", key: "pin:" + pin.kind + ":" + pin.id, pin: pin })
-        const byId = {}
-        for (const playlist of playlists)
-            byId[playlist.id] = playlist
-        const filed = {}
+        const filed = new Set()
         for (const folder of playlistFolders) {
-            const open = openFolders[folder.id] === true
-            rows.push({ kind: "folder", key: "folder:" + folder.id, folder: folder, open: open })
-            for (const id of folder.playlistIds || []) {
-                filed[id] = true
-                if (open && byId[id])
-                    rows.push({ kind: "playlist", key: "playlist:" + id, playlist: byId[id], nested: true })
-            }
+            rows.push({ kind: "folder", id: "folder:" + folder.id, folder })
+            for (const id of folder.playlistIds || [])
+                filed.add(id)
         }
         for (const playlist of playlists)
-            if (!filed[playlist.id])
-                rows.push({ kind: "playlist", key: "playlist:" + playlist.id, playlist: playlist, nested: false })
-        return rows
+            if (!filed.has(playlist.id))
+                rows.push({ kind: "playlist", id: "playlist:" + playlist.id, playlist })
+        return UiPrefs.ordered(rows, UiPrefs.values.panelOrder)
+    }
+
+    function pinType(kind) {
+        return Api.t(kind === "folder" || kind === "playlist" ? "pinned_" + kind : kind)
     }
 
     function openPin(pin) {
@@ -651,7 +639,7 @@ Item {
             return "folder"
         if (row.kind === "playlist")
             return "playlist"
-        return row.pin.kind === "album" ? "album" : row.pin.kind === "artist" ? "person" : "playlist"
+        return row.pin.kind === "folder" ? "folder" : row.pin.kind === "album" ? "album" : row.pin.kind === "artist" ? "person" : "playlist"
     }
 
     function rowLabel(row) {
@@ -660,7 +648,7 @@ Item {
 
     function rowOpen(row) {
         if (row.kind === "folder")
-            toggleFolder(row.folder.id)
+            Nav.open("PlaylistFolderPage", { folderId: row.folder.id })
         else if (row.kind === "playlist")
             Nav.open("PlaylistPage", { playlistId: row.playlist.id, title: row.playlist.name })
         else

@@ -195,6 +195,11 @@ ApplicationWindow {
     readonly property bool popupOpen: Nav.openPopups > 0 || menu.opened || prompt.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
 
     Shortcut {
+        sequence: "Ctrl+B"
+        enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
+        onActivated: UiPrefs.set("panel", !UiPrefs.values.panel)
+    }
+    Shortcut {
         sequence: "Escape"
         enabled: !shortcutsSheet.recording && !commandPalette.opened && !window.popupOpen && !window.typing
         onActivated: {
@@ -266,12 +271,16 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: !Theme.material
+                LayoutMirroring.enabled: contentArea.rtl
+                LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle
             }
             MaterialTopBar {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: Theme.material && Store.materialTopBar
+                LayoutMirroring.enabled: contentArea.rtl
+                LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle
             }
             Item {
@@ -307,7 +316,7 @@ ApplicationWindow {
             }
         }
 
-        RowLayout {
+        GridLayout {
             id: contentArea
             Layout.row: window.topPlayer ? 2 : 1
             Layout.column: 0
@@ -315,27 +324,60 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            layoutDirection: !Theme.material && UiPrefs.values.panelSide === "right" ? Qt.RightToLeft : Qt.LeftToRight
-            spacing: 0
+            readonly property bool rtl: Qt.locale(Store.config.language || Qt.locale().name).textDirection === Qt.RightToLeft
+            readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
+            readonly property bool hasSidebar: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
+            readonly property bool merged: hasSidebar || (Theme.material && rail.expanded)
+            readonly property bool railRight: merged && playlists.visible ? rightPanel : rtl
+            readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
+            readonly property real room: frame.width - dockSize - 400
+            readonly property real navWidth: playlists.visible && merged ? playlists.desired
+                : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
+            rowSpacing: 0
+            columnSpacing: 0
+            columns: 3
 
             NavRail {
                 id: rail
-                Layout.fillHeight: true
-                Layout.maximumWidth: Math.max(200, frame.width - (Nav.pane ? 680 : 520))
+                Layout.row: 0
+                Layout.column: contentArea.railRight ? 2 : 0
+                Layout.fillHeight: !playlists.visible || !contentArea.merged
+                Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
+                Layout.preferredWidth: contentArea.navWidth
                 visible: Theme.material
             }
             KopuzSidebar {
+                id: sidebar
+                Layout.row: 0
+                Layout.column: contentArea.railRight ? 2 : 0
+                Layout.fillHeight: !playlists.visible
+                Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
+                Layout.preferredWidth: contentArea.navWidth
+                visible: contentArea.hasSidebar
+            }
+            PlaylistsPanel {
+                id: playlists
+                merged: contentArea.merged
+                onRight: contentArea.rightPanel
+                visible: UiPrefs.values.panel && (UiPrefs.values.pins || UiPrefs.values.playlists)
+                    && (resizing || desired + (!merged && Theme.material ? rail.implicitWidth : 0) <= contentArea.room)
+                Layout.row: merged ? 1 : 0
+                Layout.column: !merged && onRight === contentArea.rtl ? 1 : onRight ? 2 : 0
                 Layout.fillHeight: true
-                visible: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
+                Layout.minimumHeight: 0
             }
 
             RowLayout {
                 id: workspace
+                Layout.row: 0
+                Layout.rowSpan: contentArea.merged && playlists.visible ? 2 : 1
+                Layout.column: playlists.visible && !contentArea.merged && contentArea.rightPanel === contentArea.rtl
+                    ? (contentArea.rtl ? 0 : 2) : 1
                 Layout.leftMargin: Theme.material ? 10 : 0
                 Layout.rightMargin: Theme.material ? 10 : 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                layoutDirection: UiPrefs.values.queueSide === "left" ? Qt.RightToLeft : Qt.LeftToRight
+                layoutDirection: (UiPrefs.values.queueSide === "left") !== contentArea.rtl ? Qt.RightToLeft : Qt.LeftToRight
                 spacing: 0
                 Rectangle {
                     Layout.fillWidth: true
@@ -425,12 +467,14 @@ ApplicationWindow {
                 SidePane {
                     kind: Nav.pane === "panels" ? "panels" : "queue"
                     available: workspace.width
+                    onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: lyricsSide.width
                 }
                 SidePane {
                     id: lyricsSide
                     kind: "lyrics"
                     available: workspace.width
+                    onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: 0
                 }
             }

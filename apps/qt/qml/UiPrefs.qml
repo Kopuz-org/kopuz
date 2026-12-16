@@ -6,7 +6,7 @@ QtObject {
     readonly property var defaults: ({
         themeSource: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
-        start: "home", railExpanded: false, panel: true, panelWidth: 236, panelSide: "left",
+        start: "home", railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
         pins: true, playlists: true, playlistCovers: false,
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
@@ -84,10 +84,17 @@ QtObject {
             } catch (ignored) {}
         }
         next.scale = Math.max(80, Math.min(140, next.scale))
-        next.panelWidth = Math.max(200, Math.min(400, next.panelWidth))
+        next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
         next.queueWidth = Math.max(300, Math.min(600, next.queueWidth))
         next.lyricsWidth = Math.max(300, Math.min(800, next.lyricsWidth))
         values = next
+    }
+
+    readonly property int railWidth: 72
+    function panelSize(current, dragged) {
+        if (dragged < 150 || (current <= railWidth && dragged <= 180))
+            return railWidth
+        return Math.min(420, Math.round(dragged))
     }
 
     function setFacet(facet, patch) {

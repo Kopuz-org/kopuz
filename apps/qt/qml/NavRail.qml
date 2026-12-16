@@ -5,7 +5,8 @@ Item {
     id: rail
     readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
     readonly property bool expanded: UiPrefs.values.railExpanded
-    implicitWidth: expanded ? UiPrefs.values.panelWidth : 94
+    implicitWidth: expanded ? Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth) : 94
+    implicitHeight: railLayout.implicitHeight + Theme.spacing.normal * 2
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
     readonly property bool panel: expanded && UiPrefs.values.panel
 
@@ -14,6 +15,7 @@ Item {
         .map(page => ({ id: "page:" + page.id, icon: Api.glyph(page.icon, "explore"), label: Api.text(page.label), page: page }))
 
     ColumnLayout {
+        id: railLayout
         anchors.fill: parent
         anchors.leftMargin: rail.expanded ? 12 : 6
         anchors.rightMargin: 2
@@ -54,6 +56,7 @@ Item {
             Layout.topMargin: 0
             property Wheel wheel: Wheel { flick: scroller }
             clip: true
+            implicitHeight: more.implicitHeight
             contentHeight: more.implicitHeight
             boundsBehavior: Flickable.StopAtBounds
 
@@ -119,51 +122,6 @@ Item {
                     }
                 }
 
-                Item {
-                    width: more.width
-                    height: 40
-                    visible: rail.panel && UiPrefs.values.playlists && (Store.playlists.length > 0 || canCreate)
-                    readonly property bool canCreate: !!Store.capabilities.playlists && Store.capabilities.playlists !== "PLAYLIST_CAPABILITY_NONE"
-                    AppText {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 16
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 8
-                        text: Api.t("playlists")
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.smaller
-                        font.weight: Font.DemiBold
-                    }
-                    IconButton {
-                        id: create
-                        anchors.right: parent.right
-                        anchors.rightMargin: 4
-                        anchors.bottom: parent.bottom
-                        visible: parent.canCreate
-                        size: 32
-                        icon: "add"
-                        tip: qsTr("New playlist or folder")
-                        onClicked: Nav.menu(Nav.createMenu(), create, 0, create.height)
-                    }
-                }
-
-                Repeater {
-                    model: !rail.panel ? [] : Store.sidebarRows.filter(row => row.kind === "pin" ? UiPrefs.values.pins : UiPrefs.values.playlists)
-                    delegate: DrawerItem {
-                        id: listed
-                        required property var modelData
-                        width: more.width - x
-                        x: modelData.nested ? 16 : 0
-                        small: true
-                        icon: Store.rowIcon(modelData)
-                        artwork: UiPrefs.values.playlistCovers && modelData.playlist ? modelData.playlist.artwork || null : null
-                        label: Store.rowLabel(modelData)
-                        selected: modelData.kind === "folder" && modelData.open
-                        onClicked: Store.rowOpen(modelData)
-                        onMenu: (x, y) => Nav.menu(Store.rowMenu(modelData), listed, x, y)
-                        PlaylistDrop { playlist: listed.modelData.playlist || null }
-                    }
-                }
             }
         }
 

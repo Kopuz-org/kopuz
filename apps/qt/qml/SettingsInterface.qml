@@ -172,13 +172,39 @@ SettingsPane {
     Group {
         title: Api.t("interface_panel")
         SettingSwitch { title: Api.t("interface_panel_shown"); preference: "panel" }
-        SettingChoice { visible: !Theme.material; title: Api.t("interface_panel_side"); preference: "panelSide"; options: pane.sides }
-        SettingSlider {
+        SettingChoice { title: Api.t("interface_panel_side"); preference: "panelSide"; options: pane.sides }
+        SettingChoice {
             title: Api.t("interface_panel_width")
             preference: "panelWidth"
-            from: 200
-            to: 400
-            step: 4
+            readonly property var sizes: [200, 260, 320, 380]
+            options: (sizes.includes(value) ? sizes : [value].concat(sizes)).map(size => ({ value: size, label: size + " px" }))
+        }
+        SettingRow { visible: !Store.pins.length; title: Api.t("interface_panel_no_pins") }
+        Repeater {
+            model: Store.pins
+            delegate: SettingRow {
+                required property int index
+                required property var modelData
+                title: modelData.title
+                subtitle: Store.pinType(modelData.kind)
+                IconButton {
+                    icon: "arrow_up"
+                    tip: Api.t("move_up")
+                    disabled: index === 0
+                    onClicked: Store.movePin(index, index - 1)
+                }
+                IconButton {
+                    icon: "arrow_down"
+                    tip: Api.t("move_down")
+                    disabled: index === Store.pins.length - 1
+                    onClicked: Store.movePin(index, index + 1)
+                }
+                IconButton {
+                    icon: "close"
+                    tip: Api.t("unpin_from_sidebar")
+                    onClicked: Store.togglePin(modelData)
+                }
+            }
         }
         SettingSwitch { title: Api.t("interface_panel_show_pins"); preference: "pins" }
         SettingSwitch { title: Api.t("interface_panel_show_playlists"); preference: "playlists" }

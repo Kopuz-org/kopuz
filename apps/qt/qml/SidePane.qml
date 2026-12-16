@@ -11,7 +11,7 @@ Item {
     }))
     readonly property string pluginTab: pluginTabs.find(tab => tab.value === UiPrefs.values.dockPlugin)?.value || pluginTabs[0]?.value || ""
     readonly property bool lyrics: kind === "lyrics"
-    readonly property bool onLeft: UiPrefs.values.queueSide === "left"
+    property bool onLeft: UiPrefs.values.queueSide === "left"
     readonly property string preference: lyrics ? "lyricsWidth" : "queueWidth"
     readonly property real gutter: Theme.material ? 16 : 6
     readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + 520 : 360

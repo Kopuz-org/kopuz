@@ -34,7 +34,7 @@ QtObject {
         { id: "view.lyrics", group: Api.t("view"), label: qsTr("Show Lyrics"), icon: "lyrics", keys: ["L"], typing: false, run: () => Nav.togglePane("lyrics") },
         { id: "view.fullscreen", group: Api.t("view"), label: qsTr("Now Playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },
         { id: "view.player_on_other_display", group: Api.t("view"), label: Api.t("player_on_other_display"), icon: "open_full", keys: [], when: () => Application.screens.length > 1, run: () => Nav.stageRequested() },
-        { id: "panel.reset_order", group: Api.t("view"), label: Api.t("panel_reset_order"), icon: "history", keys: [], when: () => Store.pins.length > 0, run: () => Store.resetPins() },
+        { id: "panel.reset_order", group: Api.t("view"), label: Api.t("panel_reset_order"), icon: "history", keys: [], when: () => UiPrefs.values.panelOrder.length > 0, run: () => Store.resetPanelOrder() },
         { id: "view.mini_player", group: Api.t("view"), label: qsTr("Mini Player"), icon: "unfold", keys: ["Ctrl+M"], run: () => Nav.mini = !Nav.mini },
         { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: ["F11"], run: () => Nav.fullScreenRequested() },
 

@@ -1,0 +1,276 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls.Basic as Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: panel
+    property bool merged: false
+    property bool onRight: false
+    readonly property bool resizing: grip.pressed
+    readonly property real desired: Math.max(merged ? UiPrefs.defaults.panelWidth * 0.75 : 0, grip.pressed ? grip.preview : UiPrefs.values.panelWidth)
+    readonly property bool collapsed: !merged && desired <= UiPrefs.railWidth
+    readonly property int pinCount: UiPrefs.values.pins ? Store.pins.length : 0
+    readonly property var rows: !visible ? [] : (UiPrefs.values.pins
+        ? Store.pins.map(pin => ({ kind: "pin", pin, playlist: pin.kind === "playlist"
+            ? Store.playlists.find(item => item.id === pin.id) : null })) : [])
+        .concat(UiPrefs.values.playlists ? Store.panelEntries : [])
+    readonly property var current: Nav.trail[Nav.trail.length - 1]
+    readonly property bool customOrder: UiPrefs.values.panelOrder.length > 0
+    property var artwork: new Map()
+    implicitWidth: desired
+    color: Theme.surface
+    clip: true
+
+    function selected(row) {
+        const kind = row.pin?.kind || row.kind
+        const id = (row.pin || row.playlist || row.folder).id
+        const props = current?.properties
+        return !!props && (props[{ album: "albumId", artist: "artistKey", playlist: "playlistId", folder: "folderId" }[kind]] === id
+            || (props.itemId === id && props.kind === "CATALOG_ITEM_" + kind.toUpperCase()))
+    }
+
+    function fetchArt(pin) {
+        if (!pin || !["artist", "album"].includes(pin.kind))
+            return
+        const key = pin.kind + ":" + pin.id
+        if (artwork.has(key))
+            return
+        artwork.set(key, null)
+        const album = pin.kind === "album"
+        const cache = artwork
+        Api.call(album ? "GetAlbum" : "GetArtist", album ? { id: pin.id } : { key: pin.id }, reply => {
+            if (panel && panel.artwork === cache) {
+                cache.set(key, (reply.album || reply.info)?.artwork || null)
+                panel.artworkChanged()
+            }
+        }, () => cache.delete(key))
+    }
+
+    function move(from, to) {
+        if (from === to || from < 0 || from >= rows.length || to < 0 || to >= rows.length
+                || (from < pinCount) !== (to < pinCount))
+            return
+        if (from < pinCount)
+            Store.movePin(from, to)
+        else
+            UiPrefs.move("panelOrder", Store.panelEntries, from - pinCount, to - pinCount)
+        list.currentIndex = to
+        list.positionViewAtIndex(to, ListView.Contain)
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: Theme.spacing.small
+        spacing: Theme.unit
+
+        RowLayout {
+            visible: !panel.collapsed
+            Layout.fillWidth: true
+            spacing: 0
+            AppText {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.unit
+                color: Theme.m3onSurface
+                text: Api.t(panel.pinCount && UiPrefs.values.playlists ? "library" : UiPrefs.values.playlists ? "playlists" : "pinned")
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            IconButton {
+                id: create
+                visible: Store.canEditPlaylists && UiPrefs.values.playlists
+                icon: "add"
+                size: Theme.spacing.larger * 2
+                tip: Api.t("create_new_playlist")
+                onClicked: Nav.menu(Nav.createMenu(), create, 0, create.height)
+            }
+            IconButton {
+                id: overflow
+                objectName: "panelOrderMenu"
+                visible: panel.customOrder && UiPrefs.values.playlists
+                icon: "more"
+                size: create.size
+                tip: Api.t("more_options")
+                onClicked: Nav.menu([{ label: Api.t("panel_reset_order"), icon: "history",
+                    action: () => Store.resetPanelOrder() }], overflow, 0, overflow.height)
+            }
+            IconButton {
+                objectName: "panelClose"
+                icon: "close"
+                size: create.size
+                tip: Api.t("close")
+                onClicked: UiPrefs.set("panel", false)
+            }
+        }
+
+        ListView {
+            id: list
+            objectName: "panelList"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            activeFocusOnTab: count > 0
+            keyNavigationEnabled: false
+            property Wheel wheel: Wheel { flick: list }
+            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            model: panel.rows
+            Keys.onPressed: event => {
+                if (!count || currentIndex < 0)
+                    return
+                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    const next = currentIndex + (event.key === Qt.Key_Up ? -1 : 1)
+                    if (event.modifiers & Qt.AltModifier)
+                        panel.move(currentIndex, next)
+                    else {
+                        currentIndex = Math.max(0, Math.min(count - 1, next))
+                        positionViewAtIndex(currentIndex, ListView.Contain)
+                    }
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    Store.rowOpen(panel.rows[currentIndex])
+                } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) {
+                    Nav.menu(Store.rowMenu(panel.rows[currentIndex]), currentItem, currentItem.width / 2, currentItem.height / 2)
+                } else {
+                    return
+                }
+                event.accepted = true
+            }
+
+            footer: AppText {
+                width: list.width
+                leftPadding: Theme.unit
+                visible: !panel.collapsed && UiPrefs.values.playlists && !Store.panelEntries.length
+                text: Api.t("no_playlists_yet")
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.smaller
+                wrapMode: Text.Wrap
+            }
+
+            delegate: Column {
+                id: row
+                required property var modelData
+                required property int index
+                readonly property var pin: modelData.pin
+                readonly property string title: Store.rowLabel(modelData)
+                readonly property string detail: pin ? Store.pinType(pin.kind)
+                    : modelData.folder ? Api.t("playlist_folder_count", { count: modelData.folder.playlistIds?.length || 0 })
+                    : Api.t("playlist_track_count", { count: modelData.playlist.trackKeys?.length || 0 })
+                readonly property bool selected: panel.selected(modelData)
+                readonly property bool covers: UiPrefs.values.playlistCovers
+                readonly property var art: !covers ? null : modelData.playlist?.artwork
+                    || (pin && panel.artwork.get(pin.kind + ":" + pin.id)) || null
+                readonly property string dragKind: pin ? "panel-pin" : "panel-entry"
+                width: list.width
+                Component.onCompleted: if (covers) panel.fetchArt(pin)
+                onCoversChanged: if (covers) panel.fetchArt(pin)
+
+                AppText {
+                    visible: !panel.collapsed && panel.pinCount && UiPrefs.values.playlists
+                        && (row.index === 0 || row.index === panel.pinCount)
+                    text: Api.t(row.pin ? "pinned" : "playlists")
+                    padding: Theme.unit
+                    font.pixelSize: Theme.font.smaller
+                    color: Theme.m3onSurfaceVariant
+                }
+                Rectangle {
+                    id: cell
+                    objectName: "panelRow." + row.index
+                    width: parent.width
+                    height: Math.max(Theme.spacing.larger * 3, labels.implicitHeight + Theme.spacing.normal)
+                    radius: Theme.rounding.normal
+                    color: row.selected ? Theme.secondaryContainer : Theme.alpha(Theme.surface, 0)
+                    border.width: list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
+                    border.color: Theme.primary
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: Theme.unit
+                        spacing: Theme.spacing.smaller
+                        Cover {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredHeight: Theme.spacing.larger * 2
+                            Layout.preferredWidth: Layout.preferredHeight
+                            artwork: row.art
+                            icon: Store.rowIcon(row.modelData)
+                            radius: row.pin?.kind === "artist" ? width / 2 : Theme.rounding.small
+                        }
+                        ColumnLayout {
+                            id: labels
+                            visible: !panel.collapsed
+                            Layout.fillWidth: true
+                            spacing: 0
+                            AppText {
+                                Layout.fillWidth: true
+                                text: row.title
+                                elide: Text.ElideRight
+                                color: row.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+                            }
+                            AppText {
+                                Layout.fillWidth: true
+                                text: row.detail
+                                color: row.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
+                                font.pixelSize: Theme.font.smaller
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                    StateLayer {
+                        focusable: false
+                        role: Accessible.ListItem
+                        label: row.title + ", " + row.detail
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onPressed: {
+                            list.currentIndex = row.index
+                            list.forceActiveFocus(Qt.MouseFocusReason)
+                        }
+                        onClicked: mouse => {
+                            if (mouse.button === Qt.RightButton)
+                                Nav.menu(Store.rowMenu(row.modelData), cell, mouse.x, mouse.y)
+                        }
+                        onActivated: Store.rowOpen(row.modelData)
+                        Tooltip { shown: panel.collapsed && parent.containsMouse; text: row.title }
+                    }
+                    RowDrag { kind: row.dragKind; label: row.title; position: row.index; owner: panel }
+                    RowDrop {
+                        keys: [row.dragKind]
+                        accepts: source => source.owner === panel
+                        onPlaced: (source, after) => {
+                            const at = row.index + (after ? 1 : 0)
+                            panel.move(source.position, at > source.position ? at - 1 : at)
+                        }
+                    }
+                    PlaylistDrop { playlist: row.modelData.playlist || null }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        width: panel.merged ? parent.width : Math.max(1, Theme.unit / 6)
+        height: panel.merged ? Math.max(1, Theme.unit / 6) : parent.height
+        x: panel.onRight ? 0 : parent.width - width
+        color: grip.containsMouse || grip.pressed ? Theme.primary : Theme.outlineVariant
+    }
+    MouseArea {
+        id: grip
+        objectName: "panelGrip"
+        width: Theme.unit
+        height: parent.height
+        x: panel.onRight ? 0 : parent.width - width
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        property real start
+        property real preview
+        function offset(x) { return mapToItem(null, x, 0).x * (panel.onRight ? -1 : 1) }
+        onPressed: mouse => {
+            preview = panel.width
+            start = preview - offset(mouse.x)
+        }
+        onPositionChanged: mouse => {
+            if (pressed)
+                preview = UiPrefs.panelSize(preview, start + offset(mouse.x))
+        }
+        onReleased: UiPrefs.set("panelWidth", panel.desired)
+        onDoubleClicked: UiPrefs.set("panelWidth", UiPrefs.defaults.panelWidth)
+    }
+}

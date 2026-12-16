@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: sidebar
-    implicitWidth: 200
+    implicitWidth: UiPrefs.tileWidth
+    implicitHeight: scroller.contentHeight
     color: Theme.surface
 
     readonly property var entries: Nav.visibleDestinations.filter(item => item.id !== "search")
@@ -77,53 +78,6 @@ Rectangle {
                 }
             }
 
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.topMargin: 8
-                Layout.bottomMargin: 8
-                implicitHeight: 1
-                color: Theme.outlineVariant
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Heading {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 0
-                    text: Api.t("playlists")
-                }
-                IconButton {
-                    id: create
-                    icon: "add"
-                    size: 24
-                    tip: qsTr("New playlist or folder")
-                    onClicked: Nav.menu(Nav.createMenu(), create, 0, create.height)
-                }
-            }
-            AppText {
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                visible: Store.playlists.length === 0
-                text: Api.t("no_playlists_yet")
-                color: Theme.m3onSurfaceVariant
-                font.pixelSize: Theme.font.smaller
-                wrapMode: Text.Wrap
-            }
-            Repeater {
-                model: Store.sidebarRows
-                delegate: Place {
-                    id: listed
-                    required property var modelData
-                    icon: modelData.kind === "playlist" ? "" : Store.rowIcon(modelData)
-                    label: Store.rowLabel(modelData)
-                    compact: true
-                    Layout.leftMargin: modelData.nested ? 16 : 0
-                    selected: modelData.kind === "folder" && modelData.open
-                    onClicked: Store.rowOpen(modelData)
-                    onMenu: (x, y) => Nav.menu(Store.rowMenu(modelData), listed, x, y)
-                    PlaylistDrop { playlist: listed.modelData.playlist || null }
-                }
-            }
         }
     }
 
@@ -141,12 +95,11 @@ Rectangle {
         property string icon
         property string label
         property bool selected: false
-        property bool compact: false
         signal clicked
         signal menu(real x, real y)
 
         Layout.fillWidth: true
-        implicitHeight: compact ? 30 : 34
+        implicitHeight: 34
 
         Rectangle {
             anchors.fill: parent
@@ -178,8 +131,8 @@ Rectangle {
             AppText {
                 Layout.fillWidth: true
                 text: row.label
-                color: row.selected ? Theme.m3onSurface : row.compact ? Theme.m3onSurfaceVariant : Theme.alpha(Theme.m3onSurface, 0.85)
-                font.pixelSize: row.compact ? Theme.font.smaller : Theme.font.normal
+                color: row.selected ? Theme.m3onSurface : Theme.alpha(Theme.m3onSurface, 0.85)
+                font.pixelSize: Theme.font.normal
                 font.weight: row.selected ? Font.DemiBold : Font.Medium
                 elide: Text.ElideRight
             }
