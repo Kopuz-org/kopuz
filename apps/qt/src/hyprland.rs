@@ -23,6 +23,7 @@ pub mod qobject {
         type Hyprland = super::HyprlandRust;
 
         /// A global shortcut bound through the portal was pressed.
+        #[cfg(target_os = "linux")]
         #[qsignal]
         fn shortcut(self: Pin<&mut Hyprland>, id: QString);
 
@@ -165,10 +166,12 @@ impl qobject::Hyprland {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// Stops the shortcuts bound last, which then closes their portal session.
 static SHORTCUTS: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
     std::sync::Mutex::new(None);
 
+#[cfg(target_os = "linux")]
 #[derive(serde::Deserialize)]
 struct NewShortcut {
     id: String,
@@ -176,6 +179,10 @@ struct NewShortcut {
 }
 
 impl qobject::Hyprland {
+    #[cfg(not(target_os = "linux"))]
+    fn bind_shortcuts(self: Pin<&mut Self>, _list: &QString) {}
+
+    #[cfg(target_os = "linux")]
     fn bind_shortcuts(self: Pin<&mut Self>, list: &QString) {
         let list: Vec<NewShortcut> = serde_json::from_str(&list.to_string()).unwrap_or_default();
         let Ok(mut current) = SHORTCUTS.lock() else {
@@ -344,17 +351,6 @@ mod portal {
             }
         }
         session.close().await
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-mod portal {
-    pub async fn bind(
-        _list: Vec<super::NewShortcut>,
-        _stopped: tokio::sync::oneshot::Receiver<()>,
-        _thread: cxx_qt::CxxQtThread<super::qobject::Hyprland>,
-    ) -> Result<(), std::io::Error> {
-        Ok(())
     }
 }
 

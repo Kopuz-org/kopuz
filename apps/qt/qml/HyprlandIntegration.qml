@@ -31,7 +31,7 @@ QtObject {
     }
 
     property Connections pressed: Connections {
-        target: Hyprland
+        target: Hyprland.available ? Hyprland : null
         function onShortcut(id) {
             if (id === "app.window")
                 hypr.toggleWindow()
