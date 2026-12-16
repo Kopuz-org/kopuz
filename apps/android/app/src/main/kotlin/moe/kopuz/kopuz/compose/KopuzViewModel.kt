@@ -446,11 +446,38 @@ class KopuzViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(key: String) {
         val favorite = key !in _favorites.value
         _favorites.update { if (favorite) it + key else it - key }
-        // On failure take the daemon's set: undoing just this tap goes wrong when taps overlap.
+        // After a failure take the daemon's set, but only once no write is in flight:
+        // undoing one tap, or reading while another lands, goes wrong when taps overlap.
         command(onFailure = {
-            viewModelScope.launch { fetch { favorites() }?.let { _favorites.value = it } }
+            favoritesStale = true
+            settleFavorites()
         }) {
-            setFavorite(key, favorite)
+            favoriteWrites++
+            favoriteEpoch++
+            try {
+                setFavorite(key, favorite)
+            } finally {
+                favoriteWrites--
+                settleFavorites()
+            }
+        }
+    }
+
+    // Main thread only, as viewModelScope is.
+    private var favoriteWrites = 0
+    private var favoritesStale = false
+    private var favoriteEpoch = 0
+
+    private fun settleFavorites() {
+        if (favoriteWrites > 0 || !favoritesStale) return
+        val epoch = favoriteEpoch
+        viewModelScope.launch {
+            val fresh = fetch { favorites() } ?: return@launch
+            // A write that started since may have landed after this read; its own settle reads again.
+            if (favoriteWrites == 0 && favoriteEpoch == epoch) {
+                _favorites.value = fresh
+                favoritesStale = false
+            }
         }
     }
 

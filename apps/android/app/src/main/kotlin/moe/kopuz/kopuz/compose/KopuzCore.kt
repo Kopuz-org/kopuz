@@ -43,6 +43,12 @@ object KopuzCore {
                 done()
                 return
             }
+            // Nothing plays without the core, so these have nothing to act on; delivered after the
+            // boot they could instead pause what the user has started in the meantime.
+            if (action == "pause" || action == "stop") {
+                done()
+                return
+            }
             MediaSessionHelper.init(app)
             Thread {
                 try {

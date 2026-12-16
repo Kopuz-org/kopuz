@@ -606,6 +606,7 @@ fun CatalogScreen(
     var moreFailed by remember { mutableStateOf(false) }
     var loadFailed by remember(item.kind, item.id) { mutableStateOf(false) }
     var attempt by remember(item.kind, item.id) { mutableIntStateOf(0) }
+    var actionSeq by remember(item.kind, item.id) { mutableIntStateOf(0) }
     LaunchedEffect(item.kind, item.id, attempt) {
         loadingMore = false
         moreFailed = false
@@ -637,9 +638,10 @@ fun CatalogScreen(
     fun act(next: CatalogActions, block: suspend moe.kopuz.kopuz.compose.Daemon.() -> Unit) {
         val page = detail ?: return
         detail = page.toBuilder().setActions(next).build()
-        // Undo only this action, and only while no later action or page load has replaced it.
+        val seq = ++actionSeq
+        // Undo only this action, and only while no later one has been taken; the rest of the page stays.
         viewModel.command(onFailure = {
-            detail = detail?.takeIf { it.actions == next }?.toBuilder()?.setActions(page.actions)?.build() ?: detail
+            if (seq == actionSeq) detail = detail?.toBuilder()?.setActions(page.actions)?.build() ?: detail
         }) { block() }
     }
     Scaffold(

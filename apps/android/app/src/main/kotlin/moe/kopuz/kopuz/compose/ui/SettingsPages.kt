@@ -467,7 +467,15 @@ private fun HubPage(viewModel: KopuzViewModel, padding: PaddingValues, onBack: (
     val view by viewModel.config.collectAsStateWithLifecycle()
     val config = view?.config
     // Keyed on the setting too, so the label and Sync Now follow the toggle without reopening the page.
-    val sync by produceState<K.HubSyncStatus?>(null, revision, config?.hubSyncEnabled) { value = viewModel.fetch { hubSyncStatus() } }
+    // The session applies the edit after it returns, so read again for a moment until the two agree.
+    val wantSync = config?.hubSyncEnabled
+    val sync by produceState<K.HubSyncStatus?>(null, revision, wantSync) {
+        repeat(10) { tries ->
+            value = viewModel.fetch { hubSyncStatus() }
+            if (wantSync == null || value?.enabled == wantSync || value == null) return@produceState
+            if (tries < 9) kotlinx.coroutines.delay(300)
+        }
+    }
     val devices by produceState(emptyList<K.HubDeviceInfo>(), revision, status?.signedIn) {
         value = if (status?.signedIn == true) viewModel.fetch { hubDevices() }.orEmpty() else emptyList()
     }
