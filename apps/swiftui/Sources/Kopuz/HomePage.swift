@@ -552,23 +552,39 @@ private struct FeaturedAlbum: View {
                     Label("Start Listening", systemImage: "play.fill").fixedSize()
                     Image(systemName: "play.fill").accessibilityLabel("Start Listening")
                 }
-            }.glassButton(prominent: true)
+                .fontWeight(.semibold)
+                .foregroundStyle(.white)
+            }
+            .glassButton(prominent: true)
+            .buttonBorderShape(.capsule)
+            .help("Play this album")
             Button {
                 for song in songs where daemon.isFavorite(song.key) == favorite {
                     daemon.setFavorite(song.key, !favorite)
                 }
             } label: {
                 Image(systemName: favorite ? "heart.fill" : "heart")
-                    .foregroundStyle(favorite ? Color.pink : .white).frame(width: 28, height: 28)
+                    .frame(width: 16, height: 16)
+                    .foregroundStyle(favorite ? Color.pink : .white)
             }
+            .glassButton()
+            .buttonBorderShape(.circle)
             .disabled(songs.isEmpty)
             .accessibilityLabel(favorite ? "Remove Album from Favorites" : "Add Album to Favorites")
-            .buttonStyle(.plain).glassCircle()
-            Menu("More Actions", systemImage: "ellipsis") {
+            Menu {
                 AlbumMenu(id: album.id, title: album.title, tracks: songs.isEmpty ? nil : songs)
-            }.labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 16, height: 16)
+            }
+            .accessibilityLabel("More Actions")
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .labelStyle(.iconOnly)
+            .glassButton()
+            .buttonBorderShape(.circle)
+            .fixedSize()
         }
-        .controlSize(.large).buttonBorderShape(.capsule)
+        .controlSize(.large)
     }
 }
 
