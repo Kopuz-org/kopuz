@@ -157,7 +157,7 @@ ColumnLayout {
                 dialog.problems = reply.problems || []
                 dialog.signIn = reply.signIn || "SIGN_IN_KIND_NONE"
                 if (!dialog.problems.length && !dialog.blocked && !dialog.offered) dialog.runProbe()
-            }, () => {})
+            }, Api.diagnostic("CheckSourceDraft"))
         }
     }
 

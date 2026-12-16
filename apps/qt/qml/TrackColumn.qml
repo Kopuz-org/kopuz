@@ -22,7 +22,8 @@ ColumnLayout {
     property var reorder: null
     property Selection selection: Selection {
         rows: column.tracks
-        active: column.visible && column.primaryList && column.tracks.length > 0
+        selectable: column.selectable
+        active: selectable && column.visible && column.primaryList && column.tracks.length > 0
         canDelete: column.canDelete
         remove: column.removeRows
         onCursor: index => {

@@ -54,12 +54,12 @@ Flow {
                 bar.counts = Object.assign({}, bar.counts, { [tab]: reply.total || 0 })
                 if (tab === "songs" && !reply.total && !Store.capabilities.scanFolders && Nav.libraryTab !== "favorites")
                     Store.syncOnce("JOB_KIND_LIBRARY_SYNC")
-            }, () => {})
+            }, Api.diagnostic(method))
         }
         Api.call("GetGenres", {}, reply => {
             if (bar && mine === bar.revision)
                 bar.genres = reply.genres || []
-        }, () => {})
+        }, Api.diagnostic("GetGenres"))
         const ends = []
         for (const descending of [false, true]) {
             const query = { yearFrom: 1, sort: [{ field: "ALBUM_ORDER_FIELD_YEAR", descending }] }
@@ -73,7 +73,7 @@ Flow {
                         options.push(year)
                     bar.decades = options
                 }
-            }, () => {})
+            }, Api.diagnostic("GetAlbums"))
         }
     }
 

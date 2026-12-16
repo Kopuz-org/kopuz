@@ -33,6 +33,14 @@ QtObject {
         }
     }
 
+    function diagnostic(name) {
+        return error => Daemon.reportFailure(name, error.code || 0)
+    }
+
+    function retryRead(name, request, done) {
+        call(name, request, done, error => Store.retryError(error, () => api.retryRead(name, request, done)))
+    }
+
     function call(name, request, done, fail) {
         post(name, request, done, fail, false)
     }

@@ -40,7 +40,7 @@ SettingsCard {
 
     Component.onCompleted: {
         if (integration.connect === "CONNECT_KIND_BROWSER_PROFILE")
-            Api.call("GetBrowserProfiles", {}, reply => card.profiles = reply.profiles || [], () => {})
+            Api.retryRead("GetBrowserProfiles", {}, reply => card.profiles = reply.profiles || [])
     }
 
     RowLayout {

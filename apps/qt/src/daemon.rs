@@ -37,6 +37,10 @@ pub mod qobject {
         #[qinvokable]
         fn retry(self: &Daemon);
 
+        #[qinvokable]
+        #[cxx_name = "reportFailure"]
+        fn report_failure(self: &Daemon, operation: &QString, code: i32);
+
         #[qsignal]
         fn received(self: Pin<&mut Daemon>, json: QString);
 
@@ -312,6 +316,10 @@ fn report(thread: &Thread, phase: &'static str, reason: &str, attempt: i32) {
 impl qobject::Daemon {
     fn pid(&self) -> u32 {
         std::process::id()
+    }
+
+    fn report_failure(&self, operation: &QString, code: i32) {
+        tracing::warn!(operation = %operation.to_string(), code, "background request failed");
     }
 
     fn retry(&self) {

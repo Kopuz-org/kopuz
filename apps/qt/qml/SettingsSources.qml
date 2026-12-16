@@ -21,10 +21,23 @@ SettingsPane {
         saved = next
     }
     property var quota: null
+    property int quotaRead: 0
     function loadQuota() {
+        const mine = ++quotaRead
         quota = null
-        if (source && source.capabilities && source.capabilities.storageQuota)
-            Api.call("GetStorageQuota", { id: source.id }, reply => pane.quota = reply, () => {})
+        if (!source?.capabilities?.storageQuota) return
+        Api.call("GetStorageQuota", { id: source.id }, reply => {
+            if (pane && mine === pane.quotaRead) pane.quota = reply
+        }, error => {
+            if (pane && mine === pane.quotaRead)
+                Store.retryError(error, () => { if (pane) pane.loadQuota() })
+        })
+    }
+    Connections {
+        target: Store
+        function onUploaded(sourceId) {
+            if (sourceId === pane.selected) pane.loadQuota()
+        }
     }
     Component.onCompleted: {
         loadQuota()
@@ -34,8 +47,14 @@ SettingsPane {
     readonly property var activeAccount: accounts.find(item => item.active) || null
     function loadAccounts() {
         accounts = []
-        if (source && source.capabilities && source.capabilities.accounts)
-            Api.call("GetSourceAccounts", { id: source.id }, reply => pane.accounts = reply.accounts || [], () => {})
+        if (!source?.capabilities?.accounts) return
+        const id = source.id
+        Api.call("GetSourceAccounts", { id }, reply => {
+            if (pane && id === pane.selected) pane.accounts = reply.accounts || []
+        }, error => {
+            if (pane && id === pane.selected)
+                Store.retryError(error, () => { if (pane) pane.loadAccounts() })
+        })
     }
     function switchAccount() {
         Nav.menu(accounts.map(item => ({
@@ -56,7 +75,11 @@ SettingsPane {
         Api.call("ValidateSource", { id: source.id }, () => {
             pane.validating = false
             Store.loadSources()
-        }, () => pane.validating = false)
+        }, error => {
+            if (!pane) return
+            pane.validating = false
+            Store.retryError(error, () => { if (pane && pane.source) pane.validate() })
+        })
     }
     onSelectedChanged: {
         loadQuota()
@@ -100,7 +123,11 @@ SettingsPane {
                     CHECK_STEP_PLAYBACK_TOKEN: Api.t("connection_step_playback_token")
                 }[check.step] || "") + (check.detail ? ": " + check.detail : "")
             }))
-        }, () => pane.testing = false)
+        }, error => {
+            if (!pane) return
+            pane.testing = false
+            Store.retryError(error, () => { if (pane && pane.source) pane.test() })
+        })
     }
 
     RowLayout {

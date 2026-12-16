@@ -534,7 +534,7 @@ Item {
                     return
                 for (const key of missing)
                     Store.askedArtwork[key] = true
-                Api.call("RefreshArtistArtwork", { keys: missing }, () => {}, () => {})
+                Api.call("RefreshArtistArtwork", { keys: missing }, null, Api.diagnostic("RefreshArtistArtwork"))
             }
             delegate: Item {
                 required property int index

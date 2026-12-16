@@ -20,6 +20,7 @@ TestCase {
     }
     function init() {
         Api.waiting = []
+        Nav.statsExpanded = null
         Nav.librarySort = {}
         test.width = 1200
         test.height = 840
@@ -79,6 +80,21 @@ TestCase {
         test.height = 830
         tryVerify(() => page.expanded)
     }
+    function test_rankings_data() { return styles }
+    function test_rankings(data) {
+        Theme.forced = data.tag
+        const page = createTemporaryObject(logs, test)
+        const rows = kind => Array.from({length:10}, (_, i) => ({name:kind + i, plays:10-i}))
+        last().done({plays:55, artists:rows("artist"), albums:rows("album")})
+        for (const kind of ["artist", "album"]) {
+            tryVerify(() => !!findChild(page, "rank." + kind + "4"))
+            verify(!findChild(page, "rank." + kind + "5"))
+        }
+        findChild(page,"foldStats").clicked()
+        const reopened = createTemporaryObject(logs, test)
+        verify(!reopened.expanded)
+    }
+
     function test_buckets() {
         const page = createTemporaryObject(logs, test)
         const rows = [{day:2,plays:3},{day:399,plays:5},{day:402,plays:99}]

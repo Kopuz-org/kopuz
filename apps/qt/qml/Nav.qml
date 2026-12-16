@@ -70,8 +70,9 @@ QtObject {
         const next = Object.assign({}, librarySort)
         next[tab] = value
         librarySort = next
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "library_sort", value: JSON.stringify(next) }] }, () => {}, () => {})
+        UiPrefs.write([{ key: "library_sort", value: JSON.stringify(next) }])
     }
+    property var statsExpanded: null
     property bool nowPlaying: false
     property string position: Theme.material ? "left" : "top"
     readonly property string effectivePosition: Theme.sectioned ? "left" : position
@@ -80,9 +81,9 @@ QtObject {
     property bool sidebarHidden: false
     readonly property var destinations: UiPrefs.ordered([
         { id: "home", icon: "home", label: Api.t("home") },
+        { id: "library", icon: "library", label: Api.t("library") },
         { id: "discover", icon: "sparkle", label: Api.t("discover") },
         { id: "search", icon: "search", label: Api.t("search") },
-        { id: "library", icon: "library", label: Api.t("library") },
         { id: "radio", icon: "radio", label: Api.t("radio") },
         { id: "stats", icon: "stats", label: qsTr("Listening") },
         { id: "downloads", icon: "download", label: Api.t("downloads") },
@@ -144,7 +145,7 @@ QtObject {
 
     function setPosition(value) {
         position = value
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "nav_position", value: value }] }, () => {}, () => {})
+        UiPrefs.write([{ key: "nav_position", value: value }])
     }
 
     property int depth: 1

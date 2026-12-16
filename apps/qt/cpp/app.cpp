@@ -42,6 +42,20 @@ public:
     void attach(QObject *root)
     {
         root->installEventFilter(this);
+#ifdef Q_OS_MACOS
+        if (QApplication::platformName() == "cocoa") {
+            QApplication::setQuitOnLastWindowClosed(false);
+            // Cocoa forces this signal for a Dock reopen even when already active.
+            connect(qApp, &QGuiApplication::applicationStateChanged, root, [root](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive && !root->property("visible").toBool())
+                    QMetaObject::invokeMethod(root, "reopen");
+            });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            // Main reserves room beside the traffic lights, not below the whole titlebar.
+            root->setProperty("topPadding", 0);
+#endif
+        }
+#endif
 #ifdef Q_OS_LINUX
 #ifdef KOPUZ_WAYLAND_FRAME
         auto *window = qobject_cast<QWindow *>(root);
@@ -149,6 +163,9 @@ public:
         if (spacing <= 0)
             spacing = style->layoutSpacing(QSizePolicy::DefaultType, QSizePolicy::DefaultType, Qt::Vertical);
         return {
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+            {"macTitlebar", QApplication::platformName() == "cocoa"},
+#endif
             {"family", font.family()},
             {"pixels", QFontInfo(font).pixelSize()},
             {"spacing", spacing},

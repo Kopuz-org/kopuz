@@ -72,7 +72,7 @@ SettingsPane {
             step: 0.5
             value: pane.gain.preampDb || 0
             format: pane.decibels
-            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { preampDb: value }), () => {}, () => {})
+            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { preampDb: value }), null, Api.diagnostic("PreviewReplayGain"))
             onCommitted: value => pane.setGain("preampDb", value)
         }
         SettingSlider {
@@ -83,7 +83,7 @@ SettingsPane {
             step: 0.5
             value: pane.gain.fallbackGainDb || 0
             format: pane.decibels
-            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { fallbackGainDb: value }), () => {}, () => {})
+            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { fallbackGainDb: value }), null, Api.diagnostic("PreviewReplayGain"))
             onCommitted: value => pane.setGain("fallbackGainDb", value)
         }
     }
@@ -123,7 +123,7 @@ SettingsPane {
             enabled: !!pane.equalizer.enabled
             opacity: enabled ? 1 : 0.5
             gains: pane.bands(pane.equalizer)
-            onPreview: gains => Api.call("PreviewEqualizer", Object.assign({}, pane.equalizer, { preset: "EQ_PRESET_CUSTOM", bands: gains }), null, () => {})
+            onPreview: gains => Api.call("PreviewEqualizer", Object.assign({}, pane.equalizer, { preset: "EQ_PRESET_CUSTOM", bands: gains }), null, Api.diagnostic("PreviewEqualizer"))
             onCommitted: gains => pane.setEqualizer({ preset: "EQ_PRESET_CUSTOM", bands: gains })
         }
     }

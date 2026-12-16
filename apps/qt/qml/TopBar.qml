@@ -97,6 +97,7 @@ Rectangle {
             onClicked: Nav.go("stats")
         }
         PanelToggle {}
+        DockToggle { visible: bar.sidebar }
         StatusCluster { compact: bar.integrated }
         OfflineChip { compact: bar.width < 1160 }
         SourceButton {

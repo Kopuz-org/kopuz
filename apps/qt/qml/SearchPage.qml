@@ -62,11 +62,11 @@ ScrollPage {
         Api.call("GetGenres", {}, reply => {
             if (page && page.source === current)
                 page.genres = reply.genres || []
-        }, () => {})
+        }, Api.diagnostic("GetGenres"))
         Api.call("GetRecentlyAddedAlbums", { limit: 16 }, reply => {
             if (page && page.source === current)
                 page.added = reply.albums || []
-        }, () => {})
+        }, Api.diagnostic("GetRecentlyAddedAlbums"))
         run()
     }
     Connections {
@@ -99,7 +99,7 @@ ScrollPage {
             Api.call("GetSearchSuggestions", { query }, reply => {
                 if (page && page.query === query && page.source === source)
                     page.suggestions = (reply.suggestions || []).filter(item => (item.text || "").toLowerCase() !== query.toLowerCase() || item.item).slice(0, 8)
-            }, () => {})
+            }, Api.diagnostic("GetSearchSuggestions"))
         }
     }
 

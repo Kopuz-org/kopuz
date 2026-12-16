@@ -6,7 +6,7 @@ SettingsPane {
     id: pane
     property var status: null
 
-    Component.onCompleted: Api.call("GetStatus", {}, reply => pane.status = reply, () => {})
+    Component.onCompleted: Api.retryRead("GetStatus", {}, reply => pane.status = reply)
 
     SettingsCard {
         title: qsTr("Remote access")

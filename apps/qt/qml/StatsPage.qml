@@ -9,7 +9,7 @@ PagedList {
     property int readId: 0
     property string problem: ""
     property bool reading: false
-    property bool expanded: (Window.window?.height || height) >= Theme.listeningRoom
+    readonly property bool expanded: Nav.statsExpanded ?? ((Window.window?.height || height) >= Theme.listeningRoom)
     readonly property int recent: Store.generation("TABLE_RECENTS")
     readonly property string barTitle: Api.t("listening_logs")
     readonly property bool ranked: !!stats?.plays
@@ -102,7 +102,7 @@ PagedList {
                 rotation: page.expanded ? 180 : 0
                 tip: Api.t(page.expanded ? "listening_hide_stats" : "listening_show_stats")
                 onClicked: {
-                    page.expanded = !page.expanded
+                    Nav.statsExpanded = !page.expanded
                     Qt.callLater(page.positionViewAtBeginning)
                 }
             }
@@ -295,6 +295,7 @@ PagedList {
                 delegate: RowLayout {
                     id: entry
                     required property var modelData
+                    objectName: "rank." + modelData.name
                     Layout.fillWidth: true
                     AppText {
                         Layout.fillWidth: true

@@ -31,9 +31,9 @@ Item {
             return
         }
         const mine = revision
-        Api.call("GetJamStatus", {}, reply => {
+        Api.retryRead("GetJamStatus", {}, reply => {
             if (mine === hub.revision) hub.jam = reply
-        }, () => {})
+        })
     }
 
     function enqueue(keys, next) {

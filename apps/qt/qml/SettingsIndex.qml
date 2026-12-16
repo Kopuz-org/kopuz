@@ -49,7 +49,7 @@ QtObject {
             (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
             Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),
-            Api.t("titlebar_mode"), Api.t("keyboard_shortcuts"), Api.t("shortcuts_editor_hint"),
+            !Desktop.mac && Api.t("titlebar_mode"), Api.t("keyboard_shortcuts"), Api.t("shortcuts_editor_hint"),
             Api.t("interface_nav"), !Theme.sectioned && Api.t("interface_nav_position"),
             (Nav.effectivePosition === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
             Api.t("interface_panel"), Api.t("interface_panel_shown"), Api.t("interface_panel_side"),

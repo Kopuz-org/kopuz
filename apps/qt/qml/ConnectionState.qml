@@ -5,12 +5,13 @@ import Kopuz
 
 Rectangle {
     id: state
+    property bool waitingForSetup: false
     property bool onlineBefore: false
     property bool stalled: false
     readonly property bool fatal: Daemon.phase === "fatal"
     readonly property bool starting: Daemon.phase === "starting"
     readonly property bool mismatch: Daemon.phase === "daemon_older" || Daemon.phase === "daemon_newer"
-    readonly property bool showActions: fatal || (!starting && (onlineBefore || stalled))
+    readonly property bool showActions: !waitingForSetup && (fatal || (!starting && (onlineBefore || stalled)))
     readonly property string line: {
         if (fatal) return Api.t("daemon_unreachable")
         if (mismatch) return Api.t(Daemon.phase)
@@ -18,10 +19,10 @@ Rectangle {
         return Daemon.attempt > 1 ? Api.t("reconnecting_attempt", { attempt: Daemon.attempt }) : Api.t("connecting")
     }
 
-    color: onlineBefore ? Theme.alpha(Theme.scrim, 0.48) : Theme.surface
-    opacity: Store.connected ? 0 : 1
+    color: onlineBefore && !waitingForSetup ? Theme.alpha(Theme.scrim, 0.48) : Theme.surface
+    opacity: Store.connected && !waitingForSetup ? 0 : 1
     visible: opacity > 0
-    enabled: !Store.connected
+    enabled: !Store.connected || waitingForSetup
     Behavior on opacity { NumberAnimation { duration: Theme.anim.normal } }
     Component.onCompleted: onlineBefore = Store.connected
     Connections {
@@ -44,7 +45,7 @@ Rectangle {
     ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(Theme.minimumPageWidth, parent.width - Theme.spacing.large * 2)
-        visible: !state.onlineBefore
+        visible: !state.onlineBefore || state.waitingForSetup
         spacing: Theme.spacing.larger
         Loading {
             Layout.alignment: Qt.AlignHCenter
@@ -89,7 +90,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: Theme.spacing.larger
-        visible: state.onlineBefore
+        visible: state.onlineBefore && !state.waitingForSetup
         color: Theme.secondaryContainer
         radius: Theme.rounding.normal
         height: strip.implicitHeight + Theme.spacing.normal * 2

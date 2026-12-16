@@ -30,6 +30,8 @@ QtObject {
     function isPublicHub(url) { return !url || url === "https://public-sync.kopuz.moe" }
     function buildInfo() { return "Kopuz 1.2.1\nCommit: abcdef" }
     function pid() { return 4123 }
+    property string failedRequest
+    function reportFailure(operation, code) { failedRequest = operation + ":" + code }
     function retry() { ++retries }
     property string base: ""
     property bool connected: false

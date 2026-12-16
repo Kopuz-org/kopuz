@@ -63,7 +63,7 @@ QtObject {
         if (!id) return
         Api.call("GetTracks", {page:{limit:1}}, reply => {
             if (music && music.libraryRead === check && music.active?.id === id) music.hasTracks = Number(reply.total) > 0
-        }, () => {})
+        }, Api.diagnostic("GetTracks"))
     }
     function choose(service) {
         permanent = Store.sources.find(source => source.permanent && source.service?.id === service.id) || null

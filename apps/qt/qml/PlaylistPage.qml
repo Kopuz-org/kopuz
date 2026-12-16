@@ -42,6 +42,11 @@ ScrollPage {
     Connections {
         target: Store
         function onPlaylistsLoadedChanged() { page.load() }
+        function onDownloadsChanged() { page.load() }
+        function onSourceIdChanged() {
+            page.load()
+            if (page.canRefresh) page.refresh()
+        }
     }
     property bool refreshed: false
     readonly property bool canRefresh: !!Store.capabilities.sync && !Store.offlineReads && !!playlistId

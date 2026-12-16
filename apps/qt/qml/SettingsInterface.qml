@@ -145,6 +145,7 @@ SettingsPane {
             ]
         }
         SettingChoice {
+            visible: !Desktop.mac
             title: Api.t("titlebar_mode")
             lockKey: "titlebarMode"
             value: Desktop.automatic ? "auto" : Store.config.titlebarMode || "TITLEBAR_MODE_CUSTOM"

@@ -114,7 +114,7 @@ Rectangle {
     }
     MouseArea {
         width: parent.width
-        height: Theme.spacing.smaller
+        height: 10
         visible: UiPrefs.values.miniFrameless
         cursorShape: Qt.SizeAllCursor
         onPressed: mini.Window.window.startSystemMove()

@@ -81,6 +81,7 @@ Item {
         }
     }
     signal jobFinished(var job)
+    signal uploaded(string sourceId)
     readonly property bool offlineReads: offline && !!activeSource && !activeSource.worksOffline
     property var downloads: new Set()
     property var downloading: new Set()
@@ -107,14 +108,24 @@ Item {
             downloads = new Set(reply.keys || [])
             stored = true
             merge()
-        }, () => { stored = true; merge() })
+        }, error => {
+            if (mine !== downloadRead) return
+            stored = true
+            merge()
+            retryError(error, store.refreshDownloads)
+        })
         Api.call("GetDownloadStatuses", {}, reply => {
             if (mine !== downloadRead) return
             downloadStatuses = DownloadBatch.announced && !DownloadBatch.batchId ? [] : reply.items || []
             downloading = new Set(downloadStatuses.filter(item => item.state !== "DOWNLOAD_ITEM_FAILED").map(item => item.key))
             statuses = true
             merge()
-        }, () => { statuses = true; merge() })
+        }, error => {
+            if (mine !== downloadRead) return
+            statuses = true
+            merge()
+            retryError(error, store.refreshDownloads)
+        })
     }
     onCapabilitiesChanged: refreshDownloads()
     Timer {
@@ -158,7 +169,7 @@ Item {
         Api.call("InstallUpdate", { appPid: Daemon.pid() }, null, error => {
             updateRequested = false
             raise(error.message, "NOTICE_LEVEL_ERROR")
-            Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
+            Api.call("GetUpdateStatus", {}, reply => update = reply, Api.diagnostic("GetUpdateStatus"))
         })
     }
 
@@ -226,6 +237,10 @@ Item {
         unreadNotices = Math.min(notices.length, unreadNotices + 1)
         if ((record.level !== "NOTICE_LEVEL_ERROR" || UiPrefs.values.errors) && !UiPrefs.values.mutedJobs.includes(kind))
             toastRequested(Object.assign({ action: noticeAction }, record))
+    }
+    function retryError(error, retry) {
+        raise(error.message || Api.t("settings_read_failed"), "NOTICE_LEVEL_ERROR",
+            { label: Api.t("retry"), run: retry })
     }
     function retract(kind) {
         notices = notices.filter(item => item.kind !== kind)
@@ -414,13 +429,13 @@ Item {
     function reload() {
         if (!Daemon.base)
             return
-        Api.call("GetPlayerState", {}, show, () => {})
+        Api.retryRead("GetPlayerState", {}, show)
         loadSources()
         loadPlaylists()
         loadFavorites()
         loadPins()
         loadConfig()
-        Api.call("GetJobs", {}, reply => {
+        Api.retryRead("GetJobs", {}, reply => {
             const next = {}
             for (const job of reply.jobs || [])
                 if (job.state === "JOB_STATE_RUNNING" || !job.state)
@@ -431,22 +446,22 @@ Item {
                 refreshDownloads()
             }
             stopping = new Set([...stopping].filter(id => !!next[id]))
-        }, () => {})
+        })
         checkBrowser()
-        Api.call("GetNetworkStatus", {}, reply => network = reply, () => {})
-        Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
+        Api.retryRead("GetNetworkStatus", {}, reply => network = reply)
+        Api.call("GetUpdateStatus", {}, reply => update = reply, Api.diagnostic("GetUpdateStatus"))
         bump(["TABLE_TRACKS", "TABLE_ALBUMS", "TABLE_ARTISTS", "TABLE_PLAYLISTS", "TABLE_FAVORITES", "TABLE_RECENTS", "TABLE_STATIONS"])
         queueEpoch += 1
     }
 
     function loadSources() {
-        Api.call("GetSources", {}, reply => {
+        Api.retryRead("GetSources", {}, reply => {
             sources = reply.sources || []
             const active = sources.find(source => source.active) || null
             if (activeSource && activeSource.id !== active?.id) showError(null)
             activeSource = active
             capabilities = active ? active.capabilities || {} : {}
-        }, () => {})
+        })
     }
 
     property var automaticSyncs: ({})
@@ -472,12 +487,12 @@ Item {
         }
     }
 
-    function editRegistry(entry, remove, done = () => {}) {
+    function editRegistry(entry, remove, done = null) {
         if (remove && entry.isDefault) return
         const op = remove ? {remove:{url:entry.url}} : {put:entry}
         function failed(reason) {
             store.raise(reason, "NOTICE_LEVEL_ERROR")
-            done(false)
+            if (done) done(false)
         }
         Api.call("EditConfig", {edits:[{radioRegistries:op}]}, report => {
             if (report.view) store.configView = report.view
@@ -493,14 +508,14 @@ Item {
                             store.editRegistry(entry,false)
                     }})
             }
-            done(true)
+            if (done) done(true)
         }, error => failed(error.message))
     }
 
-    function changeFolder(id, folder, adding, complete = () => {}) {
+    function changeFolder(id, folder, adding, complete = null) {
         function failed(error) {
             store.raise(error.message, "NOTICE_LEVEL_ERROR")
-            complete(false)
+            if (complete) complete(false)
         }
         // Undo can outlive the pane. Merge into the source's latest folders.
         Api.call("GetSources", {}, reply => {
@@ -511,7 +526,7 @@ Item {
             }
             const paths = store.folderPaths(source)
             if (paths.includes(folder) === adding) {
-                complete(true)
+                if (complete) complete(true)
                 return
             }
             const next = adding ? paths.concat(folder) : paths.filter(path => path !== folder)
@@ -520,7 +535,7 @@ Item {
                 if (!adding)
                     store.raise(Api.t("folder_removed", {folder}), "NOTICE_LEVEL_INFO",
                         {label:Api.t("undo"), timeout:6000, run:() => store.changeFolder(id, folder, true)})
-                complete(true)
+                if (complete) complete(true)
             }, failed)
         }, failed)
     }
@@ -544,7 +559,7 @@ Item {
     }
 
     function loadFavorites() {
-        Api.call("GetFavorites", {}, reply => {
+        Api.retryRead("GetFavorites", {}, reply => {
             const next = {}
             for (const key of reply.refs || [])
                 next[key] = true
@@ -552,11 +567,11 @@ Item {
                 if (!!next[key] !== !!favorites[key])
                     syncHeart(key, !!next[key])
             favorites = next
-        }, () => {})
+        })
     }
 
     function loadConfig() {
-        Api.call("GetConfig", {}, reply => configView = reply, () => {})
+        Api.retryRead("GetConfig", {}, reply => configView = reply)
     }
 
     property int pendingConfigEdits: 0
@@ -620,7 +635,7 @@ Item {
                 Api.call("GetPlayerState", {}, state => {
                     if (store.toggleSerial === serial && store.track?.key === previous)
                         store.show(state)
-                }, () => {})
+                }, Api.diagnostic("GetPlayerState"))
             }
             store.raise(error.message, "NOTICE_LEVEL_ERROR")
         })
@@ -926,7 +941,7 @@ Item {
 
     function setPins(next) {
         pins = next
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "pins", value: JSON.stringify(pins) }] }, () => {}, () => {})
+        UiPrefs.write([{ key: "pins", value: JSON.stringify(pins) }])
     }
 
     function movePin(from, to) {
@@ -940,17 +955,17 @@ Item {
     property real nowPlayingScale: 1
     function setNowPlayingScale(value) {
         nowPlayingScale = Math.round(Math.max(0.7, Math.min(1.8, value)) * 20) / 20
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "nowPlayingScale", value: String(nowPlayingScale) }] }, () => {}, () => {})
+        UiPrefs.write([{ key: "nowPlayingScale", value: String(nowPlayingScale) }])
     }
 
     property bool materialTopBar: false
     function setMaterialTopBar(on) {
         materialTopBar = on
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "materialTopBar", value: on ? "true" : "false" }] }, () => {}, () => {})
+        UiPrefs.write([{ key: "materialTopBar", value: on ? "true" : "false" }])
     }
 
     function loadPins() {
-        Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+        Api.retryRead("GetFrontendPrefs", { frontend: "qt" }, reply => {
             UiPrefs.load(reply.prefs || [])
             Nav.restoreLibrary(UiPrefs.values.libraryView)
             materialTopBar = ((reply.prefs || []).find(pref => pref.key === "materialTopBar") || {}).value === "true"
@@ -963,7 +978,7 @@ Item {
             } catch (ignored) {
                 pins = []
             }
-        }, () => {})
+        })
     }
 
     readonly property var panelEntries: {

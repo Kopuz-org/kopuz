@@ -61,7 +61,7 @@ QtObject {
         Api.call("GetStats", {}, reply => {
             if (table && table.epoch === mine)
                 table.stats = reply
-        }, () => {})
+        }, Api.diagnostic("GetStats"))
     }
 
     function readAlbums() {

@@ -96,7 +96,7 @@ ScrollPage {
             Api.call("GetSimilarArtists", { name: name }, reply => {
                 if (page && mine === page.serial)
                     page.similar = reply.artists || []
-            }, () => {})
+            }, Api.diagnostic("GetSimilarArtists"))
         }
         Api.call("GetArtist", { key: artistKey }, reply => {
             if (!page || mine !== page.serial)
@@ -108,7 +108,7 @@ ScrollPage {
                 Api.call("GetSimilarArtists", { name: page.info.name }, sim => {
                     if (page && mine === page.serial)
                         page.similar = sim.artists || []
-                }, () => {})
+                }, Api.diagnostic("GetSimilarArtists"))
             }
             page.loading = false
         }, error => {
@@ -126,7 +126,7 @@ ScrollPage {
             Api.call("GetArtistInfo", { key: artistKey }, reply => {
                 if (page && mine === page.serial)
                     page.about = reply.about || null
-            }, () => {})
+            }, Api.diagnostic("GetArtistInfo"))
         trackFailure = ""
         Api.all("GetArtistTracks", { key: artistKey }, reply => ({ items: reply.items || [], total: reply.total || 0 }), rows => {
             if (page && mine === page.serial) {

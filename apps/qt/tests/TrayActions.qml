@@ -54,6 +54,30 @@ TestCase {
         tryCompare(Daemon, "trayMenu", "")
         window.hide()
     }
+    function test_reopen_data() { return test_menu_data() }
+    function test_reopen(data) {
+        Theme.forced = data.tag
+        const window = createTemporaryObject(main, test, {desktopHints:{macTitlebar:true}})
+        findChild(window, "systemTray").useNative = true
+        compare(window.minimumWidth, 720)
+        compare(window.minimumHeight, 480)
+        compare(window.width, 1350)
+        compare(window.height, 800)
+        compare(window.trafficLights, 80)
+        verify(window.flags & Qt.ExpandedClientAreaHint)
+        verify(window.flags & Qt.NoTitleBarBackgroundHint)
+        window.showFullScreen()
+        tryCompare(window, "trafficLights", 0)
+        window.showNormal()
+        for (const tray of [false, true]) {
+            Store.configView = { config: { minimizeToTray: tray, reduceAnimations: true } }
+            window.close()
+            tryVerify(() => !window.visible)
+            window.reopen()
+            tryVerify(() => window.visible)
+        }
+        window.hide()
+    }
     function test_mac_menu() {
         const window = createTemporaryObject(main, test)
         const bar = createTemporaryObject(mac, window, {window})

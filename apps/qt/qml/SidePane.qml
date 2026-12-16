@@ -13,7 +13,7 @@ PaneSlot {
     property Item floatingLayer: null
     readonly property bool standalone: !!floatingLayer
     readonly property real gutter: standalone ? 0 : Theme.paneGap
-    readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + Theme.minimumPageWidth : Theme.minimumPageWidth
+    readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + Theme.minimumPageWidth : 400
     readonly property real limit: Math.max(300, Math.min(lyrics ? 800 : 600, available - reserve - gutter))
     readonly property real desired: drag.pressed ? drag.preview : UiPrefs.values[preference]
     readonly property real paneWidth: standalone ? Math.min(desired, available - Theme.spacing.extraLarge) : Math.min(limit, desired)

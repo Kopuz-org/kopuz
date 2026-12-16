@@ -10,6 +10,33 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: dialog; UploadDialog {} }
+    Component { id: settings; SettingsSources { anchors.fill: parent } }
+    function test_quota_data() { return test_files_data() }
+    function test_quota(data) {
+        Theme.forced = data.tag
+        Store.sources = [{ id:"remote", name:"Remote", active:true, capabilities:{ storageQuota:true, uploads:true, sync:true } }]
+        Store.activeSource = Store.sources[0]
+        Store.capabilities = Store.activeSource.capabilities
+        const pane = createTemporaryObject(settings, test)
+        const latest = () => Api.waiting.filter(call => call.name === "GetStorageQuota").pop()
+        const initial = latest()
+        const popup = pick()
+        popup.send()
+        Api.waiting.pop().done({})
+        Api.waiting.pop().done({})
+        const updated = latest()
+        verify(updated !== initial)
+        compare(updated.request.id, "remote")
+        updated.done({usedBytes:15, quotaBytes:100})
+        initial.done({usedBytes:0, quotaBytes:100})
+        compare(pane.quota.usedBytes, 15)
+        verify(Api.waiting.some(call => call.name === "StartJob" && call.request.kind === "JOB_KIND_LIBRARY_SYNC"))
+        Store.uploaded("another")
+        compare(latest(), updated)
+        Store.sources = []
+        Store.activeSource = null
+        Store.capabilities = {}
+    }
     SignalSpy { id: prompt; target: Nav; signalName: "promptRequested" }
     function init() {
         Store.configView = {config:{reduceAnimations:true}}

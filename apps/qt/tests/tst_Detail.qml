@@ -56,9 +56,29 @@ TestCase {
         Store.activeSource = { worksOffline: true }
         compare(page.tracks, songs)
         Store.capabilities = { artists: "ARTIST_PRESENTATION_REMOTE", albums: "ALBUM_PRESENTATION_REMOTE" }
+        verify(!findChild(page, "pickAll").visible)
+        verify(!Nav.listFocus)
         Nav.openAlbum("remote", "Remote")
         Nav.openArtist("artist", "Artist")
         compare(Nav.trail.map(item => item.page), ["ArtistPage", "CatalogPage", "CatalogPage"])
+    }
+
+    function test_playlist_refresh() {
+        Store.playlists = [{ id: "mix", name:"Mix", trackKeys: ["a"] }]
+        const page = createTemporaryObject(playlist, test)
+        const latest = () => Api.waiting.filter(item => item.name === "GetTracksByKeys").pop()
+        const initial = latest()
+        Store.downloads = new Set(["a"])
+        const offline = latest()
+        verify(offline !== initial)
+        offline.done({ items: [songs[0]] })
+        initial.done({ items: [] })
+        compare(page.tracks.length, 1)
+        verify(page.tracks[0].offline)
+        Store.activeSource = { id: "another" }
+        verify(latest() !== offline)
+        Store.playlists = [{ id: "mix", name:"Mix", trackKeys: ["b"] }]
+        compare(latest().request.keys, ["b"])
     }
 
     function test_download() {

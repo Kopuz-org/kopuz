@@ -41,9 +41,12 @@ TestCase {
         verify(strip.activeFocusOnTab)
         strip.forceActiveFocus()
         const home = findChild(strip,"nav.home")
+        const library = findChild(strip,"nav.library")
         const discover = findChild(strip,"nav.discover")
         tryVerify(() => home.focusTarget.activeFocus)
         verify(!home.focusTarget.activeFocusOnTab)
+        keyClick(strip.vertical ? Qt.Key_Down : Qt.Key_Right)
+        verify(library.focusTarget.activeFocus)
         keyClick(strip.vertical ? Qt.Key_Down : Qt.Key_Right)
         verify(discover.focusTarget.activeFocus)
         compare(Nav.section,"home")
@@ -54,9 +57,9 @@ TestCase {
     function test_selected() {
         Nav.section = "library"
         Nav.libraryTab = "favorites"
-        verify(Nav.selected("library"))
-        Nav.customizeMenu().find(item => item.label === "favorites").action()
         verify(Nav.selected("favorites"))
+        Nav.customizeMenu().find(item => item.label === "favorites").action()
+        verify(Nav.selected("library"))
         Nav.section = "radio"
         UiPrefs.show("hiddenNav","radio",false)
         verify(Nav.selected("discover"))
@@ -72,6 +75,13 @@ TestCase {
         Nav.position = "left"
         Store.materialTopBar = true
         const view = createTemporaryObject(top,test)
+        const dock = findChild(view,"toggleDock")
+        dock.clicked()
+        compare(Nav.pane, "queue")
+        Nav.pane = "lyrics"
+        verify(dock.checked)
+        dock.clicked()
+        compare(Nav.pane, "")
         const history = findChild(view,"historyBack")
         verify(history.disabled)
         Nav.go("radio")

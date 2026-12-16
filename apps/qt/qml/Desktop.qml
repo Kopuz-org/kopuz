@@ -71,7 +71,8 @@ QtObject {
     readonly property string frame: decoration(hints.session || "", Hyprland.available)
     readonly property bool automatic: UiPrefs.values.automaticFrame && !Store.lockFor("titlebarMode")
         && (!Store.config.titlebarMode || Store.config.titlebarMode === "TITLEBAR_MODE_CUSTOM")
-    readonly property string titlebar: automatic ? frame
+    readonly property bool mac: Qt.platform.pluginName === "cocoa" || !!hints.macTitlebar
+    readonly property string titlebar: mac ? "system" : automatic ? frame
         : Store.config.titlebarMode === "TITLEBAR_MODE_SYSTEM" ? "system"
         : Store.config.titlebarMode === "TITLEBAR_MODE_OFF" ? "off" : "custom"
 

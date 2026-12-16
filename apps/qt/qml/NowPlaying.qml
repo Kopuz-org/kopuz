@@ -5,6 +5,7 @@ import QtQuick.Layouts
 Rectangle {
     id: player
     property var stageWindow: null
+    property real leadingInset: 0
     color: Theme.surface
     readonly property var song: Store.track
     readonly property bool liked: !!song && Store.isFavorite(song.key)
@@ -96,7 +97,7 @@ Rectangle {
 
     IconButton {
         id: closeButton
-        x: player.inset
+        x: player.inset + player.leadingInset
         y: player.inset
         icon: "expand_more"
         kind: "tonal"

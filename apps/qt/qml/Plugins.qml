@@ -11,8 +11,8 @@ Item {
     signal askRequested(var action, var target)
 
     function load() {
-        Api.call("GetPluginActions", {}, reply => plugins.actions = reply.actions || [], () => {})
-        Api.call("GetPluginPanels", {}, reply => plugins.panels = reply.panels || [], () => {})
+        Api.retryRead("GetPluginActions", {}, reply => plugins.actions = reply.actions || [])
+        Api.retryRead("GetPluginPanels", {}, reply => plugins.panels = reply.panels || [])
     }
 
     function actionsFor(place) {

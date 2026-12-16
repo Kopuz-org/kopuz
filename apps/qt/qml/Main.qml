@@ -17,10 +17,10 @@ ApplicationWindow {
     readonly property bool transparentFrame: Desktop.gnome && wayland && Desktop.titlebar === "custom"
     readonly property int shadowMargin: Desktop.shadowMargin(transparentFrame, visibility, tiled, compactWindow.active)
     readonly property int inputInset: Math.max(0, shadowMargin - 6)
-    width: 1280
-    height: 820
-    minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760 + 2 * shadowMargin
-    minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560 + 2 * shadowMargin
+    width: 1350
+    height: 800
+    minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 720 + 2 * shadowMargin
+    minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 480 + 2 * shadowMargin
     visible: true
     // Keep the alpha surface across maximize, or Mutter occludes the wallpaper on restore.
     color: transparentFrame ? "transparent" : Theme.chrome
@@ -43,7 +43,7 @@ ApplicationWindow {
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: UiPrefs.playerHeight(scene.width / uiScale)
-    readonly property real uiScale: Math.min(scene.width / 760, scene.height / 560, UiPrefs.values.scale / 100)
+    readonly property real uiScale: Math.min(scene.width / 720, scene.height / 480, UiPrefs.values.scale / 100)
     readonly property real floatingInset: Nav.nowPlaying || !picked.visible ? 0
         : Math.ceil((picked.height + picked.anchors.bottomMargin - bottomInset) / uiScale)
     Binding {
@@ -54,7 +54,10 @@ ApplicationWindow {
             : tips.active ? (tips.height + Theme.spacing.larger) / window.uiScale : 0)
     }
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
-    flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
+    readonly property bool macTitlebar: !!desktopHints.macTitlebar && !compactWindow.active
+    readonly property real trafficLights: macTitlebar && visibility !== Window.FullScreen ? 80 : 0
+    flags: Qt.Window | (macTitlebar ? Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+        : Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
 
     // A mapped Wayland surface can retain its previous decoration after a flags change.
@@ -104,7 +107,7 @@ ApplicationWindow {
         }
         if (stage.visible)
             stage.close()
-        if (tray.installed) {
+        if (tray.installed && !Desktop.mac) {
             close.accepted = false
             window.hide()
         }
@@ -167,18 +170,19 @@ ApplicationWindow {
     function acceptOpen(request) {
         openRequests.accept(request)
     }
+    function reopen() {
+        if (Nav.mini)
+            Nav.mini = false
+        if (visibility === Window.Minimized)
+            showNormal()
+        else if (!visible)
+            show()
+        raise()
+        requestActivate()
+    }
     OpenRequests {
         id: openRequests
-        onRaiseWindow: {
-            if (Nav.mini)
-                Nav.mini = false
-            if (window.visibility === Window.Minimized)
-                window.showNormal()
-            else if (!window.visible)
-                window.show()
-            window.raise()
-            window.requestActivate()
-        }
+        onRaiseWindow: window.reopen()
         onAddSource: offer => offered.startOffer(offer)
     }
     AddSourceDialog {
@@ -318,10 +322,14 @@ ApplicationWindow {
                 Nav.mini = false
             else if (Nav.nowPlaying)
                 Nav.nowPlaying = false
-            else if (window.visibility === Window.FullScreen)
-                window.showNormal()
             else if (Nav.selectionCount > 0)
                 Nav.clearSelection()
+            else if (Nav.pane)
+                Nav.pane = ""
+            else if (window.visibility === Window.FullScreen)
+                window.showNormal()
+            else
+                scene.forceActiveFocus()
         }
     }
 
@@ -438,7 +446,8 @@ ApplicationWindow {
             Layout.row: 0
             Layout.column: 0
             spacing: 0
-            visible: window.customTitle || Nav.hasBar
+            visible: window.customTitle || Nav.hasBar || window.trafficLights > 0
+            Layout.leftMargin: window.trafficLights / window.uiScale
 
             WindowButtons { id: leftButtons; side: 0; host: window }
             TopBar {
@@ -449,7 +458,7 @@ ApplicationWindow {
                 visible: Nav.hasBar && (!Theme.material || Nav.position === "top")
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
-                dragWindow: window.framelessDrag || window.customTitle
+                dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
             }
             MaterialTopBar {
                 objectName: "materialToolbar"
@@ -459,13 +468,13 @@ ApplicationWindow {
                 visible: Theme.material && Nav.position === "left" && Nav.hasBar
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
-                dragWindow: window.framelessDrag || window.customTitle
+                dragWindow: window.framelessDrag || window.customTitle || window.trafficLights > 0
             }
             Rectangle {
                 color: Theme.chrome
-                visible: window.customTitle && !Nav.hasBar
+                visible: (window.customTitle || window.trafficLights > 0) && !Nav.hasBar
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
+                Layout.preferredHeight: 36
                 AppText {
                     anchors.verticalCenter: parent.verticalCenter
                     readonly property real balance: (rightButtons.visible ? rightButtons.width + 12 : 0)
@@ -494,7 +503,15 @@ ApplicationWindow {
                     tip: window.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
                     onClicked: window.toggleMaximized()
                 }
-                IconButton { icon: "close"; kind: "tonal"; size: 32; tip: qsTr("Close"); onClicked: window.close() }
+                IconButton {
+                    icon: "close"
+                    kind: "filled"
+                    filledColor: containsMouse ? Theme.errorFill : Theme.secondaryContainer
+                    iconColor: containsMouse ? Theme.m3onError : Theme.m3onSecondaryContainer
+                    size: 32
+                    tip: qsTr("Close")
+                    onClicked: window.close()
+                }
             }
         }
 
@@ -526,7 +543,7 @@ ApplicationWindow {
             readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (rail.visible ? rail.implicitWidth : 0)) <= room
             onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && libraryPopup.visible) libraryPopup.close()
             readonly property real navWidth: librarySlot.visible && merged ? playlists.desired
-                : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
+                : Theme.material ? rail.implicitWidth : Math.min(sidebar.implicitWidth, frame.width - Theme.minimumPageWidth)
             rowSpacing: 0
             columnSpacing: 0
             columns: 3
@@ -588,7 +605,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 layoutDirection: (UiPrefs.values.queueSide === "left") !== contentArea.rtl ? Qt.RightToLeft : Qt.LeftToRight
                 spacing: 0
-                readonly property bool compact: width < Theme.minimumPageWidth + 300 + Theme.paneGap
+                readonly property bool compact: width < 400 + contentArea.dockSize + Theme.paneGap
                 PaneSurface {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -751,7 +768,7 @@ ApplicationWindow {
             y: Nav.nowPlaying ? 0 : 60
             Behavior on y { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel } }
         }
-        sourceComponent: NowPlaying {}
+        sourceComponent: NowPlaying { leadingInset: window.trafficLights }
         Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
 
@@ -788,7 +805,7 @@ ApplicationWindow {
                     Nav.position = "left"
             } catch (ignored) {
             }
-        }, () => {})
+        }, Api.diagnostic("GetFrontendPrefs"))
     }
 
     property bool geometryRestored: false
@@ -838,7 +855,7 @@ ApplicationWindow {
         interval: 800
         onTriggered: {
             const value = Object.assign({}, window.normalGeometry || { width: window.width, height: window.height }, { maximized: window.visibility === Window.Maximized })
-            Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "window", value: JSON.stringify(value) }] }, () => {}, () => {})
+            UiPrefs.write([{ key: "window", value: JSON.stringify(value) }])
         }
     }
 
@@ -877,7 +894,8 @@ ApplicationWindow {
                 Nav.position = position.value === "left" ? "left" : "top"
             else
                 window.adoptGpuiNav()
-        }, () => {
+        }, error => {
+            Store.retryError(error, window.checkSetup)
             window.setupChecked = false
             openRequests.ready = true
         })
@@ -1228,6 +1246,7 @@ ApplicationWindow {
     }
 
     ConnectionState {
+        waitingForSetup: Store.connected && !window.setupSkipped && !openRequests.ready
         parent: scene
         anchors.fill: parent
         z: 40

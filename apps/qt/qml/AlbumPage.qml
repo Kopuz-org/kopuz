@@ -146,7 +146,7 @@ ScrollPage {
             onClicked: rip.open()
         }
         IconButton {
-            visible: page.tracks.length > 0
+            visible: column.selectable && page.tracks.length > 0
             icon: "check"
             toggle: true
             objectName: "pickAll"
@@ -165,7 +165,8 @@ ScrollPage {
 
     TrackColumn {
         primaryList: true
-        canDelete: !!Store.capabilities.deleteFromDisk
+        selectable: Store.capabilities.albums !== "ALBUM_PRESENTATION_REMOTE"
+        canDelete: selectable && !!Store.capabilities.deleteFromDisk
         id: column
         tracks: page.tracks
         context: page.context

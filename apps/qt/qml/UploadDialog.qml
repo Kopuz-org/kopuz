@@ -117,6 +117,7 @@ Dialog {
                 sending = false
                 current = ""
                 if (sent) {
+                    Store.uploaded(sourceId)
                     Store.raise(Api.t("music_uploaded", { count: sent }))
                     if (Store.sourceId === sourceId && Store.capabilities.sync)
                         Store.startJob("JOB_KIND_LIBRARY_SYNC")

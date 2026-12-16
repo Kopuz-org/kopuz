@@ -15,7 +15,7 @@ QtObject {
         libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
-        navOrder: [], hiddenNav: ["playlists", "favorites"], homeOrder: [], hiddenHome: ["dial"],
+        navOrder: [], hiddenNav: ["playlists", "downloads", "stats"], homeOrder: [], hiddenHome: ["dial"],
         feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent", "dial"],
         homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
     })
@@ -66,7 +66,7 @@ QtObject {
     function playerHeight(width) {
         return barHeight + (stackedPlayer(width) ? Math.ceil(Theme.spacing.large * 2.5 * barScale) : 0)
     }
-    readonly property int pageLimit: values.pageWidth === "standard" ? 1100 : values.pageWidth === "wide" ? 1440 : 100000
+    readonly property int pageLimit: values.pageWidth === "standard" ? 1400 : values.pageWidth === "wide" ? 1920 : 100000
     readonly property string quality: {
         const track = Store.track
         return track ? [track.format, track.bitDepth ? track.bitDepth + "-bit" : "",
@@ -153,15 +153,29 @@ QtObject {
         save(changes)
     }
 
+    property var pendingWrites: new Map()
+    function write(entries) {
+        for (const entry of entries)
+            pendingWrites.set(entry.key, entry)
+        const current = () => entries.filter(entry => prefs.pendingWrites.get(entry.key) === entry)
+        Api.call("SetFrontendPrefs", { frontend: "qt", entries }, () => {
+            for (const entry of current())
+                prefs.pendingWrites.delete(entry.key)
+        }, error => {
+            if (!current().length) return
+            Store.retryError(error, () => {
+                // A late Retry must never undo a newer change to the same preference.
+                const remaining = current()
+                if (remaining.length) prefs.write(remaining)
+            })
+        })
+    }
+
     function save(changes) {
         if (changes.shortcuts) ++shortcutRevision
         values = Object.assign({}, values, changes)
         const entries = Object.keys(changes).map(key => ({ key: "ui." + key, value: JSON.stringify(changes[key]) }))
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: entries },
-            null, error => {
-                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
-                Store.loadPins()
-            })
+        write(entries)
     }
 
     function ordered(items, order) {

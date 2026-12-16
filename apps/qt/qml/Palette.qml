@@ -53,7 +53,7 @@ Popup {
             CatalogCache.get(row.catalog.kind, row.catalog.id, detail => {
                 if (box.targetRow === target && detail.privacy)
                     box.playlistActions = Nav.catalogPlaylistMenu(detail)
-            }, () => {})
+            }, Api.diagnostic("GetCatalogDetail"))
         }
     }
     function back() {
@@ -326,7 +326,7 @@ Popup {
         Api.call("GetSearchSuggestions", { query: text }, reply => {
             if (mine === box.serial)
                 box.suggestions = reply.suggestions || []
-        }, () => {})
+        }, Api.diagnostic("GetSearchSuggestions"))
         Api.call("Search", { query: text }, reply => {
             if (mine !== box.serial)
                 return
