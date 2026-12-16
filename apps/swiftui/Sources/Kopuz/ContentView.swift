@@ -226,7 +226,7 @@ private struct LeftInspectorColumn: View {
     }
 }
 
-private struct InspectorColumn: View {
+struct InspectorColumn: View {
     let room: ColumnRoom
 
     var body: some View {

@@ -4,11 +4,18 @@ import SwiftUI
 struct InspectorPane: View {
     private var shell: Shell { .shared }
     var body: some View {
-        Group {
-            switch shell.pane {
-            case .queue: QueuePane()
-            case .lyrics: LyricsPane().playingPaneEdges()
-            case .panels:
+        let pane = shell.pane
+        // Replacing the inspector's root also replaces the toolbar's segmented control mid-slide.
+        ZStack {
+            QueuePane()
+                .opacity(pane == .queue ? 1 : 0)
+                .allowsHitTesting(pane == .queue)
+                .accessibilityHidden(pane != .queue)
+            LyricsPane().playingPaneEdges()
+                .opacity(pane == .lyrics ? 1 : 0)
+                .allowsHitTesting(pane == .lyrics)
+                .accessibilityHidden(pane != .lyrics)
+            if pane == .panels {
                 if let key = Daemon.shared.track?.key {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
@@ -529,6 +536,8 @@ struct LyricsPane: View {
 
     var body: some View {
         let request = LyricsRequest.current
+        let active = large || (lyrics != nil && Self.cache?.request == request)
+            || (Shell.shared.inspector && Shell.shared.pane == .lyrics)
         let scale = CGFloat(min(300, max(80, percent))) / 100
         Group {
             if let lyrics, !lyrics.synced.isEmpty {
@@ -574,12 +583,21 @@ struct LyricsPane: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: Lookup(request: request, retry: retry)) { await load(request) }
+        .task(id: Lookup(request: request, retry: retry, active: active)) {
+            guard active else { lyrics = nil; failure = nil; return }
+            if !large, Self.cache?.request != request {
+                // Leave the selection animation's first frame free of lyric layout.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+            }
+            await load(request)
+        }
     }
 
     private struct Lookup: Equatable {
         let request: LyricsRequest?
         let retry: Int
+        let active: Bool
     }
 
     private func load(_ request: LyricsRequest?) async {
@@ -611,7 +629,7 @@ struct LyricsPane: View {
 @MainActor
 private func lyricsInView(large: Bool) -> Bool {
     let shell = Shell.shared
-    return large ? shell.onScreen : shell.inspector && shell.barInView
+    return large ? shell.onScreen : shell.inspector && shell.pane == .lyrics && shell.barInView
 }
 
 private enum LyricsType {
@@ -704,7 +722,7 @@ private struct SyncedLyrics: View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: large ? 30 : 22) {
+                    LazyVStack(alignment: .leading, spacing: large ? 30 : 22) {
                         ForEach(lines.indices, id: \.self) { index in
                             LyricLineView(
                                 line: lines[index],

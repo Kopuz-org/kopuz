@@ -73,6 +73,48 @@ struct RedrawTests {
         #expect(saved.wrappedValue[visibility: "album"] == .visible)
     }
 
+    @Test @MainActor func switchingInspectorKeepsToolbarAndPicker() async throws {
+        let shell = Shell.shared
+        let previous = (shell.inspector, shell.pane)
+        defer { (shell.inspector, shell.pane) = previous }
+        shell.inspector = true
+        shell.pane = .queue
+        let controller = NSHostingController(rootView: InspectorColumn(room: ColumnRoom()))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 480),
+            styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+        )
+        defer { window.orderOut(nil) }
+        window.toolbar = NSToolbar(identifier: "Inspector")
+        window.contentViewController = controller
+        func picker(in view: NSView) -> NSSegmentedControl? {
+            if let control = view as? NSSegmentedControl { return control }
+            for child in view.subviews {
+                if let control = picker(in: child) { return control }
+            }
+            return nil
+        }
+        let root = try #require(window.contentView?.superview)
+        root.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        let toolbar = try #require(window.toolbar)
+        let item = try #require(toolbar.items.first)
+        let view = try #require(item.view)
+        view.layoutSubtreeIfNeeded()
+        let control = try #require(picker(in: view))
+        for (index, pane) in [(1, Pane.lyrics), (0, .queue)] {
+            control.selectedSegment = index
+            control.sendAction(control.action, to: control.target)
+            try await Task.sleep(for: .milliseconds(50))
+            root.layoutSubtreeIfNeeded()
+            #expect(shell.pane == pane)
+            #expect(window.toolbar === toolbar)
+            #expect(toolbar.items.first === item)
+            let updated = try #require(item.view)
+            #expect(picker(in: updated) === control)
+        }
+    }
+
     @Test @MainActor func sidebarDisclosurePersists() {
         let shell = Shell.shared
         let before = shell.libraryExpanded
