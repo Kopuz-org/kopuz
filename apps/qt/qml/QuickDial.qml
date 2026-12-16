@@ -42,7 +42,8 @@ ColumnLayout {
                     required property var modelData
                     width: shelf.tileWidth
                     height: width
-                    readonly property real radius: Theme.material ? Theme.rounding.normal : Theme.rounding.small
+                    visible: width > 0 && height > 0
+                    readonly property real radius: art.software ? 0 : Theme.material ? Theme.rounding.normal : Theme.rounding.small
                     readonly property bool hovered: area.containsMouse || playArea.containsMouse
                     readonly property bool collection: modelData.kind === "album" || modelData.kind === "playlist" || modelData.kind === "artist"
                         || (modelData.kind === "catalog" && modelData.item && modelData.item.kind !== "CATALOG_ITEM_TRACK")
@@ -108,6 +109,7 @@ ColumnLayout {
                     }
 
                     Cover {
+                        id: art
                         anchors.fill: parent
                         artwork: tile.modelData.artwork || null
                         icon: tile.modelData.icon || "album"

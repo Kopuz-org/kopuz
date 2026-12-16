@@ -10,6 +10,7 @@ TestCase {
     width: 760
     height: 560
 
+    Component { id: cover; Cover {} }
     Component { id: gallery; ThemeGallery {} }
     Component { id: general; SettingsGeneral { width: 720; height: 520 } }
 
@@ -21,6 +22,20 @@ TestCase {
         Daemon.portal = ""
         Nav.nowPlaying = false
         Theme.forced = ""
+    }
+
+    function test_placeholder_fits_cover() {
+        const view = createTemporaryObject(cover, test)
+        const note = findChild(view, "coverPlaceholder")
+        verify(!note.visible)
+        view.width = 48
+        verify(!note.visible)
+        view.height = 12
+        verify(!note.visible)
+        view.height = 48
+        verify(note.visible)
+        view.width = 0
+        verify(!note.visible)
     }
 
     function test_gallery_keys() {

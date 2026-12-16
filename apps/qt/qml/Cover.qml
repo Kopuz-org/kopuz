@@ -22,6 +22,8 @@ Item {
 
         Icon {
             anchors.centerIn: parent
+            objectName: "coverPlaceholder"
+            visible: parent.width >= size && parent.height >= size
             name: cover.icon
             size: Math.max(14, Math.min(parent.width, parent.height) * 0.36)
             color: Theme.m3onSurfaceVariant
