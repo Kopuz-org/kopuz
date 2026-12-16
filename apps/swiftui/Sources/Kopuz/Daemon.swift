@@ -701,14 +701,18 @@ final class Daemon {
     }
 
     func selectSource(_ id: String) {
-        guard !switching, id != activeSource?.id else { return }
+        Task { _ = await activateSource(id) }
+    }
+
+    func activateSource(_ id: String) async -> Bool {
+        guard !switching else { return false }
+        if activeSource?.id == id { return true }
         switching = true
-        Task {
-            defer { switching = false }
-            guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return }
-            Shell.shared.sourceChanged()
-            await reloadEverything()
-        }
+        defer { switching = false }
+        guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return false }
+        Shell.shared.sourceChanged()
+        await reloadEverything()
+        return activeSource?.id == id
     }
 
     @ObservationIgnored private var queueWrite: Task<Void, Never>?

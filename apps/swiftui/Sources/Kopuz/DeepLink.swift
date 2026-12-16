@@ -140,6 +140,7 @@ struct LinkHandler: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(SetupGate())
             .onAppear {
                 if let request = Self.launch {
                     Self.launch = nil
@@ -184,7 +185,7 @@ struct LinkHandler: ViewModifier {
             case .search(let text):
                 shell.fullPlayer = false
                 shell.query = text
-                if text.isEmpty { shell.focusSearch.toggle() }
+                if text.isEmpty { Palette.shared.isOpen = true }
                 shell.path = []
             case .play(let context): daemon.play(context)
             case .queue(let key):

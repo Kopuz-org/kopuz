@@ -260,6 +260,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         SettingsForm {
+            RunSetupButton().settingTarget("setup")
             SidebarSettings()
             PlayerBarSettings()
             NowPlayingSettings()

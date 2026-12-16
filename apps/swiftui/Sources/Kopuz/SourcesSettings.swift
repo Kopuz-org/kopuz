@@ -72,9 +72,7 @@ struct SourcesSettings: View {
         connecting = source.id
         Task {
             defer { connecting = nil }
-            guard await daemon.perform({ try await $0.selectSource(.with { $0.id = source.id }) }) != nil else { return }
-            Shell.shared.sourceChanged()
-            await daemon.loadSources()
+            guard await daemon.activateSource(source.id) else { return }
             if let active = daemon.activeSource, active.id == source.id, active.requiresLogin { login = active }
         }
     }
@@ -105,7 +103,9 @@ private struct SourceRow: View {
     var body: some View {
         HStack(spacing: 10) {
             ServiceIcon(icon: source.service.icon, size: 18)
-                .foregroundStyle(Color(hex: source.service.accent) ?? .accentColor)
+                .foregroundStyle(ThemeColors.readable(
+                    Color(hex: source.service.accent) ?? .accentColor, on: Color(nsColor: .controlBackgroundColor)
+                ))
             VStack(alignment: .leading, spacing: 1) {
                 Text(source.name)
                 Text(source.hasDetail ? source.detail : source.service.name.string)
@@ -628,27 +628,41 @@ struct AddSourceSheet: View {
 
 /// Scrobblers and other services Kopuz reports to, each with its own form, and Discord.
 struct IntegrationsSettings: View {
+    var collapsed = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var integrations: [Kopuz_V1_IntegrationInfo] = []
 
     var body: some View {
-        let config = preferences.config
-        SettingsForm {
-            Section {
-                optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
-                optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
-                optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
-                optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
-            } header: {
-                Text("Discord")
-            }
-            IntegrationControls()
-            ForEach(integrations, id: \.id) { integration in
-                IntegrationSection(integration: integration) { await load() }
+        Group {
+            if collapsed {
+                GroupedSettingsForm {
+                    DisclosureGroup("Discord") { discord }
+                    ForEach(integrations, id: \.id) { integration in
+                        DisclosureGroup(integration.name.string) {
+                            IntegrationSection(integration: integration) { await load() }
+                        }
+                    }
+                }
+            } else {
+                SettingsForm {
+                    Section("Discord") { discord }
+                    IntegrationControls()
+                    ForEach(integrations, id: \.id) { integration in
+                        IntegrationSection(integration: integration) { await load() }
+                    }
+                }
             }
         }
         .task(id: daemon.configRevision) { await load() }
+    }
+
+    @ViewBuilder private var discord: some View {
+        let config = preferences.config
+        optionalToggle("Show what's playing on Discord", config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
+        optionalToggle("Show the source", config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
+        optionalToggle("Upload local artwork", config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
+        optionalToggle("Add a Listen button", config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
     }
 
     private func load() async {

@@ -1,6 +1,8 @@
 import KopuzProto
 import SwiftUI
 
+extension Kopuz_V1_ServiceInfo: Identifiable {}
+
 enum MusicGroup: Int, CaseIterable {
     case folders, server, streaming
 
@@ -46,7 +48,9 @@ struct SourcePicker: View {
                                     Button { choose(service) } label: {
                                         HStack(spacing: 12) {
                                             ServiceIcon(icon: service.icon, size: 24)
-                                                .foregroundStyle(Color(hex: service.accent) ?? .accentColor)
+                                                .foregroundStyle(ThemeColors.readable(
+                                                    Color(hex: service.accent) ?? .accentColor, on: Color(nsColor: .controlBackgroundColor)
+                                                ))
                                             VStack(alignment: .leading, spacing: 3) {
                                                 HStack {
                                                     Text(service.name.string).font(.headline)
