@@ -188,6 +188,29 @@ struct PrivateLibraryTests {
         #expect(try await api.getTracks(.init()).items.first?.title == "Quiet")
     }
 
+    @Test func playLinkQueuesTheTrackItNames() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let api = try await library.start()
+        _ = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        let key = try #require(try await api.getTracks(.init()).items.first?.key)
+        // Local keys are file paths, so the slashes travel percent-encoded inside one segment.
+        let encoded = try #require(key.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
+        let url = try #require(URL(string: "kopuz://play/track/\(encoded)"))
+        let link = try #require(DeepLink(url))
+        guard case .play(let context) = link else {
+            Issue.record("Expected a play link, got \(link)")
+            return
+        }
+        library.player.play(context)
+        try await eventually {
+            let state = try await api.getPlayerState(.init())
+            return state.row.key == key && state.queue.length == 1
+        }
+    }
+
     @Test func radioPinSurvivesGoingOffline() async throws {
         let library = PrivateLibrary()
         defer { library.close() }
