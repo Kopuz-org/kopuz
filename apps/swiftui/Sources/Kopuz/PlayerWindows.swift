@@ -374,15 +374,16 @@ private struct MiniPlayer: View {
                     .fixedSize()
                 }
             }
-            HStack(spacing: 8) {
-                TimelineView(.playhead(every: 0.5, paused: !daemon.playing || scrub != nil)) { _ in
-                    Text(Duration.seconds(scrub ?? daemon.position()).clock)
+            TimelineView(.playhead(every: 0.5, paused: !daemon.playing || scrub != nil)) { _ in
+                let position = scrub ?? daemon.position()
+                HStack(spacing: 8) {
+                    Text(Duration.seconds(position).clock)
+                    Scrubber(duration: daemon.duration, position: position, scrub: $scrub)
+                        .controlSize(.small)
+                    PlaybackClock(duration: daemon.duration, position: position)
                 }
-                SeekLine(scrub: $scrub, expanded: true)
-                    .frame(height: 16)
-                PlaybackClock(duration: daemon.duration, position: scrub ?? daemon.position())
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .labelStyle(.iconOnly)
         .padding(12)

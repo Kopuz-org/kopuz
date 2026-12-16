@@ -374,23 +374,11 @@ private struct LargeSeekBar: View {
 
     var body: some View {
         let duration = daemon.duration
-        VStack(spacing: 4) {
-            Scrubber(
-                label: "Position",
-                value: duration > 0 ? (scrub ?? daemon.position()) / duration : 0,
-                rate: scrub == nil && daemon.playing && duration > 0 ? daemon.speed / duration : 0,
-                thickness: 5,
-                duration: duration,
-                change: { scrub = $0 * duration },
-                commit: {
-                    daemon.seek(to: $0 * duration)
-                    scrub = nil
-                }
-            )
-            .frame(height: 14)
-            .disabled(daemon.loading || duration <= 0 || daemon.track?.seekable == false)
-            TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen)) { _ in
-                let position = scrub ?? daemon.position()
+        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen)) { _ in
+            let position = scrub ?? daemon.position()
+            VStack(spacing: 4) {
+                Scrubber(duration: duration, position: position, scrub: $scrub)
+                    .controlSize(.small)
                 HStack {
                     Text(Duration.seconds(position).clock)
                     Spacer()
@@ -439,38 +427,6 @@ private struct LargeTransport: View {
         .buttonStyle(.borderless)
         .tint(.white)
         .disabled(daemon.track == nil)
-    }
-}
-
-private struct VolumeRow: View {
-    private var daemon: Daemon { .shared }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.volumeSymbol) {
-                daemon.toggleMute()
-            }
-            .buttonStyle(.plain)
-            .labelStyle(.iconOnly)
-            .frame(width: 18)
-            .contentTransition(.symbolEffect(.replace))
-            .help(daemon.muted ? "Unmute" : "Mute")
-            Slider(value: Binding(
-                get: { Double(daemon.muted ? 0 : daemon.volume) },
-                set: { daemon.setVolume(Float($0)) }
-            ), in: 0...1, onEditingChanged: { daemon.holdingVolume = $0 }) {
-                Text("Volume")
-            }
-            .labelsHidden()
-            .accessibilityLabel("Volume")
-            .onDisappear { daemon.holdingVolume = false }
-            Image(systemName: "speaker.wave.3.fill")
-                .frame(width: 22)
-                .accessibilityHidden(true)
-        }
-        .overlay { VolumeScroll() }
-        .font(.system(size: 12))
-        .foregroundStyle(.primary.opacity(0.9))
     }
 }
 
