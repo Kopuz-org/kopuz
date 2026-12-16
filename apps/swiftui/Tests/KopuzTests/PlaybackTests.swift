@@ -172,6 +172,54 @@ import SwiftUI
     #expect(fluent("home") == "Home")
 }
 
+@Test func editedColorsKeepValidHexValuesAndNames() throws {
+    #expect(ThemeColors.normalizedHex(" #3bA ") == "#33bbaa")
+    #expect(ThemeColors.normalizedHex("FFAA31") == "#ffaa31")
+    for value in ["", "#", "1f", "abcde", "00000011", "##fff", "xyz", "ＦＦＦ"] {
+        #expect(ThemeColors.normalizedHex(value) == nil)
+    }
+    let seed = try #require(Color(hex: "#88c0d0"))
+    for dark in [true, false] {
+        let vars = ThemeColors.generated(from: seed, dark: dark)
+        #expect(Set(vars.keys) == Set(ThemeColors.keys))
+        #expect(vars.values.allSatisfy { ThemeColors.normalizedHex($0) != nil })
+        let ratio = try #require(ThemeColors.minimumContrast(vars))
+        #expect(ratio >= 4.5)
+    }
+    let theme = ThemeDocument(name: "Winter", vars: ["accent": "#204260"])
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".kopuz-theme.json")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try JSONEncoder().encode(theme).write(to: url)
+    let imported = try ThemeDocument(importing: url)
+    #expect(imported == theme)
+}
+
+@Test func unmodifiedThemeWarnsWhileRenderedInkHasContrast() throws {
+    for bg in ["#12131c", "#878787", "#f7f2ef"] {
+        let source = ["bg": bg, "raised": bg, "text": bg, "text-muted": bg]
+        #expect(ThemeColors.minimumContrast(source) == 1)
+        let palette = WindowTheme(source).colors
+        let ground = try #require(palette["bg"])
+        for key in ["text", "text-muted"] {
+            let ink = try #require(palette[key])
+            #expect(ThemeColors.contrast(ink, on: ground) >= 4.5)
+        }
+    }
+}
+
+@Test func presetRowTextMeetsContrastOnBothSurfaces() throws {
+    for preset in ThemeColors.builtIns {
+        let rendered = WindowTheme(preset.vars).colors
+        for key in ["text", "text-muted", "accent-soft"] {
+            let ink = try #require(rendered[key])
+            for surface in ["bg", "raised"] {
+                let ground = try #require(rendered[surface])
+                #expect(ThemeColors.contrast(ink, on: ground) >= 4.5, "\(preset.id) \(key) on \(surface)")
+            }
+        }
+    }
+}
+
 @Test func themesReadKopuzAndWallpaperColors() throws {
     for item in ThemeColors.builtIns {
         #expect(Set(item.vars.keys) == Set(ThemeColors.keys))
@@ -190,6 +238,8 @@ import SwiftUI
         config.theme = id
         #expect(ThemeColors.background(for: config, live: [:]) == nil)
     }
+    config.theme = "default-dark"
+    #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "amoled"
     #expect(ThemeColors.background(for: config, live: [:]) == "#000000")
     config.theme = "live"
