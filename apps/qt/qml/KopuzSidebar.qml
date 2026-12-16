@@ -12,18 +12,6 @@ Rectangle {
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
-    function selected(entry) {
-        if (entry.id === "playlists" || entry.id === "favorites")
-            return Nav.section === "library" && Nav.libraryTab === entry.id
-        if (entry.id === "library")
-            return Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites"
-        return Nav.section === entry.id
-    }
-
-    function open(entry) {
-        Nav.destination(entry.id)
-    }
-
     Rectangle {
         anchors.right: parent.right
         width: 1
@@ -48,18 +36,31 @@ Rectangle {
             width: scroller.width - 16
             spacing: 2
 
+            HistoryControls {
+                visible: !Store.materialTopBar
+                Layout.alignment: Qt.AlignHCenter
+            }
             SearchTrigger {
+                visible: !Store.materialTopBar
                 Layout.fillWidth: true
                 Layout.bottomMargin: Theme.spacing.small
             }
-            Repeater {
+            RovingStrip {
+                id: strip
+                objectName: "sidebarDestinations"
+                Layout.fillWidth: true
                 model: sidebar.entries
+                vertical: true
+                viewport: scroller
                 delegate: Place {
                     required property var modelData
+                    objectName: "nav." + modelData.id
+                    width: strip.width
+                    roving: true
                     icon: modelData.icon
                     label: modelData.label
-                    selected: sidebar.selected(modelData)
-                    onClicked: sidebar.open(modelData)
+                    selected: Nav.selected(modelData.id)
+                    onClicked: Nav.destination(modelData.id)
                 }
             }
 
@@ -77,7 +78,25 @@ Rectangle {
                     onClicked: Nav.goPage(modelData.id, Api.text(modelData.label))
                 }
             }
-
+            RowLayout {
+                visible: !Store.materialTopBar
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Theme.unit
+                StatusCluster {}
+                PanelToggle {}
+            }
+            OfflineChip { visible: !Store.materialTopBar && Store.offline; Layout.alignment: Qt.AlignHCenter }
+            SourceButton {
+                visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
+                Layout.fillWidth: true
+            }
+            Place {
+                visible: !Store.materialTopBar
+                label: Api.t("settings")
+                selected: Nav.section === "settings"
+                icon: "settings"
+                onClicked: Nav.go("settings")
+            }
         }
     }
 
@@ -92,11 +111,14 @@ Rectangle {
 
     component Place: Item {
         id: row
+        property alias focusTarget: target
+        property bool roving: false
         property string icon
         property string label
         property bool selected: false
         signal clicked
         signal menu(real x, real y)
+        onMenu: (x,y) => Nav.menu(Nav.customizeMenu(), row, x, y)
 
         Layout.fillWidth: true
         implicitHeight: Theme.navRowHeight
@@ -106,6 +128,8 @@ Rectangle {
             radius: Theme.rounding.normal
             color: row.selected ? Theme.surfaceContainerHigh : "transparent"
             StateLayer {
+                id: target
+                focusable: !row.roving
                 radius: parent.radius
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: row.label

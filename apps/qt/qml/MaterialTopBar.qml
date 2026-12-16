@@ -21,21 +21,12 @@ Rectangle {
         IconButton {
             objectName: "toggleRail"
             icon: "menu"
-            tip: UiPrefs.values.railExpanded ? qsTr("Collapse navigation") : qsTr("Expand navigation")
-            onClicked: UiPrefs.set("railExpanded", !UiPrefs.values.railExpanded)
+            toggle: true
+            checked: !Nav.sidebarHidden
+            tip: Api.t("toggle_sidebar")
+            onClicked: Nav.sidebarHidden = !Nav.sidebarHidden
         }
-        IconButton {
-            icon: "back"
-            disabled: !Nav.canGoBack
-            tip: Api.t("go_back")
-            onClicked: Nav.back()
-        }
-        IconButton {
-            icon: "chevron_right"
-            disabled: !Nav.canGoForward
-            tip: Api.t("go_forward")
-            onClicked: Nav.forward()
-        }
+        HistoryControls {}
 
         Item { Layout.fillWidth: true }
 
@@ -56,7 +47,7 @@ Rectangle {
         }
         IconButton {
             icon: "settings"
-            tip: Api.t("settings")
+            tip: Commands.tip("app.settings", Api.t("settings"))
             onClicked: Nav.go("settings")
         }
     }

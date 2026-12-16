@@ -381,6 +381,13 @@ Item {
         generations = next
     }
 
+    signal pagesRefreshed()
+    function refreshPages() {
+        CatalogCache.clear()
+        reload()
+        pagesRefreshed()
+        raise(Api.t("refreshing_everything"))
+    }
     function reload() {
         if (!Daemon.base)
             return

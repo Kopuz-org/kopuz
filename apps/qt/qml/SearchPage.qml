@@ -70,6 +70,10 @@ ScrollPage {
         run()
     }
     Connections {
+        target: Store
+        function onPagesRefreshed() { page.query ? page.run() : page.reset() }
+    }
+    Connections {
         target: Nav
         function onQueryChanged() {
             if (bar.text !== Nav.query)

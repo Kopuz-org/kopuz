@@ -27,10 +27,9 @@ Rectangle {
 
         IconButton {
             objectName: "toggleRail"
-            visible: !Store.materialTopBar
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 8 : 0
-            icon: "menu"
+            icon: Store.materialTopBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
             tip: rail.expanded ? qsTr("Collapse navigation") : qsTr("Expand navigation")
             size: 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
@@ -42,21 +41,6 @@ Rectangle {
             Layout.preferredWidth: rail.expanded ? implicitWidth : implicitHeight
             Layout.alignment: Qt.AlignHCenter
         }
-        SourceButton {
-            objectName: "railSource"
-            visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
-            railOnly: !rail.expanded
-            Layout.alignment: Qt.AlignHCenter
-            Layout.fillWidth: rail.expanded
-            Layout.bottomMargin: 10
-        }
-
-        OfflineChip {
-            visible: Store.offline && !Store.materialTopBar
-            compact: !rail.expanded
-            Layout.alignment: Qt.AlignHCenter
-        }
-
         Flickable {
             id: scroller
             Controls.ScrollBar.vertical: ThemedScrollBar { surface: rail.color }
@@ -75,27 +59,25 @@ Rectangle {
                 width: parent.width
                 spacing: 2
 
-                Repeater {
+                RovingStrip {
+                    id: strip
+                    objectName: "railDestinations"
+                    width: more.width
+                    vertical: true
+                    viewport: scroller
                     model: Nav.visibleDestinations.filter(item => item.id !== "search" && item.id !== "downloads")
                     delegate: DrawerItem {
                         required property var modelData
-                        width: more.width
+                        objectName: "nav." + modelData.id
+                        width: strip.width
                         icon: modelData.icon
                         label: modelData.label
-                        selected: modelData.id === "playlists" ? (Nav.section === "library" && Nav.libraryTab === "playlists")
-                            : modelData.id === "favorites" ? (Nav.section === "library" && Nav.libraryTab === "favorites")
-                            : modelData.id === "library" ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
-                            : Nav.section === modelData.id
+                        hint: Commands.tip("nav." + modelData.id, label)
+                        selected: Nav.selected(modelData.id)
+                        roving: true
                         onClicked: Nav.destination(modelData.id)
                     }
                 }
-
-                StatusCluster {
-                    visible: !Store.materialTopBar
-                    vertical: !rail.expanded
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
-
                 Repeater {
                     model: !rail.expanded ? [] : (rail.browse.length > 0 ? [{ heading: Api.t("browse") }] : []).concat(rail.browse)
                     delegate: Loader {
@@ -106,6 +88,28 @@ Rectangle {
                     }
                 }
 
+                HistoryControls {
+                    visible: !Store.materialTopBar
+                    vertical: !rail.expanded
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+                StatusCluster {
+                    visible: !Store.materialTopBar
+                    vertical: !rail.expanded
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+                OfflineChip {
+                    visible: Store.offline && !Store.materialTopBar
+                    compact: !rail.expanded
+                    anchors.horizontalCenter: parent.horizontalCenter
+                }
+                SourceButton {
+                    objectName: "railSource"
+                    visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
+                    railOnly: !rail.expanded
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: rail.expanded ? more.width : implicitWidth
+                }
                 Component {
                     id: heading
                     Item {
@@ -130,10 +134,7 @@ Rectangle {
                         small: true
                         icon: modelData.icon
                         label: modelData.label
-                        selected: modelData.id === "playlists" ? (Nav.section === "library" && Nav.libraryTab === "playlists")
-                            : modelData.id === "favorites" ? (Nav.section === "library" && Nav.libraryTab === "favorites")
-                            : modelData.id === "library" ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
-                            : Nav.section === modelData.id
+                        selected: Nav.section === modelData.id
                         onClicked: modelData.page ? Nav.goPage(modelData.page.id, modelData.label) : Nav.go(modelData.id)
                     }
                 }
@@ -152,6 +153,7 @@ Rectangle {
             Layout.fillWidth: true
             icon: "settings"
             label: Api.t("settings")
+            hint: Commands.tip("app.settings", label)
             selected: Nav.section === "settings"
             onClicked: Nav.go("settings")
         }
@@ -159,6 +161,9 @@ Rectangle {
 
     component DrawerItem: Item {
         id: item
+        property alias focusTarget: target
+        property bool roving: false
+        property string hint: label
         property var artwork: null
         property string icon
         property string label
@@ -166,6 +171,7 @@ Rectangle {
         property bool small: false
         signal clicked
         signal menu(real x, real y)
+        onMenu: (x,y) => Nav.menu(Nav.customizeMenu(), item, x, y)
 
         readonly property bool stacked: !rail.expanded && !small
         implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44
@@ -208,11 +214,13 @@ Rectangle {
             color: !item.stacked && item.selected ? Theme.secondaryContainer : "transparent"
             Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
             StateLayer {
+                id: target
+                focusable: !item.roving
                 radius: parent.radius
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: item.label
-                Tooltip { text: item.label; shown: item.stacked && rail.iconsOnly && parent.containsMouse }
+                Tooltip { text: item.hint; shown: item.stacked && rail.iconsOnly && (target.containsMouse || target.activeFocus) }
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton)
                         item.menu(mouse.x, mouse.y)

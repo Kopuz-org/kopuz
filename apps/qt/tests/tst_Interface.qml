@@ -207,16 +207,21 @@ TestCase {
         verify(view.expanded)
     }
 
-    function test_rail_toggle_moves_to_toolbar() {
+    function test_controlsUpTop() {
         const view = createTemporaryObject(rail, test)
         const toolbar = createTemporaryObject(bar, test)
+        view.y = toolbar.height
         const source = findChild(view, "railSource")
         const menu = findChild(view, "toggleRail")
         tryVerify(() => menu.visible && source.y >= menu.height)
         Store.materialTopBar = true
-        tryVerify(() => !menu.visible && !source.visible)
+        tryVerify(() => menu.visible && !source.visible)
         const toggle = findChild(toolbar, "toggleRail")
         mouseClick(toggle)
+        verify(Nav.sidebarHidden)
+        mouseClick(toggle)
+        verify(!Nav.sidebarHidden)
+        mouseClick(menu)
         tryVerify(() => view.expanded && !source.visible)
         Store.materialTopBar = false
         tryVerify(() => menu.visible && source.visible && source.width > 180 && source.y >= menu.height)

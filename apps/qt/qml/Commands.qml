@@ -132,6 +132,11 @@ QtObject {
             command.run()
     }
 
+    function tip(id, label) {
+        const key = get(id)?.keys[0]
+        return key ? label + "  " + keyLabel(key) : label
+    }
+
     function keyLabel(sequence) {
         return sequence.replace("Ctrl+", Qt.platform.os === "osx" ? "⌘" : "Ctrl+").replace("Right", "→").replace("Left", "←").replace("Up", "↑").replace("Down", "↓")
     }

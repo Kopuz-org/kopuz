@@ -355,13 +355,13 @@ ApplicationWindow {
             Layout.row: 0
             Layout.column: 0
             spacing: 0
-            visible: window.customTitle || !Theme.material || Store.materialTopBar
+            visible: window.customTitle || Nav.hasBar
 
             TopBar {
                 objectName: "kopuzToolbar"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                visible: !Theme.material
+                visible: Nav.hasBar && (!Theme.material || Nav.position === "top")
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle
@@ -371,14 +371,14 @@ ApplicationWindow {
                 contentEdges: stack.currentItem?.scrollEdges ?? null
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                visible: Theme.material && Store.materialTopBar
+                visible: Theme.material && Nav.position === "left" && Nav.hasBar
                 LayoutMirroring.enabled: contentArea.rtl
                 LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle
             }
             Rectangle {
                 color: Theme.chrome
-                visible: window.customTitle && Theme.material && !Store.materialTopBar
+                visible: window.customTitle && !Nav.hasBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: 44
                 AppText {
@@ -429,13 +429,13 @@ ApplicationWindow {
             Layout.minimumHeight: 0
             readonly property bool rtl: Qt.locale(Store.config.language || Qt.locale().name).textDirection === Qt.RightToLeft
             readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
-            readonly property bool hasSidebar: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
-            readonly property bool merged: hasSidebar || (Theme.material && rail.expanded)
+            readonly property bool hasSidebar: !Theme.material && Nav.railVisible
+            readonly property bool merged: hasSidebar || (rail.visible && rail.expanded)
             readonly property real inset: Theme.material ? Theme.paneGap : 0
             readonly property bool railRight: merged && librarySlot.visible ? rightPanel : rtl
             readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
             readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
-            readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (Theme.material ? rail.implicitWidth : 0)) <= room
+            readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (rail.visible ? rail.implicitWidth : 0)) <= room
             onFitsLibraryChanged: if (fitsLibrary && libraryPopup.visible) libraryPopup.close()
             readonly property real navWidth: librarySlot.visible && merged ? playlists.desired
                 : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
@@ -451,7 +451,7 @@ ApplicationWindow {
                 Layout.fillHeight: !librarySlot.visible || !contentArea.merged
                 Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
                 Layout.preferredWidth: contentArea.navWidth
-                visible: Theme.material
+                visible: Theme.material && Nav.railVisible
             }
             KopuzSidebar {
                 id: sidebar
@@ -565,7 +565,7 @@ ApplicationWindow {
                         anchors.horizontalCenter: stack.horizontalCenter
                         width: stack.width
                         height: backButton.size + Theme.spacing.normal * 2
-                        visible: stack.depth > 1 && Theme.material && !Store.materialTopBar
+                        visible: stack.depth > 1 && !Nav.hasBar
                         readonly property var page: stack.currentItem
                         readonly property bool raised: !!page?.scrollEdges?.before
                         topLeftRadius: Theme.paneRadius
@@ -582,8 +582,8 @@ ApplicationWindow {
                                 id: backButton
                                 icon: "back"
                                 kind: backBar.raised ? "standard" : "tonal"
-                                tip: Api.t("go_back")
-                                onClicked: Nav.back()
+                                tip: Commands.tip("nav.back", Api.t("go_back"))
+                                onClicked: Nav.backOrParent()
                             }
                             Cover {
                                 visible: backBar.raised && !!backBar.page?.barPlay

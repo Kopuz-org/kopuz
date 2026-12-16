@@ -58,16 +58,6 @@ SettingsPane {
             ]
         }
         SettingChoice {
-            visible: !Theme.material
-            title: Api.t("interface_nav")
-            value: Nav.position
-            options: [
-                { value: "top", label: qsTr("Top bar") },
-                { value: "left", label: Api.t("interface_sidebar") }
-            ]
-            onChosen: value => Nav.setPosition(value)
-        }
-        SettingChoice {
             title: Api.t("appearance")
             preference: "appearance"
             lockKey: "theme"
@@ -321,13 +311,6 @@ SettingsPane {
             title: qsTr("Minimize to tray")
             subtitle: qsTr("Closing the window hides Kopuz to the tray, so playback keeps running.")
             setting: "minimizeToTray"
-        }
-        SettingSwitch {
-            visible: Theme.material
-            title: qsTr("Top bar")
-            subtitle: qsTr("Back, forward and a search bar above the page.")
-            value: Store.materialTopBar
-            onToggled: value => Store.setMaterialTopBar(value)
         }
         SettingSlider {
             title: qsTr("Now Playing size")

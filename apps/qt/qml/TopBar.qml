@@ -5,12 +5,18 @@ import QtQuick.Layouts
 Rectangle {
     id: bar
     property bool dragWindow: false
-    implicitHeight: 48
+    implicitHeight: Theme.toolbarButton + Theme.spacing.larger
     color: Theme.surface
 
     WindowDrag { visible: bar.dragWindow }
 
     readonly property bool sidebar: Nav.position === "left"
+    readonly property bool labels: width >= slots.advanceWidth + sections.length * Theme.toolbarButton * 1.8 + Theme.toolbarButton * 19
+    TextMetrics {
+        id: slots
+        font.pixelSize: Theme.font.normal
+        text: bar.sections.map(item => item.label).join(" ")
+    }
     readonly property var sections: Nav.visibleDestinations.filter(item => ["search", "stats", "downloads"].indexOf(item.id) < 0)
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
@@ -34,30 +40,23 @@ Rectangle {
             visible: bar.sidebar
             icon: "menu"
             size: 30
-            tip: Nav.sidebarHidden ? qsTr("Show sidebar") : qsTr("Hide sidebar")
+            toggle: true
+            checked: !Nav.sidebarHidden
+            tip: Api.t("toggle_sidebar")
             onClicked: Nav.sidebarHidden = !Nav.sidebarHidden
         }
-        IconButton {
-            icon: "back"
-            size: 30
-            disabled: !Nav.canGoBack
-            tip: Api.t("go_back")
-            onClicked: Nav.back()
-        }
-
-        Item { Layout.preferredWidth: 6 }
-
-        Repeater {
+        HistoryControls { refresh: bar.sidebar }
+        RovingStrip {
+            id: destinations
+            objectName: "topDestinations"
             model: bar.sidebar ? [] : bar.sections
             delegate: Tab {
                 required property var modelData
+                objectName: "nav." + modelData.id
                 icon: modelData.icon
                 label: modelData.label
-                selected: modelData.id === "playlists" || modelData.id === "favorites"
-                    ? (Nav.section === "library" && Nav.libraryTab === modelData.id)
-                    : modelData.id === "library"
-                    ? (Nav.section === "library" && Nav.libraryTab !== "playlists" && Nav.libraryTab !== "favorites")
-                    : Nav.section === modelData.id
+                hint: Commands.tip("nav." + modelData.id, label)
+                selected: Nav.selected(modelData.id)
                 onClicked: Nav.destination(modelData.id)
             }
         }
@@ -81,7 +80,7 @@ Rectangle {
         SearchTrigger {
             Layout.fillWidth: true
             Layout.maximumWidth: implicitWidth
-            visible: !bar.sidebar || Nav.sidebarHidden
+            topStrip: !bar.sidebar
         }
 
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
@@ -109,7 +108,7 @@ Rectangle {
             size: 32
             toggle: true
             checked: Nav.section === "settings"
-            tip: Api.t("settings")
+            tip: Commands.tip("app.settings", Api.t("settings"))
             onClicked: Nav.go("settings")
         }
     }
@@ -117,6 +116,8 @@ Rectangle {
     component Tab: Item {
         id: tab
         property string icon
+        property alias focusTarget: tabArea
+        property string hint: label
         property string label
         property bool selected: false
         property bool chevron: false
@@ -127,18 +128,22 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            radius: Theme.rounding.small
-            color: tab.selected ? Theme.surfaceContainerHigh : "transparent"
+            radius: Theme.material ? height / 2 : Theme.rounding.small
+            color: tab.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
             StateLayer {
                 id: tabArea
                 radius: parent.radius
                 label: tab.label
-                Tooltip { text: tab.label; shown: bar.width < 960 && (tabArea.containsMouse || tabArea.activeFocus) }
+                focusable: tab.chevron
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => { if (mouse.button === Qt.RightButton) Nav.menu(Nav.customizeMenu(), tab, mouse.x, mouse.y) }
+                onMenuRequested: (x,y) => Nav.menu(Nav.customizeMenu(), tab, x, y)
+                Tooltip { text: tab.hint; shown: !bar.labels && (tabArea.containsMouse || tabArea.activeFocus) }
                 onActivated: tab.clicked()
             }
         }
         Rectangle {
-            visible: tab.selected
+            visible: !Theme.material && tab.selected
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 1
@@ -157,7 +162,7 @@ Rectangle {
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
             AppText {
-                visible: bar.width >= 960
+                visible: bar.labels
                 text: tab.label
                 color: tab.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.normal

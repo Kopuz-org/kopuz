@@ -52,6 +52,7 @@ TestCase {
 
     function test_supportingPane(data) {
         Theme.forced = data.tag
+        if (Theme.material) Daemon.page = "nosetup,nav:left,library:songs"
         const view = createTemporaryObject(shell, test)
         const root = view.contentItem
         const library = findChild(root, "playlistPanel")

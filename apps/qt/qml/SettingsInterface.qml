@@ -166,6 +166,23 @@ SettingsPane {
         title: Api.t("interface_nav")
         extraKeys: ["navOrder", "hiddenNav"]
         SettingChoice {
+            title: Api.t("interface_nav_position")
+            subtitle: Api.t("interface_nav_position_description")
+            value: Nav.position
+            options: [
+                { value: "top", label: Api.t("interface_nav_position_top") },
+                { value: "left", label: Api.t("interface_nav_position_left") }
+            ]
+            onChosen: value => Nav.setPosition(value)
+        }
+        SettingSwitch {
+            visible: Nav.position === "left"
+            title: Api.t("interface_nav_controls_up_top")
+            subtitle: Api.t("interface_nav_controls_up_top_description")
+            value: Store.materialTopBar
+            onToggled: value => Store.setMaterialTopBar(value)
+        }
+        SettingChoice {
             title: Api.t("interface_nav_start")
             preference: "start"
             options: Nav.destinations.map(item => ({ value: item.id, label: item.label }))

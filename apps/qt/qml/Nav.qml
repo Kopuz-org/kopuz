@@ -73,7 +73,9 @@ QtObject {
         Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "library_sort", value: JSON.stringify(next) }] }, () => {}, () => {})
     }
     property bool nowPlaying: false
-    property string position: "top"
+    property string position: Theme.material ? "left" : "top"
+    readonly property bool hasBar: position === "top" || Store.materialTopBar
+    readonly property bool railVisible: position === "left" && (!hasBar || !sidebarHidden)
     property bool sidebarHidden: false
     readonly property var destinations: UiPrefs.ordered([
         { id: "home", icon: "home", label: Api.t("home") },
@@ -89,6 +91,41 @@ QtObject {
     readonly property var visibleDestinations: destinations.filter(item =>
         !UiPrefs.values.hiddenNav.includes(item.id) && (item.id !== "discover" || Store.canDiscover))
 
+    function selected(id) {
+        const current = trail[trail.length - 1]
+        const shown = key => visibleDestinations.some(item => item.id === key)
+        let active = section
+        if (section === "library" && ["favorites", "playlists"].includes(libraryTab))
+            active = libraryTab
+        if (current && !shown(active)) {
+            if (current.page === "ArtistPage")
+                active = Store.capabilities.artists === "ARTIST_PRESENTATION_REMOTE" ? "discover" : "library"
+            else if (current.page === "AlbumPage") active = "library"
+            else if (current.page === "PlaylistPage") active = "playlists"
+            else if (["GenrePage","CatalogPage"].includes(current.page)) active = "discover"
+        }
+        if (!shown(active)) {
+            if (["playlists","favorites"].includes(active)) active = "library"
+            else if (active === "radio") active = "discover"
+        }
+        return id === active
+    }
+    function customizeMenu() {
+        const entries = destinations.map(item => ({
+            label: item.label,
+            checked: !UiPrefs.values.hiddenNav.includes(item.id),
+            action: () => UiPrefs.show("hiddenNav", item.id, UiPrefs.values.hiddenNav.includes(item.id))
+        }))
+        entries.push({divider:true})
+        for (const [key,label] of [["pins","interface_panel_show_pins"], ["playlists","interface_panel_show_playlists"],
+                                    ["playlistCovers","interface_panel_playlist_covers"]])
+            entries.push({label:Api.t(label), checked:UiPrefs.values[key], action:() => UiPrefs.set(key,!UiPrefs.values[key])})
+        entries.push({divider:true}, {label:Api.t("customize_sidebar"), icon:"tune", action:() => {
+            settings = "interface"
+            go("settings")
+        }})
+        return entries
+    }
     function destination(id) {
         if (id === "favorites" || id === "playlists") {
             openLibrary(id)
@@ -936,6 +973,18 @@ QtObject {
         const entry = { page: page, properties: properties || {} }
         trail = trail.length > 0 ? trail.slice(0, -1).concat([entry]) : [entry]
         replaceRequested(page, properties || {})
+    }
+
+    function backOrParent() {
+        if (canGoBack) {
+            back()
+            return
+        }
+        const current = trail[trail.length - 1]
+        if (current?.page === "AlbumPage") openLibrary("albums")
+        else if (current?.page === "ArtistPage") openLibrary("artists")
+        else if (current?.page === "PlaylistPage") openLibrary("playlists")
+        else go(Store.canDiscover ? "discover" : "home")
     }
 
     function back() {

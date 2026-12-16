@@ -5,7 +5,8 @@ Item {
     id: trigger
     property string label: Api.t("search")
     readonly property string binding: Commands.get("app.palette")?.keys[0] || ""
-    readonly property bool compact: width < Theme.font.normal * 8
+    property bool topStrip: false
+    readonly property bool compact: width < (topStrip ? 180 : Theme.font.normal * 8)
     implicitHeight: Theme.font.larger + (Theme.material ? Theme.spacing.extraLarge : Theme.spacing.larger)
     implicitWidth: Theme.font.normal * 30
     Layout.minimumWidth: implicitHeight
@@ -15,7 +16,7 @@ Item {
         visible: trigger.compact
         icon: "search"
         size: trigger.implicitHeight
-        tip: trigger.label
+        tip: Commands.tip("app.palette", trigger.label)
         onClicked: Nav.paletteRequested("")
     }
 

@@ -35,6 +35,10 @@ ScrollPage {
 
     Component.onCompleted: load()
     Connections {
+        target: Store
+        function onPagesRefreshed() { page.load(true) }
+    }
+    Connections {
         target: CatalogCache
         function onSourceChanged() {
             page.detail = null
