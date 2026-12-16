@@ -19,7 +19,6 @@ TestCase {
         UiPrefs.load([])
         Desktop.hints = ({})
         Daemon.portal = ""
-        Daemon.liveJson = "null"
         Nav.nowPlaying = false
         Theme.forced = ""
     }
@@ -66,7 +65,7 @@ TestCase {
         compare(blur.step, 5)
         UiPrefs.set("themeSource", "live")
         verify(live.visible && !blur.visible && !dim.visible)
-        compare(live.subtitle, Daemon.defaultPalettePath())
+        tryCompare(live, "subtitle", "/test/matugen.json")
         UiPrefs.set("themeSource", "desktop")
         verify(!live.visible)
         const installed = Qt.fontFamilies()[0]
@@ -195,20 +194,37 @@ TestCase {
     }
 
     function test_live_updates() {
-        Daemon.liveJson = '{"bg":"#182635","accent":"#efbd82","text":"invalid"}'
         UiPrefs.set("themeSource", "live")
-        tryCompare(Theme, "surface", Qt.color("#182635"))
-        compare(Theme.m3onSurface, Qt.color("white"))
-        Daemon.liveJson = ""
-        Theme.refreshPalette()
+        const view = createTemporaryObject(general, test)
+        const row = setting(view, "liveThemePath")
+        tryVerify(() => Daemon.watching > 0)
+        const first = Daemon.watching
+        const colors = JSON.stringify({ vars: { bg: "#182635", accent: "#efbd82", text: "invalid" },
+            roles: { surfaceContainerHigh: "#333355", tertiary: "#ffdddd" } })
+        Daemon.paletteRead(first, "file.json", colors, "")
         compare(Theme.surface, Qt.color("#182635"))
+        compare(Theme.m3onSurface, Qt.color("white"))
+        verify(Theme.surfaceContainerHigh !== Qt.color("#333355"))
         Theme.forced = "material"
-        Daemon.liveJson = '{"bg":"#252535","accent":"#88bbff"}'
-        tryCompare(Theme, "surface", Qt.color("#252535"), 1500)
+        compare(Theme.surfaceContainerHigh, Qt.color("#333355"))
+        compare(Theme.tertiary, Qt.color("#ffdddd"))
+        for (const error of ["unreadable", "malformed", "unrecognized"]) {
+            Daemon.paletteRead(first, "file.json", "", error)
+            compare(Theme.surface, Qt.color("#182635"))
+            verify(row.subtitle.endsWith("file.json") && row.subtitle !== "file.json")
+        }
+        Daemon.paletteRead(first, "file.json", JSON.stringify({ vars: { bg: "#252535", accent: "#88bbff" }, roles: {} }), "")
+        compare(row.subtitle, "file.json")
         compare(Theme.primary, Qt.color("#88bbff"))
-        Daemon.liveJson = "null"
-        Theme.refreshPalette()
-        compare(String(Theme.surface), Palettes.named["default"].bg)
+        UiPrefs.set("appearance", Theme.dark ? "light" : "dark")
+        tryVerify(() => Daemon.watching !== first)
+        compare(Daemon.watchingDark, Theme.dark)
+        Store.setConfig("liveThemePath", "/other.json")
+        tryCompare(row, "subtitle", "/other.json")
+        Daemon.paletteRead(first, "file.json", colors, "")
+        compare(Theme.liveColors, null)
+        UiPrefs.set("themeSource", "desktop")
+        tryCompare(Daemon, "watching", 0)
     }
 
     function test_locked_theme() {

@@ -41,27 +41,44 @@ Item {
     readonly property bool followsCover: accentMode === "on" || (accentMode === "sheet" && Nav.nowPlaying)
     readonly property string livePath: Store.config.liveThemePath || ""
     property var liveColors: null
-    property string liveJson: ""
+    property int paletteRequest: 0
+    property string paletteFile: ""
+    property string paletteError: ""
+    readonly property string paletteStatus: {
+        if (paletteError === "unrecognized")
+            return qsTr("No colors recognized in %1").arg(paletteFile)
+        if (paletteError === "malformed")
+            return qsTr("Invalid JSON in %1").arg(paletteFile)
+        if (paletteError)
+            return qsTr("Could not read %1").arg(paletteFile)
+        return paletteFile || livePath
+    }
+
+    readonly property bool live: source === "live"
     onLivePathChanged: {
-        liveJson = ""
         liveColors = null
-        if (source === "live")
-            refreshPalette()
+        paletteFile = ""
+        paletteError = ""
+        if (live)
+            Qt.callLater(watchPalette)
     }
-    function refreshPalette() {
-        const json = Daemon.livePalette(livePath)
-        // The bridge distinguishes a missing file from a generator mid-write.
-        if (!json || json === liveJson)
-            return
-        liveJson = json
-        liveColors = JSON.parse(json)
+    onLiveChanged: Qt.callLater(watchPalette)
+    onDarkChanged: if (live) Qt.callLater(watchPalette)
+    function watchPalette() {
+        ++paletteRequest
+        Daemon.watchPalette(livePath, dark, live ? paletteRequest : 0)
     }
-    Timer {
-        interval: 400
-        repeat: true
-        triggeredOnStart: true
-        running: theme.source === "live"
-        onTriggered: theme.refreshPalette()
+    Connections {
+        target: Daemon
+        function onPaletteRead(request, path, colors, error) {
+            // A result from a previous file may already be queued on the GUI thread.
+            if (!theme.live || request !== theme.paletteRequest)
+                return
+            theme.paletteFile = path
+            theme.paletteError = error
+            if (colors)
+                theme.liveColors = JSON.parse(colors)
+        }
     }
 
     property bool easing: false
@@ -104,9 +121,11 @@ Item {
         }
         if (system)
             return desktopScheme(Desktop.colors, dark)
-        const palette = source === "live" ? Palettes.merge(liveColors) : Palettes.get(themeName)
-        if (appearance === "style" || (Qt.color(palette.bg).hslLightness < 0.5) === dark)
-            return kopuzScheme(palette)
+        const palette = live ? Palettes.merge(liveColors?.vars) : Palettes.get(themeName)
+        if (appearance === "style" || (Qt.color(palette.bg).hslLightness < 0.5) === dark) {
+            const colors = kopuzScheme(palette)
+            return live && material && liveColors ? Object.assign(colors, liveColors.roles) : colors
+        }
         // Keep a named palette's accent when the listener requests its opposite brightness.
         const base = Palettes.named[dark ? "default" : "default-light"]
         return kopuzScheme(Object.assign({}, base, { accent: palette.accent, highlight: palette.highlight }))
@@ -267,8 +286,8 @@ Item {
     property color inverseSurface: scheme.inverseSurface || "#e6e0e9"
     property color inverseOnSurface: readable(scheme.inverseOnSurface || "#322f35", inverseSurface)
     property color inversePrimary: scheme.inversePrimary || "#6750a4"
-    property color scrim: "#000000"
-    property color shadow: "#000000"
+    property color scrim: scheme.scrim || "#000000"
+    property color shadow: scheme.shadow || "#000000"
 
     function alpha(color, opacity) {
         return Qt.rgba(color.r, color.g, color.b, opacity)

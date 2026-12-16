@@ -4,9 +4,15 @@ import QtQuick
 // With no endpoint, Api.waiting captures the requests without touching a running daemon.
 QtObject {
     function copperPalette() { return '{"light":{"surface":"#fff7f2"},"dark":{"surface":"#1c1510"}}' }
-    function defaultPalettePath() { return "/test/matugen.json" }
-    property string liveJson: "null"
-    function livePalette(path) { return liveJson }
+    property int watching: 0
+    property bool watchingDark: false
+    signal paletteRead(int request, string path, string colors, string error)
+    function watchPalette(path, dark, request) {
+        watching = request
+        watchingDark = dark
+        if (request)
+            paletteRead(request, path || "/test/matugen.json", "", "")
+    }
     property string portal: ""
     property string page: ""
     property string status: ""

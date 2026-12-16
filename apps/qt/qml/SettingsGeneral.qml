@@ -107,7 +107,7 @@ SettingsPane {
             title: Api.t("live_theme_file")
             setting: "liveThemePath"
             actionText: Api.t("choose_palette")
-            subtitle: Store.config.liveThemePath || (visible ? Daemon.defaultPalettePath() : "")
+            subtitle: Theme.paletteStatus
             filter: "JSON (*.json)"
         }
         PathRow {

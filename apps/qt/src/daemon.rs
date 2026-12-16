@@ -67,12 +67,18 @@ pub mod qobject {
         fn copper_palette(self: &Daemon) -> QString;
 
         #[qinvokable]
-        #[cxx_name = "defaultPalettePath"]
-        fn default_palette_path(self: &Daemon) -> QString;
+        #[cxx_name = "watchPalette"]
+        fn watch_palette(self: &Daemon, path: &QString, dark: bool, request: i32);
 
-        #[qinvokable]
-        #[cxx_name = "livePalette"]
-        fn live_palette(self: &Daemon, path: &QString) -> QString;
+        #[qsignal]
+        #[cxx_name = "paletteRead"]
+        fn palette_read(
+            self: Pin<&mut Daemon>,
+            request: i32,
+            path: QString,
+            colors: QString,
+            error: QString,
+        );
 
         #[qinvokable]
         #[cxx_name = "openLogs"]
@@ -112,6 +118,7 @@ pub struct DaemonRust {
     base: QString,
     page: QString,
     portal: QString,
+    wallpaper: std::cell::RefCell<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl cxx_qt::Initialize for qobject::Daemon {
@@ -337,19 +344,29 @@ impl qobject::Daemon {
         QString::from(crate::palette::copper())
     }
 
-    fn default_palette_path(&self) -> QString {
-        QString::from(utils::live_theme::resolve_path("").display().to_string())
-    }
-
-    fn live_palette(&self, path: &QString) -> QString {
-        let path = utils::live_theme::resolve_path(&path.to_string());
-        let Some(raw) = utils::live_theme::read(&path) else {
-            return QString::from("null");
+    fn watch_palette(&self, path: &QString, dark: bool, request: i32) {
+        if let Some(task) = self.wallpaper.take() {
+            task.abort();
+        }
+        let Some(link) = link().filter(|_| request != 0) else {
+            return;
         };
-        utils::live_theme::parse(&raw, &path)
-            .map(|vars| serde_json::json!(vars).to_string())
-            .map(QString::from)
-            .unwrap_or_default()
+        let thread = self.qt_thread();
+        let task = link.runtime.spawn(crate::wallpaper::follow(
+            path.to_string(),
+            dark,
+            move |path, colors, error| {
+                queue(&thread, move |mut daemon| {
+                    daemon.as_mut().palette_read(
+                        request,
+                        QString::from(path),
+                        QString::from(colors),
+                        QString::from(error),
+                    );
+                });
+            },
+        ));
+        self.wallpaper.replace(Some(task));
     }
 
     fn open_logs(&self) -> QString {

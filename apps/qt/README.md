@@ -97,15 +97,46 @@ Drag a panel divider to change its width or double-click it to restore the defau
 
 Choose a theme source in Settings → General for either style. Follow system uses
 the Qt palette, accent, light or dark preference, UI font and spacing. Live theme
-reads a matugen or pywal JSON file every 400 ms and keeps the previous colors
-during incomplete writes. Kopuz themes opens a gallery you can navigate with
+watches the palette directory and keeps the previous colors during incomplete
+writes. If the file cannot be used, the file row explains why. Kopuz themes opens a gallery you can navigate with
 the arrow keys and Enter. Album artwork and Album art gradient use the playing
 cover. An explicit font family in Settings → Interface overrides a font file.
 
 By default, the window uses Qt decorations on Plasma, an integrated header on
 GNOME and no titlebar on supported tiling desktops. Override this in Settings →
 Interface. Qt has no standard corner radius hint, so Follow system uses desktop
-defaults or the compositor's rounding value on Hyprland.
+defaults or the compositor's rounding value on Hyprland for Kopuz. Material
+keeps its own shapes. Linux uses the Settings portal for appearance preferences
+and GNOME settings, and watches kdeglobals for Plasma accent changes.
+
+### Wallpaper palettes
+
+Select Live theme and choose a file, or let Kopuz look for
+`~/.config/kopuz/matugen.json` then `~/.cache/wal/colors.json` on Linux.
+A sandbox needs read access to the chosen directory. Use a pywal file directly,
+or run `matugen image wallpaper.png --json hex > ~/.config/kopuz/matugen.json`.
+Material uses the dump's light or dark roles according to Appearance. Kopuz maps
+those roles to its theme colors. Both also accept flat templates, for example
+`~/.config/matugen/templates/kopuz.json`:
+
+```json
+{
+  "surface": "{{colors.surface.default.hex}}",
+  "on_surface": "{{colors.on_surface.default.hex}}",
+  "surface_container": "{{colors.surface_container.default.hex}}",
+  "primary": "{{colors.primary.default.hex}}",
+  "on_primary": "{{colors.on_primary.default.hex}}",
+  "tertiary": "{{colors.tertiary.default.hex}}"
+}
+```
+
+Register the file in `~/.config/matugen/config.toml`:
+
+```toml
+[templates.kopuz]
+input_path = "~/.config/matugen/templates/kopuz.json"
+output_path = "~/.config/kopuz/matugen.json"
+```
 
 The Qt layout lives in the daemon's `qt` frontend preferences. Changing it leaves the
 GPUI layout intact. Home remembers separate shelf orders for library and catalog sources.

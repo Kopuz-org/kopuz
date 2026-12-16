@@ -9,6 +9,7 @@ mod server;
 mod translate;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod tray;
+mod wallpaper;
 
 use std::ffi::{CString, c_char, c_int};
 
