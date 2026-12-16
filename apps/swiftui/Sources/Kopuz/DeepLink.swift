@@ -148,16 +148,7 @@ struct LinkHandler: ViewModifier {
                     drain()
                 }
             }
-            .onOpenURL { url in
-                PlayerWindow.showLibrary(openWindow)
-                if url.isFileURL {
-                    pending.appendFile(url)
-                    return
-                }
-                guard let link = DeepLink(url) else { invalidLink = true; return }
-                pending.links.append(link)
-                drain()
-            }
+            .onOpenURL(perform: received)
             .task(id: pending.files) {
                 guard !pending.files.isEmpty else { return }
                 // SwiftUI delivers one callback per document in a Finder selection.
@@ -169,6 +160,17 @@ struct LinkHandler: ViewModifier {
             .sheet(item: $offer) { offer in
                 AddSourceSheet(offer: offer) { id in daemon.selectSource(id) }
             }
+    }
+
+    private func received(_ url: URL) {
+        PlayerWindow.showLibrary(openWindow)
+        if url.isFileURL {
+            pending.appendFile(url)
+            return
+        }
+        guard let link = DeepLink(url) else { invalidLink = true; return }
+        pending.links.append(link)
+        drain()
     }
 
     private func drain() {
