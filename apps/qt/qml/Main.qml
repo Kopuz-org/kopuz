@@ -130,6 +130,10 @@ ApplicationWindow {
                 Nav.section = part
             else if (part === "artist" || part === "album")
                 window.opening = part
+            else if (part.startsWith("genre:"))
+                Qt.callLater(() => Nav.open("GenrePage", { genre: part.slice(6) }))
+            else if (part.startsWith("playlist:"))
+                Qt.callLater(() => Nav.open("PlaylistPage", { playlistId: part.slice(9) }))
             else if (part.startsWith("search:")) {
                 Nav.query = part.slice(7)
                 Nav.section = "search"

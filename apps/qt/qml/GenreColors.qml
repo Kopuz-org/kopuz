@@ -2,6 +2,10 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    function names(field) {
+        return field.split(/[\/;,]/).map(name => name.trim()).filter(Boolean)
+    }
+
     function of(genre) {
         let hash = 5381
         for (let i = 0; i < genre.length; i++)

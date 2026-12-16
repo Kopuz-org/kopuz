@@ -4,19 +4,58 @@ import QtQuick.Layouts
 ScrollPage {
     id: page
     property string genre
-    property var tracks: []
+    property var raw: []
+    readonly property var tracks: listing.sortedRows(raw)
     property bool loaded: false
-    readonly property var context: ({ genre: { name: page.genre } })
+    property string failure: ""
+    property int serial: 0
 
     Component.onCompleted: load()
-    readonly property int stamp: Store.generation("TABLE_TRACKS")
+    readonly property int stamp: Store.generation("TABLE_TRACKS") + Store.generation("TABLE_ALBUMS")
     onStampChanged: load()
 
     function load() {
-        Api.all("GetGenreTracks", { genre: genre }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
-            page.tracks = items
-            page.loaded = true
-        })
+        const mine = ++serial
+        loaded = false
+        failure = ""
+        function failed(error) {
+            if (page && mine === page.serial) {
+                page.failure = error.message || Api.t("library_read_failed")
+                page.loaded = true
+            }
+        }
+        Api.call("GetGenres", {}, reply => {
+            if (!page || mine !== page.serial)
+                return
+            // A genre card names one part of a field. The daemon matches the complete field.
+            const fields = (reply.genres || []).filter(field => field === page.genre || GenreColors.names(field).includes(page.genre))
+            const gathered = []
+            function next() {
+                if (!page || mine !== page.serial)
+                    return
+                if (!fields.length) {
+                    page.raw = gathered
+                    page.loaded = true
+                    return
+                }
+                Api.all("GetGenreTracks", { genre: fields.shift() }, result => ({ items: result.items || [], total: result.total || 0 }), rows => {
+                    for (const row of rows)
+                        gathered.push(row)
+                    next()
+                }, failed)
+            }
+            next()
+        }, failed)
+    }
+
+    TrackTable {
+        id: listing
+        objectName: "genreTable"
+        fixed: true
+        facet: "genre"
+        available: column.width
+        sort: ({})
+        onSorted: (field, down) => listing.sort = { local: field, reverse: down }
     }
 
     Rectangle {
@@ -48,7 +87,7 @@ ScrollPage {
             }
             AppText {
                 visible: page.loaded
-                text: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length)
+                text: Api.t("track_count", { count: page.tracks.length })
                 color: Qt.rgba(1, 1, 1, 0.8)
                 font.pixelSize: Theme.font.normal
             }
@@ -62,25 +101,44 @@ ScrollPage {
             text: Api.t("play")
             icon: "play"
             disabled: page.tracks.length === 0
-            onClicked: Store.play(page.context)
+            onClicked: Store.playTracks(page.tracks, 0, false)
         }
         TextButton {
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
             disabled: page.tracks.length === 0
-            onClicked: Store.play(page.context, null, true)
+            onClicked: Store.playTracks(page.tracks, 0, true)
         }
     }
 
+    TableHeader {
+        Layout.leftMargin: Theme.spacing.large
+        Layout.bottomMargin: -page.gap
+        visible: column.visible && !listing.stacked
+        table: listing
+    }
     TrackColumn {
+        id: column
+        visible: page.loaded && !page.failure && page.tracks.length > 0
+        table: listing
         primaryList: true
+        canDelete: !!Store.capabilities.deleteFromDisk
         tracks: page.tracks
-        context: page.context
     }
 
-    Loading {
-        Layout.alignment: Qt.AlignHCenter
+    LoadingBands {
+        tiles: false
         visible: !page.loaded
+    }
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        visible: page.loaded && (!!page.failure || !page.tracks.length)
+        error: !!page.failure
+        icon: "album"
+        title: Api.t(error ? "library_read_failed" : "no_tracks_found")
+        detail: page.failure
+        actionLabel: error ? Api.t("retry") : ""
+        onAction: page.load()
     }
 }

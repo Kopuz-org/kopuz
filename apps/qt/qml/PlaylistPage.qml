@@ -106,8 +106,10 @@ ScrollPage {
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
 
+    LoadingHero { visible: !page.loaded && !page.playlist }
+
     Hero {
-        visible: !page.loaded || (page.failure === "" && !!page.playlist)
+        visible: page.failure === "" && !!page.playlist
         artwork: page.playlist && page.playlist.artwork ? page.playlist.artwork : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         icon: "playlist"
         kicker: Api.t("pinned_playlist")
@@ -156,8 +158,23 @@ ScrollPage {
         }
     }
 
+    TrackTable {
+        id: listing
+        facet: "playlist"
+        fixed: true
+        available: column.width
+        rows: page.tracks
+    }
+    TableHeader {
+        Layout.leftMargin: Theme.spacing.large
+        Layout.bottomMargin: -page.gap
+        visible: !listing.stacked && page.tracks.length > 0
+        sortable: false
+        table: listing
+    }
     TrackColumn {
         primaryList: true
+        table: listing
         removeRows: page.editable ? indices => page.removeTracks(indices) : null
         id: column
         tracks: page.tracks
@@ -176,9 +193,10 @@ ScrollPage {
         } : null
     }
 
-    Loading {
-        Layout.alignment: Qt.AlignHCenter
-        visible: !page.loaded
+    LoadingBands {
+        rows: 10
+        tiles: false
+        visible: !page.loaded && !!page.playlist
     }
 
     AppText {

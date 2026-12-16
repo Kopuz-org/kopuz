@@ -4,6 +4,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: column
     property var tracks: []
+    property TrackTable table: null
     property var context: null
     property bool groupDiscs: false
     readonly property bool multiDisc: groupDiscs && tracks.some(track => (track.discNumber || 1) !== (tracks[0].discNumber || 1))
@@ -122,6 +123,7 @@ ColumnLayout {
                 id: row
                 Layout.fillWidth: true
                 track: entry.modelData
+                table: column.table
                 position: entry.index
                 last: entry.index === column.tracks.length - 1
                 numbered: column.numbered

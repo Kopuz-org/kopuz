@@ -132,8 +132,8 @@ QtObject {
     }
 
     function columnMenu(id) {
-        const entries = ordered.map(key => ({ label: labels[key], checked: visibleFields.includes(key) || key === "title",
-            disabled: key === "title", action: () => table.toggle(key) }))
+        const entries = ordered.filter(key => key !== "title").map(key => ({ label: labels[key], checked: visibleFields.includes(key),
+            action: () => table.toggle(key) }))
         const index = columns.findIndex(item => item.id === id)
         if (index >= 0) {
             entries.push({ divider: true })

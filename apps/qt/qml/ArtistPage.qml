@@ -10,16 +10,69 @@ ScrollPage {
     property var about: null
     property var similar: []
     property bool bioOpen: false
-    readonly property var others: similar.length > 0 ? similar : (about ? about.similar || [] : [])
-    property var tracks: []
+    readonly property var others: UiPrefs.values.similarArtists && similar.length ? similar : about?.similar || []
+    readonly property bool hasAbout: !!(about?.biography || about?.link || others.length)
+    readonly property var prefs: UiPrefs.values.facets.artist || ({})
+    property bool showAbout: false
+    readonly property string section: showAbout && hasAbout ? "about" : prefs.section || "tracks"
+    readonly property bool asRow: (prefs.view || UiPrefs.values.view) === "table"
+    readonly property var criteria: prefs.orderBy || [{ field: "ALBUM_ORDER_FIELD_YEAR", descending: true }]
+    readonly property var fields: ["title", "year", "genre"].filter(field => albums.some(row => !!row[field]))
+    property var raw: []
+    readonly property var tracks: listing.sortedRows(Store.offlineReads ? raw.filter(row => row.cached || row.offline) : raw)
+    readonly property real totalMs: tracks.reduce((sum, row) => sum + Number(row.durationMs || 0), 0)
     property var albums: []
-    property bool expanded: false
-    property int trackTotal: 0
     property bool missing: false
     property string failure: ""
-    property int pending: 0
+    property bool loading: true
+    property bool readingTracks: true
+    property bool readingAlbums: true
+    property string trackFailure: ""
+    property string albumFailure: ""
     property int serial: 0
-    readonly property bool broken: failure !== "" || (missing && pending === 0 && tracks.length === 0 && albums.length === 0)
+    property int albumSerial: 0
+    readonly property bool broken: !!failure || (missing && !readingTracks && !readingAlbums && !raw.length && !albums.length && !trackFailure && !albumFailure)
+    readonly property bool albumView: section === "albums"
+    readonly property bool empty: albumView ? !albums.length : !tracks.length
+    readonly property bool reading: albumView ? readingAlbums : readingTracks
+    readonly property string issue: albumView ? albumFailure : trackFailure
+    readonly property bool offline: !albumView && Store.offlineReads
+    function choose(value) {
+        showAbout = value === "about"
+        if (!showAbout)
+            UiPrefs.setFacet("artist", { section: value })
+        contentY = 0
+    }
+
+    function criterion(field, descending) {
+        const next = criteria.filter(item => item.field !== field)
+        if (descending !== undefined) {
+            const index = criteria.findIndex(item => item.field === field)
+            next.splice(index < 0 ? next.length : index, 0, { field, descending })
+        }
+        UiPrefs.setFacet("artist", { orderBy: next })
+        readAlbums()
+    }
+
+    function sortMenu() {
+        const active = criteria.map(item => item.field.slice("ALBUM_ORDER_FIELD_".length).toLowerCase())
+        const options = active.concat(fields.filter(key => !active.includes(key)))
+        return options.filter(key => fields.includes(key)).map(key => {
+            const field = "ALBUM_ORDER_FIELD_" + key.toUpperCase()
+            const index = active.indexOf(key)
+            const item = criteria[index]
+            return {
+                label: (item ? (index + 1) + ". " : "") + Api.t("sort_field_" + key),
+                submenu: true,
+                action: () => Nav.submenu([
+                    { label: Api.t("sort_ascending"), checked: !!item && !item.descending, action: () => page.criterion(field, false) },
+                    { label: Api.t("sort_descending"), checked: !!item?.descending, action: () => page.criterion(field, true) },
+                    { label: Api.t("sort_remove"), disabled: !item, action: () => page.criterion(field) }
+                ])
+            }
+        })
+    }
+
     onBrokenChanged: {
         if (broken && failure === "" && Store.capabilities.discover)
             Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ARTIST", itemId: artistKey, title: info ? info.name : name })
@@ -34,65 +87,91 @@ ScrollPage {
         const mine = serial
         missing = false
         failure = ""
-        pending = 3
+        loading = true
+        readingTracks = true
+        readingAlbums = true
         let askedSimilar = false
         if (name) {
             askedSimilar = true
             Api.call("GetSimilarArtists", { name: name }, reply => {
-                if (mine === page.serial)
+                if (page && mine === page.serial)
                     page.similar = reply.artists || []
             }, () => {})
         }
         Api.call("GetArtist", { key: artistKey }, reply => {
-            if (mine !== page.serial)
+            if (!page || mine !== page.serial)
                 return
             page.info = reply.info || null
             page.missing = !page.info
             if (!askedSimilar && page.info && page.info.name) {
                 askedSimilar = true
                 Api.call("GetSimilarArtists", { name: page.info.name }, sim => {
-                    if (mine === page.serial)
+                    if (page && mine === page.serial)
                         page.similar = sim.artists || []
                 }, () => {})
             }
-            page.pending -= 1
+            page.loading = false
         }, error => {
-            if (mine !== page.serial)
+            if (!page || mine !== page.serial)
                 return
             if (error.code === 5)
                 page.missing = true
             else
                 page.failure = error.message || qsTr("Something went wrong")
-            page.pending -= 1
+            page.loading = false
         })
         about = null
         similar = []
         if (Store.capabilities.artistInfo)
             Api.call("GetArtistInfo", { key: artistKey }, reply => {
-                if (mine === page.serial)
+                if (page && mine === page.serial)
                     page.about = reply.about || null
             }, () => {})
-        Api.call("GetArtistTracks", { key: artistKey, page: { limit: 50 } }, reply => {
-            if (mine !== page.serial)
-                return
-            page.tracks = reply.items || []
-            page.trackTotal = Math.max(reply.total || 0, page.tracks.length)
-            page.pending -= 1
-        }, () => {
-            if (mine === page.serial)
-                page.pending -= 1
+        trackFailure = ""
+        Api.all("GetArtistTracks", { key: artistKey }, reply => ({ items: reply.items || [], total: reply.total || 0 }), rows => {
+            if (page && mine === page.serial) {
+                page.raw = rows
+                page.readingTracks = false
+            }
+        }, error => {
+            if (page && mine === page.serial) {
+                page.trackFailure = error.message || Api.t("library_read_failed")
+                page.readingTracks = false
+            }
         })
-        Api.all("GetAlbums", { query: { artistKey: artistKey, sort: [{ field: "ALBUM_ORDER_FIELD_YEAR", descending: true }] } },
+        readAlbums()
+    }
+
+    function readAlbums() {
+        const mine = ++albumSerial
+        albumFailure = ""
+        readingAlbums = true
+        Api.all("GetAlbums", { query: { artistKey, sort: criteria } },
             reply => ({ items: reply.albums || [], total: reply.total || 0 }), items => {
-                if (mine !== page.serial)
-                    return
-                page.albums = items
-                page.pending -= 1
-            }, () => {
-                if (mine === page.serial)
-                    page.pending -= 1
+                if (page && mine === page.albumSerial) {
+                    page.albums = items
+                    page.readingAlbums = false
+                }
+            }, error => {
+                if (page && mine === page.albumSerial) {
+                    page.albumFailure = error.message || Api.t("library_read_failed")
+                    page.readingAlbums = false
+                }
             })
     }
+
+    TrackTable {
+        id: listing
+        objectName: "artistTable"
+        fixed: true
+        facet: "artist"
+        available: column.width
+        selection: column.selection
+        sort: ({})
+        initial: page.raw.some(row => !!row.artist) ? ["title", "artist", "album", "durationMs"] : ["title", "album", "durationMs"]
+        onSorted: (field, down) => listing.sort = { local: field, reverse: down }
+    }
+    LoadingHero { visible: page.loading; round: true }
 
     EmptyState {
         Layout.alignment: Qt.AlignHCenter
@@ -107,7 +186,7 @@ ScrollPage {
     }
 
     Hero {
-        visible: !page.broken
+        visible: !page.broken && !page.loading
         artwork: page.info ? page.info.artwork || null : null
         round: true
         icon: "person"
@@ -116,19 +195,22 @@ ScrollPage {
         pickCover: Store.capabilities.editTags ? () => Nav.pickArtwork({ artistKey: page.artistKey }) : null
         coverMenu: () => Nav.artistMenu({ key: page.artistKey, name: page.info ? page.info.name : page.name })
         title: page.info ? page.info.name : page.name
-        detail: page.info ? [page.info.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), page.info.albumCount) : "",
-            page.info.trackCount ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.info.trackCount) : ""].filter(part => !!part).join("  ·  ") : ""
+        detail: [page.info ? Api.t("album_count", { count: page.info.albumCount || 0 }) : "",
+            page.readingTracks ? "" : Api.t("showcase_song_count", { count: page.tracks.length }),
+            page.totalMs ? Api.clock(page.totalMs) : ""].filter(Boolean).join("  ·  ")
 
         TextButton {
             text: Api.t("play")
             icon: "play"
-            onClicked: Store.play({ artistKey: page.artistKey })
+            disabled: !page.tracks.length
+            onClicked: Store.playTracks(page.tracks, 0, false)
         }
         TextButton {
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
-            onClicked: Store.play({ artistKey: page.artistKey }, null, true)
+            disabled: !page.tracks.length
+            onClicked: Store.playTracks(page.tracks, 0, true)
         }
         TextButton {
             visible: !!Store.capabilities.artistRadio
@@ -137,6 +219,7 @@ ScrollPage {
             kind: "outlined"
             onClicked: Store.play({ artistRadio: { key: page.artistKey } })
         }
+        DownloadToggle { tracks: page.tracks }
         IconButton {
             id: more
             icon: "more"
@@ -145,58 +228,83 @@ ScrollPage {
         }
     }
 
-    ColumnLayout {
+    RowLayout {
         Layout.fillWidth: true
-        visible: page.tracks.length > 0
-        spacing: 8
-        AppText {
-            Layout.leftMargin: Theme.spacing.extraLarge
-            text: Api.t("search_filter_songs")
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
+        Layout.leftMargin: Theme.spacing.large
+        Layout.rightMargin: Theme.spacing.large
+        visible: !page.broken
+        spacing: Theme.spacing.small
+        Segmented {
+            objectName: "artistSwitch"
+            options: [{ label: Api.t("tracks"), value: "tracks" }, { label: Api.t("albums"), value: "albums" }]
+                .concat(page.hasAbout ? [{ label: Api.t("artist_about"), value: "about" }] : [])
+            value: page.section
+            onChosen: value => page.choose(value)
         }
-        TrackColumn {
-            primaryList: true
-            canDelete: !!Store.capabilities.deleteFromDisk
-            tracks: page.expanded ? page.tracks : page.tracks.slice(0, 5)
-            context: page.expanded && page.tracks.length === page.trackTotal ? { artistKey: page.artistKey } : null
+        Item { Layout.fillWidth: true }
+        TextButton {
+            visible: page.albumView
+            kind: "outlined"
+            text: Api.t(page.asRow ? "view_grid" : "view_list")
+            onClicked: UiPrefs.setFacet("artist", { view: page.asRow ? "grid" : "table" })
         }
-        RowLayout {
-            Layout.leftMargin: Theme.spacing.extraLarge
-            spacing: 4
-            TextButton {
-                visible: page.tracks.length > 5
-                kind: "text"
-                text: page.expanded ? Api.t("discover_show_less") : Api.t("discover_show_more")
-                onClicked: page.expanded = !page.expanded
-            }
-            TextButton {
-                visible: page.expanded && page.trackTotal > page.tracks.length
-                kind: "text"
-                text: qsTr("Show all %1").arg(page.trackTotal)
-                onClicked: Api.all("GetArtistTracks", { key: page.artistKey },
-                    reply => ({ items: reply.items || [], total: reply.total || 0 }), items => page.tracks = items)
-            }
+        TextButton {
+            id: sort
+            visible: page.albumView && page.fields.length > 0
+            kind: "outlined"
+            text: Api.t("sort_by")
+            onClicked: Nav.menu(page.sortMenu(), sort, 0, height)
         }
     }
 
-    Shelf {
-        Layout.fillWidth: true
-        visible: page.albums.length > 0
-        title: Api.t("albums")
-        model: page.albums
-        delegate: AlbumTile {}
+    LoadingBands {
+        visible: !page.broken && page.section !== "about" && page.empty && page.reading
+        tiles: page.albumView && !page.asRow
+    }
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        visible: !page.broken && page.section !== "about" && page.empty && !page.reading
+        error: !!page.issue
+        icon: page.albumView ? "album" : "note"
+        title: Api.t(error ? "library_read_failed" : page.albumView ? "no_albums_found" : page.offline ? "library_empty_offline" : "no_tracks_found")
+        detail: page.issue || (page.offline ? Api.t("library_empty_offline_detail") : "")
+        actionLabel: error ? Api.t("retry") : page.offline ? Api.t("offline_mode_turn_off") : ""
+        onAction: {
+            if (error)
+                page.albumView ? page.readAlbums() : page.load()
+            else
+                Api.call("SetOffline", { offline: false }, reply => Store.network = reply)
+        }
+    }
+
+    TableHeader {
+        Layout.leftMargin: Theme.spacing.large
+        Layout.bottomMargin: -page.gap
+        visible: column.visible && !listing.stacked
+        table: listing
+    }
+    TrackColumn {
+        id: column
+        visible: page.section === "tracks" && !page.broken && page.tracks.length > 0
+        table: listing
+        primaryList: true
+        canDelete: !!Store.capabilities.deleteFromDisk
+        tracks: visible ? page.tracks : []
+    }
+    ArtistAlbums {
+        visible: page.albumView && !page.broken && !!page.albums.length
+        albums: page.albums
+        asRow: page.asRow
     }
 
     ColumnLayout {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !!page.about && !!page.about.biography
+        visible: page.section === "about" && !!(page.about?.biography || page.about?.link)
         spacing: 10
         AppText {
-            text: qsTr("About %1").arg(page.info ? page.info.name : page.name)
+            text: Api.t("artist_about")
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
             font.weight: Font.Bold
@@ -216,14 +324,15 @@ ScrollPage {
             spacing: 4
             TextButton {
                 kind: "text"
-                text: page.bioOpen ? qsTr("Less") : qsTr("More")
+                visible: !!page.about?.biography
+                text: Api.t(page.bioOpen ? "discover_show_less" : "discover_show_more")
                 onClicked: page.bioOpen = !page.bioOpen
             }
             TextButton {
                 visible: !!page.about && !!page.about.link
                 kind: "text"
                 icon: "open_new"
-                text: qsTr("Read more")
+                text: Api.t("artist_info_link")
                 onClicked: Qt.openUrlExternally(page.about.link)
             }
         }
@@ -233,7 +342,7 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        visible: UiPrefs.values.similarArtists && page.others.length > 0
+        visible: page.section === "about" && page.others.length > 0
         spacing: 12
         AppText {
             text: Api.t("similar_artists")
