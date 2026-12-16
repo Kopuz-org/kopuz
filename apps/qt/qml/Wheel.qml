@@ -62,7 +62,8 @@ MouseArea {
         onTriggered: wheel.axis = 0
     }
 
-    onWheel: event => {
+    onWheel: event => route(event)
+    function route(event) {
         const owner = enclosing || wheel
         const phased = event.phase !== Qt.NoScrollPhase
         const pixels = (event.pixelDelta.x || event.pixelDelta.y)

@@ -37,15 +37,33 @@ QtObject {
         post(name, request, done, fail, false)
     }
 
+    // Only the first reads started during a source handover hold back the incoming page.
+    property int readGeneration: 0
+    property int initialReads: 0
+    property bool counting: false
+    function beginPageReads() {
+        ++readGeneration
+        initialReads = 0
+        counting = true
+    }
+    function endPageReads() {
+        counting = false
+        ++readGeneration
+        initialReads = 0
+    }
+
     function post(name, request, done, fail, local) {
         if (!Daemon.base) {
             waiting.push({ name, request, done, fail, local })
             return
         }
+        const batch = counting && /^(Get|Search)/.test(name) ? readGeneration : -1
+        if (batch !== -1) ++initialReads
         const xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function () {
             if (xhr.readyState !== XMLHttpRequest.DONE)
                 return
+            if (batch === api.readGeneration) --api.initialReads
             if (xhr.status === 200) {
                 let reply = {}
                 try {

@@ -114,23 +114,14 @@ ApplicationWindow {
         settings: "SettingsPage.qml"
     })
 
-    function showSection() {
-        stack.clear(StackView.Immediate)
-        if (Nav.section.startsWith("page:") && Nav.sourcePage)
-            stack.push(Qt.resolvedUrl("CatalogPage.qml"), { kind: "CATALOG_ITEM_PAGE", itemId: Nav.sourcePage.id, title: Nav.sourcePage.title }, StackView.Immediate)
-        else
-            stack.push(Qt.resolvedUrl(sectionPages[Nav.section] || "HomePage.qml"), {}, StackView.Immediate)
-        for (const entry of Nav.trail)
-            stack.push(Qt.resolvedUrl(entry.page + ".qml"), entry.properties, StackView.Immediate)
-        arrive.restart()
-    }
+    function showSection() { stack.show() }
 
     Connections {
         target: Nav
         function onSectionChanged() { window.showSection() }
-        function onPushRequested(page, properties) { stack.push(Qt.resolvedUrl(page + ".qml"), properties) }
-        function onBackRequested() { if (stack.depth > 1) stack.pop() }
-        function onReplaceRequested(page, properties) { stack.replace(Qt.resolvedUrl(page + ".qml"), properties, StackView.Immediate) }
+        function onPushRequested() { stack.show(1) }
+        function onBackRequested() { stack.show(-1) }
+        function onReplaceRequested() { stack.show() }
         function onCopyRequested(text) {
             clipboard.text = text
             clipboard.selectAll()
@@ -567,7 +558,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
-                    visible: !workspace.compact || !Nav.pane
+                    id: pageSurface
                     objectName: "pageSurface"
 
                     Backdrop { anchors.fill: parent }
@@ -583,43 +574,40 @@ ApplicationWindow {
                         }
                     }
 
-                    StackView {
+                    PageHost {
                         id: stack
+                        objectName: "pageHost"
+                        sections: window.sectionPages
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         width: Math.min(parent.width, UiPrefs.pageLimit)
-                        onDepthChanged: Nav.depth = depth
-
-                        pushEnter: Transition {
-                            ParallelAnimation {
-                                NumberAnimation { property: "x"; from: 24; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
-                                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
-                            }
-                        }
-                        pushExit: Transition {
-                            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
-                        }
-                        popEnter: Transition {
-                            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.anim.small }
-                        }
-                        popExit: Transition {
-                            ParallelAnimation {
-                                NumberAnimation { property: "x"; from: 0; to: 24; duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedAccel }
-                                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.anim.small }
-                            }
+                        enabled: !scrim.visible
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.NoButton
+                        enabled: stack.width < width && !stack.frozen
+                        onWheel: event => {
+                            const target = stack.currentItem?.scrollEdges?.viewport?.wheel
+                            if (!target || (event.x >= stack.x && event.x <= stack.x + stack.width))
+                                event.accepted = false
+                            else target.route(event)
                         }
                     }
-
-                    NumberAnimation {
-                        id: arrive
-                        target: stack
-                        property: "opacity"
-                        from: 0
-                        to: 1
-                        duration: Theme.anim.small
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.curve.standard
+                    Rectangle {
+                        id: scrim
+                        objectName: "paneScrim"
+                        anchors.fill: parent
+                        z: 4
+                        radius: Theme.paneRadius
+                        color: Theme.alpha(Theme.scrim,0.45)
+                        visible: workspace.compact && !!Nav.pane
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: Nav.pane = ""
+                            onWheel: event => event.accepted = true
+                        }
                     }
 
                     Rectangle {
@@ -688,7 +676,7 @@ ApplicationWindow {
                 SidePane {
                     kind: Nav.pane === "panels" ? "panels" : "queue"
                     available: workspace.width
-                    standalone: workspace.compact
+                    floatingLayer: workspace.compact ? pageSurface : null
                     onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: lyricsSide.width
                 }
@@ -696,7 +684,7 @@ ApplicationWindow {
                     id: lyricsSide
                     kind: "lyrics"
                     available: workspace.width
-                    standalone: workspace.compact
+                    floatingLayer: workspace.compact ? pageSurface : null
                     onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: 0
                 }

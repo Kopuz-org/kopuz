@@ -76,8 +76,15 @@ ScrollPage {
     Connections {
         target: Nav
         function onQueryChanged() {
-            if (bar.text !== Nav.query)
+            if (page.visible && bar.text !== Nav.query)
                 bar.text = Nav.query
+        }
+    }
+    onVisibleChanged: {
+        if (visible && bar.text !== Nav.query) bar.text = Nav.query
+        else if (!visible) {
+            delay.stop()
+            suggestDelay.stop()
         }
     }
     Timer { id: delay; interval: 300; onTriggered: page.run() }
@@ -108,7 +115,7 @@ ScrollPage {
     }
     function run() {
         delay.stop()
-        Nav.query = query
+        if (visible) Nav.query = query
         const mine = ++serial
         contentY = 0
         failure = ""

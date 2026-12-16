@@ -866,6 +866,7 @@ Item {
             raise(error.message, "NOTICE_LEVEL_ERROR")
         })
     }
+    signal sourceSwitchFailed()
     function selectSource(id) {
         if (switchingTo) return
         switchingTo = id
@@ -875,6 +876,7 @@ Item {
             signIn(source)
         }, error => {
             switchingTo = ""
+            sourceSwitchFailed()
             raise(error.message, "NOTICE_LEVEL_ERROR")
         })
     }

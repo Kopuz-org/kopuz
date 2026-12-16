@@ -4,6 +4,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     required property string folderId
+    readonly property alias scrollEdges: contents.scrollEdges
     spacing: Theme.spacing.normal
     RowLayout {
         Layout.fillWidth: true

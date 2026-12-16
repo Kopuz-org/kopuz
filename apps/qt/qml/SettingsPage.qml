@@ -17,6 +17,12 @@ Item {
     }
     Component.onDestruction: Store.flushConfig()
     property string category: Nav.settings
+    Connections {
+        target: Nav
+        function onSettingsChanged() {
+            if (page.category !== Nav.settings) page.category = Nav.settings
+        }
+    }
     onCategoryChanged: {
         Nav.settings = category
         if (destination && destination.category !== category) SettingsIndex.target = null

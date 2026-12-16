@@ -5,32 +5,41 @@ import QtQuick.Layouts
 PaneSlot {
     id: side
     required property string kind
-    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
-    Keys.onEscapePressed: if (side.open) Nav.togglePane(side.kind)
     required property real available
     required property real otherWidth
     readonly property bool lyrics: kind === "lyrics"
     property bool onLeft: UiPrefs.values.queueSide === "left"
     readonly property string preference: lyrics ? "lyricsWidth" : "queueWidth"
-    property bool standalone: false
+    property Item floatingLayer: null
+    readonly property bool standalone: !!floatingLayer
     readonly property real gutter: standalone ? 0 : Theme.paneGap
     readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + Theme.minimumPageWidth : Theme.minimumPageWidth
     readonly property real limit: Math.max(300, Math.min(lyrics ? 800 : 600, available - reserve - gutter))
     readonly property real desired: drag.pressed ? drag.preview : UiPrefs.values[preference]
-    readonly property real paneWidth: standalone ? available : Math.min(limit, desired)
+    readonly property real paneWidth: standalone ? Math.min(desired, available - Theme.spacing.extraLarge) : Math.min(limit, desired)
     open: Nav.paneOpen(kind)
     resizing: drag.pressed || standalone
     span: paneWidth + gutter
-    Layout.fillWidth: standalone
+    Layout.maximumWidth: standalone ? 0 : Infinity
     Layout.preferredWidth: standalone ? 0 : extent
 
     PaneSurface {
+        parent: side.floatingLayer ?? side
+        visible: side.standalone ? side.open : side.visible
+        z: side.standalone ? 5 : 0
         width: side.paneWidth
         anchors.left: side.onLeft ? parent.left : undefined
         anchors.right: side.onLeft ? undefined : parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         objectName: "dockSurface." + side.kind
+        MouseArea {
+            anchors.fill: parent
+            enabled: side.standalone
+            onWheel: event => event.accepted = true
+        }
+        Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
+        Keys.onEscapePressed: if (side.open) Nav.togglePane(side.kind)
         PlayerPanel {
             anchors.fill: parent
             kind: side.kind

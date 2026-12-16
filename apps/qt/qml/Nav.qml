@@ -944,7 +944,7 @@ QtObject {
         go("page:" + id, { id: id, title: title })
     }
 
-    // Keep route data only. Main rebuilds the stack when crossing a section boundary.
+    // History outlives cached pages, so keep only the data needed to reopen them.
     function currentSection() {
         return { section, sourcePage, query, libraryTab, libraryFilters, settings, trail }
     }
@@ -976,13 +976,13 @@ QtObject {
         }
         sourcePage = page
         nowPlaying = false
-        if (name !== "search")
-            query = ""
         trail = []
         ahead = []
         if (section === name)
             sectionReset()
         section = name
+        if (name !== "search")
+            query = ""
     }
 
     signal sectionReset
