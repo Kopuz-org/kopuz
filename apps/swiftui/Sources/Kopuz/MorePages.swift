@@ -330,6 +330,45 @@ struct GenrePage: View {
     }
 }
 
+struct ListeningBucket: Identifiable {
+    let id: Int64
+    var plays: UInt64 = 0
+
+    static func grouped(_ rows: [Kopuz_V1_DayPlays], days: UInt32,
+                        today: Int64 = Int64(Date.now.timeIntervalSince1970 / 86_400)) -> [Self] {
+        guard days != 1, !rows.isEmpty else { return [] }
+        let start = days == 0 ? rows.map(\.day).min() ?? today : today - Int64(days) + 1
+        let first = min(today, max(0, start))
+        let width = (today - first + 60) / 60
+        var result = stride(from: first, through: today, by: Int(width)).map { Self(id: $0) }
+        for row in rows where (first...today).contains(row.day) {
+            result[Int((row.day - first) / width)].plays += UInt64(row.plays)
+        }
+        return result
+    }
+}
+
+private struct ListeningChart: View {
+    let bars: [ListeningBucket]
+
+    var body: some View {
+        let stub = Double(bars.map(\.plays).max() ?? 1) / 70
+        Chart(bars) { bar in
+            BarMark(
+                x: .value("Day", Date(timeIntervalSince1970: TimeInterval(bar.id) * 86_400 + 43_200)),
+                y: .value("Plays", bar.plays == 0 ? stub : Double(bar.plays))
+            )
+            .foregroundStyle(bar.plays == 0 ? Color.secondary.opacity(0.5) : Color.accentColor)
+            .cornerRadius(2)
+            .accessibilityValue(Text("\(bar.plays) plays"))
+        }
+        .chartYAxis { AxisMarks(position: .leading) }
+        .frame(height: 180)
+        .padding(.horizontal, 28)
+        .accessibilityLabel("Listening history")
+    }
+}
+
 /// What you have listened to over a period: totals, plays per day, and the top songs, artists
 /// and albums.
 struct StatsPage: View {
@@ -365,7 +404,8 @@ struct StatsPage: View {
                         Button("Retry") { retry += 1 }
                     }.padding(.horizontal, 28)
                 } else if show {
-                    ScrollView { statistics }
+                    ScrollView { statistics.padding(.vertical, 12) }
+                        .playingPaneEdges(fade: 12) { EmptyView() }
                         .frame(maxHeight: geometry.size.height * 0.4)
                 }
                 SongsTable(.listening)
@@ -394,20 +434,8 @@ struct StatsPage: View {
                     figure("Artists", "\(stats.artists.count)", "music.microphone")
                 }
                 .padding(.horizontal, 28)
-                if days != 1, stats.days.count > 1 {
-                    Chart(stats.days, id: \.day) { day in
-                        BarMark(
-                            x: .value("Day", Date(timeIntervalSince1970: TimeInterval(day.day) * 86400), unit: .day),
-                            y: .value("Plays", day.plays)
-                        )
-                        .foregroundStyle(.tint)
-                        .cornerRadius(3)
-                    }
-                    .chartYAxis { AxisMarks(position: .leading) }
-                    .frame(height: 180)
-                    .padding(.horizontal, 28)
-                    .accessibilityLabel("Plays per day")
-                }
+                let bars = ListeningBucket.grouped(stats.days, days: days)
+                if !bars.isEmpty { ListeningChart(bars: bars) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 28, alignment: .top)], alignment: .leading, spacing: 34) {
                     ranking("Top Songs", stats.tracks.prefix(10).map { ($0.title, $0.artist, $0.plays) })
                     ranking("Top Artists", stats.artists.prefix(10).map { ($0.name, $0.detail, $0.plays) })

@@ -18,12 +18,15 @@ extension Kopuz_V1_Config {
 }
 
 struct HubControls: View {
+    var summary: String?
     private var preferences: Preferences { .shared }
 
     var body: some View {
         let config = preferences.config
-        Toggle(fluent("hub_sync_enabled"), isOn: preferences.binding(\.hubSyncEnabled) { .hubSyncEnabled($0) })
-            .setting(.hubSyncEnabled)
+        Toggle(isOn: preferences.binding(\.hubSyncEnabled) { .hubSyncEnabled($0) }) {
+            Text(fluent("hub_sync_enabled"))
+            if let summary { Text(summary) }
+        }.setting(.hubSyncEnabled)
         if config.usesPublicHub {
             Toggle(fluent("hub_remote_control_enabled"),
                    isOn: preferences.binding(\.hubPublicRemoteControlEnabled) { .hubPublicRemoteControlEnabled($0) })
@@ -106,6 +109,19 @@ extension Kopuz_V1_JamControlPolicy {
 
 /// Signing in to the Hub, its devices, sync and recovery key, then Jam once signed in.
 struct AccountSettings: View {
+    @State private var sync: Kopuz_V1_HubSyncStatus?
+    @State private var key: Kopuz_V1_HubAccountKeyStatus?
+
+    static func summary(enabled: Bool, signedIn: Bool, key: Bool, sync: Kopuz_V1_HubSyncStatus?) -> String {
+        if !enabled { return fluent("hub_sync_status_off") }
+        if !signedIn { return String(localized: "Signed Out") }
+        if !key { return fluent("hub_key_needed") }
+        guard let sync else { return String(localized: "Checking…") }
+        if sync.syncing { return fluent("hub_sync_status_syncing") }
+        if sync.pendingOps > 0 { return fluent("hub_sync_status_pending", ["count": String(sync.pendingOps)]) }
+        return fluent("hub_sync_status_synced")
+    }
+
     private var daemon: Daemon { .shared }
     private var hub: Hub { .shared }
 
@@ -113,7 +129,10 @@ struct AccountSettings: View {
         SettingsForm {
             let central = Preferences.shared.config.usesPublicHub
             Section {
-                HubControls()
+                HubControls(summary: Self.summary(
+                    enabled: Preferences.shared.config.hubSyncEnabled, signedIn: hub.signedIn,
+                    key: key?.present == true, sync: sync
+                ))
             } header: {
                 Text(central ? fluent("hub_public_title") : "Kopuz Hub")
             } footer: {
@@ -121,7 +140,7 @@ struct AccountSettings: View {
             }
             if let status = hub.status {
                 if status.signedIn {
-                    SignedInSections(status: status)
+                    SignedInSections(status: status, sync: $sync, key: $key)
                     if !central {
                         HubPasskeys()
                         JamSection()
@@ -142,6 +161,8 @@ private struct HubSignIn: View {
     @State private var creating = false
     @State private var email = ""
     @State private var password = ""
+    @State private var showPassword = false
+    @FocusState private var passwordFocused: Bool
     @State private var name = ""
     @State private var working = false
     @State private var error: String?
@@ -161,9 +182,25 @@ private struct HubSignIn: View {
             TextField("Email", text: $email)
                 .textContentType(.username)
                 .autocorrectionDisabled()
-            SecureField("Password", text: $password)
-                .textContentType(creating ? .newPassword : .password)
+            HStack {
+                Group {
+                    if showPassword {
+                        TextField("Password", text: $password).autocorrectionDisabled()
+                    } else {
+                        SecureField("Password", text: $password)
+                            .textContentType(creating ? .newPassword : .password)
+                    }
+                }
+                .focused($passwordFocused)
                 .onSubmit(submit)
+                Button(showPassword ? "Hide Password" : "Show Password", systemImage: showPassword ? "eye.slash" : "eye") {
+                    showPassword.toggle()
+                    passwordFocused = true
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help(showPassword ? "Hide Password" : "Show Password")
+            }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.red)
@@ -248,8 +285,11 @@ private struct SignedInSections: View {
     private var daemon: Daemon { .shared }
     let status: Kopuz_V1_HubStatus
     @State private var devices: [Kopuz_V1_HubDeviceInfo] = []
-    @State private var sync: Kopuz_V1_HubSyncStatus?
-    @State private var key: Kopuz_V1_HubAccountKeyStatus?
+    @Binding var sync: Kopuz_V1_HubSyncStatus?
+    @Binding var key: Kopuz_V1_HubAccountKeyStatus?
+    @State private var showCode = false
+    @State private var revealed: String?
+    @Environment(\.scenePhase) private var phase
     @State private var importing = false
     @State private var code = ""
 
@@ -281,13 +321,7 @@ private struct SignedInSections: View {
         }
         Section {
             if let sync {
-                LabeledContent("Status") {
-                    if sync.syncing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(syncState(sync))
-                    }
-                }
+                if sync.syncing { ProgressView("Syncing…").controlSize(.small) }
                 if sync.lastSyncedAtUnix > 0 {
                     LabeledContent("Last Synced") {
                         Text(Date(timeIntervalSince1970: TimeInterval(sync.lastSyncedAtUnix)), style: .relative)
@@ -325,6 +359,10 @@ private struct SignedInSections: View {
                     if Preferences.shared.config.usesPublicHub {
                         Button("Import…") { importing = true }
                     }
+                    Button(showCode ? "Hide Recovery Code" : "Show Recovery Code") {
+                        showCode.toggle()
+                        if !showCode { revealed = nil }
+                    }
                     Button("Copy Recovery Code") {
                         Task {
                             guard let answer = await daemon.perform({ try await $0.exportHubAccountKey(.init()) }) else { return }
@@ -333,6 +371,23 @@ private struct SignedInSections: View {
                             daemon.raise(Notice(level: .info, text: String(localized: "Recovery code copied")))
                         }
                     }
+                }
+                if showCode {
+                    Group {
+                        if let revealed {
+                            Text(revealed).font(.body.monospaced()).textSelection(.enabled).privacySensitive()
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else { ProgressView().controlSize(.small) }
+                    }
+                    .task(id: key.fingerprint) {
+                        revealed = nil
+                        let answer = await daemon.perform { try await $0.exportHubAccountKey(.init()) }
+                        guard !Task.isCancelled, showCode else { return }
+                        revealed = answer?.recoveryCode
+                        if answer == nil { showCode = false }
+                    }
+                    .onDisappear { revealed = nil; showCode = false }
+                    .onChange(of: phase) { if phase != .active { showCode = false; revealed = nil } }
                 }
             } else {
                 Text(Preferences.shared.config.usesPublicHub ? fluent("hub_public_key_missing")
@@ -417,11 +472,6 @@ private struct SignedInSections: View {
         }
     }
 
-    private func syncState(_ sync: Kopuz_V1_HubSyncStatus) -> String {
-        if !sync.enabled { return String(localized: "Off") }
-        return sync.connected ? String(localized: "Connected") : String(localized: "Not Connected")
-    }
-
     private func symbol(_ platform: String) -> String {
         switch platform.lowercased() {
         case let name where name.contains("mac"): "laptopcomputer"
@@ -480,7 +530,9 @@ private struct JamSection: View {
                             .textSelection(.enabled)
                         Button("Copy Invite") {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(room.inviteURL.isEmpty ? room.inviteCode : room.inviteURL, forType: .string)
+                            if NSPasteboard.general.setString(room.inviteURL.isEmpty ? room.inviteCode : room.inviteURL, forType: .string) {
+                                daemon.raise(.init(level: .info, text: fluent("hub_jam_invite_copied")))
+                            }
                         }
                         Button("Leave", role: .destructive) {
                             Task {
@@ -490,8 +542,13 @@ private struct JamSection: View {
                         }
                     }
                 }
+                if !room.inviteURL.isEmpty {
+                    LabeledContent("Invite Link") {
+                        Text(room.inviteURL).textSelection(.enabled).privacySensitive()
+                    }
+                }
                 LabeledContent("Control") { Text(room.policy.title) }
-                LabeledContent("People") {
+                LabeledContent("People (\(room.members.count))") {
                     Text(room.members.map { $0.isHost ? "\($0.displayName) (\(String(localized: "host")))" : $0.displayName }.joined(separator: ", "))
                         .multilineTextAlignment(.trailing)
                 }
@@ -577,7 +634,7 @@ private struct JamSection: View {
                     .disabled(daemon.track == nil)
                 }
             } header: {
-                Text("Jam Queue")
+                Text("Jam Queue (\(room.playback.queue.count))")
             }
         }
         Color.clear.frame(height: 0)
