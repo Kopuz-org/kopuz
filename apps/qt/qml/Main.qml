@@ -11,8 +11,8 @@ ApplicationWindow {
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
     width: 1280
     height: 820
-    minimumWidth: 760
-    minimumHeight: 560
+    minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760
+    minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560
     visible: true
     color: Theme.chrome
     palette.window: Theme.chrome
@@ -55,6 +55,11 @@ ApplicationWindow {
         sourceComponent: LyricsOverlay {}
     }
     onClosing: close => {
+        if (compactWindow.active) {
+            close.accepted = false
+            Nav.mini = false
+            return
+        }
         if (stage.visible)
             stage.close()
         if (tray.item?.visible) {
@@ -297,12 +302,13 @@ ApplicationWindow {
     Rectangle {
         id: scene
         objectName: "scene"
+        visible: !compactWindow.active
         anchors.fill: parent
         color: window.color
     }
 
     Repeater {
-        model: window.framelessDrag && window.visibility === Window.Windowed
+        model: !compactWindow.active && window.framelessDrag && window.visibility === Window.Windowed
             ? [Qt.LeftEdge, Qt.TopEdge, Qt.RightEdge, Qt.BottomEdge, Qt.LeftEdge | Qt.TopEdge,
                Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge] : []
         delegate: MouseArea {
@@ -684,7 +690,7 @@ ApplicationWindow {
     property var normalGeometry: null
     function restoreGeometry(pref) {
         geometryRestored = true
-        if (!pref || shot.path)
+        if (!pref || shot.path || compactWindow.saved)
             return
         let saved
         try {
@@ -706,7 +712,7 @@ ApplicationWindow {
             showMaximized()
     }
     function noteGeometry() {
-        if (!geometryRestored)
+        if (!geometryRestored || compactWindow.saved)
             return
         if (visibility === Window.Windowed)
             normalGeometry = { x: x, y: y, width: width, height: height }
@@ -794,7 +800,7 @@ ApplicationWindow {
                 position(child, fraction)
         }
         onTriggered: {
-            const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : scene
+            const target = compactWindow.item || miniLoader.item?.controls || scene
             const overlay = frame.Overlay.overlay
             if (step >= 0 && step % 2 === 0) {
                 position(target, step / 4)
@@ -871,13 +877,21 @@ ApplicationWindow {
         function onMiniChanged() {
             if (Nav.mini) {
                 miniLoader.active = true
-                if (UiPrefs.values.miniHidesMain)
-                    window.hide()
+                if (miniLoader.item) {
+                    miniLoader.item.present(window.screen)
+                    if (miniLoader.item.visible) {
+                        if (UiPrefs.values.miniHidesMain) window.hide()
+                        return
+                    }
+                }
+                miniLoader.active = false
+                compactWindow.shrink()
             } else {
-                window.show()
+                miniLoader.active = false
+                compactWindow.restore()
+                if (!window.visible) window.show()
                 window.raise()
                 window.requestActivate()
-                miniLoader.active = false
             }
         }
     }
@@ -895,9 +909,39 @@ ApplicationWindow {
     Loader {
         id: miniLoader
         active: false
-        sourceComponent: MiniPlayer {
-            visible: true
-            onExpand: Nav.mini = false
+        sourceComponent: MiniPlayer { onExpand: Nav.mini = false }
+    }
+
+    Loader {
+        id: compactWindow
+        objectName: "miniFallback"
+        active: false
+        anchors.fill: parent
+        z: 100
+        property var saved: null
+        sourceComponent: MiniControls { onExpand: Nav.mini = false }
+        function shrink() {
+            saved = { x: window.x, y: window.y, width: window.width, height: window.height,
+                maxWidth: window.maximumWidth, maxHeight: window.maximumHeight, visibility: window.visibility }
+            geometrySave.stop()
+            window.showNormal()
+            active = true
+            window.maximumWidth = window.minimumWidth
+            window.maximumHeight = window.minimumHeight
+            window.width = window.minimumWidth
+            window.height = window.minimumHeight
+        }
+        function restore() {
+            if (!saved) return
+            window.maximumWidth = saved.maxWidth
+            window.maximumHeight = saved.maxHeight
+            active = false
+            window.width = saved.width
+            window.height = saved.height
+            window.x = saved.x
+            window.y = saved.y
+            window.visibility = saved.visibility
+            saved = null
         }
     }
 
