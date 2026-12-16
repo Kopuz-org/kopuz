@@ -52,27 +52,40 @@ struct SavedSchemaFields: View {
     let fields: [FieldSpec]
     var remote: Source?
     var secretsHeld = false
-    let save: (Kopuz_V1_FieldValue) async throws -> [FieldSpec]
-    @State private var answers = FormAnswers()
-    @State private var accepted = FormAnswers()
-    @State private var pending: [String: Int] = [:]
-    @State private var previous: Task<Void, Never>?
-    @State private var failure: [String: String] = [:]
-    @State private var revision: [String: Int] = [:]
+    let save: @MainActor (Kopuz_V1_FieldValue) async throws -> [FieldSpec]
+    @State private var edits = SchemaEdits()
 
     var body: some View {
-        SchemaFields(fields: fields, answers: $answers, problems: failure, remote: remote,
-                     secretsHeld: secretsHeld, revision: revision, commit: submit)
-            .onChange(of: fields, initial: true) { _, fields in
-                let current = FormAnswers(fields)
-                for field in fields where pending[field.key] == nil {
-                    answers[field.key] = current[field.key]
-                    accepted[field.key] = current[field.key]
-                }
-            }
+        @Bindable var edits = edits
+        SchemaFields(fields: fields, answers: $edits.answers, problems: edits.failure, remote: remote,
+                     secretsHeld: secretsHeld, revision: edits.revision) { change in
+            edits.submit(change, save: save)
+        }
+        .onChange(of: fields, initial: true) { _, fields in edits.refresh(fields) }
+    }
+}
+
+/// A folder Undo may outlive the pane. Its binding and serialized writes must
+/// still reach the source that issued the notice after navigation.
+@MainActor @Observable
+final class SchemaEdits {
+    var answers = FormAnswers()
+    private var accepted = FormAnswers()
+    private var pending: [String: Int] = [:]
+    private var previous: Task<Void, Never>?
+    private(set) var failure: [String: String] = [:]
+    private(set) var revision: [String: Int] = [:]
+
+    func refresh(_ fields: [FieldSpec]) {
+        let current = FormAnswers(fields)
+        for field in fields where pending[field.key] == nil {
+            answers[field.key] = current[field.key]
+            accepted[field.key] = current[field.key]
+        }
     }
 
-    private func submit(_ change: Kopuz_V1_FieldValue) {
+    func submit(_ change: Kopuz_V1_FieldValue,
+                save: @escaping @MainActor (Kopuz_V1_FieldValue) async throws -> [FieldSpec]) {
         let key = change.key
         pending[key, default: 0] += 1
         failure[key] = nil
@@ -85,6 +98,7 @@ struct SavedSchemaFields: View {
                 failure[key] = nil
             } catch {
                 failure[key] = Daemon.describe(error)
+                Daemon.shared.raise(.failure(error))
             }
             if pending[key] == 1 {
                 answers[key] = accepted[key]

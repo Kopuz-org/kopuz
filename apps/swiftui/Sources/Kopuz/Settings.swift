@@ -13,12 +13,18 @@ final class Preferences {
     private(set) var view: Kopuz_V1_ConfigView? {
         didSet {
             window.update(config)
-            if oldValue?.config.language != view?.config.language { Strings.useLanguage(config.language) }
+            if self === Self.shared, oldValue?.config.language != view?.config.language {
+                Strings.useLanguage(config.language)
+            }
         }
     }
     private(set) var error: String?
     private(set) var saved: [Kopuz_V1_SettingKey: Date] = [:]
-    private var daemon: Daemon { .shared }
+    private let daemon: Daemon
+
+    init(daemon: Daemon = .shared) {
+        self.daemon = daemon
+    }
 
     var config: Kopuz_V1_Config { view?.config ?? .init() }
 
@@ -177,13 +183,7 @@ struct GroupedSettingsForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        Form {
-            if #available(macOS 26.0, *) {
-                content.buttonStyle(.glass)
-            } else {
-                content
-            }
-        }
+        Form { content }
         .formStyle(.grouped)
         .playingPaneEdges(fade: 22) {
             if !locks.isEmpty { ManagedSettings(locks: locks).padding(.top, 8) }
@@ -418,7 +418,11 @@ private struct OfflineSection: View {
                         } message: { Text(fluent("mac_songs_you_downloaded_will_stay_on_this_mac")) }
                 } label: {
                     Text(fluent("mac_in_use"))
-                    Text("\(counted(status.tracks, .song)), \(Int64(status.usedBytes).formatted(.byteCount(style: .file).locale(Strings.locale))) / \(Int64(config.offlineCacheMaxBytes).formatted(.byteCount(style: .binary).locale(Strings.locale)))")
+                    Text(counted(status.tracks, .song))
+                    Text(fluent("offline_cache_used", [
+                        "used": Int64(clamping: status.usedBytes).formatted(.byteCount(style: .binary).locale(Strings.locale)),
+                        "max": Int64(clamping: config.offlineCacheMaxBytes).formatted(.byteCount(style: .binary).locale(Strings.locale))
+                    ]))
                 }
             }
         } header: {

@@ -214,7 +214,7 @@ private struct HubSignIn: View {
                     .disabled(working || email.isEmpty || password.isEmpty || (creating && name.isEmpty))
             }
         } header: {
-            Text("Kopuz Hub")
+            Text(fluent("source_account"))
         } footer: {
             if !Preferences.shared.config.usesPublicHub {
                 Text(fluent("mac_an_account_syncs_your_favorites_playlists"))
@@ -294,7 +294,7 @@ private struct SignedInSections: View {
     @State private var code = ""
 
     var body: some View {
-        Section("Kopuz Hub") {
+        Section(fluent("source_account")) {
             HStack(spacing: 12) {
                 AsyncImage(url: URL(string: status.user.avatarURL)) { image in
                     image.resizable().scaledToFill()

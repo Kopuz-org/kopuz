@@ -707,7 +707,8 @@ private struct CommunityThemes: View {
                 .foregroundStyle(.secondary)
             HStack {
                 Button(fluent("marketplace_theme_open_editor") + "…") { editor = true }
-                Button(fluent("refresh"), systemImage: "arrow.clockwise") { refresh += 1 }
+                let failed = error != nil || catalog?.hasMarketplaceError == true
+                Button(failed ? fluent("retry") : fluent("refresh"), systemImage: "arrow.clockwise") { refresh += 1 }
                     .disabled(catalog == nil && error == nil)
             }
             if let error { Text(error) }
@@ -746,7 +747,7 @@ private struct CommunityThemes: View {
                     }
                 }
                 .playingPaneEdges(fade: 20)
-                .overlay { if catalog.themes.isEmpty { Text(fluent("mac_no_themes_available")) } }
+                .overlay { if catalog.themes.isEmpty && !catalog.hasMarketplaceError { Text(fluent("mac_no_themes_available")) } }
                 .confirmationDialog(fluent("mac_remove_this_theme_question"), isPresented: Binding(
                     get: { removing != nil }, set: { if !$0 { removing = nil } }
                 ), presenting: removing) { id in
