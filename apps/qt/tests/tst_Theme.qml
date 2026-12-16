@@ -11,6 +11,7 @@ TestCase {
     height: 560
 
     Component { id: gallery; ThemeGallery {} }
+    Component { id: general; SettingsGeneral { width: 720; height: 520 } }
 
     function init() {
         Store.configView = { config: { reduceAnimations: true } }
@@ -30,6 +31,46 @@ TestCase {
         keyClick(Qt.Key_Return)
         tryVerify(() => !view.opened)
         compare(Store.config.theme, Palettes.order[1])
+    }
+
+    function setting(item, key) {
+        if (item.setting === key)
+            return item
+        for (const child of item.children) {
+            const row = setting(child, key)
+            if (row)
+                return row
+        }
+        return null
+    }
+
+    function test_appearance_rows_data() {
+        return [{ tag: "kopuz" }, { tag: "material" }]
+    }
+
+    function test_appearance_rows(data) {
+        Theme.forced = data.tag
+        UiPrefs.set("themeSource", "palette")
+        const view = createTemporaryObject(general, test)
+        const live = setting(view, "liveThemePath")
+        const blur = setting(view, "coverArtBlur")
+        const dim = setting(view, "coverArtDarkening")
+        verify(findChild(view, "themePicker").visible)
+        verify(setting(view, "customFontPath").visible)
+        verify(setting(view, "customBackgroundPath").visible)
+        verify(!blur.visible && !dim.visible && !live.visible)
+        Store.setConfig("coverArtBackground", true)
+        verify(Theme.backdrop && blur.visible && dim.visible)
+        compare(dim.step, 5)
+        compare(blur.step, 5)
+        UiPrefs.set("themeSource", "live")
+        verify(live.visible && !blur.visible && !dim.visible)
+        compare(live.subtitle, Daemon.defaultPalettePath())
+        UiPrefs.set("themeSource", "desktop")
+        verify(!live.visible)
+        const installed = Qt.fontFamilies()[0]
+        UiPrefs.set("font", installed)
+        compare(Theme.interfaceFont, installed)
     }
 
     function test_partial_light_palette() {
@@ -75,6 +116,14 @@ TestCase {
         compare(Desktop.titlebar, "custom")
         Store.configView = { config: { titlebarMode: "TITLEBAR_MODE_SYSTEM" } }
         compare(Desktop.titlebar, "system")
+    }
+
+    function test_missing_cover_drops_previous_colors() {
+        UiPrefs.set("themeSource", "cover")
+        Store.track = { artwork: { target: { track: "missing" } } }
+        Theme.coverPalette = { dark: {}, light: {}, source: "#123456", chroma: 0 }
+        tryCompare(Theme, "coverPalette", null)
+        compare(String(Theme.surface), Desktop.dark ? "#1c1510" : "#fff7f2")
     }
 
     function test_live_updates() {

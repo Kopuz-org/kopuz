@@ -124,16 +124,22 @@ QtObject {
     }
 
     function palette(ref, done) {
-        if (!ref || !ref.target || !Daemon.base)
+        if (!ref || !ref.target || !Daemon.base) {
+            done(null)
             return
+        }
         const xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function () {
-            if (xhr.readyState === XMLHttpRequest.DONE && xhr.status === 200) {
+            if (xhr.readyState !== XMLHttpRequest.DONE)
+                return
+            let colors = null
+            if (xhr.status === 200) {
                 try {
-                    done(JSON.parse(xhr.responseText))
+                    colors = JSON.parse(xhr.responseText)
                 } catch (ignored) {
                 }
             }
+            done(colors)
         }
         xhr.open("GET", Daemon.base + "/palette?q=" + encodeURIComponent(JSON.stringify(ref.target)) + "&v=" + (ref.version || 0))
         xhr.send()
