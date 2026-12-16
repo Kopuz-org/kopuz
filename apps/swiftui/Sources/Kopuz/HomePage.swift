@@ -458,12 +458,12 @@ private struct HomeMix: View {
     private func load() async {
         let token = "\(Daemon.shared.activeSource?.id ?? "")-\(refresh)"
         guard loaded != token, let api = Daemon.shared.api else { return }
-        withAnimation(motion) { tracks = nil; error = nil }
+        withAppAnimation(motion) { tracks = nil; error = nil }
         do {
             let response = try await refresh > 0 ? api.refreshForYou(.init()) : api.getForYou(.init())
             try Task.checkCancellation()
             loaded = token
-            withAnimation(motion) {
+            withAppAnimation(motion) {
                 if case .mix(let mix) = response.outcome { tracks = mix.items } else { tracks = [] }
             }
         } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }

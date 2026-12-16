@@ -242,7 +242,7 @@ private struct SetupGuide: View {
             headingFocused = true
             nextFocused = step != .music && step != .language
         }
-        .animation(reduced || prefs.config.reduceAnimations ? nil : .easeInOut(duration: 0.18), value: step)
+        .appAnimation(reduced || prefs.config.reduceAnimations ? nil : .easeInOut(duration: 0.18), value: step)
     }
 
     @ViewBuilder private var page: some View {

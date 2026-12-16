@@ -694,7 +694,7 @@ struct Shelf<Content: View>: View {
     }
 
     private func page(by direction: CGFloat) {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+        withAppAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
             position.scrollTo(x: paging.target(direction))
         }
     }
@@ -1125,10 +1125,10 @@ extension View {
             switch phase {
             case .active:
                 guard !hovering.wrappedValue, !ScrollActivity.active else { return }
-                withAnimation(animation) { hovering.wrappedValue = true }
+                withAppAnimation(animation) { hovering.wrappedValue = true }
             case .ended:
                 guard hovering.wrappedValue else { return }
-                withAnimation(animation) { hovering.wrappedValue = false }
+                withAppAnimation(animation) { hovering.wrappedValue = false }
             }
         }
     }

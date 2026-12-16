@@ -234,7 +234,7 @@ struct Artwork: View {
                 // Only a cover that arrives over the placeholder fades in; a cached or resized
                 // one swaps without a flash.
                 let fade = !wasDrawn && loaded != nil && !reduceMotion
-                withAnimation(fade ? .easeOut(duration: 0.22) : nil) {
+                withAppAnimation(fade ? .easeOut(duration: 0.22) : nil) {
                     image = loaded
                     shown = ref
                 }

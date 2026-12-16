@@ -250,7 +250,7 @@ struct QueuePane: View {
 
     private func historyHeader(played: UInt32) -> some View {
         Button {
-            withAnimation(.snappy(duration: 0.2)) { shell.showsQueueHistory.toggle() }
+            withAppAnimation(.snappy(duration: 0.2)) { shell.showsQueueHistory.toggle() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "clock")
@@ -764,7 +764,7 @@ private struct SyncedLyrics: View {
                     // The scroll lands on the next pass; the lines fade in with the opening
                     // Now Playing or inspector once they sit where they belong.
                     DispatchQueue.main.async {
-                        withAnimation(NowPlayingView.motion(reduced: reduceMotion)) { placed = true }
+                        withAppAnimation(NowPlayingView.motion(reduced: reduceMotion)) { placed = true }
                     }
                 }
                 .onHover { inside in
@@ -814,7 +814,7 @@ private struct SyncedLyrics: View {
         if !animated || reduceMotion {
             proxy.scrollTo(active, anchor: target)
         } else {
-            withAnimation(.smooth(duration: LyricsPane.transitionDuration(for: active, in: lines))) {
+            withAppAnimation(.smooth(duration: LyricsPane.transitionDuration(for: active, in: lines))) {
                 proxy.scrollTo(active, anchor: target)
             }
         }
@@ -1007,8 +1007,8 @@ private struct LyricLineView: View {
         .blur(radius: style.blur)
         // Inside the line-change animation so that, when both change at once, browsing's
         // timing wins: sharpening for reading has to start the moment the pointer arrives.
-        .animation(reduceMotion ? nil : style.browsing ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3), value: style.browsing)
-        .animation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.3), value: style)
+        .appAnimation(reduceMotion ? nil : style.browsing ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3), value: style.browsing)
+        .appAnimation(reduceMotion ? nil : .easeOut(duration: style.current ? 0.2 : 0.3), value: style)
         .frame(maxWidth: .infinity, alignment: line.oppositeTurn ? .trailing : .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -1020,7 +1020,7 @@ private struct LyricLineView: View {
         .contentShape(.rect(cornerRadius: 12, style: .continuous))
         .onTapGesture(perform: seek)
         .scrollQuietHover($hovering)
-        .animation(.snappy(duration: 0.15), value: hovering)
+        .appAnimation(.snappy(duration: 0.15), value: hovering)
     }
 
     private var reduceMotion: Bool {

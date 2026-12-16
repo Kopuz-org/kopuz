@@ -55,7 +55,7 @@ struct ContentView: View {
                 ZStack { Rectangle().fill(.regularMaterial); ProgressView(fluent("mac_switching_source") + "…") }
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
+        .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
         .toolbar(removing: .title)
         .windowToolbarFullScreenVisibility(.visible)
         .inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
@@ -95,7 +95,7 @@ struct ContentView: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
             }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
+            .appAnimation(reduceMotion ? nil : .snappy(duration: 0.18), value: Palette.shared.isOpen)
         }
         .overlay {
             if !daemon.connected {
@@ -114,12 +114,12 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, shell.fullPlayer ? 16 : PlayerBar.clearance + 4)
-                .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
+                .appAnimation(reduceMotion ? nil : .snappy, value: daemon.notice)
             }
         }
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
-        .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
+        .appAnimation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
         .sheet(isPresented: Bindable(RipSession.shared).shown) { RipSheet() }
         .sheet(isPresented: $shell.showingShortcuts) { ShortcutsSheet() }
         .sheet(isPresented: $shell.quickControls) {

@@ -146,7 +146,7 @@ struct CatalogPlaceholder: View {
         .accessibilityLabel(fluent("mac_loading_music"))
         .opacity(pulse ? 0.55 : 1)
         .onAppear {
-            guard !reduced, !Preferences.shared.window.reduceAnimations else { return }
+            guard !reduced, Preferences.shared.window.motion == .full else { return }
             withAnimation(.easeInOut(duration: 1).repeatForever()) { pulse = true }
         }
     }

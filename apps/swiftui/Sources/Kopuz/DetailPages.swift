@@ -53,7 +53,7 @@ private struct HeaderWash: View {
             .drawingGroup()
             // A blurred placeholder is a grey blob on a dark square, so the wash waits for a cover.
             .opacity(drawn ? (light ? 0.42 : 0.6) : 0)
-            .animation(.easeOut(duration: 0.3), value: drawn)
+            .appAnimation(.easeOut(duration: 0.3), value: drawn)
             .mask(LinearGradient(stops: [
                 .init(color: .black, location: 0),
                 .init(color: .black.opacity(0.7), location: 0.45),
@@ -490,7 +490,7 @@ struct ArtistPage: View {
                 Spacer()
                 if tracks.count > limit {
                     Button(allSongs ? Strings.label("discover_show_less", "Show Less") : fluent("menu_show_all")) {
-                        withAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
+                        withAppAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
                     }
                     .buttonStyle(.link)
                 }

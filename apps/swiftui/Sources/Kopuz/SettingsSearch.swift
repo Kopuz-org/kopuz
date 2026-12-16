@@ -111,6 +111,8 @@ struct SettingEntry: Identifiable, Sendable {
             .init("general", "offlineCacheEnabled", fluent("mac_keep_recently_played_songs_offline"), fluent("mac_cache_streamed_songs_on_this_mac")),
             .init("general", "offlineCacheMaxBytes", fluent("mac_offline_cache_size"), fluent("mac_set_a_storage_limit_or_clear_the_cache")),
             .init("general", "offlineQuality", fluent("mac_offline_quality"), fluent("mac_bitrate_for_downloads")),
+            .init("general", "motion", fluent("interface_motion"), fluent("mac_full_reduced_or_off")),
+            .init("general", "artworkAccent", fluent("interface_accent"), fluent("mac_use_the_playing_cover_in_now")),
             .init("general", "reduceAnimations", Strings.label("reduce_animations", "Reduce animations"), fluent("mac_reduce_motion_throughout_the_app")),
             .init("appearance", "language", fluent("language"), fluent("mac_choose_a_display_language")),
             .init("appearance", "theme", fluent("settings_group_theme"), fluent("mac_appearance_colors_light_dark_and_album_artwork")),

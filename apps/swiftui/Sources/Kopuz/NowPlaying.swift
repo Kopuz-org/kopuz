@@ -123,18 +123,19 @@ struct NowPlayingView: View {
                     Artwork(ref: artwork, hq: true, showsPlaceholder: false)
                         .scaleEffect(1.15).blur(radius: 56).opacity(0.45)
                 case .palette:
-                    CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion)
+                    CoverWash(ref: artwork, animate: daemon.playing && !reduceMotion && Preferences.shared.window.motion == .full)
                 case .solid: Color(white: 0.095)
                 }
             }
             .id(artwork)
             .transition(.opacity)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: artwork)
+            .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: artwork)
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .animation(Self.motion(reduced: reduceMotion), value: side)
+        .appAnimation(Self.motion(reduced: reduceMotion), value: side)
+        .modifier(NowPlayingAccent())
     }
 
     private func panel(_ side: Pane, track: Track?, metrics: Metrics) -> some View {
@@ -146,7 +147,7 @@ struct NowPlayingView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: side)
+        .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: side)
         .frame(width: metrics.column, height: metrics.height + Metrics.bottom)
         .transition(reduceMotion ? .opacity : .move(edge: left ? .leading : .trailing).combined(with: .opacity))
     }
@@ -233,7 +234,7 @@ private struct PlayerColumn: View {
             }
             .shadow(color: .black.opacity(0.45), radius: cover * 0.07, y: cover * 0.04)
             .scaleEffect(daemon.playing ? 1 : 0.95)
-            .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
+            .appAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.2), value: daemon.playing)
             .padding(.bottom, 24)
             info
                 .id(track?.key).transition(.opacity)
@@ -250,7 +251,7 @@ private struct PlayerColumn: View {
             }
         }
         .frame(width: width)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: track?.key)
+        .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: track?.key)
     }
 
     private var info: some View {
@@ -459,7 +460,7 @@ struct CoverWash: View {
             TimelineView(.playhead(every: 1.0 / 10, paused: !animate || !Shell.shared.onScreen)) { context in
                 MeshGradient(width: 4, height: 4, points: points(at: time(at: context.date)), colors: colors)
             }
-            .animation(.easeInOut(duration: 0.8), value: colors)
+            .appAnimation(.easeInOut(duration: 0.8), value: colors)
         }
         .overlay {
             LinearGradient(colors: [.black.opacity(0.12), .black.opacity(0.38)], startPoint: .top, endPoint: .bottom)
@@ -512,8 +513,8 @@ struct CoverWash: View {
         return points
     }
 
-    /// The cover averaged down to 4x4, more saturated and no brighter than mid grey-white.
-    static func sample(_ image: NSImage) -> [Color]? {
+    /// Accent selection needs raw samples. The mesh uses more saturation and capped brightness.
+    static func sample(_ image: NSImage, raw: Bool = false) -> [Color]? {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -528,6 +529,7 @@ struct CoverWash: View {
             let red = CGFloat(data[index * 4]) / 255
             let green = CGFloat(data[index * 4 + 1]) / 255
             let blue = CGFloat(data[index * 4 + 2]) / 255
+            if raw { return Color(red: red, green: green, blue: blue) }
             var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
             NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
                 .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)

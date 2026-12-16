@@ -199,7 +199,7 @@ private struct NowPlaying: View {
             }
             Spacer(minLength: 0)
         }
-        .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.2), value: track?.key)
+        .appAnimation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.2), value: track?.key)
         .contentShape(.rect)
         .contextMenu {
             if let track { TrackMenu(track: track, play: nil) }
@@ -246,7 +246,7 @@ private struct MovingTitle: View {
                 }
             }
             .onHover { over in
-                hovering = over && !reduceMotion && !Preferences.shared.window.reduceAnimations
+                hovering = over && !reduceMotion && Preferences.shared.window.motion == .full
                 if !hovering { offset = 0 }
             }
     }
@@ -293,7 +293,7 @@ private struct BarCover: View {
         .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
             if let track { TrackMenu(track: track, play: nil) }
         }
-        .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.12), value: reveal)
+        .appAnimation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.12), value: reveal)
         .help(open ? fluent("mac_open_full_player") : fluent("mac_not_playing"))
         .accessibilityHidden(!open)
         .accessibilityLabel(Strings.label("mac_open_full_player", "Open full player"))

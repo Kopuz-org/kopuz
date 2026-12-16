@@ -268,6 +268,7 @@ private struct GeneralSettings: View {
                 UpdateRow().settingTarget("version")
             }
             InterfacePreferences()
+            InterfaceEffects()
             SidebarSettings()
             HomeSettings()
             Section {
@@ -354,6 +355,7 @@ private struct GeneralSettings: View {
             OfflineSection()
             Section(fluent("interface_motion")) {
                 Toggle(Strings.label("reduce_animations", "Reduce animations"), isOn: preferences.binding(\.reduceAnimations) { .reduceAnimations($0) })
+                    .help(fluent(preferences.config.reduceAnimations ? "reduce_animations_overrides_motion" : "reduce_animations_description"))
                     .setting(.reduceAnimations)
             }
             Section { InterfaceReset(.all) }

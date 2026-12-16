@@ -2,6 +2,120 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum MotionSetting: String {
+    case full, reduced, off
+
+    var durationScale: Double {
+        switch self {
+        case .full: 1
+        case .reduced: 0.4
+        case .off: 0
+        }
+    }
+
+    func adjusted(_ animation: Animation?) -> Animation? {
+        switch self {
+        case .full: animation
+        case .reduced: animation?.speed(1 / durationScale)
+        case .off: nil
+        }
+    }
+}
+
+enum ArtworkAccent: String {
+    case on, sheet, off
+}
+
+enum AmbientLight: String {
+    case glow, full, off
+}
+
+struct InterfaceEffects: View {
+    @WindowSetting("appearance.motion") private var motion = MotionSetting.full
+    @Environment(\.accessibilityReduceMotion) private var systemReduced
+
+    var body: some View {
+        @Bindable var window = Preferences.shared.window
+        Section(fluent("mac_effects")) {
+            Picker(fluent("interface_motion"), selection: $motion) {
+                Text(fluent("interface_motion_full")).tag(MotionSetting.full)
+                Text(fluent("interface_motion_reduced")).tag(MotionSetting.reduced)
+                Text(fluent("crossfade_off")).tag(MotionSetting.off)
+            }
+            .settingTarget("motion")
+            if systemReduced {
+                Text(fluent("mac_reduce_motion_is_on_in_system_settings")).foregroundStyle(.secondary)
+            }
+            if Preferences.shared.config.reduceAnimations {
+                Text(fluent("mac_reduce_animations_in_general_overrides_this")).foregroundStyle(.secondary)
+            }
+            Picker(Strings.label("interface_accent", "Accent from Artwork"), selection: $window.artworkAccent) {
+                Text(fluent("interface_accent_on")).tag(ArtworkAccent.on)
+                Text(Strings.label("interface_accent_sheet", "Now Playing Only")).tag(ArtworkAccent.sheet)
+                Text(fluent("crossfade_off")).tag(ArtworkAccent.off)
+            }
+            .settingTarget("artworkAccent")
+            if window.artworkAccent == .on {
+                Picker(Strings.label("interface_ambient", "Ambient Light"), selection: $window.ambient) {
+                    Text(fluent("interface_ambient_glow")).tag(AmbientLight.glow)
+                    Text(fluent("interface_ambient_full")).tag(AmbientLight.full)
+                    Text(fluent("crossfade_off")).tag(AmbientLight.off)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Only app-authored animation curves use the motion preference. Native controls
+    /// retain AppKit's own response to clicks and the system Reduce Motion setting.
+    @MainActor func appAnimation<V: Equatable>(_ animation: Animation?, value: V) -> some View {
+        self.animation(Preferences.shared.window.motion.adjusted(animation), value: value)
+    }
+}
+
+@MainActor
+func withAppAnimation<Result>(_ animation: Animation?, _ body: () -> Result) -> Result {
+    withAnimation(Preferences.shared.window.motion.adjusted(animation), body)
+}
+
+/// Keep the animation scoped to the tint. A transaction on the window would
+/// also animate list updates and changes to the toolbar.
+struct ArtworkTint: ViewModifier {
+    let accent: Color?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let motion = Preferences.shared.window.motion
+        content.animation(reduceMotion ? nil : motion.adjusted(.easeInOut(duration: 0.6))) {
+            $0.tint(accent)
+        }
+    }
+}
+
+/// Now Playing uses a dark surface even when the library theme is light.
+struct NowPlayingAccent: ViewModifier {
+    @Environment(\.windowTheme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var accent: Color?
+
+    func body(content: Content) -> some View {
+        let enabled = Preferences.shared.window.artworkAccent != .off && contrast != .increased
+        let artwork = enabled ? Daemon.shared.playingArtwork : nil
+        let resolved = theme.wearing(artwork == nil ? nil : accent, on: .black)
+        content
+            .environment(\.windowTheme, resolved)
+            .modifier(ArtworkTint(accent: resolved.colors["accent"]))
+            .task(id: artwork) {
+                guard let artwork else { accent = nil; return }
+                let image = await ArtworkStore.shared.image(for: artwork, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
+                guard !Task.isCancelled else { return }
+                let samples = image.flatMap { CoverWash.sample($0, raw: true) } ?? []
+                accent = ThemeColors.artworkAccent(samples, scheme: .dark)
+            }
+    }
+}
+
 struct BackdropSettings: View {
     private var prefs: Preferences { .shared }
     @State private var choosing = false

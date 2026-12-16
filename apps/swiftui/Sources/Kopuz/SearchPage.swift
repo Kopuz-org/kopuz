@@ -241,7 +241,7 @@ struct SearchPage: View {
                 Spacer()
                 if tracks.count > limit {
                     Button(allSongs ? Strings.label("discover_show_less", "Show Less") : fluent("menu_show_all")) {
-                        withAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
+                        withAppAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
                     }
                     .buttonStyle(.link)
                 }

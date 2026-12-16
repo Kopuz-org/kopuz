@@ -129,6 +129,42 @@ struct RedrawTests {
         #expect(table.contains(".contentShape(.interaction, Rectangle())"))
     }
 
+    @Test @MainActor func motionDurationsRespectTheGeneralOverride() {
+        #expect(MotionSetting.full.durationScale == 1)
+        #expect(MotionSetting.reduced.durationScale == 0.4)
+        #expect(MotionSetting.off.adjusted(.default) == nil)
+        #expect(MotionSetting.reduced.adjusted(nil) == nil)
+        let window = WindowPreferences()
+        var config = Kopuz_V1_Config()
+        config.reduceAnimations = true
+        window.update(config)
+        #expect(window.motion == .off)
+        #expect(window.reduceAnimations)
+    }
+
+    @Test func coverTintPreservesThePaletteAndRejectsUnreadableAccents() throws {
+        let gray = Color(red: 0.4, green: 0.4, blue: 0.4)
+        let red = Color(red: 1, green: 0, blue: 0)
+        #expect(abs(ThemeColors.chroma(red) - 113.36) < 0.1)
+        #expect(ThemeColors.chroma(gray) < 15)
+        #expect(ThemeColors.artworkAccent([gray], scheme: .dark) == nil)
+        let preset = WindowTheme(["bg": "#2e3440", "accent": "#55ff88"])
+        let cover = WindowTheme(samples: [red], scheme: .dark)
+        let applied = preset.applying(cover, albumTheme: false, accent: .on)
+        #expect(applied.glass == preset.glass)
+        #expect(applied.scheme == preset.scheme)
+        #expect(applied.light == applied.artwork)
+        let ink = try #require(applied.artwork)
+        let ground = try #require(preset.colors["bg"])
+        #expect(ThemeColors.contrast(ink, on: ground) >= 3)
+        #expect(preset.wearing(ground) == preset)
+        #expect(preset.applying(cover, albumTheme: false, accent: .sheet) == preset)
+        #expect(preset.applying(cover, albumTheme: false, accent: .off) == preset)
+        let untinted = preset.applying(cover, albumTheme: true, accent: .off)
+        #expect(untinted.light == nil)
+        #expect(untinted.glass == cover.glass)
+    }
+
     @Test @MainActor func windowBackgroundAndFontFollowSavedConfiguration() async throws {
         let window = WindowPreferences()
         var config = Kopuz_V1_Config()

@@ -955,7 +955,7 @@ struct DiscoverPage: View {
                 }
             }
             .padding(.bottom, 24)
-            .animation(Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.18), value: refreshing)
+            .appAnimation(Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.18), value: refreshing)
         }
         .navigationTitle(fluent("discover"))
         .task(id: request) { await load() }

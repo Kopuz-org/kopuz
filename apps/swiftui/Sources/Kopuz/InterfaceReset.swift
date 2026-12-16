@@ -47,6 +47,9 @@ enum InterfaceGroup: String, CaseIterable {
             switch section {
             case .general:
                 number("interface.scale", 100)
+                WindowSetting(wrappedValue: MotionSetting.full, "appearance.motion").wrappedValue = .full
+                WindowSetting(wrappedValue: "", "appearance.artworkAccent").wrappedValue = ""
+                WindowSetting(wrappedValue: "", "appearance.ambient").wrappedValue = ""
                 WindowSetting(wrappedValue: "", "appearance.font").wrappedValue = ""
                 flag("artists.similar", true)
             case .navigation:

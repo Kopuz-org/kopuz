@@ -95,11 +95,32 @@ enum ThemeColors {
             ? wal : matugen
     }
 
+    /// HCT chroma is CAM16 chroma. The matrix combines linear sRGB to XYZ,
+    /// cone responses and adaptation in the reference D65 viewing conditions.
+    static func chroma(_ color: Color) -> Double {
+        let rgb = color.resolve(in: EnvironmentValues())
+        let red = Double(rgb.linearRed), green = Double(rgb.linearGreen), blue = Double(rgb.linearBlue)
+        func response(_ r: Double, _ g: Double, _ b: Double) -> Double {
+            let channel = pow(max(0, r * red + g * green + b * blue), 0.42)
+            return 400 * channel / (channel + 27.13)
+        }
+        let r = response(0.120083357, 0.238969449, 0.027957429)
+        let g = response(0.058910867, 0.297855026, 0.032706661)
+        let b = response(0.010146692, 0.053642144, 0.329794018)
+        let x = (11 * r - 12 * g + b) / 11
+        let y = (r + g - 2 * b) / 9
+        let hue = (cos(atan2(y, x) + 2) + 3.8) / 4
+        let lightness = pow((2 * r + g + b / 20) * 0.033918791, 0.658663501)
+        let t = (50000.0 / 13) * hue * 1.01691918 * hypot(x, y) / (r + g + 1.05 * b + 0.305)
+        return pow(t, 0.9) * 0.883452567 * lightness
+    }
+
     static func artworkAccent(_ samples: [Color], scheme: ColorScheme) -> Color? {
-        let colors = samples.compactMap { NSColor($0).usingColorSpace(.sRGB) }
-        guard let vivid = colors.max(by: { $0.saturationComponent * $0.brightnessComponent < $1.saturationComponent * $1.brightnessComponent }),
-              vivid.saturationComponent > 0.08 else { return nil }
-        let accent = Color(hue: vivid.hueComponent, saturation: min(vivid.saturationComponent, scheme == .dark ? 0.66 : 0.94),
+        let colors = samples.map { (color: $0, chroma: chroma($0)) }
+        guard let sample = colors.max(by: { $0.chroma < $1.chroma }), sample.chroma >= 15,
+              let vivid = NSColor(sample.color).usingColorSpace(.sRGB) else { return nil }
+        let saturation = max(0.62, vivid.saturationComponent)
+        let accent = Color(hue: vivid.hueComponent, saturation: min(saturation, scheme == .dark ? 0.66 : 0.94),
                            brightness: scheme == .dark ? 0.96 : 0.55)
         // Equal HSB brightness can give blue and yellow very different contrast.
         // Mix in linear light so small labels stay legible over the cover wash.
@@ -160,7 +181,24 @@ struct AppLanguage: ViewModifier {
 @Observable
 final class WindowPreferences {
     private(set) var language = ""
-    private(set) var reduceAnimations = false
+    private var forceReduced = false
+    private let motionChoice = WindowSetting(wrappedValue: MotionSetting.full, "appearance.motion")
+    private let accentChoice = WindowSetting(wrappedValue: "", "appearance.artworkAccent")
+    private let ambientChoice = WindowSetting(wrappedValue: "", "appearance.ambient")
+
+    var ambient: AmbientLight {
+        get { AmbientLight(rawValue: ambientChoice.wrappedValue) ?? (usesArtwork ? .full : .glow) }
+        set { ambientChoice.wrappedValue = newValue.rawValue }
+    }
+
+    var motion: MotionSetting { forceReduced ? .off : motionChoice.wrappedValue }
+    var reduceAnimations: Bool { motion == .off }
+    var artworkAccent: ArtworkAccent {
+        // Preserve the selected desktop theme until the user explicitly enables recoloring.
+        get { ArtworkAccent(rawValue: accentChoice.wrappedValue) ?? (usesArtwork ? .on : .sheet) }
+        set { accentChoice.wrappedValue = newValue.rawValue }
+    }
+
     private(set) var showRowImages = false
     private(set) var showSourceToggle = true
     private(set) var playerBarAtTop = false
@@ -179,7 +217,7 @@ final class WindowPreferences {
         fontPath = config.customFontPath
         backdrop = WindowBackdrop(cover: config.coverArtBackground, path: config.customBackgroundPath,
                                   darkening: config.coverArtDarkening, blur: config.coverArtBlur)
-        reduceAnimations = config.reduceAnimations
+        forceReduced = config.reduceAnimations
         showRowImages = config.showRowImages
         showSourceToggle = config.showSourceToggle
         playerBarAtTop = config.playerBarPosition == .top
@@ -196,11 +234,37 @@ final class WindowPreferences {
 }
 
 struct WindowTheme: Equatable {
-    let colors: [String: Color]
+    private(set) var colors: [String: Color]
     let scheme: ColorScheme?
     let glass: Color?
     let column: Color?
-    let artwork: Color?
+    private(set) var artwork: Color?
+    private(set) var light: Color?
+
+    func wearing(_ accent: Color?, on ground: Color? = nil) -> Self {
+        guard let accent else { return self }
+        var result = self
+        let background = ground ?? colors["bg"]
+        if let background, ThemeColors.contrast(accent, on: background) < 3 { return self }
+        let ink = background.map { ThemeColors.readable(accent, on: $0) } ?? accent
+        result.colors["accent"] = ink
+        result.colors["accent-soft"] = ink
+        result.artwork = ink
+        return result
+    }
+
+    func applying(_ cover: WindowTheme, albumTheme: Bool, accent: ArtworkAccent) -> Self {
+        var result = albumTheme ? cover : self
+        if accent == .on {
+            result = result.wearing(cover.artwork)
+            result.light = result.artwork
+        } else if albumTheme {
+            result.colors = colors
+            result.artwork = nil
+            result.light = nil
+        }
+        return result
+    }
 
     init(_ variables: ThemeColors.Variables = [:]) {
         var palette = variables.compactMapValues(Color.init(hex:))
@@ -229,6 +293,7 @@ struct WindowTheme: Equatable {
         glass = surface?.opacity(0.55)
         column = surface?.opacity(0.35)
         artwork = accent
+        light = accent
     }
 }
 
@@ -256,17 +321,18 @@ struct AppAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         let window = Preferences.shared.window
-        let art = window.usesArtwork ? Daemon.shared.playingArtwork.map { Cover(ref: $0, scheme: scheme) } : nil
+        let useCover = window.usesArtwork || window.artworkAccent == .on
         let path = window.livePath
-        let theme: WindowTheme = if let preview = window.preview {
+        let base: WindowTheme = if let preview = window.preview {
             preview
         } else if let path, let live, live.path == path {
             live.theme
-        } else if art != nil {
-            cover
         } else {
             window.theme
         }
+        let art = useCover && window.preview == nil
+            ? Daemon.shared.playingArtwork.map { Cover(ref: $0, scheme: base.scheme ?? scheme) } : nil
+        let theme = art == nil ? base : base.applying(cover, albumTheme: window.usesArtwork, accent: window.artworkAccent)
         let foreground = contrast == .increased ? WindowTheme() : theme
         content
             .modifier(AppLanguage())
@@ -274,7 +340,7 @@ struct AppAppearance: ViewModifier {
             .preferredColorScheme(theme.scheme)
             .background(theme.colors["bg"] ?? Color(nsColor: .windowBackgroundColor))
             .environment(\.windowTheme, foreground)
-            .tint(foreground.colors["accent"])
+            .modifier(ArtworkTint(accent: foreground.colors["accent"]))
             .task(id: art) {
                 guard let art else {
                     if cover.artwork != nil { cover = WindowTheme() }
@@ -282,7 +348,7 @@ struct AppAppearance: ViewModifier {
                 }
                 let image = await ArtworkStore.shared.image(for: art.ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
                 guard !Task.isCancelled else { return }
-                let samples = image.flatMap { CoverWash.sample($0) } ?? []
+                let samples = image.flatMap { CoverWash.sample($0, raw: true) } ?? []
                 let next = WindowTheme(samples: samples, scheme: art.scheme)
                 if cover != next { cover = next }
             }
@@ -369,7 +435,7 @@ struct ThemedGlassButton: ViewModifier {
 }
 
 struct ArtworkBackground: View {
-    @Environment(\.artworkAccent) private var accent
+    @Environment(\.windowTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -379,12 +445,21 @@ struct ArtworkBackground: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        if let accent {
-            LinearGradient(colors: [accent.opacity(0.15), accent.opacity(0.03)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.5), value: accent)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        let lighting = Preferences.shared.window.ambient
+        if let accent = theme.light, lighting != .off {
+            let full = lighting == .full
+            ZStack {
+                LinearGradient(colors: [accent.opacity(full ? 0.15 : 0.1), accent.opacity(full ? 0.03 : 0)],
+                               startPoint: .topLeading, endPoint: full ? .bottomTrailing : .center)
+                if !full {
+                    RadialGradient(colors: [accent.opacity(0.18), .clear],
+                                   center: UnitPoint(x: 0.08, y: PlayerBar.top ? 0.08 : 0.92),
+                                   startRadius: 0, endRadius: 260)
+                }
+            }
+            .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: accent)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }
