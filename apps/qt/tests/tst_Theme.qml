@@ -158,6 +158,28 @@ TestCase {
         verify(Theme.contrast(scheme.onSurface, scheme.surfaceContainerHigh) >= 4.5)
     }
 
+    function test_flat_light_desktop_containers() {
+        Desktop.hints = { session: "GNOME" }
+        const window = Qt.color("#faf9f8")
+        const palette = { window, base: window, windowText: Qt.color("#2e2e32"),
+            highlight: Qt.color("#c88800"), highlightedText: Qt.color("white") }
+        try {
+            Theme.forced = "kopuz"
+            const kopuz = Theme.desktopScheme(palette, false)
+            compare(kopuz.surfaceContainer, kopuz.surface)
+            Theme.forced = "material"
+            const scheme = Theme.desktopScheme(palette, false)
+            verify(Theme.contrast(scheme.surface, scheme.surfaceContainer) >= 1.05)
+            verify(Theme.contrast(scheme.surfaceContainer, scheme.surfaceContainerHighest) > 1)
+            verify(Theme.contrast(scheme.onSurface, scheme.surfaceContainerHighest) >= 4.5)
+            const raised = Theme.desktopScheme({ window, base: Qt.color("#2e2e32"), windowText: palette.windowText,
+                highlight: palette.highlight, highlightedText: palette.highlightedText }, true)
+            compare(raised.surfaceContainerLow, "#2e2e32")
+        } finally {
+            Theme.forced = ""
+        }
+    }
+
     function test_portal_changes() {
         Desktop.hints = { session: "ubuntu:GNOME", pixels: 14, family: "Test", dpi: 96 }
         UiPrefs.set("themeSource", "desktop")

@@ -224,6 +224,13 @@ Item {
         })
         result.secondaryContainer = selection
         result.onPrimary = Desktop.gnome ? "white" : palette.highlightedText
+        // GNOME's light view and window colors match, which leaves M3's tonal containers flat.
+        // Light M3 containers step toward on-surface instead.
+        if (material && !dark && contrast(result.surface, result.surfaceContainer) < 1.05)
+            Object.assign(result, {
+                surfaceContainerLow: mix(bg, ink, 0.03), surfaceContainer: mix(bg, ink, 0.05),
+                surfaceContainerHigh: mix(bg, ink, 0.08), surfaceContainerHighest: mix(bg, ink, 0.11)
+            })
         return result
     }
 
