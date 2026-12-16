@@ -333,7 +333,11 @@ private struct PlaybackToolbar: ToolbarContent {
         if showVolume {
             ToolbarItemGroup(placement: .primaryAction) {
                 AudioOutputMenu(height: 28, idle: .primary)
-                VolumeRow().frame(width: 156)
+                VolumeRow()
+                    .controlSize(.regular)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Volume")
+                    .padding(.trailing, 5)
             }
         }
     }

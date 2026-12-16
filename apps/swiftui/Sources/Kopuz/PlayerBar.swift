@@ -372,7 +372,6 @@ private struct Extras: View {
     @State private var quick = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    @State private var adjustingVolume = false
     let slider: Bool
     var compact = false
 
@@ -386,7 +385,11 @@ private struct Extras: View {
                     Button("Integration Controls", systemImage: "slider.horizontal.3") { quick.toggle() }
                         .transportStyle(size: 28, lit: quick)
                         .popover(isPresented: $quick) {
-                            GroupedSettingsForm { IntegrationControls(quick: true) }.frame(width: 380, height: 320)
+                            PopoverContent {
+                                VStack(alignment: .leading, spacing: 10) { IntegrationControls(quick: true) }
+                            }
+                            .padding(16)
+                            .frame(width: 344)
                         }
                 }
             }
@@ -410,19 +413,7 @@ private struct Extras: View {
                         .controlSize(.small)
                         .frame(width: 114)
                 } else {
-                    Button("Volume", systemImage: daemon.volumeSymbol) { adjustingVolume.toggle() }
-                        .transportStyle(size: 28)
-                        .overlay { VolumeScroll() }
-                        .accessibilityValue(Text(Double(daemon.muted ? 0 : daemon.volume), format: .percent))
-                        .help("Volume")
-                        .popover(isPresented: $adjustingVolume) {
-                            HStack {
-                                VolumeRow()
-                                if compact { AudioOutputMenu() }
-                            }
-                            .frame(width: 200)
-                            .padding()
-                        }
+                    VolumeButton(showsOutput: compact)
                 }
             }
         }
@@ -461,44 +452,54 @@ extension View {
     }
 }
 
+struct VolumeButton: View {
+    var showsOutput = false
+    @State private var open = false
+    private var daemon: Daemon { .shared }
+
+    var body: some View {
+        Button("Volume", systemImage: daemon.volumeSymbol) { open.toggle() }
+            .transportStyle(size: 28)
+            .overlay { VolumeScroll() }
+            .accessibilityValue(Text(Double(daemon.muted ? 0 : daemon.volume), format: .percent))
+            .help("Volume")
+            .popover(isPresented: $open) {
+                HStack(spacing: 12) {
+                    if showsOutput { AudioOutputMenu() }
+                    VolumeRow()
+                }
+                .padding(16)
+                .frame(width: 264)
+            }
+    }
+}
+
 struct VolumeRow: View {
     var showsMaximum = true
     private var daemon: Daemon { .shared }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.volumeSymbol) {
+        let volume = Binding(
+            get: { Double(daemon.muted ? 0 : daemon.volume) },
+            set: { daemon.setVolume(Float($0)) }
+        )
+        HStack(spacing: 8) {
+            Button(daemon.muted ? "Unmute" : "Mute", systemImage: daemon.muted ? "speaker.slash.fill" : "speaker.fill") {
                 daemon.toggleMute()
             }
             .buttonStyle(.plain)
             .labelStyle(.iconOnly)
             .frame(width: 18)
-            .contentTransition(.symbolEffect(.replace))
-            .help(daemon.muted ? "Unmute" : "Mute")
-            VolumeSlider()
+            Slider(value: volume, in: 0...1, onEditingChanged: { daemon.holdingVolume = $0 }) {
+                Text("Volume")
+            }
+            .labelsHidden()
+            .frame(minWidth: showsMaximum ? 128 : 76, maxWidth: .infinity)
             if showsMaximum {
-                Image(systemName: "speaker.wave.3.fill")
-                    .frame(width: 22)
-                    .accessibilityHidden(true)
+                Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
             }
         }
         .overlay { VolumeScroll() }
-        .font(.system(size: 12))
-        .foregroundStyle(.primary.opacity(0.9))
-    }
-}
-
-private struct VolumeSlider: View {
-    private var daemon: Daemon { .shared }
-
-    var body: some View {
-        Slider(value: Binding(
-            get: { Double(daemon.muted ? 0 : daemon.volume) },
-            set: { daemon.setVolume(Float($0)) }
-        ), in: 0...1, onEditingChanged: { daemon.holdingVolume = $0 }) {
-            Text("Volume")
-        }
-        .labelsHidden()
         .onKeyPress(phases: [.down, .repeat]) { key in
             guard key.modifiers.intersection([.command, .control, .option]).isEmpty,
                   let next = Scrubber.adjusted(Double(daemon.volume), key: key.key, duration: nil) else { return .ignored }

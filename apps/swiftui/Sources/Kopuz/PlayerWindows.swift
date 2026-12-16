@@ -351,6 +351,7 @@ private struct MiniPlayer: View {
                             .foregroundStyle(daemon.shuffle ? Color.accentColor : .secondary)
                             .accessibilityValue(daemon.shuffle ? "On" : "Off")
                         Transport(modes: false)
+                        VolumeButton(showsOutput: true)
                         if let track {
                             FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                         }
