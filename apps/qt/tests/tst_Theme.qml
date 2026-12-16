@@ -257,7 +257,10 @@ TestCase {
         UiPrefs.set("appearance", Theme.dark ? "light" : "dark")
         tryVerify(() => Daemon.watching !== first)
         compare(Daemon.watchingDark, Theme.dark)
+        const stale = Daemon.watching
         Store.setConfig("liveThemePath", "/other.json")
+        Daemon.paletteRead(stale, "file.json", colors, "")
+        compare(Theme.liveColors, null)
         tryCompare(row, "subtitle", "/other.json")
         Daemon.paletteRead(first, "file.json", colors, "")
         compare(Theme.liveColors, null)

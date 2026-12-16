@@ -60,12 +60,15 @@ Item {
         paletteFile = ""
         paletteError = ""
         if (live)
-            Qt.callLater(watchPalette)
+            schedulePalette()
     }
-    onLiveChanged: Qt.callLater(watchPalette)
-    onDarkChanged: if (live) Qt.callLater(watchPalette)
-    function watchPalette() {
+    onLiveChanged: schedulePalette()
+    onDarkChanged: if (live) schedulePalette()
+    function schedulePalette() {
         ++paletteRequest
+        Qt.callLater(watchPalette)
+    }
+    function watchPalette() {
         Daemon.watchPalette(livePath, dark, live ? paletteRequest : 0)
     }
     Connections {

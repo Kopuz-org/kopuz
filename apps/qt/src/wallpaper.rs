@@ -52,21 +52,29 @@ pub async fn follow(configured: String, dark: bool, emit: impl Fn(String, String
     })
     .ok();
     // Watch directories, since editors and generators replace files by rename.
-    if let Some(watcher) = &mut watcher {
-        for dir in paths.iter().filter_map(|path| path.parent()) {
-            let _ = watcher.watch(dir, RecursiveMode::NonRecursive);
-        }
-    }
+    let mut pending = paths.iter().filter_map(|p| p.parent()).collect::<Vec<_>>();
     let mut last = None;
+    let mut failure = None;
     loop {
+        // A generator may create its directory long after the player starts.
+        if let Some(watcher) = &mut watcher {
+            pending.retain(|dir| watcher.watch(dir, RecursiveMode::NonRecursive).is_err());
+        }
         let current = Snapshot::read(live_theme::resolve_path(&configured)).await;
         if last.as_ref() != Some(&current) {
             let path = current.path.display().to_string();
             match current.colors(dark) {
-                Ok(colors) => emit(path, colors, ""),
+                Ok(colors) => {
+                    failure = None;
+                    emit(path, colors, "");
+                }
                 Err(reason) => {
-                    tracing::warn!(%path, %reason, "cannot use live palette");
-                    emit(path, String::new(), reason);
+                    let problem = (path, reason);
+                    if failure.as_ref() != Some(&problem) {
+                        tracing::warn!(path = %problem.0, %reason, "cannot use live palette");
+                        emit(problem.0.clone(), String::new(), reason);
+                        failure = Some(problem);
+                    }
                 }
             }
             last = Some(current);
@@ -111,7 +119,7 @@ mod tests {
         assert!(receive(&mut events).await.0.contains("#ffaaaa"));
         fs::write(&file, "{").unwrap();
         assert_eq!(receive(&mut events).await.1, "malformed");
-        fs::write(&file, "{").unwrap();
+        fs::write(&file, r#"{"primary":"#).unwrap();
         tokio::time::sleep(Duration::from_millis(450)).await;
         let temp = dir.join("new.json");
         fs::write(&temp, r##"{"primary":"#ab12cd"}"##).unwrap();
