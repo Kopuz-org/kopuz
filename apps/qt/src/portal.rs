@@ -6,6 +6,15 @@ use serde_json::{Map, Value, json};
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const WM: &str = "org.gnome.desktop.wm.preferences";
 
+// Some GNOME backends only export the named accent. Keep the two keys
+// separate so the standard RGB preference wins regardless of ReadAll order.
+fn field<'a>(namespace: &str, key: &'a str) -> &'a str {
+    match (namespace, key) {
+        (INTERFACE, "accent-color") => "gnome-accent",
+        _ => key,
+    }
+}
+
 fn setting(namespace: &str, key: &str, value: &OwnedValue) -> Option<Value> {
     Some(match (namespace, key) {
         (APPEARANCE_NAMESPACE, "color-scheme" | "reduced-motion") => {
@@ -20,7 +29,8 @@ fn setting(namespace: &str, key: &str, value: &OwnedValue) -> Option<Value> {
                 Value::Null
             }
         }
-        (INTERFACE, "font-name") | (WM, "button-layout" | "action-double-click-titlebar") => {
+        (INTERFACE, "font-name" | "accent-color")
+        | (WM, "button-layout" | "action-double-click-titlebar") => {
             json!(<&str>::try_from(value).ok()?)
         }
         (INTERFACE, "enable-animations" | "overlay-scrolling") => {
@@ -42,17 +52,18 @@ pub async fn follow(update: impl Fn(String)) -> ashpd::Result<()> {
     {
         for (key, value) in settings {
             if let Some(value) = setting(&group, &key, &value) {
-                values.insert(key, value);
+                values.insert(field(&group, &key).to_owned(), value);
             }
         }
     }
     let mut state = Value::Object(values);
     update(state.to_string());
     while let Some(change) = changes.next().await {
+        let key = field(change.namespace(), change.key());
         if let Some(value) = setting(change.namespace(), change.key(), change.value())
-            && state[change.key()] != value
+            && state[key] != value
         {
-            state[change.key()] = value;
+            state[key] = value;
             update(state.to_string());
         }
     }
@@ -81,5 +92,14 @@ mod tests {
             Some(json!(false))
         );
         assert_eq!(setting(WM, "font-name", &false.into()), None);
+        let yellow = OwnedValue::try_from(zvariant::Value::from("yellow")).unwrap();
+        assert_eq!(
+            setting(INTERFACE, "accent-color", &yellow),
+            Some(json!("yellow"))
+        );
+        assert_ne!(
+            field(INTERFACE, "accent-color"),
+            field(APPEARANCE_NAMESPACE, "accent-color")
+        );
     }
 }

@@ -156,7 +156,11 @@ TestCase {
     function test_portal_changes() {
         Desktop.hints = { session: "ubuntu:GNOME", pixels: 14, family: "Test", dpi: 96 }
         UiPrefs.set("themeSource", "desktop")
-        Daemon.portal = JSON.stringify({ "color-scheme": 1, "accent-color": [0.2, 0.6, 1],
+        Daemon.portal = JSON.stringify({ "gnome-accent": "yellow" })
+        compare(Theme.primary, Qt.color("#c88800"))
+        Daemon.portal = JSON.stringify({ "gnome-accent": "green" })
+        compare(Theme.primary, Qt.color("#3a944a"))
+        Daemon.portal = JSON.stringify({ "color-scheme": 1, "accent-color": [0.2, 0.6, 1], "gnome-accent": "green",
             "font-name": "DejaVu Serif 12", "enable-animations": false, "overlay-scrolling": false })
         verify(Desktop.dark && Desktop.reducedMotion && Desktop.persistentScrollbars)
         compare(Theme.interfaceFont, "DejaVu Serif")

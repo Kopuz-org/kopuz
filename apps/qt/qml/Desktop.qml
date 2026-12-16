@@ -32,6 +32,14 @@ QtObject {
         const rgb = portal["accent-color"]
         if (!plasma && rgb)
             return Qt.rgba(rgb[0], rgb[1], rgb[2], 1)
+        if (gnome) {
+            // libadwaita's AdwAccentColor values.
+            const named = { blue: "#3584e4", teal: "#2190a4", green: "#3a944a", yellow: "#c88800",
+                orange: "#ed5b00", red: "#e62d42", pink: "#d56199", purple: "#9141ac", slate: "#6f8396" }
+            const color = named[portal["gnome-accent"]]
+            if (typeof color === "string")
+                return Qt.color(color)
+        }
         // The gtk3 platform theme can return opaque black for an unset Accent.
         return !gnome && palette.accent?.a ? palette.accent : palette.highlight
     }
