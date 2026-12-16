@@ -112,10 +112,9 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: slider.activeEnd
         height: slider.track
-        topLeftRadius: height / 2
-        bottomLeftRadius: height / 2
-        topRightRadius: slider.classic ? height / 2 : 2
-        bottomRightRadius: slider.classic ? height / 2 : 2
+        radius: height / 2
+        topRightRadius: slider.classic ? radius : 2
+        bottomRightRadius: topRightRadius
         color: slider.active
         z: 1
     }
@@ -159,10 +158,9 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.max(0, slider.width - x)
         height: slider.track
-        topLeftRadius: slider.classic ? height / 2 : 2
-        bottomLeftRadius: slider.classic ? height / 2 : 2
-        topRightRadius: height / 2
-        bottomRightRadius: height / 2
+        radius: height / 2
+        topLeftRadius: slider.classic ? radius : 2
+        bottomLeftRadius: topLeftRadius
         color: slider.inactive
 
         Rectangle {

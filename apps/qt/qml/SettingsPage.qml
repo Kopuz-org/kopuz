@@ -268,9 +268,11 @@ Item {
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
                 background: Rectangle {
                     readonly property real outer: entry.down ? 12 : 22
-                    topLeftRadius: entry.head || entry.selected ? outer : 5
+                    // Qt 6.8 software rendering checks only radius when culling the surface behind this row.
+                    radius: 5
+                    topLeftRadius: entry.head || entry.selected ? outer : radius
                     topRightRadius: topLeftRadius
-                    bottomLeftRadius: entry.tail || entry.selected ? outer : 5
+                    bottomLeftRadius: entry.tail || entry.selected ? outer : radius
                     bottomRightRadius: bottomLeftRadius
                     border.width: Desktop.keyboardNavigation && entry.cursor ? Theme.unit / 2 : 0
                     border.color: Theme.primaryIndicator

@@ -76,6 +76,9 @@ TestCase {
             waitForRendering(rail)
             rail.forceActiveFocus()
             tryCompare(rail, "currentIndex", 1)
+            const selected = rail.currentItem.background
+            verify(selected.radius > 0)
+            compare(selected.topLeftRadius, selected.bottomRightRadius)
             keyClick(Qt.Key_Down)
             compare(rail.currentIndex, 2)
             keyClick(Qt.Key_Return)

@@ -680,8 +680,9 @@ ApplicationWindow {
                         visible: stack.depth > 1 && !Nav.hasBar
                         readonly property var page: stack.currentItem
                         readonly property bool raised: !!page?.scrollEdges?.before
-                        topLeftRadius: Theme.paneRadius
-                        topRightRadius: Theme.paneRadius
+                        radius: Theme.paneRadius
+                        bottomLeftRadius: 0
+                        bottomRightRadius: 0
                         color: raised ? page.scrollEdges.headerTone : "transparent"
                         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                         z: 2

@@ -85,6 +85,16 @@ TestCase {
         }
     }
 
+    Component {
+        id: segments
+        Segmented {
+            LayoutMirroring.enabled: Api.rtl
+            LayoutMirroring.childrenInherit: true
+            options: [{value: 1, label: "One"}, {value: 2, label: "Two"}]
+            value: 1
+        }
+    }
+
     function test_rtl_data() { return [{tag:"kopuz"}, {tag:"material"}] }
     function test_rtl(data) {
         Theme.forced = data.tag
@@ -94,9 +104,14 @@ TestCase {
         const utilities = findChild(bar, "playerUtilities")
         const center = findChild(bar, "playerCenter")
         const transport = center.children[0]
+        const tabs = createTemporaryObject(segments, test)
         for (const language of ["en", "ar", "he", "en"]) {
             Store.configView = { config: { language, reduceAnimations: true } }
             const reverse = language !== "en"
+            waitForPolish(tabs)
+            const first = findChild(tabs, "segmentBackground.0")
+            compare(first.topLeftRadius, reverse ? 0 : first.radius)
+            compare(first.topRightRadius, reverse ? first.radius : 0)
             for (const width of [720, 1280]) {
                 bar.width = width
                 waitForPolish(bar)

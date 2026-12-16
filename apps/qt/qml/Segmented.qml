@@ -28,13 +28,15 @@ Rectangle {
                 Layout.fillHeight: true
 
                 Rectangle {
+                    objectName: "segmentBackground." + segment.index
                     anchors.fill: parent
                     anchors.margins: 1
                     color: segment.selected ? Theme.secondaryContainer : "transparent"
-                    readonly property real endRadius: Math.max(0, group.radius - 1)
-                    topLeftRadius: segment.index === 0 ? endRadius : 0
+                    radius: Math.max(0, group.radius - 1)
+                    readonly property int position: LayoutMirroring.enabled ? group.options.length - 1 - segment.index : segment.index
+                    topLeftRadius: position === 0 ? radius : 0
                     bottomLeftRadius: topLeftRadius
-                    topRightRadius: segment.index === group.options.length - 1 ? endRadius : 0
+                    topRightRadius: position === group.options.length - 1 ? radius : 0
                     bottomRightRadius: topRightRadius
                     Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                     StateLayer {
@@ -45,6 +47,7 @@ Rectangle {
                 }
                 Rectangle {
                     visible: segment.index > 0
+                    anchors.left: parent.left
                     width: 1
                     height: parent.height
                     color: Theme.outline
