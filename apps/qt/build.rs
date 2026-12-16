@@ -42,9 +42,12 @@ fn wayland(builder: CxxQtBuilder) -> CxxQtBuilder {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
         return builder;
     }
-    let Ok(qt) =
-        qt_build_utils::QtBuild::new(vec!["Core".into(), "Gui".into(), "WaylandClient".into()])
-    else {
+    let Ok(qt) = qt_build_utils::QtBuild::new(vec![
+        "Core".into(),
+        "Gui".into(),
+        "WaylandClient".into(),
+        "WaylandGlobal".into(),
+    ]) else {
         return builder;
     };
     let version = qt.version().to_string();

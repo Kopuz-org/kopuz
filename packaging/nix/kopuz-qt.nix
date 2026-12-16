@@ -8,6 +8,7 @@
   libGL,
   libglvnd,
   libxkbcommon,
+  wayland,
   fontconfig,
   kopuzd,
   runCommand,
@@ -55,6 +56,7 @@ let
     qtdeclarative
     qtmultimedia
     qtsvg
+    qtwayland
   ]);
 
   commonArgs = {
@@ -76,6 +78,7 @@ let
       libGL
       libglvnd
       libxkbcommon
+      wayland
       fontconfig
     ];
     strictDeps = true;
