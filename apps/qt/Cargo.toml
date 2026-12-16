@@ -48,6 +48,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net",
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [build-dependencies]
 qt-build-utils = "0.10"
 cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }

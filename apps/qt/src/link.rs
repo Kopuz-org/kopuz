@@ -128,7 +128,8 @@ impl Link {
     fn request(method: &MethodDescriptor, json: &str) -> Result<DynamicMessage, Failure> {
         let body = if json.trim().is_empty() { "{}" } else { json };
         let mut deserializer = serde_json::Deserializer::from_str(body);
-        let options = DeserializeOptions::new().deny_unknown_fields(false);
+        let options =
+            DeserializeOptions::new().deny_unknown_fields(cfg!(any(debug_assertions, test)));
         let message =
             DynamicMessage::deserialize_with_options(method.input(), &mut deserializer, &options)
                 .map_err(|error| Failure::invalid(format!("{}: {error}", method.name())))?;
@@ -255,4 +256,33 @@ impl Decoder for DynamicDecoder {
             .map(Some)
             .map_err(|error| Status::internal(error.to_string()))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service() -> ServiceDescriptor {
+        DescriptorPool::decode(proto::FILE_DESCRIPTOR_SET)
+            .unwrap()
+            .get_service_by_name(SERVICE)
+            .unwrap()
+    }
+
+    #[test]
+    fn rejects_unknown_request_fields_including_nested_fields() {
+        let method = service()
+            .methods()
+            .find(|m| m.name() == "GetTracks")
+            .unwrap();
+        for body in [r#"{"paeg":{}}"#, r#"{"page":{"lmit":5}}"#] {
+            let failure = Link::request(&method, body).err().unwrap();
+            assert_eq!(failure.code, tonic::Code::InvalidArgument as i32);
+            assert!(failure.message.contains("GetTracks"));
+        }
+        assert!(Link::request(&method, r#"{"page":{"limit":5}}"#).is_ok());
+    }
+
+    #[cfg(unix)]
+    mod live;
 }

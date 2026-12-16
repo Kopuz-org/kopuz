@@ -2023,6 +2023,7 @@ dependencies = [
  "qt-build-utils",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tonic",
  "tower 0.5.3",
