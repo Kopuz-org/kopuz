@@ -120,6 +120,43 @@ TestCase {
         }
     }
 
+    SignalSpy { id: menus; target: Nav; signalName: "menuRequested" }
+
+    function test_actions_data() { return test_cursor_data() }
+    function test_actions(data) {
+        Theme.forced = data.look
+        const list = createTemporaryObject(column, test)
+        const bar = createTemporaryObject(pill, test)
+        const original = test.width
+        const caps = Store.capabilities
+        try {
+            Store.capabilities = { playlists: "PLAYLIST_CAPABILITY_REORDER" }
+            let removed = []
+            list.removeRows = rows => removed = rows
+            list.selection.click(1, Qt.ControlModifier)
+            list.selection.click(3, Qt.ControlModifier)
+            test.width = 1400
+            tryVerify(() => !bar.compact)
+            const full = bar.implicitWidth
+            test.width = Math.floor(bar.expandedWidth)
+            tryVerify(() => bar.compact && bar.implicitWidth < full)
+            const chosen = list.children[1].trackRow
+            menus.clear()
+            findChild(chosen, "trackActions").clicked()
+            const entries = menus.signalArguments[0][0]
+            compare(entries[0].label, "b +1")
+            entries.find(item => item.label === Api.t("remove_from_playlist")).action()
+            compare(removed, [1, 3])
+            compare(list.selection.count, 0)
+            list.selection.all()
+            Nav.rowMenu(list.children[1])
+            compare(menus.signalArguments[1][0][0].label, "a +4")
+        } finally {
+            test.width = original
+            Store.capabilities = caps
+        }
+    }
+
     function test_cursor_data() {
         return [{ tag: "kopuz", look: "kopuz" }, { tag: "material", look: "material" }]
     }

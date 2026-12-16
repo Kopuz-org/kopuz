@@ -45,6 +45,18 @@ Item {
     readonly property string pictureName: Nav.pictureName(track.title, track.artist)
     property var menuCover: null
 
+    function showMenu(x, y) {
+        if (selected && selection.count > 1) {
+            selection.showMenu(row, x, y)
+            return
+        }
+        if (selection && !selected)
+            selection.clear()
+        menuCover = cells.item ? cells.item.thumbnail() : thumbnail
+        menu(x, y)
+        menuCover = null
+    }
+
     property bool markCurrent: true
     readonly property bool current: markCurrent && Store.track !== null && Store.track.key === track.key
     readonly property color ink: Theme.material && selected ? Theme.m3onPrimaryContainer
@@ -96,15 +108,7 @@ Item {
             }
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton) {
-                    if (row.selected && row.selection.count > 1) {
-                        row.selection.showMenu(row, mouse.x, mouse.y)
-                        return
-                    }
-                    if (row.selection && !row.selected)
-                        row.selection.clear()
-                    row.menuCover = cells.item ? cells.item.thumbnail() : thumbnail
-                    row.menu(mouse.x, mouse.y)
-                    row.menuCover = null
+                    row.showMenu(mouse.x, mouse.y)
                 } else if ((!row.selection || !row.selection.click(row.position, mouse.modifiers))
                            && mouse.source === Qt.MouseEventSynthesizedByQt) {
                     row.play()
@@ -267,7 +271,7 @@ Item {
             opacity: row.hovered || containsMouse || focused ? 1 : 0
             onClicked: {
                 const at = mapToItem(row, 0, height)
-                row.menu(at.x, at.y)
+                row.showMenu(at.x, at.y)
             }
         }
         AppText {

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
@@ -5,6 +6,38 @@ Rectangle {
     id: bar
     readonly property var picked: Nav.selection
     readonly property int count: Nav.selectionCount
+
+    readonly property real expandedWidth: 24 + closeButton.implicitWidth + counter.implicitWidth + 8
+        + play.implicitWidth + next.labelWidth + queue.labelWidth + more.implicitWidth
+        + (Store.canEditPlaylists ? add.labelWidth + row.spacing : 0)
+        + (remove.visible ? remove.implicitWidth + row.spacing : 0) + 5 * row.spacing
+    readonly property bool compact: !parent || expandedWidth > parent.width - 32
+
+    component Verb: Item {
+        id: verb
+        required property string icon
+        required property string tip
+        signal clicked()
+        readonly property real labelWidth: full.implicitWidth
+        implicitWidth: bar.compact ? small.implicitWidth : labelWidth
+        implicitHeight: Math.max(small.implicitHeight, full.implicitHeight)
+        TextButton {
+            id: full
+            visible: !bar.compact
+            kind: "text"
+            icon: verb.icon
+            text: verb.tip
+            textColor: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
+            onClicked: verb.clicked()
+        }
+        IconButton {
+            id: small
+            visible: bar.compact
+            icon: verb.icon
+            tip: verb.tip
+            onClicked: verb.clicked()
+        }
+    }
 
     implicitWidth: row.implicitWidth + 24
     implicitHeight: 56
@@ -25,11 +58,13 @@ Rectangle {
         spacing: 4
 
         IconButton {
+            id: closeButton
             icon: "close"
             tip: Api.t("cancel")
             onClicked: Nav.clearSelection()
         }
         AppText {
+            id: counter
             Layout.rightMargin: 8
             text: Api.t("library_selected", { count: bar.count })
             color: Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
@@ -37,21 +72,24 @@ Rectangle {
             font.weight: Font.DemiBold
         }
         IconButton {
+            id: play
             icon: "play"
             tip: Api.t("play")
             onClicked: bar.picked.perform(items => Store.playTracks(items, 0))
         }
-        IconButton {
+        Verb {
+            id: next
             icon: "queue"
             tip: Api.t("play_next")
             onClicked: bar.picked.perform(items => Store.enqueue(items, true))
         }
-        IconButton {
+        Verb {
+            id: queue
             icon: "playlist"
             tip: Api.t("add_to_queue")
             onClicked: bar.picked.perform(items => Store.enqueue(items, false))
         }
-        IconButton {
+        Verb {
             id: add
             visible: Store.canEditPlaylists
             icon: "playlist_add"
@@ -74,7 +112,7 @@ Rectangle {
         IconButton {
             id: more
             icon: "more"
-            tip: qsTr("More")
+            tip: Api.t("more_options")
             onClicked: bar.picked.showMenu(more, 0, 0)
         }
     }

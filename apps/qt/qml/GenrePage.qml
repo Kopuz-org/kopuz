@@ -124,7 +124,7 @@ ScrollPage {
         visible: page.loaded && !page.failure && page.tracks.length > 0
         table: listing
         primaryList: true
-        canDelete: !!Store.capabilities.deleteFromDisk
+        menuDelete: !!Store.capabilities.deleteFromDisk
         tracks: page.tracks
     }
 

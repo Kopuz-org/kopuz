@@ -326,7 +326,9 @@ QtObject {
 
     function rowMenu(item) {
         const target = rowTarget(item)
-        if (target && target.menu !== undefined)
+        if (target?.track && target.showMenu !== undefined)
+            target.showMenu(target.width / 2, Math.min(target.height, 48) / 2)
+        else if (target && target.menu !== undefined)
             target.menu(target.width / 2, Math.min(target.height, 48) / 2)
     }
 

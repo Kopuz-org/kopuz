@@ -187,7 +187,19 @@ QtObject {
             Nav.menu(singleMenu(tracks()[0]), item, x, y)
             return
         }
-        resolve(items => Nav.menu(Nav.tracksMenu(items, () => selection.clear(), selection.menuDelete), item, x, y))
+        resolve(items => {
+            const entries = items.length === 1 ? Nav.trackMenu(items[0], { canDelete: selection.menuDelete })
+                : Nav.tracksMenu(items, () => selection.clear(), selection.menuDelete)
+            if (selection.remove) {
+                const before = selection.revision
+                const plugin = entries.findIndex(entry => entry.pluginId)
+                entries.splice(plugin < 0 ? entries.length : Math.max(0, plugin - 1), 0, {
+                    label: Api.t("remove_from_playlist"), icon: "remove",
+                    action: () => { if (selection && selection.revision === before) selection.removeSelected() }
+                })
+            }
+            Nav.menu(entries, item, x, y)
+        })
     }
 
     function handles(event) {
