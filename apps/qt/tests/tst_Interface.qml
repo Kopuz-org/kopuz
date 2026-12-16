@@ -286,7 +286,7 @@ TestCase {
         compare(search.text, "")
         tryVerify(() => findChild(view, "settingsPane").item.flash.parent === match.target)
         view.width = 480
-        search.text = "exclusive access"
+        search.text = "Autoplay"
         tryVerify(() => view.entries.some(entry => entry.section.id === "playback"))
         search.accepted()
         compare(view.category, "playback")

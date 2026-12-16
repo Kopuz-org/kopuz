@@ -2,10 +2,10 @@ import QtQuick
 
 SettingsPane {
     id: pane
-    property var devices: []
+    property OutputDevices outputs: OutputDevices {}
 
     Component.onCompleted: {
-        Api.call("GetOutputDevices", {}, reply => pane.devices = reply.devices || [], () => {})
+        outputs.refresh()
         loadArtwork()
     }
 
@@ -14,11 +14,13 @@ SettingsPane {
         SettingChoice {
             title: Api.t("output_device")
             setting: "outputDevice"
-            value: Store.config.outputDevice || ""
-            options: [{ value: "", label: Api.t("output_device_system_default") }].concat(pane.devices.map(device => ({ value: device.id, label: device.name })))
+            subtitle: pane.outputs.failure ? Api.t("settings_read_failed") : Api.t("output_device_description")
+            value: pane.outputs.chosen
+            options: pane.outputs.options
             encode: value => value ? { value: value } : {}
         }
         SettingSwitch {
+            visible: pane.outputs.exclusive
             title: qsTr("Exclusive access")
             subtitle: qsTr("Take the device for Kopuz alone, so nothing else mixes into the signal.")
             setting: "exclusiveOutput"

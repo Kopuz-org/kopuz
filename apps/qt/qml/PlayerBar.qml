@@ -18,7 +18,7 @@ Rectangle {
     readonly property bool wantsLyrics: UiPrefs.values.lyrics || Nav.playerPaneOpen("lyrics")
     readonly property bool plugins: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
     readonly property bool quick: integration.list.length > 0
-    readonly property int fixed: 2 + Number(Store.connected) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
+    readonly property int fixed: 2 + Number(output.visible) + Number(playOn.visible) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
     readonly property real sideRoom: stacked ? width - 2 * edge - infoMin : (width - centerWidth) / 2 - 2 * edge
     readonly property real infoMin: UiPrefs.coverSize + buttonSize + Theme.font.normal * 8 * factor
     readonly property real centerWidth: Math.max(transport.implicitWidth, Math.min(width * 0.36, Theme.font.normal * 44))
@@ -85,13 +85,24 @@ Rectangle {
         height: bar.height - y
         spacing: bar.gap
         IconButton {
-            id: devices
-            visible: Store.connected
-            icon: Nav.outputIcon(Store.output?.kind || "")
-            iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primaryText : Theme.m3onSurfaceVariant
+            id: output
+            objectName: "audioOutput"
+            visible: Store.connected && !!picker.route
+            icon: picker.outputs.icon(picker.route?.kind)
+            iconColor: picker.wireless ? Theme.primaryText : Theme.m3onSurfaceVariant
             size: bar.buttonSize
-            tip: Nav.outputTip()
-            onClicked: Nav.openOutputMenu(devices)
+            tip: Api.t("output_route_playing_on", { device: picker.route?.name || "" })
+            onClicked: picker.show(output, false)
+        }
+        IconButton {
+            id: playOn
+            objectName: "playOn"
+            visible: picker.canPlayOn
+            icon: "cast"
+            iconColor: Store.externalDevice ? Theme.primaryText : Theme.m3onSurfaceVariant
+            size: bar.buttonSize
+            tip: Api.t("external_play_on")
+            onClicked: picker.show(playOn, true)
         }
         IconButton {
             visible: bar.plugins
@@ -155,6 +166,7 @@ Rectangle {
             onClicked: Nav.nowPlaying = !Nav.nowPlaying
         }
     }
+    OutputPicker { id: picker; objectName: "outputPicker" }
     Controls.Popup {
         id: popover
         objectName: "quickControls"

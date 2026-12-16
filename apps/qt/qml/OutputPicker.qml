@@ -1,0 +1,165 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
+
+Controls.Popup {
+    id: popup
+    focus: true
+    margins: Theme.spacing.normal
+    padding: Theme.spacing.normal
+    width: Math.min(Theme.font.normal * 24, (Controls.Overlay.overlay?.width || 0) - 2 * margins)
+    height: Math.min((Controls.Overlay.overlay?.height || 0) * 0.6, list.bodyHeight + 2 * padding)
+    x: parent ? parent.width - width : 0
+    y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? parent.height + margins : -height - margins
+    background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
+
+    property bool remote: false
+    readonly property OutputDevices outputs: OutputDevices {}
+    readonly property var route: Store.output
+    readonly property bool wireless: ["OUTPUT_KIND_AIR_PLAY", "OUTPUT_KIND_NETWORK", "OUTPUT_KIND_BLUETOOTH", "OUTPUT_KIND_CAST"].includes(route?.kind)
+    readonly property bool canPlayOn: Store.connected && ((!!Store.activeSource?.authenticated && !!Store.capabilities.externalDevices)
+        || (Hub.signedIn && !!Store.config[Hub.remoteSetting]))
+    readonly property string contextKey: JSON.stringify([Store.sourceId, Store.activeSource?.authenticated,
+        Store.capabilities.externalDevices, Hub.status?.hubUrl, Hub.status?.user?.id, Hub.signedIn, Store.config[Hub.remoteSetting]])
+    property var targets: []
+    property bool reading: false
+    property string failure
+    property var selecting: null
+    property int serial: 0
+    readonly property string selected: selecting ?? targets.find(device => device.active)?.id ?? ""
+
+    function refresh() {
+        const mine = ++serial
+        reading = true
+        failure = ""
+        Api.call("GetExternalDevices", { sourceId: Store.sourceId }, reply => {
+            if (!popup || serial !== mine) return
+            targets = reply.devices || []
+            reading = false
+            selecting = null
+        }, error => {
+            if (!popup || serial !== mine) return
+            targets = []
+            selecting = null
+            failure = error.message || Api.t("settings_read_failed")
+            reading = false
+        })
+    }
+    function selectTarget(id) {
+        const mine = ++serial
+        selecting = id
+        reading = true
+        const request = { sourceId: Store.sourceId }
+        if (id) request.deviceId = id
+        const finish = error => {
+            if (!popup || serial !== mine) return
+            if (error) Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            refresh()
+        }
+        Api.call("SelectExternalDevice", request, () => finish(null), finish)
+    }
+    function chooseOutput(id) {
+        if (outputs.chosen !== id)
+            Store.setConfig("outputDevice", id ? { value: id } : {})
+        else if (Store.externalDevice || (route && !route.systemDefault && !outputs.devices.some(device => device.id === route.id)))
+            selectTarget("")
+        close()
+    }
+    function show(anchor, playOn) {
+        Nav.pane = ""
+        parent = anchor
+        remote = playOn
+        list.contentY = 0
+        if (remote) refresh()
+        else outputs.refresh()
+        open()
+    }
+    function invalidate() {
+        ++serial
+        targets = []
+        selecting = null
+        if (!visible) return
+        if (remote ? !canPlayOn : !route) close()
+        else if (remote) refresh()
+    }
+    onContextKeyChanged: Qt.callLater(invalidate)
+    onCanPlayOnChanged: if (!canPlayOn && remote) close()
+    onRouteChanged: if (!route && !remote) close()
+    onAboutToShow: Nav.openPopups++
+    onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+    Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+
+    component Device: ListItem {
+        id: row
+        Layout.fillWidth: true
+        trailing: Icon {
+            name: "check"
+            visible: row.highlighted
+            color: Theme.m3onSecondaryContainer
+            size: Theme.font.larger
+        }
+    }
+    contentItem: ScrollPage {
+        id: list
+        gap: Theme.unit
+        topPadding: 0
+        scrollEdges.surface: Theme.surfaceContainerHigh
+        AppText {
+            Layout.fillWidth: true
+            Layout.margins: Theme.spacing.normal
+            text: Api.t(popup.remote ? "external_play_on" : "output_device")
+            font.weight: Font.DemiBold
+            color: Theme.primaryText
+        }
+        Device {
+            objectName: "defaultRoute"
+            title: Api.t(popup.remote ? "external_this_app" : "output_device_system_default")
+            subtitle: !popup.remote && popup.route?.systemDefault ? popup.route.name : ""
+            icon: popup.remote ? "note" : popup.outputs.icon(subtitle ? popup.route?.kind : "")
+            highlighted: popup.remote ? !popup.selected : !popup.outputs.chosen
+            onClicked: popup.remote ? popup.selectTarget("") : popup.chooseOutput("")
+        }
+        Repeater {
+            model: popup.remote ? popup.targets : popup.outputs.devices
+            delegate: Device {
+                required property var modelData
+                objectName: "route." + modelData.id
+                title: modelData.name
+                subtitle: popup.remote ? modelData.kind || "" : ""
+                icon: !popup.remote ? popup.outputs.icon(modelData.kind)
+                    : modelData.output ? popup.outputs.icon(modelData.output) : Api.glyph(modelData.icon, "speaker")
+                highlighted: modelData.id === (popup.remote ? popup.selected : popup.outputs.chosen)
+                onClicked: popup.remote ? popup.selectTarget(modelData.id) : popup.chooseOutput(modelData.id)
+            }
+        }
+        Loading {
+            Layout.alignment: Qt.AlignHCenter
+            visible: popup.remote ? popup.reading : popup.outputs.loading
+        }
+        AppText {
+            Layout.fillWidth: true
+            Layout.margins: Theme.spacing.normal
+            text: popup.remote ? popup.failure : popup.outputs.failure
+            visible: !!text
+            wrapMode: Text.Wrap
+            color: Theme.error
+        }
+        TextButton {
+            objectName: "retryRoutes"
+            visible: !!(popup.remote ? popup.failure : popup.outputs.failure)
+            text: Api.t("retry")
+            onClicked: popup.remote ? popup.refresh() : popup.outputs.refresh()
+        }
+        ListItem {
+            Layout.fillWidth: true
+            visible: !popup.remote && Qt.platform.os === "osx"
+            title: qsTr("AirPlay and Sound Settings")
+            icon: "open_new"
+            onClicked: {
+                popup.close()
+                Qt.openUrlExternally("x-apple.systempreferences:com.apple.Sound-Settings.extension")
+            }
+        }
+    }
+}

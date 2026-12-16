@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import Kopuz
 
 Item {
     id: hub
@@ -8,6 +9,8 @@ Item {
     property var status: null
     property var jam: ({})
     readonly property bool signedIn: !!status && status.signedIn
+    readonly property bool isPublic: Daemon.isPublicHub(Store.config.hubUrl ?? status?.hubUrl ?? "")
+    readonly property string remoteSetting: isPublic ? "hubPublicRemoteControlEnabled" : "hubRemoteControlEnabled"
     readonly property var room: jam.active || null
 
     function load() {

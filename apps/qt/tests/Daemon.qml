@@ -19,6 +19,7 @@ QtObject {
     property string phase: ""
     property int attempt: 0
     property int retries: 0
+    function isPublicHub(url) { return !url || url === "https://public-sync.kopuz.moe" }
     function buildInfo() { return "Kopuz 1.2.1\nCommit: abcdef" }
     function pid() { return 4123 }
     function retry() { ++retries }

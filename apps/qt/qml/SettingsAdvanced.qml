@@ -31,7 +31,7 @@ SettingsPane {
             TextInputField {
                 Layout.preferredWidth: 260
                 text: Store.config.hubUrl || ""
-                placeholder: "https://hub.kopuz.moe"
+                placeholder: "https://public-sync.kopuz.moe"
                 onCommitted: value => Store.setConfig("hubUrl", value)
             }
         }
@@ -41,7 +41,7 @@ SettingsPane {
         }
         SettingSwitch {
             title: qsTr("Allow remote control from other devices")
-            setting: "hubRemoteControlEnabled"
+            setting: Hub.remoteSetting
         }
     }
 

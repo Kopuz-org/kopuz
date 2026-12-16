@@ -81,6 +81,10 @@ pub mod qobject {
         );
 
         #[qinvokable]
+        #[cxx_name = "isPublicHub"]
+        fn is_public_hub(self: &Daemon, url: &QString) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "buildInfo"]
         fn build_info(self: &Daemon) -> QString;
 
@@ -371,6 +375,10 @@ impl qobject::Daemon {
             },
         ));
         self.wallpaper.replace(Some(task));
+    }
+
+    fn is_public_hub(&self, url: &QString) -> bool {
+        config::is_public_hub(&url.to_string())
     }
 
     fn build_info(&self) -> QString {

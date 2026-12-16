@@ -19,6 +19,7 @@ Item {
         : loop === "LOOP_MODE_TRACK" ? "repeat_track" : "repeat_off")
     readonly property real volumeStep: UiPrefs.values.wheelVolumeOff ? 0 : config.volumeScrollStep ?? 0.05
     property bool external: false
+    property string externalDevice
     property real volume: 1
     property bool muted: false
     property bool shuffle: false
@@ -390,6 +391,7 @@ Item {
         sleepAt = sleep.deadline ? sleep.deadline.atMs - clockOffset : 0
         sleepMinutes = sleep.deadline ? sleep.deadline.durationMs / 60000 : 0
         latencyMs = state.outputLatencyMs || 0
+        externalDevice = state.external?.device || ""
         const route = state.output || null
         if (JSON.stringify(route) !== JSON.stringify(output))
             output = route
@@ -511,7 +513,9 @@ Item {
         ++pendingConfigEdits
         const names = Object.keys(changes)
         const edits = names.map(name => ({ [name]: changes[name] }))
-        configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, changes)})
+        const values = Object.assign({}, changes)
+        if ("outputDevice" in values) values.outputDevice = values.outputDevice.value || ""
+        configView = Object.assign({}, configView, {config:Object.assign({}, configView.config || {}, values)})
         Api.call("EditConfig", { edits }, report => {
             if (report.view) configView = report.view
             --pendingConfigEdits
