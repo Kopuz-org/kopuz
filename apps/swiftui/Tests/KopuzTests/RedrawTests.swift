@@ -98,11 +98,15 @@ struct RedrawTests {
         #expect(defaults.string(forKey: "AppleShowScrollBars") == "Always")
     }
 
-    @Test func splitClipsTheStationaryPage() throws {
-        let bar = try Self.source("PlayerBar.swift")
-        let clip = try #require(bar.range(of: ".clipShape(TrailingEdge())"))
-        let split = try #require(bar.range(of: ".modifier(SplitPage())"))
-        #expect(clip.lowerBound < split.lowerBound)
+    @Test func movingInspectorClipsOnlyTheCoveredPartOfThePage() {
+        let frame = CGRect(x: 0, y: 0, width: 990, height: 748)
+        for overlap: CGFloat in [0, 0.5, 120, 290] {
+            let clip = TrailingEdge(inset: overlap).path(in: frame).boundingRect
+            #expect(clip.maxX == frame.maxX - overlap)
+            #expect(clip.minX < -420)
+            #expect(clip.minY < 0)
+            #expect(clip.maxY > frame.maxY)
+        }
     }
 
     @Test func tableDefinesOneDragExclusion() throws {

@@ -491,6 +491,9 @@ private struct SplitPage: ViewModifier {
             let width = max(0, proxy.size.width - leading - trailing)
             content
                 .frame(width: width, height: proxy.size.height)
+                // Only the moving inspector can cover the document's trailing edge.
+                // Keep this path fixed when the sidebar changes the leading safe area.
+                .clipShape(TrailingEdge(inset: max(0, -trailing)))
                 .position(x: leading + width / 2, y: proxy.size.height / 2)
                 .onChange(of: edges, initial: true) {
                     let resizing = PlayerWindow.library?.inLiveResize == true || NSEvent.pressedMouseButtons != 0
@@ -503,10 +506,12 @@ private struct SplitPage: ViewModifier {
 /// Clips a page at its trailing edge only. Shelves and header washes run on under the floating
 /// sidebar on purpose, but under the inspector a sliver of an overflowing tile smears into a
 /// blurred blob behind its content, so they stop at the inspector's edge (or the window's).
-private struct TrailingEdge: Shape {
+struct TrailingEdge: Shape {
+    let inset: CGFloat
+
     func path(in rect: CGRect) -> Path {
         let reach: CGFloat = 100_000
-        return Path(CGRect(x: rect.minX - reach, y: rect.minY - reach, width: rect.width + reach, height: rect.height + reach * 2))
+        return Path(CGRect(x: rect.minX - reach, y: rect.minY - reach, width: rect.width + reach - inset, height: rect.height + reach * 2))
     }
 }
 
@@ -707,8 +712,6 @@ extension View {
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: top ? .top : .bottom) { PlayerBar() }
-            // Clip the document itself. A clip on the split changes its path every frame.
-            .clipShape(TrailingEdge())
             .modifier(SplitPage())
             // The split view sizes the detail column from the page's ideal width when the
             // inspector opens; a shelf or a table reports its full content width there and
