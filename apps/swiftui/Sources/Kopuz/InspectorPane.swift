@@ -89,12 +89,35 @@ struct QueueContents {
     }
 }
 
+struct QueueFollow {
+    private(set) var enabled = true
+    private var visible: UInt32?
+
+    mutating func visibility(_ shown: Bool, of index: UInt32, current: UInt32?) {
+        guard current == index else { return }
+        if shown {
+            visible = index
+        } else if visible == index {
+            suspend()
+        }
+    }
+
+    mutating func suspend() {
+        enabled = false
+    }
+
+    mutating func resume() {
+        enabled = true
+    }
+}
+
 struct QueuePane: View {
     var bottom: CGFloat = 0
     private var daemon: Daemon { .shared }
     @State private var contents = QueueContents()
     @State private var selection: Set<UInt32> = []
-    @State private var following = true
+    @State private var tracking = QueueFollow()
+    private var following: Bool { tracking.enabled }
     @State private var error: String?
     @State private var retry = 0
     @WindowSetting("queue.classic") private var classic = false
@@ -165,7 +188,7 @@ struct QueuePane: View {
                 .padding(.top, 6)
             }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting || phase == .tracking { following = false }
+                if phase == .interacting || phase == .tracking { tracking.suspend() }
             }
             .overlay {
                 if let error {
@@ -205,7 +228,7 @@ struct QueuePane: View {
     }
 
     private func follow(_ proxy: ScrollViewProxy) {
-        following = true
+        tracking.resume()
         guard let current else { return }
         if classic { proxy.scrollTo(current, anchor: .center) }
         else { proxy.scrollTo("now", anchor: .top) }
@@ -235,6 +258,17 @@ struct QueuePane: View {
                      selected: selected.contains(item.index), covers: covers, numbered: classic || !covers,
                      shift: { shift(item.index, to: $0) }, remove: { remove([item.index]) })
                 .opacity(item.index < (now ?? 0) ? 0.6 : 1)
+                .background {
+                    // Keyboard and accessibility scrolling can skip the interaction phase.
+                    if now == item.index {
+                        Color.clear
+                            .onAppear { tracking.visibility(true, of: item.index, current: current) }
+                            .onDisappear {
+                                guard bottom > 0 || (shell.inspector && shell.pane == .queue && shell.barInView) else { return }
+                                tracking.visibility(false, of: item.index, current: current)
+                            }
+                    }
+                }
         }
         .onMove { from, to in
             guard let first = from.first else { return }

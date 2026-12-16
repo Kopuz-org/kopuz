@@ -745,6 +745,24 @@ import SwiftUI
     #expect(track.qualityLine == "FLAC · 24-bit · 44.1 kHz")
 }
 
+@Test func queueOnlyStopsFollowingWhenTheCurrentSongLeavesTheViewport() {
+    var follow = QueueFollow()
+    follow.visibility(false, of: 6, current: 6)
+    #expect(follow.enabled)
+    follow.visibility(true, of: 6, current: 6)
+    follow.visibility(false, of: 6, current: 7)
+    #expect(follow.enabled)
+    follow.visibility(true, of: 7, current: 7)
+    follow.visibility(false, of: 7, current: 7)
+    #expect(!follow.enabled)
+    follow.visibility(true, of: 7, current: 7)
+    #expect(!follow.enabled)
+    follow.resume()
+    #expect(follow.enabled)
+    follow.visibility(false, of: 7, current: 7)
+    #expect(!follow.enabled)
+}
+
 @Test func queueOptimisticEditsKeepIndicesAndDurationInSync() {
     var contents = QueueContents((0..<4).map { index in
         .with {
