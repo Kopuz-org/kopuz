@@ -363,7 +363,14 @@ fn run(
             let Some(original_source) = reclaimed else {
                 return fail(Failure::from(primary_err.message));
             };
-            match crate::ffmpeg::transcode_to_wav(original_source) {
+            // A discarded load drops the command sender; stop converting then.
+            let cancelled = || {
+                matches!(
+                    cmd_rx.try_recv(),
+                    Ok(WorkerCmd::Stop) | Err(TryRecvError::Disconnected)
+                )
+            };
+            match crate::ffmpeg::transcode_to_wav(original_source, &cancelled) {
                 Ok((wav_source, wav_hint)) => {
                     hint = wav_hint;
                     match probe_and_open(wav_source, &hint) {
@@ -378,6 +385,10 @@ fn run(
                             )));
                         }
                     }
+                }
+                Err(crate::ffmpeg::FallbackError::Cancelled) => {
+                    tracing::debug!(token, "ffmpeg decode fallback cancelled");
+                    return;
                 }
                 Err(crate::ffmpeg::FallbackError::NotAvailable) => {
                     tracing::debug!(token, "ffmpeg not found for decode fallback");

@@ -6,12 +6,13 @@
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSource;
@@ -24,6 +25,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug)]
 pub(crate) enum FallbackError {
     NotAvailable,
+    /// The load was discarded while converting.
+    Cancelled,
     Failed(String),
 }
 
@@ -31,6 +34,7 @@ impl std::fmt::Display for FallbackError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotAvailable => f.write_str("ffmpeg not available"),
+            Self::Cancelled => f.write_str("ffmpeg conversion cancelled"),
             Self::Failed(msg) => f.write_str(msg),
         }
     }
@@ -81,27 +85,93 @@ fn ffmpeg_program() -> OsString {
     }
 }
 
-fn reserve_temp_wav() -> io::Result<TempFileGuard> {
+/// Bytes of FFmpeg's stderr kept for the failure message; the rest is drained and dropped.
+const STDERR_LIMIT: usize = 16 * 1024;
+const POLL: Duration = Duration::from_millis(50);
+
+/// Create an empty temp file only this user can read: decoded audio from a
+/// private source must not land world-readable in a shared temp dir.
+fn reserve_temp(ext: &str) -> io::Result<(File, TempFileGuard)> {
     let dir = std::env::temp_dir();
     let pid = std::process::id();
     for _ in 0..32 {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("kopuz-ffmpeg-{pid}-{seq}.wav"));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(TempFileGuard(path)),
+        let path = dir.join(format!("kopuz-ffmpeg-{pid}-{seq}.{ext}"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
+            Ok(file) => return Ok((file, TempFileGuard(path))),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err),
         }
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "could not allocate temporary wav path",
+        "could not allocate temporary path",
     ))
 }
 
+fn reserve_temp_wav() -> io::Result<TempFileGuard> {
+    reserve_temp("wav").map(|(_, guard)| guard)
+}
+
+/// Copy `source` into `dest`, checking `cancelled` between chunks.
+fn spool(
+    source: &mut dyn MediaSource,
+    dest: &mut File,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), FallbackError> {
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        if cancelled() {
+            return Err(FallbackError::Cancelled);
+        }
+        let n = match source.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                return Err(FallbackError::Failed(format!(
+                    "failed reading input for ffmpeg: {err}"
+                )));
+            }
+        };
+        dest.write_all(&buf[..n])
+            .map_err(|e| FallbackError::Failed(format!("failed spooling input for ffmpeg: {e}")))?;
+    }
+    dest.flush()
+        .map_err(|e| FallbackError::Failed(format!("failed spooling input for ffmpeg: {e}")))
+}
+
+/// Read all of `stderr` so FFmpeg never blocks on a full pipe, keeping the head.
+fn drain_stderr(mut stderr: impl Read) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = STDERR_LIMIT.saturating_sub(kept.len());
+                kept.extend_from_slice(&buf[..n.min(room)]);
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    kept
+}
+
 /// Transcode a seekable media source to a temporary 32-bit float PCM WAV file.
+///
+/// The input is spooled to a private temp file rather than piped, because some
+/// containers (an MP4 with `moov` after `mdat`) need FFmpeg to seek. `cancelled`
+/// is polled throughout; when it turns true FFmpeg is killed and both temp
+/// files are removed.
 pub(crate) fn transcode_to_wav(
     mut source: Box<dyn MediaSource>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(Box<dyn MediaSource>, Hint), FallbackError> {
     if !source.is_seekable() {
         return Err(FallbackError::Failed(
@@ -112,27 +182,23 @@ pub(crate) fn transcode_to_wav(
         .seek(SeekFrom::Start(0))
         .map_err(|e| FallbackError::Failed(format!("rewind before ffmpeg failed: {e}")))?;
 
+    let (mut input_file, input) = reserve_temp("in")
+        .map_err(|e| FallbackError::Failed(format!("failed to create temp input: {e}")))?;
+    spool(&mut *source, &mut input_file, cancelled)?;
+    drop(input_file);
+    drop(source);
+
     let guard = reserve_temp_wav()
         .map_err(|e| FallbackError::Failed(format!("failed to create temp wav: {e}")))?;
 
     let mut cmd = Command::new(ffmpeg_program());
-    cmd.args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        "pipe:0",
-        "-vn",
-        "-f",
-        "wav",
-        "-acodec",
-        "pcm_f32le",
-    ])
-    .arg(&guard.0)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+    cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
+        .arg(&input.0)
+        .args(["-vn", "-f", "wav", "-acodec", "pcm_f32le"])
+        .arg(&guard.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -145,28 +211,39 @@ pub(crate) fn transcode_to_wav(
         }
     })?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let copy_res = io::copy(&mut *source, &mut stdin);
-        drop(stdin);
-        if let Err(err) = copy_res
-            && err.kind() != io::ErrorKind::BrokenPipe
-        {
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || drain_stderr(pipe)));
+    let join_stderr = |handle: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        handle.and_then(|h| h.join().ok()).unwrap_or_default()
+    };
+
+    let status = loop {
+        if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(FallbackError::Failed(format!(
-                "failed streaming input to ffmpeg: {err}"
-            )));
+            join_stderr(stderr);
+            return Err(FallbackError::Cancelled);
         }
-    }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(POLL),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                join_stderr(stderr);
+                return Err(FallbackError::Failed(format!("ffmpeg wait failed: {e}")));
+            }
+        }
+    };
+    let stderr = join_stderr(stderr);
+    drop(input);
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| FallbackError::Failed(format!("ffmpeg wait failed: {e}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
         let detail = if stderr.is_empty() {
-            format!("ffmpeg exited with {}", output.status)
+            format!("ffmpeg exited with {status}")
         } else {
             format!("ffmpeg failed: {stderr}")
         };
@@ -216,10 +293,71 @@ mod tests {
         assert!(!path.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn temp_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let guard = reserve_temp_wav().expect("reserve temp wav");
+        let mode = std::fs::metadata(&guard.0)
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "temp file mode {mode:o} is readable by others"
+        );
+    }
+
+    /// `moov` after `mdat` needs a seekable input; a pipe yields a header-only WAV.
+    #[test]
+    fn transcodes_mp4_with_trailing_moov() {
+        let dir = std::env::temp_dir().join(format!("kopuz-ffmpeg-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let input = dir.join("tone.m4a");
+        let made = Command::new(ffmpeg_program())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("sine=frequency=440:duration=2")
+            .args(["-c:a", "ac3", "-f", "mp4"])
+            .arg(&input)
+            .status();
+        // Skipped where ffmpeg, or its AC-3 encoder, is missing.
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+
+        let source: Box<dyn MediaSource> = Box::new(File::open(&input).expect("open sample"));
+        let (wav, _) = transcode_to_wav(source, &|| false).expect("transcode");
+        let _ = std::fs::remove_dir_all(&dir);
+        // 2 s of 48 kHz stereo f32 is ~768 KB; a header-only result is under 100 bytes.
+        assert!(
+            wav.byte_len().unwrap_or(0) > 100_000,
+            "wav too short: {:?}",
+            wav.byte_len()
+        );
+    }
+
+    #[test]
+    fn cancelled_conversion_stops_before_ffmpeg() {
+        let source: Box<dyn MediaSource> = Box::new(io::Cursor::new(vec![0u8; 1 << 20]));
+        let err = transcode_to_wav(source, &|| true)
+            .err()
+            .expect("cancelled conversion should fail");
+        assert!(matches!(err, FallbackError::Cancelled));
+    }
+
     #[test]
     fn non_seekable_source_is_rejected() {
         let (source, _) = decoder::from_stream_with_hint(io::Cursor::new(vec![0u8; 16]), "bin");
-        let err = transcode_to_wav(source)
+        let err = transcode_to_wav(source, &|| false)
             .err()
             .expect("non-seekable source should fail");
         assert!(matches!(err, FallbackError::Failed(_)));
