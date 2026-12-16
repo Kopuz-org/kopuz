@@ -94,7 +94,7 @@ struct ContentView: View {
                 // toolbar, and with it the full height of the window.
                 .toolbar {
                     if !shell.fullPlayer {
-                        Spacer()
+                        if shell.inspector { InspectorSwitcher() }
                         InspectorToggle()
                     }
                 }
@@ -1038,8 +1038,14 @@ private struct OverlayScrollers: NSViewRepresentable {
             // A List or Table puts the system style back on its next update, inside SwiftUI's
             // graph update; with a legacy scroller showing, that resizes the table mid-update and
             // lays out its row hosting views re-entrantly, which aborts on macOS 27.
-            if let scroll = view as? NSScrollView, !(scroll.documentView is NSTableView), scroll.scrollerStyle != .overlay {
-                scroll.scrollerStyle = .overlay
+            if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
+                if scroll.documentView is NSTableView {
+                    if let scroller = scroll.verticalScroller, scroller.controlSize != .small {
+                        scroller.controlSize = .small
+                    }
+                } else {
+                    scroll.scrollerStyle = .overlay
+                }
             }
             for subview in view.subviews { apply(in: subview) }
         }

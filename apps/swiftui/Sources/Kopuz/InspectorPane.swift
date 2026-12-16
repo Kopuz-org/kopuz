@@ -3,50 +3,40 @@ import SwiftUI
 
 struct InspectorPane: View {
     private var shell: Shell { .shared }
-    @Environment(\.windowIsFullScreen) private var fullScreen
-
     var body: some View {
         Group {
             switch shell.pane {
-            case .queue: QueuePane { switcher }
-            case .lyrics: LyricsPane().playingPaneEdges { switcher }
+            case .queue: QueuePane()
+            case .lyrics: LyricsPane().playingPaneEdges()
             case .panels:
-                Group {
-                    if let key = Daemon.shared.track?.key {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 18) {
-                                PluginPanels(place: .nowPlaying, target: .trackKey(key))
-                            }
-                            .padding(.vertical, 12)
+                if let key = Daemon.shared.track?.key {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            PluginPanels(place: .nowPlaying, target: .trackKey(key))
                         }
-                    } else {
-                        ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
+                        .padding(.vertical, 12)
                     }
+                    .playingPaneEdges()
+                } else {
+                    ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
                 }
-                .playingPaneEdges { switcher }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
+}
 
-    private var switcher: some View {
-        @Bindable var shell = shell
-        return HStack {
-            Picker("Pane", selection: $shell.pane) {
-                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
-                    Text(pane.title).tag(pane)
-                }
+struct InspectorSwitcher: View {
+    var body: some View {
+        @Bindable var shell = Shell.shared
+        Picker("Pane", selection: $shell.pane) {
+            ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                Text(pane.title).tag(pane)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            Button("Close Inspector", systemImage: "xmark") { shell.inspector = false }
-                .buttonStyle(.plain).labelStyle(.iconOnly)
         }
-        .controlSize(.regular)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .padding(.top, fullScreen ? 16 : 0)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .tint(nil)
     }
 }
 
@@ -86,9 +76,8 @@ struct QueueContents {
     }
 }
 
-struct QueuePane<Header: View>: View {
+struct QueuePane: View {
     var bottom: CGFloat = 0
-    @ViewBuilder var header: Header
     private var daemon: Daemon { .shared }
     @State private var contents = QueueContents()
     @State private var selection: Set<UInt32> = []
@@ -116,7 +105,7 @@ struct QueuePane<Header: View>: View {
                 } else {
                     if showsHistory { rows(items.prefix(position)) }
                     if current != nil, items.indices.contains(position) {
-                        Text("Now").font(.headline).listRowSeparator(.hidden).selectionDisabled()
+                        Text("Now").font(.headline).listRowSeparator(.hidden).selectionDisabled().id("now")
                         rows(items[position...position])
                     }
                     upcomingHeader(upcoming)
@@ -130,36 +119,40 @@ struct QueuePane<Header: View>: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             .playingPaneEdges(bottom: bottom) {
-                VStack(spacing: 0) {
-                    header
-                    if !radio, !items.isEmpty {
-                        HStack {
-                            if let origin = Shell.shared.playingFrom {
-                                Button(origin.name) { Shell.shared.open(origin.route) }
-                                    .buttonStyle(.link).lineLimit(1).help("Playing from \(origin.name)")
-                            }
-                            Spacer(minLength: 4)
-                            Button("\(split)/\(items.count) · \(Duration.seconds(Double(contents.duration) / 1000).clock)") {
-                                follow(proxy)
-                            }
-                            .buttonStyle(.plain).monospacedDigit().help("Jump to Current Song")
-                        }.font(.callout).padding(.horizontal, 16).padding(.vertical, 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !radio, !items.isEmpty, let origin = Shell.shared.playingFrom {
+                        Button(origin.name) { Shell.shared.open(origin.route) }
+                            .buttonStyle(.link).lineLimit(1).help("Playing from \(origin.name)")
                     }
-                    if classic {
-                        upcomingHeader(upcoming).padding(.horizontal, 16)
-                    } else if position > 0 {
-                        historyHeader(played: UInt32(position)).padding(.horizontal, 16).padding(.vertical, 4)
+                    if !items.isEmpty {
+                        let hasHistory = !classic && position > 0
+                        ZStack(alignment: .trailing) {
+                            if hasHistory { historyHeader(played: UInt32(position)) }
+                            if !radio || !following {
+                                Button {
+                                    follow(proxy)
+                                } label: {
+                                    if !following { Label("Follow", systemImage: "scope") }
+                                    else { Text("\(split)/\(items.count) · \(Duration.seconds(Double(contents.duration) / 1000).clock)") }
+                                }
+                                .buttonStyle(.borderless)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .padding(.leading, hasHistory ? 118 : 0)
+                                .padding(.trailing, hasHistory ? 24 : 0)
+                                .help("Jump to Current Song")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
+                        if classic { upcomingHeader(upcoming) }
                     }
                 }
+                .font(.callout)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting || phase == .tracking { following = false }
-            }
-            .overlay(alignment: .bottom) {
-                if !following, current != nil {
-                    Button("Follow", systemImage: "scope") { follow(proxy) }
-                        .buttonStyle(.borderedProminent).padding().padding(.bottom, bottom)
-                }
             }
             .overlay {
                 if let error {
@@ -200,7 +193,9 @@ struct QueuePane<Header: View>: View {
 
     private func follow(_ proxy: ScrollViewProxy) {
         following = true
-        if let current { proxy.scrollTo(current, anchor: classic ? .center : .top) }
+        guard let current else { return }
+        if classic { proxy.scrollTo(current, anchor: .center) }
+        else { proxy.scrollTo("now", anchor: .top) }
     }
 
     private func load() async {
@@ -392,10 +387,6 @@ struct QueuePane<Header: View>: View {
         daemon.editQueue(.clearUpcoming_p(.init()), success: undo)
     }
 
-}
-
-extension QueuePane where Header == EmptyView {
-    init(bottom: CGFloat = 0) { self.bottom = bottom; header = EmptyView() }
 }
 
 private struct QueueRow: View {
@@ -646,7 +637,7 @@ extension View {
             header()
             self
                 .safeAreaPadding(.top, 14)
-                .safeAreaPadding(.bottom, bottom + 18)
+                .safeAreaPadding(.bottom, bottom + 30)
                 .contentMargins(.trailing, 6, for: .scrollIndicators)
                 .withoutEdgeMaterial()
                 .mask {
@@ -657,7 +648,7 @@ extension View {
                         Color.black
                         LinearGradient(colors: [.black, .black.opacity(0.28), .clear],
                                        startPoint: .top, endPoint: .bottom)
-                            .frame(height: bottom + 24)
+                            .frame(height: bottom + 36)
                     }
                 }
         }
