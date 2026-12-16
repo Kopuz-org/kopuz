@@ -200,17 +200,19 @@ struct DownloadsPage: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
-            ToolbarItemGroup {
-                Button("Add URL", systemImage: "plus") { addingURL = true }
-                    .help("Add URL")
-                if let job = activeJob {
-                    Button("Stop", systemImage: "stop.circle") { daemon.cancelJob(job.id) }
-                        .disabled(daemon.stoppingJobs.contains(job.id))
-                } else if !batch.items.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle") { Downloads.shared.clear() }.help("Clear Queue")
+            if !Shell.shared.fullPlayer {
+                ToolbarItemGroup {
+                    Button("Add URL", systemImage: "plus") { addingURL = true }
+                        .help("Add URL")
+                    if let job = activeJob {
+                        Button("Stop", systemImage: "stop.circle") { daemon.cancelJob(job.id) }
+                            .disabled(daemon.stoppingJobs.contains(job.id))
+                    } else if !batch.items.isEmpty {
+                        Button("Clear", systemImage: "xmark.circle") { Downloads.shared.clear() }.help("Clear Queue")
+                    }
+                    Button("Options", systemImage: "slider.horizontal.3") { options = true }
+                        .help("Downloader options")
                 }
-                Button("Options", systemImage: "slider.horizontal.3") { options = true }
-                    .help("Downloader options")
             }
         }
         .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }

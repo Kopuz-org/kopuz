@@ -6,6 +6,7 @@ struct ContentView: View {
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
     @State private var width: CGFloat = 1280
+    @State private var columns = NavigationSplitViewVisibility.all
     @AppStorage("queue.left") private var queueLeft = false
     @AppStorage("tips.dismissed") private var tipsDismissed = false
     @Environment(\.windowIsFullScreen) private var fullScreen
@@ -18,8 +19,12 @@ struct ContentView: View {
         let extra = max(0, width - 900)
         let layout = SidebarLayout.shared
         let separate = layout.separate && (!shell.inspector || width >= 1260)
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: Binding(
+            get: { shell.fullPlayer ? .detailOnly : columns },
+            set: { if !shell.fullPlayer { columns = $0 } }
+        )) {
             Sidebar(separate: separate)
+                .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
                 .themedColumn()
                 .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width), max: shell.inspector ? min(420, 225 + extra * 0.4) : 420)
         } detail: {
@@ -69,23 +74,29 @@ struct ContentView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
         .toolbar(removing: .title)
-        .toolbar(shell.fullPlayer ? .hidden : .visible, for: .windowToolbar)
-        .windowToolbarFullScreenVisibility(shell.fullPlayer ? .onHover : .visible)
-        .searchable(text: $shell.query, placement: .toolbar, prompt: "Search")
-        .searchFocused($searchFocused)
-        .onChange(of: shell.focusSearch) { searchFocused = true }
-        .searchSuggestions { SearchSuggestionList() }
+        .windowToolbarFullScreenVisibility(.visible)
+        .background {
+            if !shell.fullPlayer {
+                Color.clear
+                    .searchable(text: $shell.query, placement: .toolbar, prompt: "Search")
+                    .searchFocused($searchFocused)
+                    .onChange(of: shell.focusSearch) { searchFocused = true }
+                    .searchSuggestions { SearchSuggestionList() }
+            }
+        }
         .task(id: shell.query) { await shell.loadSuggestions() }
-        .inspector(isPresented: Binding(get: { !queueLeft && shell.inspector }, set: { shown in
-            if !queueLeft { shell.inspector = shown }
+        .inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
+            if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
         })) {
             InspectorPane()
                 .themedColumn()
                 // Toolbar content of its own gives the inspector its section of the window
                 // toolbar, and with it the full height of the window.
                 .toolbar {
-                    Spacer()
-                    InspectorToggle()
+                    if !shell.fullPlayer {
+                        Spacer()
+                        InspectorToggle()
+                    }
                 }
                 .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + extra * 0.6))
         }
@@ -403,17 +414,19 @@ private struct ShellChrome: ViewModifier {
             .frame(maxWidth: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) { StatusBanners() }
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) { ActivityButtons() }
-                ToolbarItemGroup(placement: .navigation) {
-                    Button("Back", systemImage: "chevron.left") { Command.back.run() }
-                        .disabled(!shell.canGoBack)
-                        .help(help(.back))
-                    Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
-                        .disabled(!shell.canGoForward)
-                        .help(help(.forward))
-                    Button("Refresh Everything", systemImage: "arrow.clockwise") { Daemon.shared.refresh() }
-                        .disabled(Daemon.shared.refreshing)
-                        .help("Refresh Everything")
+                if !shell.fullPlayer {
+                    ToolbarItemGroup(placement: .primaryAction) { ActivityButtons() }
+                    ToolbarItemGroup(placement: .navigation) {
+                        Button("Back", systemImage: "chevron.left") { Command.back.run() }
+                            .disabled(!shell.canGoBack)
+                            .help(help(.back))
+                        Button("Forward", systemImage: "chevron.right") { Command.forward.run() }
+                            .disabled(!shell.canGoForward)
+                            .help(help(.forward))
+                        Button("Refresh Everything", systemImage: "arrow.clockwise") { Daemon.shared.refresh() }
+                            .disabled(Daemon.shared.refreshing)
+                            .help("Refresh Everything")
+                    }
                 }
             }
     }

@@ -63,7 +63,6 @@ struct NowPlayingView: View {
     @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
     @AppStorage("sheet.hero") private var hero = 0
     private var daemon: Daemon { .shared }
-    @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     /// How Now Playing opens and closes, and how what sits beside the artwork comes and goes, so
@@ -85,11 +84,6 @@ struct NowPlayingView: View {
                 if let side, left && !stacked { panel(side, track: track, metrics: metrics) }
                 PlayerColumn(track: track, artwork: artwork, metrics: metrics, reduceMotion: reduceMotion)
                     .frame(width: metrics.column, height: metrics.height)
-                    .overlay(alignment: .top) {
-                        CutPicker()
-                            .frame(height: Metrics.controlHeight)
-                            .offset(y: Metrics.controlInset - Metrics.top)
-                    }
                     .padding(.bottom, stacked ? 0 : Metrics.bottom)
                     .transaction { if reduceMotion { $0.animation = nil } }
                 if let side, !left || stacked { panel(side, track: track, metrics: metrics) }
@@ -98,16 +92,20 @@ struct NowPlayingView: View {
             .padding(.top, Metrics.top)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .overlay {
-            NowPlayingControls(side: $shell.nowPlayingSide, separateWindow: separateWindow)
+        .overlay(alignment: .bottomTrailing) {
+            PaneControls(side: $shell.nowPlayingSide)
                 .padding(.horizontal, 16)
                 .padding(.vertical, Metrics.controlInset)
         }
+        .toolbar {
+            PlaybackToolbar(separateWindow: separateWindow, showVolume: !useBar)
+        }
+        .toolbar(removing: .title)
+        .toolbar(.visible, for: .windowToolbar)
+        .toolbarBackground(.clear, for: .windowToolbar)
         .safeAreaInset(edge: PlayerBar.top ? .top : .bottom, spacing: 0) {
             if useBar { PlayerBar() }
         }
-        // The full-screen title bar slides over the content when the pointer reaches the top.
-        .padding(.top, fullScreen ? 52 : 0)
         .background {
             ZStack {
                 Color.black
@@ -127,7 +125,6 @@ struct NowPlayingView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .ignoresSafeArea(edges: fullScreen ? [] : .all)
         .animation(Self.motion(reduced: reduceMotion), value: side)
     }
 
@@ -169,10 +166,8 @@ struct NowPlayingView: View {
 /// Sizes the cover from the window, so it fills its half on a large window and the controls
 /// under it still fit on the smallest one.
 private struct Metrics {
-    /// Keeps the artwork clear of the window controls and volume slider.
     static let controlInset: CGFloat = 10
-    static let controlHeight: CGFloat = 36
-    static let top: CGFloat = 64
+    static let top: CGFloat = 12
     static let bottom: CGFloat = 54
     /// Everything stacked under the cover: info, seek bar, transport and the gaps between them.
     static let chrome: CGFloat = 24 + 90 + 16 + 32 + 12 + 64
@@ -315,124 +310,61 @@ private struct PlayerColumn: View {
     private var cover: CGFloat { metrics.cover }
 }
 
-private struct NowPlayingControls: View {
-    private var shell: Shell { .shared }
-    private var daemon: Daemon { .shared }
-    @Binding var side: Pane?
+private struct PlaybackToolbar: ToolbarContent {
     let separateWindow: Bool
+    let showVolume: Bool
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openWindow) private var openWindow
-    @State private var windowButtonInset: CGFloat = 0
-    @Environment(\.layoutDirection) private var direction
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                HStack(spacing: 0) {
-                    Button("Close Now Playing", systemImage: "xmark") { close() }
-                        .keyboardShortcut(.cancelAction)
-                        .help("Close Now Playing")
-                    Button("Mini Player", systemImage: "pip.enter") {
-                        openWindow(id: "mini")
-                        close()
-                    }
-                    .help("Open Mini Player")
-                }
-                .buttonStyle(GlyphButton(size: 32, onGlass: true))
-                .padding(2)
-                .glassCapsule()
-                Spacer()
-                if separateWindow || !Preferences.shared.config.fullscreenUsePlayerBar {
-                    HStack(spacing: 6) {
-                        output
-                        Divider().frame(height: 16)
-                        VolumeRow().frame(width: 152)
-                    }
-                    .padding(.leading, 4)
-                    .padding(.trailing, 10)
-                    .frame(height: Metrics.controlHeight)
-                    .glassCapsule()
-                }
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button("Close Now Playing", systemImage: "xmark") { close() }
+                .keyboardShortcut(.cancelAction)
+                .help("Close Now Playing")
+            Button("Mini Player", systemImage: "pip.enter") {
+                openWindow(id: "mini")
+                close()
             }
-            .padding(direction == .leftToRight ? .leading : .trailing, windowButtonInset)
-            .background {
-                WindowButtonInset(inset: $windowButtonInset)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            Spacer()
-            HStack(spacing: 2) {
-                ForEach(panes) { pane in
-                    toggle(pane)
-                        .buttonStyle(GlyphButton(size: 32, onGlass: true, lit: side == pane ? .soft : nil))
-                }
-            }
-            .padding(2)
-            .glassCapsule()
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .help("Open Mini Player")
         }
-        .labelStyle(.iconOnly)
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(.primary)
-    }
-
-    private var output: some View {
-        AudioOutputMenu(height: 32, idle: .primary)
+        if Daemon.shared.capabilities.musicVideos, Daemon.shared.track?.cut != nil {
+            ToolbarItem(placement: .principal) { CutPicker() }
+        }
+        if showVolume {
+            ToolbarItemGroup(placement: .primaryAction) {
+                AudioOutputMenu(height: 28, idle: .primary)
+                VolumeRow().frame(width: 156)
+            }
+        }
     }
 
     private func close() {
         if separateWindow { dismissWindow(id: "presentation") }
-        else { shell.fullPlayer = false }
+        else { Shell.shared.fullPlayer = false }
+    }
+}
+
+private struct PaneControls: View {
+    @Binding var side: Pane?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(panes) { pane in
+                Button(pane.title, systemImage: pane == .lyrics ? "quote.bubble.fill" : pane.symbol) {
+                    side = side == pane ? nil : pane
+                }
+                .glassButton(prominent: side == pane)
+                .accessibilityAddTraits(side == pane ? .isSelected : [])
+                .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .controlSize(.extraLarge)
+        .buttonBorderShape(.circle)
     }
 
     private var panes: [Pane] {
         [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
-    }
-
-    private func toggle(_ pane: Pane) -> some View {
-        Button(pane.title, systemImage: pane == .lyrics ? "quote.bubble.fill" : pane.symbol) {
-            side = side == pane ? nil : pane
-        }
-        .help(side == pane ? "Hide \(Text(pane.title))" : "Show \(Text(pane.title))")
-        .accessibilityAddTraits(side == pane ? .isSelected : [])
-    }
-}
-
-/// A round glyph button for the dark Now Playing surface: a faint circle under the pointer, a
-/// smaller scale while pressed. `strong` fills the circle white and cuts the glyph out of it,
-/// which stays legible on a cover of any color where the accent would not.
-private struct GlyphButton: ButtonStyle {
-    enum Lit { case soft, strong }
-
-    var size: CGFloat
-    var onGlass = false
-    var lit: Lit?
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .labelStyle(.iconOnly)
-            .foregroundStyle(onGlass ? AnyShapeStyle(.primary) : AnyShapeStyle(lit == .strong ? Color.black.opacity(0.78) : Color.white))
-            .frame(width: size, height: size)
-            .background {
-                Circle().fill((onGlass ? Color.primary : Color.white).opacity(fill(pressed: configuration.isPressed)))
-            }
-            .contentShape(.circle)
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .opacity(enabled ? 1 : 0.35)
-            .onHover { hovering = $0 }
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-            .animation(.snappy(duration: 0.15), value: hovering)
-            .animation(.snappy(duration: 0.2), value: lit)
-    }
-
-    private func fill(pressed: Bool) -> Double {
-        switch lit {
-        case .strong: pressed ? 0.75 : 0.92
-        case .soft: pressed ? 0.3 : 0.22
-        case nil: pressed ? 0.2 : hovering && enabled ? 0.12 : 0
-        }
     }
 }
 
@@ -476,31 +408,36 @@ private struct LargeTransport: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Button("Shuffle", systemImage: "shuffle") { daemon.toggleShuffle() }
-                .buttonStyle(GlyphButton(size: 34, lit: daemon.shuffle ? .strong : nil))
-                .font(.system(size: 14, weight: .semibold))
-                .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
+            Toggle("Shuffle", systemImage: "shuffle", isOn: Binding(
+                get: { daemon.shuffle }, set: { _ in daemon.toggleShuffle() }
+            ))
+            .toggleStyle(.button)
+            .font(.system(size: 14, weight: .semibold))
+            .help(daemon.shuffle ? "Turn Shuffle Off" : "Turn Shuffle On")
             Spacer(minLength: 4)
             Button("Previous", systemImage: "backward.end.fill") { daemon.previous() }
-                .buttonStyle(GlyphButton(size: 52))
+                .frame(width: 52, height: 52)
                 .font(.system(size: 26))
             Spacer(minLength: 4)
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
-                .buttonStyle(GlyphButton(size: 64))
+                .frame(width: 64, height: 64)
                 .font(.system(size: 38))
                 .contentTransition(.symbolEffect(.replace))
             Spacer(minLength: 4)
             Button("Next", systemImage: "forward.end.fill") { daemon.next() }
-                .buttonStyle(GlyphButton(size: 52))
+                .frame(width: 52, height: 52)
                 .font(.system(size: 26))
             Spacer(minLength: 4)
             Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
-                .buttonStyle(GlyphButton(size: 34, lit: daemon.loop == .queue || daemon.loop == .track ? .strong : nil))
+                .foregroundStyle(daemon.loop == .queue || daemon.loop == .track ? Color.accentColor : .white)
+                .accessibilityValue(daemon.loop == .track ? "One Song" : daemon.loop == .queue ? "All Songs" : "Off")
                 .font(.system(size: 14, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .help("Repeat")
         }
         .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .tint(.white)
         .disabled(daemon.track == nil)
     }
 }
@@ -518,13 +455,15 @@ private struct VolumeRow: View {
             .frame(width: 18)
             .contentTransition(.symbolEffect(.replace))
             .help(daemon.muted ? "Unmute" : "Mute")
-            Scrubber(
-                label: "Volume",
-                value: Double(daemon.muted ? 0 : daemon.volume),
-                change: { daemon.setVolume(Float($0)) },
-                commit: { daemon.setVolume(Float($0)) }
-            )
-            .frame(height: 18)
+            Slider(value: Binding(
+                get: { Double(daemon.muted ? 0 : daemon.volume) },
+                set: { daemon.setVolume(Float($0)) }
+            ), in: 0...1, onEditingChanged: { daemon.holdingVolume = $0 }) {
+                Text("Volume")
+            }
+            .labelsHidden()
+            .accessibilityLabel("Volume")
+            .onDisappear { daemon.holdingVolume = false }
             Image(systemName: "speaker.wave.3.fill")
                 .frame(width: 22)
                 .accessibilityHidden(true)

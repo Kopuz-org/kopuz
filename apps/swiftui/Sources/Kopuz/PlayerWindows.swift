@@ -132,7 +132,7 @@ struct PlayerWindows: Scene {
                 .frame(minWidth: 800, minHeight: 560)
                 .background(OtherDisplay())
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified)
         .defaultSize(width: 1120, height: 720)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -425,49 +425,6 @@ private struct OtherDisplay: NSViewRepresentable {
                 guard let window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
                 window.toggleFullScreen(nil)
             }
-        }
-    }
-}
-
-/// The library hides its toolbar in Now Playing. The presentation window can still
-/// show the native window buttons over the top row, depending on its window state.
-struct WindowButtonInset: NSViewRepresentable {
-    @Binding var inset: CGFloat
-
-    func makeNSView(context: Context) -> Reader { Reader() }
-
-    func updateNSView(_ view: Reader, context: Context) {
-        view.inset = $inset
-        view.needsLayout = true
-    }
-
-    final class Reader: NSView {
-        var inset: Binding<CGFloat>?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            needsLayout = true
-        }
-
-        override func layout() {
-            super.layout()
-            DispatchQueue.main.async { [weak self] in self?.measure() }
-        }
-
-        private func measure() {
-            guard let window, let inset else { return }
-            var clearance: CGFloat = 0
-            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let button = window.standardWindowButton(kind),
-                      button.window === window, !button.isHiddenOrHasHiddenAncestor, button.alphaValue > 0 else { continue }
-                let frame = convert(button.bounds, from: button)
-                if frame.intersects(bounds) {
-                    clearance = max(clearance, frame.maxX - bounds.minX + 12)
-                }
-            }
-            if inset.wrappedValue != clearance { inset.wrappedValue = clearance }
         }
     }
 }

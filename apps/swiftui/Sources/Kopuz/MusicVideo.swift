@@ -25,10 +25,7 @@ struct CutPicker: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .fixedSize()
             .disabled(daemon.loading)
-            .padding(4)
-            .glassPanel(radius: 12)
             .help("Switch between song and video")
         }
     }
