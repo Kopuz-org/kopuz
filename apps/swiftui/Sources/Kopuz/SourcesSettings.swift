@@ -649,7 +649,7 @@ struct IntegrationsSettings: View {
             } else {
                 SettingsForm {
                     Section("Discord") { discord }
-                    IntegrationControls()
+                    IntegrationControls().id(daemon.configRevision)
                     integrationFailure
                     ForEach(integrations, id: \.id) { integration in
                         IntegrationSection(integration: integration) { await load() }

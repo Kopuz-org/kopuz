@@ -4,12 +4,15 @@ import SwiftUI
 struct IntegrationControls: View {
     var quick = false
     @State private var panels: [Kopuz_V1_IntegrationPanel] = []
+    @State private var loading = true
     @State private var error: String?
     @State private var revision = 0
     private var daemon: Daemon { .shared }
 
     var body: some View {
         Section {
+            // An empty Form section never mounts its task.
+            if loading { ProgressView("Loading controls…").controlSize(.small) }
             if let error { Label(error, systemImage: "exclamationmark.triangle") }
             ForEach(panels, id: \.id) { panel in
                 ForEach(panel.sections, id: \.key) { section in
@@ -32,7 +35,7 @@ struct IntegrationControls: View {
                     }
                 }
             }
-            if quick, panels.allSatisfy({ $0.sections.allSatisfy { !$0.controls.contains(where: \.quick) } }) {
+            if quick, !loading, panels.allSatisfy({ $0.sections.allSatisfy { !$0.controls.contains(where: \.quick) } }) {
                 Text("No quick controls available").foregroundStyle(.secondary)
             }
         }
@@ -42,10 +45,14 @@ struct IntegrationControls: View {
                 do {
                     let updated = try await api.getIntegrationPanels(.init()).panels
                     try Task.checkCancellation()
+                    loading = false
                     if panels != updated { panels = updated }
                     try await Task.sleep(for: .seconds(2))
                 } catch {
-                    if !Task.isCancelled { self.error = Daemon.describe(error) }
+                    if !Task.isCancelled {
+                        loading = false
+                        self.error = Daemon.describe(error)
+                    }
                     return
                 }
             }
@@ -58,7 +65,10 @@ struct IntegrationControls: View {
             do {
                 _ = try await api.actOnIntegration(request)
                 error = nil
-            } catch { self.error = Daemon.describe(error) }
+            } catch {
+                self.error = Daemon.describe(error)
+                daemon.raise(.init(level: .error, text: Daemon.describe(error)))
+            }
             revision += 1
         }
     }
@@ -75,7 +85,12 @@ private struct PanelRow: View {
         case .status:
             LabeledContent(control.label, value: control.text)
         case .meter:
-            ProgressView(control.label, value: Double(min(max(control.value, 0), 1)))
+            let level = Double(min(max(control.value, 0), 1))
+            ProgressView(value: level) {
+                Text(control.label)
+            } currentValueLabel: {
+                Text(level, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            }
         case .button:
             Button(control.label) { send(0, "") }
         case .toggle:
@@ -85,6 +100,7 @@ private struct PanelRow: View {
             Slider(value: Binding(get: { dragging ?? control.value }, set: { dragging = $0 }),
                    in: kind.min...kind.max, step: step) {
                 Text(control.label)
+                Text(dragging ?? control.value, format: .number.precision(.fractionLength(0...3))).monospacedDigit()
             } onEditingChanged: { editing in
                 guard !editing, let value = dragging else { return }
                 send(value, "")
