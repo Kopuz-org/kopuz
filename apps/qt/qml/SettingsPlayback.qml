@@ -131,8 +131,10 @@ SettingsPane {
     property var artworkAnswers: ({})
     function loadArtwork() {
         Api.call("GetArtworkSettings", {}, reply => {
-            artworkFields = reply.fields || []
-            artworkAnswers = Api.formAnswers(artworkFields)
+            if (!pane)
+                return
+            pane.artworkFields = reply.fields || []
+            pane.artworkAnswers = Api.formAnswers(pane.artworkFields)
         }, () => {})
     }
 
@@ -147,7 +149,8 @@ SettingsPane {
             next[key] = value
             artworkAnswers = next
             Api.call("SetArtworkSettings", { values: [{ key: key, value: value }] }, reply => {
-                artworkFields = reply.fields || artworkFields
+                if (pane)
+                    pane.artworkFields = reply.fields || pane.artworkFields
             })
         }
     }

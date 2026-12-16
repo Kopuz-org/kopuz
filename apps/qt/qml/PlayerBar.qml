@@ -4,6 +4,7 @@ import QtQuick.Layouts
 Item {
     id: bar
     implicitHeight: UiPrefs.barHeight
+    readonly property bool narrow: width < 940
 
     Playhead { id: playhead }
 
@@ -23,17 +24,18 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 18
-        spacing: 18
+        spacing: bar.narrow ? 8 : 18
 
         RowLayout {
+            Layout.fillWidth: false
             Layout.preferredWidth: 300
             Layout.minimumWidth: 160
             Layout.maximumWidth: 320
-            spacing: 14
+            spacing: bar.narrow ? 8 : 14
 
             Cover {
-                Layout.preferredWidth: UiPrefs.coverSize
-                Layout.preferredHeight: UiPrefs.coverSize
+                Layout.preferredWidth: bar.narrow ? Math.min(48, UiPrefs.coverSize) : UiPrefs.coverSize
+                Layout.preferredHeight: Layout.preferredWidth
                 artwork: Store.track ? Store.track.artwork || null : null
                 radius: Theme.material ? 12 : 6
 
@@ -94,7 +96,7 @@ Item {
 
         Item {
             Layout.fillWidth: true
-            Layout.minimumWidth: 260
+            Layout.minimumWidth: 224
             Layout.fillHeight: true
 
             ColumnLayout {
@@ -167,7 +169,7 @@ Item {
                         color: Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.small
                         font.features: { "tnum": 1 }
-                        Layout.preferredWidth: 36
+                        Layout.preferredWidth: Math.max(36, implicitWidth)
                         horizontalAlignment: Text.AlignRight
                     }
                     WavySlider {
@@ -189,18 +191,18 @@ Item {
                         color: Theme.m3onSurfaceVariant
                         font.pixelSize: Theme.font.small
                         font.features: { "tnum": 1 }
-                        Layout.preferredWidth: 36
+                        Layout.preferredWidth: Math.max(36, implicitWidth)
                     }
                 }
             }
         }
 
         RowLayout {
-            Layout.preferredWidth: 308
-            Layout.maximumWidth: 360
-            Layout.minimumWidth: 180
+            Layout.fillWidth: false
+            Layout.preferredWidth: Math.max(implicitWidth, bar.narrow ? 0 : 308)
+            Layout.minimumWidth: implicitWidth
             Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-            spacing: 4
+            spacing: bar.narrow ? 2 : 4
 
             Item { Layout.fillWidth: true }
 
@@ -209,14 +211,14 @@ Item {
                 visible: Store.connected
                 icon: Nav.outputIcon(Store.output ? Store.output.kind : "")
                 iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
-                size: 38
+                size: bar.narrow ? 32 : 38
                 tip: Nav.outputTip()
                 onClicked: Nav.openOutputMenu(devices)
             }
             IconButton {
                 visible: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
                 icon: "extension"
-                size: 38
+                size: bar.narrow ? 32 : 38
                 toggle: true
                 checked: Nav.pane === "panels"
                 tip: Api.t("plugins")
@@ -227,7 +229,7 @@ Item {
                 connected: Theme.material && UiPrefs.values.queue
                 first: true
                 icon: "lyrics"
-                size: 38
+                size: bar.narrow ? 32 : 38
                 toggle: true
                 checked: Nav.paneOpen("lyrics")
                 tip: Api.t("lyrics")
@@ -238,7 +240,7 @@ Item {
                 connected: Theme.material && UiPrefs.values.lyrics
                 last: true
                 icon: "queue"
-                size: 38
+                size: bar.narrow ? 32 : 38
                 toggle: true
                 checked: Nav.paneOpen("queue")
                 tip: qsTr("Up next")
@@ -248,21 +250,21 @@ Item {
                 id: extras
                 visible: !!Store.track
                 icon: "more"
-                size: 38
+                size: bar.narrow ? 32 : 38
                 tip: qsTr("More")
                 onClicked: Nav.menu(Nav.playbackMenu().concat([{ divider: true }], Nav.trackMenu(Store.track)), extras, 0, 0)
             }
             IconButton {
                 visible: UiPrefs.values.volume
                 icon: Store.muted || Store.volume === 0 ? "volume_off" : Store.volume < 0.5 ? "volume_low" : "volume"
-                size: 38
+                size: bar.narrow ? 32 : 38
                 tip: Store.muted ? Api.t("unmute") : Api.t("toggle_mute")
                 onClicked: Store.toggleMute()
             }
             Slider {
                 label: Api.t("volume")
                 visible: UiPrefs.values.volume
-                Layout.preferredWidth: Math.max(50, Math.min(96, bar.width / 12))
+                Layout.preferredWidth: bar.narrow ? 56 : 96
                 value: Store.muted ? 0 : Store.volume
                 onMoved: value => Store.setVolume(value)
                 onCommitted: value => Store.setVolume(value)

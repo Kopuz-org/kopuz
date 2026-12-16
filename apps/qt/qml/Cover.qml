@@ -11,6 +11,7 @@ Item {
     readonly property real pixels: Math.max(width, height) * Screen.devicePixelRatio
     readonly property int bucket: pixels <= 0 ? 0 : pixels <= 64 ? 64 : pixels <= 128 ? 128 : pixels <= 256 ? 256 : pixels <= 512 ? 512 : Math.pow(2, Math.ceil(Math.log(pixels) / Math.LN2))
     property string source: bucket > 0 ? Api.art(artwork, hq || bucket > 256) : ""
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     readonly property bool ready: image.status === Image.Ready
 
     Rectangle {
@@ -39,7 +40,8 @@ Item {
         cache: true
         smooth: true
         mipmap: true
-        visible: false
+        visible: cover.software
+        clip: cover.software
         opacity: status === Image.Ready ? 1 : 0
 
         Behavior on opacity {
@@ -55,7 +57,7 @@ Item {
         anchors.fill: parent
         source: image
         opacity: image.opacity
-        visible: cover.ready
+        visible: cover.ready && !cover.software
         maskEnabled: true
         maskSource: mask
         maskThresholdMin: 0.5
@@ -65,5 +67,15 @@ Item {
     RoundedMask {
         id: mask
         radius: cover.radius
+        layer.enabled: !cover.software
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: "transparent"
+        radius: cover.software ? 0 : cover.radius
+        border.width: 1
+        border.color: Theme.alpha(Theme.scrim, 0.1)
+        visible: cover.ready
     }
 }

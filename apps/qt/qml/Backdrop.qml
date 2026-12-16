@@ -20,14 +20,14 @@ Item {
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: true
-        visible: backdrop.blurPixels === 0
+        visible: backdrop.blurPixels === 0 || GraphicsInfo.api === GraphicsInfo.Software
         opacity: status === Image.Ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.anim.large } }
     }
     MultiEffect {
         anchors.fill: parent
         source: picture
-        visible: backdrop.blurPixels > 0 && picture.status === Image.Ready
+        visible: !picture.visible && picture.status === Image.Ready
         autoPaddingEnabled: false
         blurEnabled: true
         blurMax: 64

@@ -15,7 +15,8 @@ Item {
     readonly property real desired: drag.pressed ? drag.preview : UiPrefs.values[preference]
     readonly property real paneWidth: Math.min(limit, desired)
     Layout.fillHeight: true
-    Layout.preferredWidth: Nav.paneOpen(kind) ? paneWidth + gutter : 0
+    visible: Nav.paneOpen(kind)
+    Layout.preferredWidth: paneWidth + gutter
     clip: true
 
     Rectangle {

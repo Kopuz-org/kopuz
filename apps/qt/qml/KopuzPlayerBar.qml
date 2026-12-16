@@ -4,6 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: bar
     implicitHeight: 96
+    readonly property bool narrow: width < 940
     color: Theme.surface
 
     Playhead { id: playhead }
@@ -20,16 +21,16 @@ Rectangle {
         anchors.left: parent.left
         anchors.leftMargin: 14
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(320, bar.width * 0.28)
+        width: Math.min(320, bar.width * (bar.narrow ? 0.29 : 0.28))
         height: 72
 
         RowLayout {
             anchors.fill: parent
-            spacing: 14
+            spacing: bar.narrow ? 8 : 14
 
             Cover {
-                Layout.preferredWidth: 72
-                Layout.preferredHeight: 72
+                Layout.preferredWidth: bar.narrow ? 52 : 72
+                Layout.preferredHeight: bar.narrow ? 52 : 72
                 artwork: Store.track ? Store.track.artwork || null : null
                 radius: 4
                 MouseArea {
@@ -57,10 +58,9 @@ Rectangle {
                     onClicked: Nav.openArtistOf(Store.track)
                 }
                 Link {
-                    visible: !!Store.track && !!Store.track.album && !(UiPrefs.values.quality && !!UiPrefs.quality)
+                    visible: !bar.narrow && !!Store.track && !!Store.track.album && !(UiPrefs.values.quality && !!UiPrefs.quality)
                     text: Store.track ? qsTr("Playing from %1").arg(Store.track.album) : ""
-                    size: Theme.font.small - 1
-                    faint: true
+                    size: Theme.font.small
                     onClicked: Nav.openAlbum(Store.track.albumId, Store.track.album)
                 }
                 AppText {
@@ -68,7 +68,7 @@ Rectangle {
                     visible: UiPrefs.values.quality && !!text
                     text: UiPrefs.quality
                     color: Theme.primary
-                    font.pixelSize: Theme.font.small - 1
+                    font.pixelSize: Theme.font.small
                     elide: Text.ElideRight
                 }
             }
@@ -77,7 +77,7 @@ Rectangle {
                 visible: UiPrefs.values.favorite && !!Store.track
                 icon: Store.track && Store.isFavorite(Store.track.key) ? "favorite" : "favorite_border"
                 iconColor: Store.track && Store.isFavorite(Store.track.key) ? Theme.primary : Theme.m3onSurfaceVariant
-                size: 32
+                size: bar.narrow ? 26 : 32
                 tip: qsTr("Favorite")
                 onClicked: Store.setFavorite(Store.track.key, !Store.isFavorite(Store.track.key))
             }
@@ -86,16 +86,16 @@ Rectangle {
 
     ColumnLayout {
         anchors.centerIn: parent
-        width: Math.max(180, Math.min(560, bar.width - Math.max(trackInfo.width, rightControls.width) * 2 - 48))
+        width: Math.min(560, bar.width - Math.max(trackInfo.width, rightControls.width) * 2 - 48)
         spacing: 6
 
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
-            spacing: 14
+            spacing: bar.narrow ? 8 : 14
             IconButton {
                 visible: UiPrefs.values.shuffle
                 icon: "shuffle"
-                size: 32
+                size: bar.narrow ? 26 : 32
                 toggle: true
                 checked: Store.shuffle
                 tip: Api.t("shuffle")
@@ -130,7 +130,7 @@ Rectangle {
             IconButton {
                 visible: UiPrefs.values.repeat
                 icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
-                size: 32
+                size: bar.narrow ? 26 : 32
                 toggle: true
                 checked: Store.loop === "LOOP_MODE_QUEUE" || Store.loop === "LOOP_MODE_TRACK"
                 tip: qsTr("Repeat")
@@ -143,7 +143,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 10
             AppText {
-                Layout.preferredWidth: 36
+                Layout.preferredWidth: Math.max(36, implicitWidth)
                 horizontalAlignment: Text.AlignRight
                 text: Api.clock(playhead.shown)
                 color: Theme.m3onSurfaceVariant
@@ -164,7 +164,7 @@ Rectangle {
                 onCanceled: playhead.release()
             }
             AppText {
-                Layout.preferredWidth: 36
+                Layout.preferredWidth: Math.max(36, implicitWidth)
                 text: Api.clock(Store.durationMs)
                 color: Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.small
@@ -178,21 +178,21 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
+        spacing: bar.narrow ? 2 : 6
 
         IconButton {
             id: devices
             visible: Store.connected
             icon: Nav.outputIcon(Store.output ? Store.output.kind : "")
             iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
-            size: 32
+            size: bar.narrow ? 26 : 32
             tip: Nav.outputTip()
             onClicked: Nav.openOutputMenu(devices)
         }
         IconButton {
             visible: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
             icon: "extension"
-            size: 32
+            size: bar.narrow ? 26 : 32
             toggle: true
             checked: Nav.pane === "panels"
             tip: Api.t("plugins")
@@ -201,7 +201,7 @@ Rectangle {
         IconButton {
             visible: UiPrefs.values.queue
             icon: "queue"
-            size: 32
+            size: bar.narrow ? 26 : 32
             toggle: true
             checked: Nav.pane === "queue"
             tip: qsTr("Up next")
@@ -210,7 +210,7 @@ Rectangle {
         IconButton {
             visible: UiPrefs.values.lyrics
             icon: "lyrics"
-            size: 32
+            size: bar.narrow ? 26 : 32
             toggle: true
             checked: Nav.pane === "lyrics"
             tip: Api.t("lyrics")
@@ -219,14 +219,14 @@ Rectangle {
         IconButton {
             visible: UiPrefs.values.volume
             icon: Store.muted || Store.volume === 0 ? "volume_off" : Store.volume < 0.5 ? "volume_low" : "volume"
-            size: 32
+            size: bar.narrow ? 26 : 32
             tip: Store.muted ? Api.t("unmute") : Api.t("toggle_mute")
             onClicked: Store.toggleMute()
         }
         Slider {
             visible: UiPrefs.values.volume
             label: Api.t("volume")
-            Layout.preferredWidth: bar.width < 920 ? 64 : 100
+            Layout.preferredWidth: bar.narrow ? 52 : 100
             active: Theme.primary
             value: Store.muted ? 0 : Store.volume
             onMoved: value => Store.setVolume(value)
@@ -236,13 +236,13 @@ Rectangle {
             id: more
             visible: !!Store.track
             icon: "more_horiz"
-            size: 32
+            size: bar.narrow ? 26 : 32
             tip: qsTr("More")
             onClicked: Nav.menu(Nav.playbackMenu().concat([{ divider: true }], Nav.trackMenu(Store.track)), more, 0, 0)
         }
         IconButton {
             icon: "open_full"
-            size: 32
+            size: bar.narrow ? 26 : 32
             tip: qsTr("Full screen player")
             onClicked: Nav.nowPlaying = true
         }
@@ -251,10 +251,9 @@ Rectangle {
     component Link: AppText {
         id: link
         property real size: Theme.font.normal
-        property bool faint: false
         signal clicked
         Layout.fillWidth: true
-        color: hover.containsMouse ? Theme.m3onSurface : faint ? Theme.alpha(Theme.m3onSurfaceVariant, 0.8) : Theme.m3onSurfaceVariant
+        color: hover.containsMouse ? Theme.m3onSurface : Theme.m3onSurfaceVariant
         font.pixelSize: size
         font.underline: hover.containsMouse
         elide: Text.ElideRight

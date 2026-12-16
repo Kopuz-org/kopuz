@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 Item {
     id: rail
+    readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
     readonly property bool expanded: UiPrefs.values.railExpanded
     implicitWidth: expanded ? UiPrefs.values.panelWidth : 94
     Behavior on implicitWidth { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
@@ -179,7 +180,8 @@ Item {
         signal menu(real x, real y)
 
         readonly property bool stacked: !rail.expanded && !small
-        implicitHeight: stacked ? Math.max(58, Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1))) : small ? 44 : 52
+        implicitHeight: !stacked ? (small ? 44 : 52) : rail.iconsOnly ? 44
+            : Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1))
 
         Column {
             anchors.centerIn: parent
@@ -201,6 +203,7 @@ Item {
             }
             AppText {
                 objectName: "railLabel"
+                visible: !rail.iconsOnly
                 width: item.width - 2
                 text: item.label
                 color: item.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
@@ -221,6 +224,7 @@ Item {
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: item.label
+                Tooltip { text: item.label; shown: item.stacked && rail.iconsOnly && parent.containsMouse }
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton)
                         item.menu(mouse.x, mouse.y)
