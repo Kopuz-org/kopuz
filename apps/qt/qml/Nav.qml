@@ -307,14 +307,7 @@ QtObject {
                 input: true,
                 done: name => Api.call("RenamePlaylist", { id: playlist.id, name: name })
             }) })
-            entries.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, action: () => nav.prompt({
-                title: qsTr("Delete %1?").arg(playlist.name),
-                icon: "delete",
-                text: qsTr("The playlist goes; its songs stay in your library."),
-                confirm: Api.t("delete"),
-                destructive: true,
-                done: () => Api.call("DeletePlaylist", { id: playlist.id })
-            }) })
+            entries.push({ label: Api.t("delete_playlist"), icon: "delete", destructive: true, action: () => nav.deletePlaylist(playlist.id) })
         }
         return entries
     }
@@ -557,16 +550,24 @@ QtObject {
         return Store.playlistFolders.find(folder => (folder.playlistIds || []).indexOf(playlistId) >= 0) || null
     }
 
+    function deletePlaylist(id, folder = false) {
+        Api.call(folder ? "DeletePlaylistFolder" : "DeletePlaylist", { id }, () => {
+            const current = trail[trail.length - 1]
+            if (current && current.page === (folder ? "PlaylistFolderPage" : "PlaylistPage")
+                    && current.properties[folder ? "folderId" : "playlistId"] === id) {
+                back()
+                ahead = []
+            }
+        })
+    }
+
     function folderMenu(folder) {
         return [
             { label: qsTr("Rename…"), icon: "edit", action: () => nav.prompt({
                 title: qsTr("Rename folder"), icon: "edit", value: folder.name, placeholder: Api.t("source_name"), confirm: qsTr("Rename"), input: true,
                 done: name => Api.call("RenamePlaylistFolder", { id: folder.id, name: name })
             }) },
-            { label: qsTr("Delete…"), icon: "delete", destructive: true, action: () => nav.prompt({
-                title: qsTr("Delete %1?").arg(folder.name), icon: "delete", text: qsTr("The folder goes; its playlists stay."), confirm: Api.t("delete"), destructive: true,
-                done: () => Api.call("DeletePlaylistFolder", { id: folder.id })
-            }) }
+            { label: Api.t("delete_folder"), icon: "delete", destructive: true, action: () => nav.deletePlaylist(folder.id, true) }
         ]
     }
 
@@ -737,7 +738,8 @@ QtObject {
         if (Store.capabilities.follow)
             entries.push({ divider: true }, { label: Api.t("catalog_follow"), icon: "person", action: () => Api.call("Follow", { artistRef: key, follow: true }, () => Store.raise(qsTr("Following %1").arg(artist.name || ""))) },
                 { label: Api.t("catalog_unfollow"), icon: "remove", action: () => Api.call("Follow", { artistRef: key, follow: false }, () => Store.raise(qsTr("Unfollowed %1").arg(artist.name || ""))) })
-        entries.push({ divider: true }, { label: qsTr("Change Picture…"), icon: "edit", action: () => nav.pickArtwork({ artistKey: key }) }, { label: qsTr("Find a Picture"), icon: "refresh", action: () => Api.call("RefreshArtistArtwork", { keys: [key] }, () => Store.raise(qsTr("Looking for a picture"))) }, { label: qsTr("Remove Picture"), icon: "remove", action: () => nav.removeArtwork({ artistKey: key }) })
+        if (Store.capabilities.editTags)
+            entries.push({ divider: true }, { label: qsTr("Change Picture…"), icon: "edit", action: () => nav.pickArtwork({ artistKey: key }) }, { label: qsTr("Find a Picture"), icon: "refresh", action: () => Api.call("RefreshArtistArtwork", { keys: [key] }, () => Store.raise(qsTr("Looking for a picture"))) }, { label: qsTr("Remove Picture"), icon: "remove", action: () => nav.removeArtwork({ artistKey: key }) })
         entries.push(...Plugins.menuEntries("ACTION_PLACE_ARTIST", { artist: key }))
         return entries
     }
@@ -857,12 +859,16 @@ QtObject {
     }
 
     function openAlbum(id, title) {
-        if (id)
+        if (id && !Store.offlineReads && Store.capabilities.albums === "ALBUM_PRESENTATION_REMOTE")
+            open("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: id, title: title || "" })
+        else if (id)
             open("AlbumPage", { albumId: id, title: title || "" })
     }
 
     function openArtist(key, name) {
-        if (key)
+        if (key && !Store.offlineReads && Store.capabilities.artists === "ARTIST_PRESENTATION_REMOTE")
+            open("CatalogPage", { kind: "CATALOG_ITEM_ARTIST", itemId: key, title: name || "" })
+        else if (key)
             open("ArtistPage", { artistKey: key, name: name || "" })
     }
 

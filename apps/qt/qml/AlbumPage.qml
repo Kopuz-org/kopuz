@@ -7,7 +7,11 @@ ScrollPage {
     property string albumId
     property string title
     property var album: null
-    property var tracks: []
+    property var albumIds: []
+    property var allTracks: []
+    readonly property var tracks: Store.offlineReads ? allTracks.filter(track => track.offline || track.cached) : allTracks
+    readonly property var context: Store.offlineReads || albumIds.length > 1 ? null : { album: { id: albumId } }
+    property int serial: 0
     property bool loaded: false
     property bool missing: false
     property string failure: ""
@@ -20,32 +24,71 @@ ScrollPage {
     readonly property real totalMs: tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0)
 
     function load() {
-        let pending = 2
-        page.missing = false
-        page.failure = ""
-        const settle = () => {
-            pending -= 1
-            if (pending !== 0 || page.album || page.tracks.length > 0)
+        const mine = ++serial
+        missing = false
+        failure = ""
+        loaded = false
+        function read(ids, error) {
+            if (!page || mine !== page.serial)
                 return
-            if (page.albumId && Store.capabilities.discover)
-                Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: page.albumId, title: page.title })
-            else if (page.failure === "")
-                page.missing = true
+            page.albumIds = ids
+            const editions = new Array(ids.length)
+            let pending = ids.length
+            function settle() {
+                if (--pending || !page || mine !== page.serial)
+                    return
+                const rows = [].concat(...editions).filter(Boolean)
+                if (ids.length > 1)
+                    rows.sort((a, b) => (a.discNumber || 1) - (b.discNumber || 1) || (a.trackNumber || 0) - (b.trackNumber || 0))
+                page.allTracks = rows
+                page.loaded = true
+                if (rows.length)
+                    return
+                if (error)
+                    page.failure = error
+                else if (!page.album && page.albumId && !Store.offlineReads && Store.capabilities.discover)
+                    Nav.replace("CatalogPage", { kind: "CATALOG_ITEM_ALBUM", itemId: page.albumId, title: page.title })
+                else
+                    page.missing = !page.album
+            }
+            ids.forEach((id, index) => {
+                Api.all("GetAlbumTracks", { id }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
+                    editions[index] = items
+                    settle()
+                }, reason => {
+                    error = reason.message
+                    settle()
+                })
+            })
         }
-        Api.call("GetAlbum", { id: albumId }, reply => {
-            page.album = reply.album || null
-            settle()
-        }, settle)
-        Api.all("GetAlbumTracks", { id: albumId }, reply => ({ items: reply.items || [], total: reply.total || 0 }), items => {
-            page.tracks = items
-            page.loaded = true
-            settle()
-        }, error => {
-            page.failure = error.message || qsTr("Something went wrong")
-            page.loaded = true
-            settle()
-        })
+        const id = albumId
+        Api.call("GetAlbum", { id }, reply => {
+            if (!page || mine !== page.serial)
+                return
+            const album = reply.album
+            page.album = album || null
+            if (!album?.artistKey || !album.title || !Store.capabilities.scanFolders) {
+                read([id])
+                return
+            }
+            // Local album IDs include the directory, even when discs share their tags.
+            Api.all("GetAlbums", { query: { artistKey: album.artistKey, search: album.title } },
+                result => ({ items: result.albums || [], total: result.total || 0 }), albums => {
+                    const matches = albums.filter(item => item.title === album.title && item.artistKey === album.artistKey
+                        && (item.year || 0) === (album.year || 0))
+                    read([...new Set([id].concat(matches.map(item => item.id)))])
+                }, () => read([id]))
+        }, reason => read([id], reason.code === 5 ? "" : reason.message))
     }
+
+    function play(shuffle) {
+        if (context)
+            Store.play(context, null, shuffle)
+        else
+            Store.playTracks(tracks, 0, shuffle)
+    }
+
+    RipDialog { id: rip; tracks: page.tracks }
 
     EmptyState {
         Layout.alignment: Qt.AlignHCenter
@@ -63,6 +106,9 @@ ScrollPage {
         visible: !page.broken
         artwork: page.album ? page.album.artwork || null : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         kicker: Api.t("album")
+        openSubtitle: page.album?.artistKey ? () => Nav.openArtist(page.album.artistKey, page.album.artist) : null
+        pickCover: Store.capabilities.editTags ? () => Nav.pickArtwork({ album: page.albumId }) : null
+        coverMenu: () => Nav.albumMenu(page.album || { id: page.albumId })
         title: page.album ? page.album.title : page.title
         subtitle: page.album ? page.album.artist : ""
         detail: [page.album && page.album.year ? String(page.album.year) : "", page.album ? page.album.genre : "",
@@ -73,14 +119,28 @@ ScrollPage {
             text: Api.t("play")
             icon: "play"
             disabled: page.tracks.length === 0
-            onClicked: Store.play({ album: { id: page.albumId } })
+            onClicked: page.play(false)
         }
         TextButton {
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
             disabled: page.tracks.length === 0
-            onClicked: Store.play({ album: { id: page.albumId } }, null, true)
+            onClicked: page.play(true)
+        }
+        IconButton {
+            visible: !!Store.capabilities.albumRadio
+            icon: "radio"
+            tip: Api.t("radio_station_col")
+            onClicked: Store.play({ albumRadio: { id: page.albumId } })
+        }
+        DownloadToggle { tracks: page.tracks }
+        IconButton {
+            visible: !!Store.capabilities.ripAudio
+            disabled: !page.tracks.length
+            icon: "album"
+            tip: Api.t("cd_rip_flac")
+            onClicked: rip.open()
         }
         IconButton {
             visible: page.tracks.length > 0
@@ -105,9 +165,19 @@ ScrollPage {
         canDelete: !!Store.capabilities.deleteFromDisk
         id: column
         tracks: page.tracks
-        context: { "album": { "id": page.albumId } }
+        context: page.context
+        groupDiscs: true
         numbered: true
         showsAlbum: false
+    }
+
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        visible: page.loaded && !page.broken && !page.tracks.length
+        icon: "album"
+        title: Api.t(Store.offlineReads ? "library_empty_offline" : "no_tracks_found")
+        actionLabel: Api.t("update_retry")
+        onAction: page.load()
     }
 
     PluginPanels {

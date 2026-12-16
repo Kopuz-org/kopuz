@@ -43,7 +43,18 @@ ScrollPage {
         target: Store
         function onPlaylistsLoadedChanged() { page.load() }
     }
-    Component.onCompleted: load()
+    property bool refreshed: false
+    readonly property bool canRefresh: !!Store.capabilities.sync && !Store.offlineReads && !!playlistId
+    onCanRefreshChanged: if (canRefresh && !refreshed) refresh()
+    function refresh() {
+        refreshed = true
+        Api.call("RefreshPlaylist", { id: playlistId }, () => Store.loadPlaylists())
+    }
+    Component.onCompleted: {
+        load()
+        if (canRefresh && !refreshed)
+            refresh()
+    }
 
     function load() {
         const mine = ++serial
@@ -100,6 +111,8 @@ ScrollPage {
         artwork: page.playlist && page.playlist.artwork ? page.playlist.artwork : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         icon: "playlist"
         kicker: Api.t("pinned_playlist")
+        pickCover: page.editable ? () => Nav.pickArtwork({ playlist: page.playlistId }) : null
+        coverMenu: page.playlist ? () => Nav.playlistMenu(page.playlist) : null
         title: page.playlist ? page.playlist.name : page.title
         detail: [page.tracks.length > 0 ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
             .filter(part => !!part).join("  ·  ")
@@ -124,6 +137,7 @@ ScrollPage {
             kind: "outlined"
             onClicked: Store.play({ playlistRadio: { id: page.playlistId } })
         }
+        DownloadToggle { tracks: page.tracks }
         IconButton {
             visible: page.tracks.length > 0
             icon: "check"
@@ -184,6 +198,8 @@ ScrollPage {
         Layout.topMargin: 24
         visible: page.loaded && page.failure === "" && !!page.playlist && page.tracks.length === 0
         icon: "playlist"
+        actionLabel: page.canRefresh ? Api.t("refresh") : ""
+        onAction: page.refresh()
         title: page.unavailable > 0 ? qsTr("These songs aren't in your library yet") : Api.t("playlist_empty")
         detail: page.unavailable > 0 ? qsTr("They show up once the library has synced.") : page.editable ? qsTr("Add songs to it from anywhere in the library.") : ""
     }

@@ -9,6 +9,10 @@ Item {
     property string title
     property string subtitle
     property string detail
+    property var pickCover: null
+    property var coverMenu: null
+    property var openSubtitle: null
+    property string coverTip: Api.t("choose_image")
     property bool round: false
     property string icon: "album"
     default property alias actions: buttons.data
@@ -71,6 +75,32 @@ Item {
             hq: true
             icon: hero.icon
             radius: hero.round ? 116 : Theme.rounding.large
+            StateLayer {
+                id: coverAction
+                objectName: "heroCover"
+                disabled: !hero.pickCover && !hero.coverMenu
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                radius: parent.radius
+                label: hero.pickCover ? hero.coverTip : hero.title
+                onActivated: {
+                    if (hero.pickCover)
+                        hero.pickCover()
+                    else
+                        menuRequested(width / 2, height / 2)
+                }
+                onClicked: mouse => {
+                    if (mouse.button === Qt.RightButton)
+                        menuRequested(mouse.x, mouse.y)
+                }
+                onMenuRequested: (x, y) => {
+                    if (hero.coverMenu)
+                        Nav.menu(hero.coverMenu(), coverAction, x, y)
+                }
+                Tooltip {
+                    text: hero.coverTip
+                    shown: !!hero.pickCover && (coverAction.containsMouse || coverAction.activeFocus)
+                }
+            }
         }
 
         ColumnLayout {
@@ -100,6 +130,15 @@ Item {
                 Layout.fillWidth: true
                 visible: hero.subtitle.length > 0
                 text: hero.subtitle
+                font.underline: subtitleAction.enabled && (subtitleAction.containsMouse || subtitleAction.activeFocus)
+                StateLayer {
+                    id: subtitleAction
+                    objectName: "artistLink"
+                    label: hero.subtitle
+                    disabled: !hero.openSubtitle
+                    role: Accessible.Link
+                    onActivated: hero.openSubtitle()
+                }
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.large
                 font.weight: Font.Medium

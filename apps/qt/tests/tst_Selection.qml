@@ -105,7 +105,7 @@ TestCase {
         const page = createTemporaryObject(data.page, test)
         verify(page)
         if (data.page === album)
-            page.tracks = songs
+            page.allTracks = songs
         else
             Api.waiting.filter(call => call.name === "GetTracksByKeys").pop().done({ items: songs })
         const action = findChild(page, "pickAll")
@@ -129,7 +129,7 @@ TestCase {
         const bar = createTemporaryObject(pill, test)
         waitForRendering(list)
         compare(Nav.listFocus, list.selection)
-        const row = list.children[2]
+        const row = list.children[2].trackRow
         verify(row.track)
         mouseClick(row, row.width / 2, row.height / 2)
         compare(list.current, 2)

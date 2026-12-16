@@ -1,0 +1,124 @@
+import QtQuick
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "Detail"
+    width: 1000
+    height: 720
+    visible: true
+    when: windowShown
+    readonly property var songs: [
+        { key: "a", discNumber: 1, offline: true },
+        { key: "b", discNumber: 2, cached: true },
+        { key: "c", discNumber: 2 }
+    ]
+    Component { id: album; AlbumPage { anchors.fill: parent; albumId: "first" } }
+    Component { id: rip; RipDialog { tracks: test.songs } }
+    Component { id: download; DownloadToggle { tracks: test.songs } }
+    Component { id: playlist; PlaylistPage { anchors.fill: parent; playlistId: "mix" } }
+    Component { id: list; TrackColumn { width: test.width; tracks: test.songs; context: ({ playlist: { id: "mix" } }) } }
+
+    function init() {
+        Store.playlists = [{ id: "mix", name: "My mix", trackKeys: [] }]
+        Store.activeSource = { id: "source" }
+        Store.capabilities = { sync: true, editTags: true, scanFolders: true }
+        Store.queueContext = {}
+        Store.network = {}
+        Nav.trail = []
+        Nav.depth = 1
+        Api.waiting = []
+    }
+
+    function test_album_data() {
+        return [{ tag: "kopuz" }, { tag: "material" }]
+    }
+    function test_album(data) {
+        Theme.forced = data.tag
+        const page = createTemporaryObject(album, test)
+        const record = { title: "Record", artist: "Band", artistKey: "band" }
+        Api.waiting.filter(item => item.name === "GetAlbum").pop().done({ album: record })
+        Api.waiting.pop().done({ albums: ["first", "second"].map(id => Object.assign({ id }, record)).concat([Object.assign({ id: "third", year: 2000 }, record)]) })
+        compare(page.albumIds, ["first", "second"])
+        const calls = Api.waiting.filter(item => item.name === "GetAlbumTracks")
+        calls[calls.length - 1].done({ items: songs.slice(1) })
+        calls[calls.length - 2].done({ items: [songs[0]] })
+        compare(page.tracks, songs)
+        verify(page.loaded)
+        verify(findChild(page, "heroCover").enabled)
+        findChild(page, "artistLink").activated()
+        compare(Nav.trail[0].properties.artistKey, "band")
+        Store.network = { offlineMode: "OFFLINE_MODE_REQUESTED" }
+        compare(page.tracks, songs.slice(0, 2))
+        page.play(false)
+        compare(Api.waiting.pop().request.context.tracks.keys, ["a", "b"])
+        Store.activeSource = { worksOffline: true }
+        compare(page.tracks, songs)
+        Store.capabilities = { artists: "ARTIST_PRESENTATION_REMOTE", albums: "ALBUM_PRESENTATION_REMOTE" }
+        Nav.openAlbum("remote", "Remote")
+        Nav.openArtist("artist", "Artist")
+        compare(Nav.trail.map(item => item.page), ["ArtistPage", "CatalogPage", "CatalogPage"])
+    }
+
+    function test_download() {
+        Store.capabilities = { downloads: true }
+        Store.downloads = new Set(["a"])
+        const toggle = createTemporaryObject(download, test)
+        toggle.clicked()
+        const call = Api.waiting.pop()
+        compare(call.name, "StartDownloads")
+        compare(call.request.keys, ["b", "c"])
+        call.done({})
+        Api.waiting.filter(item => item.name === "GetDownloads").pop().done({ keys: ["a", "b", "c"] })
+        verify(toggle.checked)
+        toggle.clicked()
+        compare(Api.waiting.slice(-3).map(item => item.request.key), ["a", "b", "c"])
+    }
+
+    function test_rip() {
+        const dialog = createTemporaryObject(rip, test)
+        dialog.output = "/tmp/music"
+        dialog.start()
+        const first = Api.waiting.pop()
+        compare(first.name, "RipAudio")
+        Store.handle({ jobFinished: { kind: "JOB_KIND_AUDIO_RIP", id: "1", ok: true } })
+        first.done({ jobId: "1" })
+        verify(!dialog.busy)
+        compare(dialog.outcome, Api.t("cd_rip_finished"))
+        dialog.start()
+        Api.waiting.pop().done({ jobId: "2" })
+        Store.handle({ jobProgress: { id: "2", total: 3, current: 1 } })
+        compare(dialog.progress.current, 1)
+        dialog.cancel()
+        compare(Api.waiting.pop().request.id, "2")
+        Store.handle({ jobFinished: { id: "2", ok: false } })
+        compare(dialog.outcome, Api.t("cd_rip_cancelled"))
+        verify(!dialog.busy)
+        dialog.start()
+        Api.waiting.pop().fail({ message: "Failed" })
+        verify(dialog.failed)
+        verify(!dialog.busy)
+    }
+
+    function test_playlist_data() { return test_album_data() }
+    function test_playlist(data) {
+        Theme.forced = data.tag
+        const page = createTemporaryObject(playlist, test)
+        verify(page.refreshed)
+        page.load()
+        compare(Api.waiting.filter(item => item.name === "RefreshPlaylist").length, 1)
+        const column = createTemporaryObject(list, test)
+        column.playAt(1)
+        compare(Api.waiting.pop().name, "SetQueue")
+        Store.queueContext = { playlist: { id: "mix" } }
+        column.playAt(2)
+        compare(Api.waiting.pop().request.jumpPhysical.index, 2)
+        Nav.open("PlaylistPage", { playlistId: "mix" })
+        Nav.depth = 2
+        Nav.deletePlaylist("mix")
+        Api.waiting.pop().done({})
+        compare(Nav.trail.length, 0)
+        compare(Nav.ahead.length, 0)
+    }
+}

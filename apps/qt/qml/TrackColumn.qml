@@ -5,6 +5,9 @@ ColumnLayout {
     id: column
     property var tracks: []
     property var context: null
+    property bool groupDiscs: false
+    readonly property bool multiDisc: groupDiscs && tracks.some(track => (track.discNumber || 1) !== (tracks[0].discNumber || 1))
+    readonly property bool samePlaylist: !!context?.playlist && Store.queueContext.playlist?.id === context.playlist.id
     property bool numbered: false
     property bool showsAlbum: true
     property var extraMenu: null
@@ -34,9 +37,9 @@ ColumnLayout {
     Accessible.role: Accessible.List
     Keys.onUpPressed: column.move(column.current - 1)
     Keys.onDownPressed: column.move(column.current + 1)
-    Keys.onReturnPressed: event => Nav.activateRow(rows.itemAt(column.current), event.modifiers)
-    Keys.onEnterPressed: event => Nav.activateRow(rows.itemAt(column.current), event.modifiers)
-    Keys.onMenuPressed: Nav.rowMenu(rows.itemAt(column.current))
+    Keys.onReturnPressed: event => Nav.activateRow(rows.itemAt(column.current)?.trackRow, event.modifiers)
+    Keys.onEnterPressed: event => Nav.activateRow(rows.itemAt(column.current)?.trackRow, event.modifiers)
+    Keys.onMenuPressed: Nav.rowMenu(rows.itemAt(column.current)?.trackRow)
     Keys.onPressed: event => {
         if (column.selection.handles(event)) {
             column.selection.key(event, column.current)
@@ -51,7 +54,7 @@ ColumnLayout {
         else if (event.key === Qt.Key_PageUp)
             column.move(column.current - 10)
         else if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
-            Nav.rowMenu(rows.itemAt(column.current))
+            Nav.rowMenu(rows.itemAt(column.current)?.trackRow)
         else
             return
         event.accepted = true
@@ -80,7 +83,9 @@ ColumnLayout {
     spacing: 0
 
     function playAt(index) {
-        if (column.context)
+        if (samePlaylist)
+            Api.call("EditQueue", { jumpPhysical: { index } })
+        else if (column.context)
             Store.play(column.context, index)
         else
             Store.playTracks(column.tracks, index)
@@ -89,24 +94,41 @@ ColumnLayout {
     Repeater {
         id: rows
         model: column.tracks
-        delegate: TrackRow {
-            id: row
+        delegate: ColumnLayout {
+            id: entry
             required property var modelData
             required property int index
+            property alias trackRow: row
             Layout.fillWidth: true
-            track: modelData
-            position: index
-            last: index === column.tracks.length - 1
-            numbered: column.numbered
-            showsAlbum: column.showsAlbum
-            selection: column.selection
-            keyed: column.activeFocus && column.current === index
-            onPlay: column.playAt(index)
-            onMenu: (x, y) => {
-                let entries = Nav.trackMenu(modelData, () => column.playAt(index), column.actions[index] || null)
-                if (column.extraMenu)
-                    entries = entries.concat([{ divider: true }], column.extraMenu(modelData, index))
-                Nav.menu(entries, row, x, y)
+            spacing: 0
+            RowLayout {
+                visible: column.multiDisc && (!entry.index || (column.tracks[entry.index - 1]?.discNumber || 1) !== (entry.modelData.discNumber || 1))
+                Layout.topMargin: Theme.spacing.large
+                Layout.bottomMargin: Theme.spacing.small
+                Icon { name: "album"; color: Theme.primary }
+                AppText {
+                    text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })
+                    font.pixelSize: Theme.font.larger
+                    font.weight: Font.DemiBold
+                }
+            }
+            TrackRow {
+                id: row
+                Layout.fillWidth: true
+                track: entry.modelData
+                position: entry.index
+                last: entry.index === column.tracks.length - 1
+                numbered: column.numbered
+                showsAlbum: column.showsAlbum
+                selection: column.selection
+                keyed: column.activeFocus && column.current === entry.index
+                onPlay: column.playAt(entry.index)
+                onMenu: (x, y) => {
+                    let entries = Nav.trackMenu(entry.modelData, () => column.playAt(entry.index), column.actions[entry.index] || null)
+                    if (column.extraMenu)
+                        entries = entries.concat([{ divider: true }], column.extraMenu(entry.modelData, entry.index))
+                    Nav.menu(entries, row, x, y)
+                }
             }
         }
     }

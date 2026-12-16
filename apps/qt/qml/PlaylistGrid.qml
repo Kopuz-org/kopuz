@@ -59,7 +59,10 @@ PagedGrid {
                 if (item.folder)
                     return Api.t("playlist_folder_count", { count: (item.playlistIds || []).length })
                 const detail = Api.t("playlist_track_count", { count: (item.trackKeys || []).length })
-                return Store.capabilities.folders ? detail : Api.t("server_playlist_detail", { detail })
+                const label = Store.capabilities.folders ? detail : Api.t("server_playlist_detail", { detail })
+                if (!Store.capabilities.downloads || !item.trackKeys?.length)
+                    return label
+                return item.trackKeys.every(key => Store.downloads.has(key)) ? label + " · " + Api.t("offline_mark") : label
             }
             artwork: cell.modelData.artwork || null
             icon: cell.modelData.folder ? "folder" : "playlist"

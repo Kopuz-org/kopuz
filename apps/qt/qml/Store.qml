@@ -31,6 +31,34 @@ Item {
     property var generations: ({})
     property var network: ({})
     property var jobs: ({})
+    signal jobFinished(var job)
+    readonly property bool offlineReads: offline && !!activeSource && !activeSource.worksOffline
+    property var downloads: new Set()
+    property var downloading: new Set()
+    property int downloadRead: 0
+
+    function refreshDownloads() {
+        const mine = ++downloadRead
+        if (!capabilities.downloads) {
+            downloads = new Set()
+            downloading = new Set()
+            return
+        }
+        Api.call("GetDownloads", {}, reply => {
+            if (mine === downloadRead)
+                downloads = new Set(reply.keys || [])
+        }, () => {})
+        Api.call("GetDownloadStatuses", {}, reply => {
+            if (mine === downloadRead)
+                downloading = new Set((reply.items || []).filter(item => item.state !== "DOWNLOAD_ITEM_FAILED").map(item => item.key))
+        }, () => {})
+    }
+    onCapabilitiesChanged: refreshDownloads()
+    Timer {
+        id: downloadRefresh
+        interval: 500
+        onTriggered: store.refreshDownloads()
+    }
     property var configView: ({})
     readonly property var config: configView.config || ({})
     property var update: ({})
@@ -114,6 +142,8 @@ Item {
                 queueRevision = event.queueChanged.rev
         } else if (event.libraryInvalidated) {
             bump([event.libraryInvalidated.table])
+            if (capabilities.downloads && event.libraryInvalidated.table === "TABLE_TRACKS" && !downloadRefresh.running)
+                downloadRefresh.start()
             if (event.libraryInvalidated.table === "TABLE_FAVORITES")
                 loadFavorites()
             else if (event.libraryInvalidated.table === "TABLE_PLAYLISTS")
@@ -132,6 +162,9 @@ Item {
             delete next[event.jobFinished.id]
             jobs = next
             const job = event.jobFinished
+            jobFinished(job)
+            if (job.kind === "JOB_KIND_DOWNLOAD")
+                refreshDownloads()
             const kind = UiPrefs.jobKinds.find(item => item.id === job.kind)
             if (kind && !job.automatic && !UiPrefs.values.mutedJobs.includes(job.kind))
                 raise((job.ok ? qsTr("%1 finished") : qsTr("%1 failed")).arg(kind.label), job.ok ? "NOTICE_LEVEL_INFO" : "NOTICE_LEVEL_ERROR")

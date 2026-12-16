@@ -112,6 +112,9 @@ ScrollPage {
         round: true
         icon: "person"
         kicker: Api.t("artist")
+        coverTip: Api.t("change_photo")
+        pickCover: Store.capabilities.editTags ? () => Nav.pickArtwork({ artistKey: page.artistKey }) : null
+        coverMenu: () => Nav.artistMenu({ key: page.artistKey, name: page.info ? page.info.name : page.name })
         title: page.info ? page.info.name : page.name
         detail: page.info ? [page.info.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), page.info.albumCount) : "",
             page.info.trackCount ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.info.trackCount) : ""].filter(part => !!part).join("  ·  ") : ""
