@@ -116,6 +116,14 @@ private struct BarZones: Layout {
         return CGSize(width: width, height: PlayerBar.height)
     }
 
+    // The bar sits in a bottom-aligned overlay. Without these, SwiftUI answers that alignment
+    // query by placing every zone, so each page layout placed the bar twice.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? { nil }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 3 else { return }
         let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
