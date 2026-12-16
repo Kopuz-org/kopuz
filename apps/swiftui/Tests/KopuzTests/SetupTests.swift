@@ -44,3 +44,25 @@ import Testing
     #expect(answers["key"].isEmpty)
     #expect(answers["folders"].isEmpty)
 }
+
+@Test @MainActor func reconnectDoesNotRestartSetupOrLoseTheSourceToUndo() {
+    let setup = Setup()
+    setup.restore([])
+    let run = setup.run
+    setup.step = .music
+    setup.added = "added"
+    setup.previous = "previous"
+    setup.originalIDs = ["previous"]
+    setup.restore([])
+    #expect(setup.run == run)
+    #expect(setup.step == .music)
+    #expect(setup.added == "added")
+    #expect(setup.previous == "previous")
+    #expect(!setup.originalIDs.contains("added"))
+    setup.restore([.with { $0.key = "setup_complete"; $0.value = "true" }])
+    #expect(setup.run == nil)
+    setup.restore([])
+    #expect(setup.run != run)
+    #expect(setup.step == .language)
+    #expect(setup.added == nil)
+}

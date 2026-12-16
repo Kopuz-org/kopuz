@@ -7,6 +7,7 @@ struct SourcesSettings: View {
     private var daemon: Daemon { .shared }
     @State private var selection: String?
     @State private var adding = false
+    @State private var removal: Source?
     @State private var connecting: String?
     @State private var login: Source?
 
@@ -27,7 +28,7 @@ struct SourcesSettings: View {
             .listStyle(.bordered)
             .alternatingRowBackgrounds()
             .frame(height: 200)
-            HStack(spacing: 0) {
+            ControlGroup {
                 Button {
                     adding = true
                 } label: {
@@ -35,16 +36,15 @@ struct SourcesSettings: View {
                 }
                 .help(Strings.label("mac_add_a_source", "Add a source"))
                 Button {
-                    if let source = selected { remove(source) }
+                    removal = selected
                 } label: {
                     Image(systemName: "minus").frame(width: 24, height: 20)
                 }
                 .help(fluent("mac_remove_the_selected_source"))
                 .disabled(selected?.permanent ?? true)
             }
-            .buttonStyle(.borderless)
-            .padding(4)
-            .glassCapsule()
+            .controlGroupStyle(.navigation)
+            .fixedSize()
             .padding(.top, 4)
             Divider().padding(.vertical, 10)
             if let source = selected {
@@ -57,6 +57,14 @@ struct SourcesSettings: View {
         }
         .padding(20)
         .frame(minHeight: 560)
+        .confirmationDialog(fluent("mac_remove_named_arg1_question", ["v1": removal?.name ?? ""]),
+                            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+                            titleVisibility: .visible, presenting: removal) { source in
+            Button(fluent("remove"), role: .destructive) { remove(source) }
+            Button(fluent("cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(fluent("mac_its_library_goes_with_it_music"))
+        }
         .sheet(item: $login) { SourceSignIn(source: $0) }
         .sheet(isPresented: $adding) {
             AddSourceSheet { id in selection = id }
@@ -82,13 +90,6 @@ struct SourcesSettings: View {
     }
 
     private func remove(_ source: Source) {
-        let alert = NSAlert()
-        alert.messageText = fluent("mac_remove_named_arg1_question", ["v1": source.name])
-        alert.informativeText = fluent("mac_its_library_goes_with_it_music")
-        alert.addButton(withTitle: fluent("remove"))
-        alert.addButton(withTitle: fluent("cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             _ = await daemon.perform { try await $0.deleteSource(.with { $0.id = source.id }) }
             await daemon.loadSources()
@@ -134,7 +135,8 @@ struct SourceStateBadge: View {
         Label(title, systemImage: symbol)
             .labelStyle(.iconOnly)
             .font(.system(size: 12))
-            .foregroundStyle(color)
+            .foregroundStyle(state == .online ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .symbolEffect(.pulse, isActive: state == .checking)
             .help(title)
     }
 
@@ -158,15 +160,7 @@ struct SourceStateBadge: View {
         }
     }
 
-    var color: Color {
-        switch state {
-        case .online: .green
-        case .checking: .yellow
-        case .authExpired: .orange
-        case .offline: .red
-        default: .secondary
-        }
-    }
+
 }
 
 /// One source: use it, sign in or out, and its own settings as the daemon lists them.
@@ -247,7 +241,9 @@ private struct SourceDetail: View {
         }
         .scrollContentBackground(.hidden)
         .task {
-            browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+            guard let api = daemon.api else { return }
+            do { browserAvailable = try await api.canOpenBrowser(.init()).available }
+            catch { if !Task.isCancelled { daemon.raise(.failure(error)) } }
         }
         .sheet(isPresented: $signingIn) { SourceSignIn(source: source) }
     }
@@ -394,6 +390,7 @@ struct AddSourceSheet: View {
     @State private var busy = false
     @State private var error: String?
 
+    @State private var authentication: Task<Void, Never>?
     @State private var passwordSource: Source?
     @State private var linkedOffer: SourceOffer?
 
@@ -408,13 +405,13 @@ struct AddSourceSheet: View {
     private var setup: some View {
         VStack(spacing: 0) {
             if let service {
-                form(service)
+                form(service).disabled(busy)
             } else {
                 Text(fluent("mac_add_a_source")).font(.title2.bold()).padding(.top, 18)
                 SourcePicker(choose: choose)
             }
             HStack {
-                if service != nil, initialService == nil {
+                if service != nil, initialService == nil, !busy {
                     Button(fluent("go_back")) {
                         service = nil
                         error = nil
@@ -439,7 +436,8 @@ struct AddSourceSheet: View {
             .padding(16)
         }
         .frame(width: 520, height: 540)
-        .disabled(busy)
+        .disabled(busy && authentication == nil)
+        .onDisappear { authentication?.cancel() }
         .interactiveDismissDisabled(busy)
         .confirmationDialog(fluent("mac_add_this_source_anyway_question"), isPresented: $confirm, titleVisibility: .visible) {
             Button(fluent("mac_add_anyway")) { submit(profile: selectedProfile, confirmed: true) }
@@ -497,13 +495,18 @@ struct AddSourceSheet: View {
             }
         }
         .task {
-            browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
+            guard let api = daemon.api else { return }
+            do { browserAvailable = try await api.canOpenBrowser(.init()).available }
+            catch { if !Task.isCancelled { daemon.raise(.failure(error)) } }
         }
         .task(id: signIn) {
             profiles = []
             guard signIn == .browser else { return }
-            let found = try? await daemon.api?.getBrowserSessions(.with { $0.service = service.id })
-            if !Task.isCancelled { profiles = found?.sessions ?? [] }
+            guard let api = daemon.api else { return }
+            do {
+                let found = try await api.getBrowserSessions(.with { $0.service = service.id })
+                if !Task.isCancelled { profiles = found.sessions }
+            } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
         }
         .task(id: draft) {
             try? await Task.sleep(for: .milliseconds(250))
@@ -587,11 +590,16 @@ struct AddSourceSheet: View {
                 let source = try await api.upsertSource(draft)
                 remember?(draft)
                 if check.signIn == .browser {
-                    if let profile {
-                        _ = await daemon.perform { try await $0.importBrowserSession(.with { $0.id = source.id; $0.session = profile }) }
-                    } else {
-                        _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
+                    let task = Task {
+                        if let profile {
+                            _ = await daemon.perform { try await $0.importBrowserSession(.with { $0.id = source.id; $0.session = profile }) }
+                        } else {
+                            _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
+                        }
                     }
+                    authentication = task
+                    await task.value
+                    authentication = nil
                 }
                 await daemon.loadSources()
                 if offer == nil, initialService == nil, daemon.activeSource == nil { daemon.selectSource(source.id) }

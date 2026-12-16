@@ -9,6 +9,24 @@ final class Setup {
     private(set) var saving = false
     private(set) var error: String?
     private var revision = 0
+    var step: SetupStep = .language
+    var added: String?
+    var previous: String?
+    var originalIDs = Set<String>()
+
+    private func start(firstRun: Bool) {
+        self.firstRun = firstRun
+        step = .language
+        added = nil
+        previous = nil
+        originalIDs = []
+        run = UUID()
+    }
+
+    func restore(_ prefs: [Kopuz_V1_FrontendPref]) {
+        if Self.complete(prefs) { run = nil }
+        else if run == nil { start(firstRun: !prefs.contains { $0.key == "setup_complete" }) }
+    }
 
     static func complete(_ prefs: [Kopuz_V1_FrontendPref]) -> Bool {
         prefs.first { $0.key == "setup_complete" }?.value.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
@@ -19,11 +37,7 @@ final class Setup {
         guard let api = Daemon.shared.api,
               let list = try? await api.getFrontendPrefs(.with { $0.frontend = Pins.frontend }),
               !Task.isCancelled, version == revision, !saving else { return }
-        if Self.complete(list.prefs) { run = nil }
-        else if run == nil {
-            firstRun = !list.prefs.contains { $0.key == "setup_complete" }
-            run = UUID()
-        }
+        restore(list.prefs)
     }
 
     func write(complete: Bool) async -> Bool {
@@ -37,12 +51,12 @@ final class Setup {
                 $0.frontend = Pins.frontend
                 $0.entries = [.with { $0.key = "setup_complete"; $0.value = String(complete) }]
             })
-            firstRun = false
-            run = complete ? nil : UUID()
+            if complete { run = nil }
+            else { start(firstRun: false) }
             return true
         } catch {
             self.error = Daemon.describe(error)
-            Daemon.shared.raise(.init(level: .error, text: Daemon.describe(error)))
+            Daemon.shared.raise(.failure(error))
             return false
         }
     }
@@ -71,12 +85,17 @@ struct SetupGate: ViewModifier {
     func body(content: Content) -> some View {
         let daemon = Daemon.shared
         Group {
-            if let run = Setup.shared.run, daemon.connected {
-                SetupGuide().id(run)
+            if let run = Setup.shared.run {
+                SetupGuide()
+                    .id(run)
+                    .disabled(!daemon.connected)
                     .modifier(AppAppearance())
                     .background(LibraryWindowReader())
                     .overlay(alignment: .top) {
-                        if let notice = daemon.notices.visible.last {
+                        if !daemon.connected {
+                            ProgressView(fluent("mac_connecting_to_kopuz") + "…")
+                                .padding().background(.regularMaterial, in: .rect(cornerRadius: 12))
+                        } else if let notice = daemon.notices.visible.last {
                             NoticeToast(notice: notice).padding()
                         }
                     }
@@ -126,13 +145,14 @@ private struct SetupGuide: View {
     private var setup: Setup { .shared }
     private var prefs: Preferences { .shared }
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var step = SetupStep.language
+    private var step: SetupStep {
+        get { setup.step }
+        nonmutating set { setup.step = newValue }
+    }
+    private var added: String? { setup.added }
     @State private var service: Kopuz_V1_ServiceInfo?
     @State private var form: Kopuz_V1_ServiceInfo?
     @State private var draft: Kopuz_V1_SourceDraft?
-    @State private var previous: String?
-    @State private var originalIDs = Set<String>()
-    @State private var added: String?
     @State private var login: Source?
     @State private var slow = false
     @State private var scanning = false
@@ -157,7 +177,7 @@ private struct SetupGuide: View {
     }
 
     var body: some View {
-        HStack(spacing: 40) {
+        HStack(alignment: .top, spacing: 40) {
             VStack(alignment: .leading, spacing: 22) {
                 ForEach(SetupStep.allCases.dropLast(), id: \.self) { item in
                     Label {
@@ -178,7 +198,7 @@ private struct SetupGuide: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($headingFocused)
                 page
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .id(step)
                     .transition(.opacity)
                 if let error = setup.error ?? failure {
@@ -209,7 +229,7 @@ private struct SetupGuide: View {
                 saved.secrets = []
                 draft = saved
             }) { id in
-                added = id
+                setup.added = id
                 pass += 1
             }
         }
@@ -224,7 +244,13 @@ private struct SetupGuide: View {
                 prefs.editAll([.coverArtBackground(true), .coverArtBlur(40)])
             }
         }
-        .task(id: pass) {
+        .task(id: daemon.connected ? pass : nil) {
+            guard daemon.connected else { return }
+            busy = false
+            if scanning && !filling && failure == nil {
+                await counts()
+                return
+            }
             guard let added else { return }
             slow = false
             await connect(added)
@@ -266,8 +292,8 @@ private struct SetupGuide: View {
                 else { connection(added) }
             } else {
                 SourcePicker { chosen in
-                    previous = daemon.activeSource?.id
-                    originalIDs = Set(daemon.sources.map(\.id))
+                    setup.previous = daemon.activeSource?.id
+                    setup.originalIDs = Set(daemon.sources.map(\.id))
                     service = chosen
                     draft = nil
                     form = chosen
@@ -311,17 +337,17 @@ private struct SetupGuide: View {
                 if slow || source.state == .offline || failure != nil {
                     HStack {
                         if !source.detail.isEmpty { Button(fluent("edit_url") + "…", action: back) }
-                        Button(fluent("retry")) { pass += 1 }
+                        Button(fluent("retry")) { scanning = false; pass += 1 }
                     }
                 }
             } else if failure != nil {
-                Button(fluent("retry")) { pass += 1 }
+                Button(fluent("retry")) { scanning = false; pass += 1 }
             } else { ProgressView(fluent("mac_connecting") + "…") }
         }
     }
 
     private var result: some View {
-        VStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             if step == .ready {
                 Image(systemName: failure == nil ? "checkmark.circle" : "exclamationmark.triangle")
                     .font(.system(size: 44)).foregroundStyle(.secondary)
@@ -335,7 +361,7 @@ private struct SetupGuide: View {
                 if let summary { Text(summary) }
                 else if added == nil { Text(fluent("mac_no_source_added")) }
                 if failure != nil {
-                    Button(fluent("retry")) { pass += 1 }
+                    Button(fluent("retry")) { scanning = false; pass += 1 }
                 } else if tracks == 0, selected?.capabilities.scanFolders == true {
                     Text(fluent("mac_no_music_was_found_in_these_folders"))
                     Button(fluent("mac_add_another_folder") + "…", action: back)
@@ -370,14 +396,14 @@ private struct SetupGuide: View {
         Task {
             defer { busy = false }
             do {
-                if let previous, previous != added {
+                if let previous = setup.previous, previous != added {
                     guard await daemon.activateSource(previous) else { failure = fluent("mac_couldn_t_restore_your_previous_source"); return }
                 }
-                if !originalIDs.contains(added) {
+                if !setup.originalIDs.contains(added) {
                     _ = try await api.deleteSource(.with { $0.id = added })
                     daemon.raise(.init(level: .info, text: fluent("mac_removed_the_source_added_during_setup")))
                 }
-                self.added = nil
+                setup.added = nil
                 scanning = false
                 filling = false
                 failure = nil
@@ -526,7 +552,7 @@ private struct SetupPlayback: View {
                 )) {
                     let values = [1, 2, 5, 10, 20, 50].map { UInt64($0) << 30 }
                     ForEach(Set(values + [config.offlineCacheMaxBytes]).sorted(), id: \.self) { bytes in
-                        Text(Int64(clamping: bytes).formatted(.byteCount(style: .file).locale(Strings.locale))).tag(bytes)
+                        Text(Int64(clamping: bytes).formatted(.byteCount(style: .binary).locale(Strings.locale))).tag(bytes)
                     }
                 }.setting(.offlineCacheMaxBytes)
             }

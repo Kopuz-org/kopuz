@@ -116,7 +116,9 @@ extension Source {
 struct SourceSignIn: View {
     let source: Source
     @Environment(\.dismiss) private var dismiss
-    @State private var busy = false
+    @State private var authentication: Task<Void, Never>?
+    @State private var attempt = 0
+    private var busy: Bool { authentication != nil }
     @State private var error: String?
     @State private var profiles: [Kopuz_V1_BrowserSession]?
     @State private var browserAvailable = false
@@ -130,9 +132,11 @@ struct SourceSignIn: View {
                 if let profiles {
                     if !profiles.isEmpty {
                         Text(fluent("mac_use_an_existing_browser_profile")).foregroundStyle(.secondary)
-                        BrowserProfilePicker(profiles: profiles, choose: authenticate)
+                        BrowserProfilePicker(profiles: profiles, choose: authenticate).disabled(busy)
                     }
                     if !browserAvailable { Text(fluent("mac_kopuz_can_t_open_a_browser_on_this_device")) }
+                } else if error != nil {
+                    Button(fluent("retry")) { attempt += 1 }
                 } else {
                     ProgressView(fluent("mac_checking_sign_in_options") + "…")
                 }
@@ -140,35 +144,41 @@ struct SourceSignIn: View {
                 HStack {
                     if busy { ProgressView(fluent("mac_waiting_for_sign_in") + "…").controlSize(.small) }
                     Spacer()
-                    Button(fluent("cancel"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(fluent("mac_sign_in_with_browser") + "…") { authenticate(nil) }.disabled(!browserAvailable)
+                    Button(fluent("cancel"), role: .cancel) { authentication?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(fluent("mac_sign_in_with_browser") + "…") { authenticate(nil) }.disabled(!browserAvailable || busy)
                 }
             }
-            .disabled(busy)
+            .onDisappear { authentication?.cancel() }
             .padding(24)
             .frame(width: 440)
-            .task {
-                let api = Daemon.shared.api
-                browserAvailable = (try? await api?.canOpenBrowser(.init()).available) ?? false
-                profiles = (try? await api?.getBrowserSessions(.with { $0.service = source.service.id }).sessions) ?? []
+            .task(id: attempt) {
+                error = nil
+                guard let api = Daemon.shared.api else { error = fluent("daemon_unreachable"); return }
+                do {
+                    browserAvailable = try await api.canOpenBrowser(.init()).available
+                    profiles = try await api.getBrowserSessions(.with { $0.service = source.service.id }).sessions
+                } catch {
+                    if !Task.isCancelled { self.error = Daemon.describe(error) }
+                }
             }
         }
     }
 
     private func authenticate(_ profile: String?) {
         guard !busy, let api = Daemon.shared.api else { return }
-        busy = true
-        Task {
-            defer { busy = false }
+        error = nil
+        authentication = Task {
+            defer { authentication = nil }
             do {
                 if let profile {
                     _ = try await api.importBrowserSession(.with { $0.id = source.id; $0.session = profile })
                 } else {
                     _ = try await api.authenticateSource(.with { $0.id = source.id })
                 }
+                guard !Task.isCancelled else { return }
                 await Daemon.shared.loadSources()
                 dismiss()
-            } catch { self.error = Daemon.describe(error) }
+            } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
         }
     }
 }
