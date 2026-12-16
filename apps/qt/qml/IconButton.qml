@@ -17,6 +17,7 @@ Item {
     readonly property bool focused: area.activeFocus
     property bool focusable: true
     readonly property bool dot: !Theme.material && toggle && checked
+    property color filledColor: Theme.primary
     property color iconColor: {
         if (connected)
             return checked ? Theme.m3onPrimary : Theme.m3onSurface
@@ -52,7 +53,7 @@ Item {
             if (button.connected)
                 return button.checked ? Theme.primary : Theme.surfaceContainerHighest
             if (button.kind === "filled")
-                return button.toggle && !button.checked ? Theme.surfaceContainerHighest : Theme.primary
+                return button.toggle && !button.checked ? Theme.surfaceContainerHighest : button.filledColor
             if (button.kind === "tonal")
                 return button.toggle && button.checked ? Theme.secondary : Theme.secondaryContainer
             return button.toggle && button.checked && Theme.material ? Theme.secondaryContainer : "transparent"

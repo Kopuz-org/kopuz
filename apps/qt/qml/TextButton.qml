@@ -8,6 +8,7 @@ Item {
     property string kind: "filled"
     property bool disabled: false
     property real height_: Theme.material ? 40 : 36
+    property color filledColor: Theme.material ? Theme.primary : Theme.m3onSurface
     property color textColor: "transparent"
     readonly property color content: {
         if (textColor.a > 0)
@@ -29,8 +30,8 @@ Item {
         radius: Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
         color: {
             if (!Theme.material)
-                return button.kind === "filled" ? Theme.m3onSurface : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
-            return button.kind === "filled" ? Theme.primary : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
+                return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
+            return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
         }
         border.width: button.kind === "outlined" ? 1 : 0
         border.color: Theme.material ? Theme.outlineVariant : Theme.alpha(Theme.m3onSurface, 0.18)

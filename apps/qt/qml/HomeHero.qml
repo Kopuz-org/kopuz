@@ -11,6 +11,8 @@ Item {
     readonly property bool liked: tracks.length > 0 && tracks.every(track => Store.isFavorite(track.key))
     readonly property bool compact: width < Theme.font.normal * 34
     readonly property color ink: Theme.readable(Theme.m3onSurface, Theme.scrim, 18)
+    readonly property color playFill: Theme.material ? Theme.readable(Theme.primary, Theme.scrim, 3) : ink
+    readonly property color playInk: Theme.readable(Theme.material ? Theme.m3onPrimary : Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
     Layout.fillWidth: true
     Layout.leftMargin: Theme.spacing.extraLarge
@@ -27,11 +29,17 @@ Item {
         const target = !liked
         Store.setFavorites(tracks.map(track => track.key), target)
     }
-    function menu(x, y) {
-        if (album) Nav.menu(Nav.albumMenu(album), hero, x, y)
+    function menu(x, y, onArtwork = false) {
+        if (album) Nav.menu(Nav.albumMenu(album).concat(onArtwork && artwork.ready ? Nav.imageMenu(album.artwork) : []), hero, x, y)
     }
 
+    PaneCorners {
+        radius: GraphicsInfo.api === GraphicsInfo.Software ? Theme.rounding.large : 0
+        fill: Theme.surface
+    }
     Cover {
+        id: artwork
+        objectName: "heroCover"
         anchors.fill: parent
         artwork: hero.album?.artwork || null
         hq: true
@@ -52,7 +60,7 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             color: hero.ink
             onActivated: Nav.openAlbum(hero.albumId, hero.album.title)
-            onClicked: mouse => { if (mouse.button === Qt.RightButton) hero.menu(mouse.x, mouse.y) }
+            onClicked: mouse => { if (mouse.button === Qt.RightButton) hero.menu(mouse.x, mouse.y, true) }
             onMenuRequested: (x, y) => hero.menu(x, y)
         }
     }
@@ -89,12 +97,18 @@ Item {
             visible: !!hero.album
             spacing: Theme.spacing.normal
             TextButton {
+                objectName: "heroPlay"
+                filledColor: hero.playFill
+                textColor: hero.playInk
                 visible: !hero.compact
                 icon: "play"
                 text: Api.t("start_listening")
                 onClicked: Store.play({ album: { id: hero.albumId } }, 0)
             }
             IconButton {
+                objectName: "heroCompactPlay"
+                filledColor: hero.playFill
+                iconColor: hero.playInk
                 visible: hero.compact
                 icon: "play"
                 kind: "filled"

@@ -48,6 +48,33 @@ TestCase {
         last("GetStats").done({ listenCounts: { u: 7, v: 5, w: 10 } })
         last("GetArtists").done({ artists: [] })
     }
+    Component { id: hero; HomeHero { width: 720; height: 300; album: test.albums[0] } }
+    function test_heroContrast_data() {
+        return ["kopuz","material"].reduce((rows, style) => rows.concat(["light","dark"].map(mode =>
+            ({tag:style + mode, style, mode}))), [])
+    }
+    function test_heroContrast(data) {
+        Theme.forced = data.style
+        UiPrefs.values = Object.assign({}, UiPrefs.values, {appearance:data.mode, themeSource:"desktop"})
+        const banner = createTemporaryObject(hero, test)
+        const button = findChild(banner,"heroPlay")
+        verify(Theme.contrast(button.filledColor, Theme.scrim) >= 3)
+        verify(Theme.contrast(button.content, button.filledColor) >= 4.5)
+        banner.width = 340
+        const compact = findChild(banner,"heroCompactPlay")
+        verify(compact.visible)
+        verify(Theme.contrast(compact.iconColor, compact.filledColor) >= 4.5)
+        const cover = findChild(banner,"heroCover")
+        if (cover.software) {
+            cover.source = Qt.resolvedUrl("../assets/logo.png")
+            tryCompare(cover, "ready", true)
+            waitForRendering(banner)
+            const frame = grabImage(banner)
+            for (const x of [0, frame.width - 1])
+                for (const y of [0, frame.height - 1])
+                    compare(frame.pixel(x,y), Theme.surface)
+        }
+    }
     function test_browse_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
     function test_browse(data) {
         Theme.forced = data.tag
