@@ -22,6 +22,7 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
 
     Rectangle {
+        visible: !(Desktop.gnome && bar.dragWindow)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: bar.parent ? bar.width - bar.parent.width : 0

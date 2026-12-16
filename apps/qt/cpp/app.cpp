@@ -97,11 +97,9 @@ public:
     void prepareWindow() const
     {
 #ifdef Q_OS_LINUX
-        if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
-            QIcon::setFallbackThemeName(QStringLiteral("Adwaita"));
-            if (QApplication::platformName().startsWith("wayland"))
-                QQuickWindow::setDefaultAlphaBuffer(true);
-        }
+        if (session.split(':').contains("GNOME", Qt::CaseInsensitive)
+            && QApplication::platformName().startsWith("wayland"))
+            QQuickWindow::setDefaultAlphaBuffer(true);
 #endif
     }
 

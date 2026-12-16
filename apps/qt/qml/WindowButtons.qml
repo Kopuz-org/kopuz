@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtCore
 
 RowLayout {
     id: group
@@ -25,10 +26,21 @@ RowLayout {
             display: AbstractButton.IconOnly
             text: modelData === "close" ? qsTr("Close") : modelData === "minimize" ? qsTr("Minimize")
                 : restore ? qsTr("Restore") : qsTr("Maximize")
-            icon.name: "window-" + (restore ? "restore" : modelData) + "-symbolic"
+            // The gtk3 platform theme can return an empty icon for a symbolic name.
+            readonly property string symbol: "window-" + (restore ? "restore" : modelData) + "-symbolic"
+            icon.source: Desktop.gnome ? StandardPaths.locate(StandardPaths.GenericDataLocation,
+                "icons/Adwaita/symbolic/ui/" + symbol + ".svg", StandardPaths.LocateFile) : ""
             icon.width: 16
             icon.height: 16
             icon.color: Theme.m3onSurface
+            Icon {
+                objectName: "windowFallback"
+                anchors.centerIn: parent
+                visible: !control.icon.source.toString()
+                size: 16
+                name: control.modelData === "close" ? "close" : control.modelData === "minimize" ? "remove"
+                    : control.restore ? "unfold" : "open_full"
+            }
             padding: 0
             ToolTip.text: text
             ToolTip.visible: hovered

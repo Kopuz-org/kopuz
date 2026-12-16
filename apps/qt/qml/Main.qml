@@ -10,15 +10,17 @@ ApplicationWindow {
     id: window
     property var desktopHints: ({})
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
-    readonly property int shadowMargin: Desktop.gnome && customTitle && !compactWindow.active
-        && Qt.platform.pluginName.startsWith("wayland") && visibility === Window.Windowed ? 24 : 0
+    readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
+    readonly property bool transparentFrame: Desktop.gnome && wayland && Desktop.titlebar === "custom"
+    readonly property int shadowMargin: transparentFrame && !compactWindow.active && visibility === Window.Windowed ? 24 : 0
     readonly property int inputInset: Math.max(0, shadowMargin - 6)
     width: 1280 + 2 * shadowMargin
     height: 820 + 2 * shadowMargin
     minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760 + 2 * shadowMargin
     minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560 + 2 * shadowMargin
     visible: true
-    color: shadowMargin ? "transparent" : Theme.chrome
+    // Keep the alpha surface across maximize, or Mutter occludes the wallpaper on restore.
+    color: transparentFrame ? "transparent" : Theme.chrome
     palette.window: Theme.chrome
     palette.windowText: Theme.m3onSurface
     palette.base: Theme.surface
@@ -51,6 +53,22 @@ ApplicationWindow {
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
+
+    // Qt 6.8 leaves KWin's server frame attached when only the window flags change.
+    Connections {
+        target: Desktop
+        function onTitlebarChanged() {
+            if (window.wayland && Desktop.plasma && window.visible)
+                Qt.callLater(window.remapFrame)
+        }
+    }
+    function remapFrame() {
+        if (visibility === Window.Windowed || visibility === Window.Maximized) {
+            const state = visibility
+            hide()
+            visibility = state
+        }
+    }
 
     StageWindow { id: stage; hostScreen: window.screen }
     Loader {
