@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
@@ -47,11 +48,13 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -88,7 +91,10 @@ fun PlaylistPicker(
 ) {
     var naming by remember { mutableStateOf(false) }
     if (naming && onNew != null) {
-        NameDialog(t("add_playlist"), "", t("create"), onDismiss) { onNew(it) }
+        NameDialog(t("add_playlist"), "", t("create"), { naming = false }) {
+            naming = false
+            onNew(it)
+        }
         return
     }
     AlertDialog(
@@ -136,14 +142,15 @@ fun PlaylistScreen(
     val capabilities by viewModel.capabilities.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val editable = capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE
-    val rows = if (editable) {
-        actions.copy(
-            removeAt = { viewModel.removeFromPlaylist(playlist, it) },
-            move = { from, to -> viewModel.playlistCommand { reorderPlaylist(playlist.id, from, to) } },
-        )
-    } else {
-        actions
-    }
+    val reorderable = capabilities.playlists == PlaylistCapability.PLAYLIST_CAPABILITY_REORDER
+    val rows = actions.copy(
+        removeAt = if (editable) { { viewModel.removeFromPlaylist(playlist, it) } } else actions.removeAt,
+        move = if (reorderable) {
+            { from, to -> viewModel.playlistCommand { reorderPlaylist(playlist.id, from, to) } }
+        } else {
+            actions.move
+        },
+    )
     DetailScreen(
         title = playlist.name,
         subtitle = null,
@@ -189,7 +196,7 @@ fun PlaylistScreen(
         },
     )
     when (dialog) {
-        "edit" -> EditPlaylistDialog(playlist, capabilities.playlistDetails, { dialog = null }) { name, description, privacy ->
+        "edit" -> EditPlaylistDialog(viewModel, playlist, capabilities.playlistDetails, { dialog = null }) { name, description, privacy ->
             dialog = null
             viewModel.playlistCommand { editPlaylist(playlist.id, name, description, privacy) }
         }
@@ -207,39 +214,61 @@ fun PlaylistScreen(
 
 @Composable
 private fun EditPlaylistDialog(
+    viewModel: KopuzViewModel,
     playlist: PlaylistInfo,
     details: Boolean,
     onDismiss: () -> Unit,
     onSave: (String, String?, K.PlaylistPrivacy?) -> Unit,
 ) {
+    val loaded by produceState(!details to null as K.CatalogDetail?, playlist.id, details) {
+        value = true to if (details) {
+            viewModel.fetch { catalogDetail(K.CatalogItemKind.CATALOG_ITEM_PLAYLIST, playlist.id) }
+        } else {
+            null
+        }
+    }
+    val detail = loaded.second
     var name by remember { mutableStateOf(playlist.name) }
-    var description by remember { mutableStateOf("") }
-    var privacy by remember { mutableStateOf(K.PlaylistPrivacy.PLAYLIST_PRIVACY_PRIVATE) }
+    var description by remember(detail) { mutableStateOf(detail?.description.orEmpty()) }
+    var privacy by remember(detail) {
+        mutableStateOf(
+            detail?.takeIf { it.hasPrivacy() }?.privacy ?: K.PlaylistPrivacy.PLAYLIST_PRIVACY_PRIVATE,
+        )
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t(if (details) "playlist_edit_details" else "rename_playlist")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text(t("playlist_name_input")) }, singleLine = true)
-                if (details) {
-                    OutlinedTextField(description, { description = it }, label = { Text(t("playlist_description")) }, minLines = 2)
-                    Text(t("playlist_privacy"), style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            K.PlaylistPrivacy.PLAYLIST_PRIVACY_PRIVATE to "playlist_privacy_private",
-                            K.PlaylistPrivacy.PLAYLIST_PRIVACY_UNLISTED to "playlist_privacy_unlisted",
-                            K.PlaylistPrivacy.PLAYLIST_PRIVACY_PUBLIC to "playlist_privacy_public",
-                        ).forEach { (value, label) ->
-                            FilterChip(selected = privacy == value, onClick = { privacy = value }, label = { Text(t(label)) })
+            if (details && !loaded.first) {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    LoadingIndicator()
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text(t("playlist_name_input")) }, singleLine = true)
+                    if (details) {
+                        OutlinedTextField(description, { description = it }, label = { Text(t("playlist_description")) }, minLines = 2)
+                        Text(t("playlist_privacy"), style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                K.PlaylistPrivacy.PLAYLIST_PRIVACY_PRIVATE to "playlist_privacy_private",
+                                K.PlaylistPrivacy.PLAYLIST_PRIVACY_UNLISTED to "playlist_privacy_unlisted",
+                                K.PlaylistPrivacy.PLAYLIST_PRIVACY_PUBLIC to "playlist_privacy_public",
+                            ).forEach { (value, label) ->
+                                FilterChip(selected = privacy == value, onClick = { privacy = value }, label = { Text(t(label)) })
+                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
-                onSave(name.trim(), description.takeIf { details }, privacy.takeIf { details })
-            }) { Text(t("save")) }
+            TextButton(
+                enabled = name.isNotBlank() && (!details || loaded.first),
+                onClick = {
+                    onSave(name.trim(), description.takeIf { details }, privacy.takeIf { details })
+                },
+            ) { Text(t("save")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("cancel")) } },
     )
@@ -343,10 +372,10 @@ fun PlaylistTools(viewModel: KopuzViewModel) {
         }.onFailure(viewModel::failed)
     }
     val pickM3u = rememberTextPicker("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "*/*") { name, text ->
-        scope.launch { imported(viewModel.attempt { importM3u(name.substringBeforeLast('.'), text) }) }
+        scope.launch { imported(viewModel.attempt { importM3u(name, text) }) }
     }
     val pickCsv = rememberTextPicker("text/csv", "text/comma-separated-values", "*/*") { name, text ->
-        scope.launch { imported(viewModel.attempt { importCsv(name.substringBeforeLast('.'), text) }) }
+        scope.launch { imported(viewModel.attempt { importCsv(name, text) }) }
     }
     if (capabilities.playlists == PlaylistCapability.PLAYLIST_CAPABILITY_NONE) return
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

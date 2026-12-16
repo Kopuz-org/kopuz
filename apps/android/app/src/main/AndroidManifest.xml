@@ -99,6 +99,7 @@
         </service>
         <activity
             android:name="moe.kopuz.kopuz.LoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false" />
         <service
             android:name="moe.kopuz.kopuz.MusicService"
