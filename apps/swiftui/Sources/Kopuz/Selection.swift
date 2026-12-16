@@ -57,6 +57,73 @@ struct RowSelection: Equatable {
         }
     }
 
+    /// A click on a row or tile. Command or Shift, or any click while something is picked, picks;
+    /// a plain click only moves the cursor and answers true, for the caller to open or play.
+    mutating func click(_ index: Int, command: Bool, shift: Bool) -> Bool {
+        guard !command, !shift, picked.isEmpty else {
+            pick(index, extending: shift)
+            return false
+        }
+        cursor = index
+        return true
+    }
+
+    /// What the keys act on: the picked rows, else the cursor row.
+    var targets: IndexSet {
+        picked.isEmpty ? cursor.map { IndexSet(integer: $0) } ?? [] : picked
+    }
+
+    /// A key pressed in a list of `count` rows. `reorderable` lets Option and an arrow move the
+    /// cursor row; `deletes` says whether Delete has anything to do on this list.
+    mutating func key(_ key: KeyEquivalent, modifiers: EventModifiers, count: Int,
+                      reorderable: Bool, deletes: Bool) -> TrackKeyCommand? {
+        guard count > 0 else { return nil }
+        if key == .upArrow || key == .downArrow {
+            guard modifiers.intersection([.command, .control]).isEmpty else { return nil }
+            let step = key == .downArrow ? 1 : -1
+            if modifiers.contains(.option) {
+                guard reorderable, let row = movableRow(by: step, count: count) else { return nil }
+                clear()
+                cursor = row + step
+                return .reorder(from: row, to: row + step)
+            }
+            let target = cursor.map { min(max($0 + step, 0), count - 1) } ?? (step < 0 ? count - 1 : 0)
+            if modifiers.contains(.shift) {
+                if picked.isEmpty { pick(cursor ?? target, extending: false) }
+                pick(target, extending: true)
+            }
+            cursor = target
+            return .moved(target)
+        }
+        guard let shortcut = TrackShortcut(key, modifiers: modifiers) else { return nil }
+        let rows = targets
+        switch shortcut {
+        case .selectAll:
+            selectAll(count)
+            return .selected
+        case .clear:
+            guard !picked.isEmpty else { return nil }
+            clear()
+            return .selected
+        case .play:
+            guard let cursor, cursor < count else { return nil }
+            guard picked.isEmpty else {
+                pick(cursor, extending: false)
+                return .selected
+            }
+            return .play(cursor)
+        case .playNext, .enqueue, .favorite, .delete:
+            guard !rows.isEmpty, shortcut != .delete || deletes else { return nil }
+            clear()
+            switch shortcut {
+            case .playNext: return .playNext(rows)
+            case .enqueue: return .enqueue(rows)
+            case .favorite: return .favorite(rows)
+            default: return .delete(rows)
+            }
+        }
+    }
+
     mutating func reconcile<ID: Hashable>(old: [ID], new: [ID]) {
         guard old != new else { return }
         let all = !old.isEmpty && picked.count == old.count
@@ -75,6 +142,16 @@ struct RowSelection: Equatable {
             occurrences[id, default: 0] += 1
         }
     }
+}
+
+enum TrackKeyCommand: Equatable {
+    /// The cursor moved to this row; scroll it into view.
+    case moved(Int)
+    /// The selection changed in place.
+    case selected
+    case reorder(from: Int, to: Int)
+    case play(Int)
+    case playNext(IndexSet), enqueue(IndexSet), favorite(IndexSet), delete(IndexSet)
 }
 
 struct SongDragPayload: Codable, Transferable {
@@ -226,11 +303,7 @@ private struct TrackSelection: ViewModifier {
     private func click(_ index: Int) {
         focused = true
         let flags = NSEvent.modifierFlags
-        if flags.contains(.command) || !selection.picked.isEmpty {
-            selection.pick(index, extending: flags.contains(.shift))
-        } else {
-            selection.cursor = index
-        }
+        _ = selection.click(index, command: flags.contains(.command), shift: flags.contains(.shift))
     }
 
     func body(content: Content) -> some View {
@@ -246,6 +319,8 @@ private struct TrackSelection: ViewModifier {
                 .focusable(!tracks.isEmpty)
                 .focusEffectDisabled()
                 .focused($focused)
+                // Edit > Select All, which also owns Command-A while the list has focus.
+                .onCommand(#selector(NSText.selectAll(_:)), perform: selectAll)
                 .onKeyPress(phases: [.down, .repeat]) { press in
                     handle(press) { proxy.scrollTo($0) }
                 }
@@ -266,64 +341,29 @@ private struct TrackSelection: ViewModifier {
     }
 
     private func handle(_ press: KeyPress, scroll: (Int) -> Void) -> KeyPress.Result {
-        guard !tracks.isEmpty else { return .ignored }
-        let flags = press.modifiers
-        let index = selection.cursor ?? 0
-        if press.key == .upArrow || press.key == .downArrow {
-            guard flags.intersection([.command, .control]).isEmpty else { return .ignored }
-            let step = press.key == .downArrow ? 1 : -1
-            if flags.contains(.option) {
-                guard let move, let row = selection.movableRow(by: step, count: tracks.count) else { return .ignored }
-                selection.clear()
-                selection.cursor = row + step
-                move(row, row + step)
-                scroll(row + step)
-            } else {
-                let target = selection.cursor == nil ? 0 : min(max(index + step, 0), tracks.count - 1)
-                if flags.contains(.shift) {
-                    if selection.picked.isEmpty { selection.pick(index, extending: false) }
-                    selection.pick(target, extending: true)
-                }
-                selection.cursor = target
-                scroll(target)
-            }
-            return .handled
-        }
-        guard press.phase == .down, let shortcut = TrackShortcut(press.key, modifiers: flags) else { return .ignored }
-        let indexes = selection.picked.isEmpty ? IndexSet(integer: index) : selection.picked
-        switch shortcut {
-        case .clear:
-            guard !selection.picked.isEmpty else { return .ignored }
-            selection.clear()
-        case .selectAll:
-            selectAll()
-        case .play:
-            play(index)
-        case .playNext, .enqueue:
-            daemon.enqueue(songs(indexes), next: shortcut == .playNext)
-            selection.clear()
-        case .favorite:
-            let keys = Set(songs(indexes).map(\.key))
+        let arrow = press.key == .upArrow || press.key == .downArrow
+        guard press.phase == .down || arrow,
+              let command = selection.key(press.key, modifiers: press.modifiers, count: tracks.count,
+                                          reorderable: move != nil, deletes: remove != nil || deletable)
+        else { return .ignored }
+        switch command {
+        case .moved(let row):
+            scroll(row)
+        case .selected:
+            break
+        case .reorder(let from, let to):
+            move?(from, to)
+            scroll(to)
+        case .play(let row):
+            play(row)
+        case .playNext(let rows), .enqueue(let rows):
+            daemon.enqueue(songs(rows), next: command == .playNext(rows))
+        case .favorite(let rows):
+            let keys = Set(songs(rows).map(\.key))
             let favorite = !keys.allSatisfy { daemon.isFavorite($0) }
             for key in keys { daemon.setFavorite(key, favorite) }
-            selection.clear()
-        case .delete:
-            guard selection.cursor != nil || !selection.picked.isEmpty else { return .ignored }
-            if let remove {
-                let alert = NSAlert()
-                alert.messageText = fluent("mac_remove_arg1_from_the_playlist_question", ["v1": counted(indexes.count, .song)])
-                alert.informativeText = fluent("mac_the_files_will_stay_in_your_library")
-                alert.addButton(withTitle: fluent("remove"))
-                alert.addButton(withTitle: fluent("cancel"))
-                alert.buttons.first?.hasDestructiveAction = true
-                Task {
-                    guard await alert.confirmed() else { return }
-                    remove(indexes)
-                }
-            } else if deletable {
-                daemon.confirmDelete(songs(indexes))
-            } else { return .ignored }
-            selection.clear()
+        case .delete(let rows):
+            if let remove { remove(rows) } else { daemon.confirmDelete(songs(rows)) }
         }
         return .handled
     }

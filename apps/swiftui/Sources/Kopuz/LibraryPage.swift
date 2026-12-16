@@ -98,6 +98,9 @@ struct SongsTable: View {
     private var filter: LibraryFilter { filterBinding.wrappedValue }
     @State private var window: SongWindow?
     @State private var selection = Set<Int>()
+    /// Songs picked before a refetch that the new listing has not loaded yet. They stay picked
+    /// until their page loads, or are dropped once every page is in and they are not there.
+    @State private var kept = Set<String>()
     @State private var error: String?
     @State private var retry = 0
     @State private var loading = Set<Int>()
@@ -276,8 +279,13 @@ struct SongsTable: View {
         let narrow = narrow
         let covers = images && !compact
         let selected = selection
+        let kept = kept
+        let picking = Binding(get: { selection }, set: { new in
+            if !selection.isSubset(of: new) { self.kept = [] }
+            selection = new
+        })
         let fitted = SongField.optionalColumns.filter { !shed.contains($0) }
-        return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columns.binding) {
+        return Table(of: LibrarySong.self, selection: picking, sortOrder: sortOrder, columnCustomization: columns.binding) {
             TableColumn(fluent("title"), sortUsing: SongOrder(field: .title)) { song in
                 if song.track.key.isEmpty {
                     RoundedRectangle(cornerRadius: 4).fill(.quaternary)
@@ -327,22 +335,23 @@ struct SongsTable: View {
         }
         .onKeyPress(phases: .down) { key in
             guard let shortcut = TrackShortcut(key.key, modifiers: key.modifiers) else { return .ignored }
-            guard !selected.isEmpty || shortcut == .selectAll else { return .ignored }
+            guard !selected.isEmpty || !kept.isEmpty || shortcut == .selectAll else { return .ignored }
             switch shortcut {
-            case .selectAll: selection = Set(0..<window.total)
-            case .clear: selection.removeAll()
+            case .selectAll: selectAll(window)
+            case .clear: clearSelection()
             case .play:
-                if let index = selected.min() { play(window, row: index) }
+                guard let index = selected.min() else { return .ignored }
+                play(window, row: index)
             case .playNext, .enqueue:
-                perform(selected, window: window) { daemon.enqueue($0, next: shortcut == .playNext) }
+                perform(selected, window: window, kept: kept) { daemon.enqueue($0, next: shortcut == .playNext) }
             case .favorite:
-                perform(selected, window: window) { tracks in
+                perform(selected, window: window, kept: kept) { tracks in
                     let liked = tracks.allSatisfy { favorites.contains($0.key) }
                     for track in tracks { daemon.setFavorite(track.key, !liked) }
                 }
             case .delete:
                 guard daemon.capabilities.deleteFromDisk else { return .ignored }
-                perform(selected, window: window) { daemon.confirmDelete($0) }
+                perform(selected, window: window, kept: kept) { daemon.confirmDelete($0) }
             }
             return .handled
         }
@@ -350,10 +359,10 @@ struct SongsTable: View {
         .scrollContentBackground(.hidden)
         .reportsTableScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !selected.isEmpty {
-                SelectionBar(count: selected.count, clear: { selection.removeAll() },
-                             resolve: { try await resolve(selected, window: window) }) {
-                    selectionMenu(selected, window: window)
+            if !selected.isEmpty || !kept.isEmpty {
+                SelectionBar(count: selected.count + kept.count, clear: clearSelection,
+                             resolve: { try await resolve(selected, window: window, kept: kept) }) {
+                    selectionMenu(selected, window: window, kept: kept)
                 }
             }
         }
@@ -373,39 +382,74 @@ struct SongsTable: View {
         }
     }
 
-    @ViewBuilder private func selectionMenu(_ indexes: Set<Int>, window: SongWindow) -> some View {
+    /// Command-A, from the keyboard or Edit > Select All: the whole listing, nothing fetched.
+    private func selectAll(_ window: SongWindow) {
+        kept = []
+        selection = Set(0..<window.total)
+    }
+
+    private func clearSelection() {
+        kept = []
+        selection.removeAll()
+    }
+
+    @ViewBuilder private func selectionMenu(_ indexes: Set<Int>, window: SongWindow, kept: Set<String> = []) -> some View {
         let picked = indexes.sorted().compactMap { window[$0]?.track }
-        if picked.count == 1, indexes.count == 1, let index = indexes.first {
+        if kept.isEmpty, picked.count == 1, indexes.count == 1, let index = indexes.first {
             TrackMenu(track: picked[0], play: { play(window, row: index) }, edits: RowEdits(delete: true))
-        } else if !picked.isEmpty && picked.count == indexes.count {
+        } else if kept.isEmpty, !picked.isEmpty && picked.count == indexes.count {
             TrackMenu(tracks: picked, play: { daemon.play(tracks: picked) }, edits: RowEdits(delete: true))
-        } else if !indexes.isEmpty {
-            Button(fluent("play")) { perform(indexes, window: window) { daemon.play(tracks: $0) } }
-            Button(fluent("play_next")) { perform(indexes, window: window) { daemon.enqueue($0, next: true) } }
-            Button(fluent("add_to_queue")) { perform(indexes, window: window) { daemon.enqueue($0, next: false) } }
-            Button(fluent("add_to_favorites")) {
-                perform(indexes, window: window) { songs in
+        } else if !indexes.isEmpty || !kept.isEmpty {
+            // Rows not loaded yet are read when an item is chosen.
+            Button(fluent("play"), systemImage: "play") {
+                perform(indexes, window: window, kept: kept) { daemon.play(tracks: $0) }
+            }
+            Button(fluent("play_next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
+                perform(indexes, window: window, kept: kept) { daemon.enqueue($0, next: true) }
+            }
+            Button(fluent("add_to_queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
+                perform(indexes, window: window, kept: kept) { daemon.enqueue($0, next: false) }
+            }
+            if daemon.capabilities.playlists != .none {
+                AddToPlaylistMenu {
+                    do {
+                        let songs = try await resolve(indexes, window: window, kept: kept)
+                        clearSelection()
+                        return songs
+                    } catch {
+                        daemon.raise(.failure(error))
+                        return []
+                    }
+                }
+            }
+            Button(fluent("add_to_favorites"), systemImage: "heart") {
+                perform(indexes, window: window, kept: kept) { songs in
                     for song in songs { daemon.setFavorite(song.key, true) }
                 }
             }
         }
     }
 
-    private func perform(_ indexes: Set<Int>, window: SongWindow, _ action: @escaping ([Track]) -> Void) {
+    private func perform(_ indexes: Set<Int>, window: SongWindow, kept: Set<String> = [], _ action: @escaping ([Track]) -> Void) {
         Task {
             do {
-                let songs = try await resolve(indexes, window: window)
+                let songs = try await resolve(indexes, window: window, kept: kept)
                 if songs.isEmpty { return }
                 action(songs)
-                selection.removeAll()
+                clearSelection()
             } catch { daemon.raise(.failure(error)) }
         }
     }
 
-    private func resolve(_ indexes: Set<Int>, window: SongWindow) async throws -> [Track] {
+    private func resolve(_ indexes: Set<Int>, window: SongWindow, kept: Set<String> = []) async throws -> [Track] {
+        var held: [Track] = []
+        if !kept.isEmpty {
+            guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+            held = try await api.getTracksByKeys(.with { $0.keys = Array(kept) }).items
+        }
         let sorted = indexes.sorted()
         let rows = sorted.compactMap { window[$0]?.track }
-        if rows.count == indexes.count { return rows }
+        if rows.count == indexes.count { return rows + held }
         guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
         var result: [Track] = []
         for page in Set(indexes.map { $0 / SongWindow.size }).sorted() {
@@ -417,7 +461,7 @@ struct SongsTable: View {
             result += batch.filter { indexes.contains($0.id) }.map(\.track)
         }
         guard result.count == indexes.count else { throw URLError(.resourceUnavailable) }
-        return result
+        return result + held
     }
 
     private func load(_ request: SongRequest) async {
@@ -429,16 +473,19 @@ struct SongsTable: View {
             let result = try await request.page(api, offset: 0, stats: stats)
             try Task.checkCancellation()
             let new = SongWindow(request: request, total: result.total, stats: stats, rows: result.rows)
-            if let old = window, old.request.filter == request.filter, old.request.source == request.source, !selection.isEmpty {
-                if selection.count == old.total {
-                    selection = Set(0..<new.total)
-                } else {
-                    let keys = Set(selection.compactMap { old[$0]?.track.key })
-                    selection = Set(result.rows.filter { keys.contains($0.track.key) }.map(\.id))
-                }
-            } else { selection.removeAll() }
+            if let old = window, old.request.filter == request.filter, old.request.source == request.source,
+               !selection.isEmpty || !kept.isEmpty {
+                (selection, kept) = new.carry(selection, kept: kept, from: old)
+            } else { clearSelection() }
             window = new
         } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+
+    private func adoptKept(_ rows: [LibrarySong]) {
+        guard !kept.isEmpty, let window else { return }
+        let adopted = window.adopt(rows, kept: kept)
+        selection.formUnion(adopted.rows)
+        kept = adopted.kept
     }
 
     private func fetch(_ index: Int, for request: SongRequest) {
@@ -451,6 +498,7 @@ struct SongsTable: View {
                 guard request == self.request else { return }
                 loading.remove(page)
                 self.window?.pages[page] = result.rows
+                adoptKept(result.rows)
             } catch {
                 if request == self.request { loading.remove(page); self.error = Daemon.describe(error) }
             }

@@ -290,6 +290,24 @@ struct SongWindow {
         }
     }
 
+    /// Every row of the listing is loaded.
+    var complete: Bool { request.whole || pages.values.reduce(0) { $0 + $1.count } >= total }
+
+    /// After a refetch of the same listing: the rows that stay picked, and the picked songs this
+    /// listing has not loaded yet. Select-all stays select-all; a song is dropped only once every
+    /// row is loaded and it is not among them.
+    func carry(_ selection: Set<Int>, kept: Set<String>, from old: SongWindow) -> (rows: Set<Int>, kept: Set<String>) {
+        if kept.isEmpty, !selection.isEmpty, selection.count == old.total { return (Set(0..<total), []) }
+        let keys = Set(selection.compactMap { old[$0]?.track.key }).union(kept)
+        return adopt(Array(pages.values.joined()), kept: keys)
+    }
+
+    /// Rows just loaded: the kept songs among them become picked rows.
+    func adopt(_ rows: [LibrarySong], kept: Set<String>) -> (rows: Set<Int>, kept: Set<String>) {
+        let found = rows.filter { kept.contains($0.track.key) }
+        return (Set(found.map(\.id)), complete ? [] : kept.subtracting(found.map(\.track.key)))
+    }
+
     subscript(_ index: Int) -> LibrarySong? {
         let page = request.whole ? 0 : index / Self.size
         let slot = index - page * Self.size
