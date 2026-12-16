@@ -8,6 +8,8 @@ ListView {
     property var items: reply => []
     property int stamp: 0
     property int pageSize: 200
+    property string folder: ""
+    onFolderChanged: reset()
 
     property var rows: []
     property Selection selection: Selection { rows: list.rows }
@@ -64,10 +66,28 @@ ListView {
     }
 
     function more() {
-        if (loading || (total > 0 && rows.length >= total))
+        if (loading || (done && rows.length >= total))
             return
         loading = true
         const mine = serial
+        if (folder) {
+            // FolderRequest cannot carry the other filters or their ordering.
+            const prefix = folder.replace(/[\\/]+$/, "") + "/"
+            Api.all(call, request, reply => ({ items: reply.items || [], total: reply.total || 0 }), tracks => {
+                if (!list || mine !== list.serial)
+                    return
+                list.rows = tracks.filter(track => track.key.replace(/\\/g, "/").startsWith(prefix.replace(/\\/g, "/")))
+                list.total = list.rows.length
+                list.loading = false
+                list.done = true
+            }, error => {
+                if (list && mine === list.serial) {
+                    list.loading = false
+                    list.failure = error.message || Api.t("library_read_failed")
+                }
+            })
+            return
+        }
         const body = Object.assign({}, request, { page: { offset: rows.length, limit: pageSize } })
         Api.call(call, body, reply => {
             if (!list || mine !== list.serial)

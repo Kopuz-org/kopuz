@@ -83,8 +83,7 @@ Popup {
     ].concat(Hyprland.available ? [{ id: "hyprland", label: "Hyprland" }] : [])
 
     function library(tab) {
-        Nav.libraryTab = tab
-        Nav.go("library")
+        Nav.openLibrary(tab)
     }
 
     function score(text, words) {

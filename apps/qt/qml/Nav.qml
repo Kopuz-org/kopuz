@@ -16,8 +16,43 @@ QtObject {
         return pane === name || (paired && canPair && (name === "queue" || name === "lyrics"))
     }
     property string settings: "general"
-    property string libraryTab: "songs"
-    property var librarySort: ({ songs: { sort: "TRACK_SORT_TITLE", reverse: false }, albums: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false }, artists: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } })
+    property string libraryTab: "playlists"
+    property var libraryFilters: ({})
+    property var lastLibrary: ({ tab: "playlists", filters: {} })
+    signal focusLibraryFilter()
+
+    function libraryView(tab, filters, push = true) {
+        if (push && section === "library" && !trail.length)
+            rememberSection()
+        if (push)
+            ahead = []
+        libraryFilters = filters
+        libraryTab = tab
+        if (tab !== "favorites") {
+            lastLibrary = { tab, filters }
+            UiPrefs.set("libraryView", lastLibrary)
+        }
+    }
+
+    function openLibrary(tab) {
+        if (section === "library" && !trail.length)
+            rememberSection()
+        go("library")
+        libraryView(tab, {}, false)
+    }
+
+    function restoreLibrary(view) {
+        if (!view || !["playlists", "songs", "albums", "artists", "genres", "folders"].includes(view.tab)
+                || !view.filters || typeof view.filters !== "object")
+            return
+        lastLibrary = view
+        if (libraryTab === "playlists" && !(Daemon.page || "").includes("library:")) {
+            libraryTab = view.tab
+            libraryFilters = view.filters
+        }
+    }
+
+    property var librarySort: ({ songs: { sort: "TRACK_SORT_DATE_ADDED", reverse: false }, favorites: { sort: "TRACK_SORT_UNSPECIFIED", reverse: false }, albums: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false }, artists: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } })
     function setLibrarySort(tab, value) {
         const next = Object.assign({}, librarySort)
         next[tab] = value
@@ -43,8 +78,7 @@ QtObject {
 
     function destination(id) {
         if (id === "favorites" || id === "playlists") {
-            libraryTab = id
-            go("library")
+            openLibrary(id)
         } else {
             go(id)
         }
@@ -666,7 +700,7 @@ QtObject {
 
     // Keep route data only. Main rebuilds the stack when crossing a section boundary.
     function currentSection() {
-        return { section, sourcePage, query, libraryTab, settings, trail }
+        return { section, sourcePage, query, libraryTab, libraryFilters, settings, trail }
     }
 
     function rememberSection() {
@@ -677,7 +711,7 @@ QtObject {
         sourcePage = entry.sourcePage
         query = entry.query
         if (entry.section === "library")
-            libraryTab = entry.libraryTab
+            libraryView(entry.libraryTab, entry.libraryFilters, false)
         if (entry.section === "settings")
             settings = entry.settings
         trail = entry.trail
@@ -690,6 +724,10 @@ QtObject {
     function go(name, page = null) {
         if (name !== section || trail.length)
             rememberSection()
+        if (name === "library" && libraryTab === "favorites") {
+            libraryFilters = lastLibrary.filters
+            libraryTab = lastLibrary.tab
+        }
         sourcePage = page
         nowPlaying = false
         if (name !== "search")

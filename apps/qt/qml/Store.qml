@@ -229,6 +229,28 @@ Item {
         }, () => {})
     }
 
+    property var automaticSyncs: ({})
+    function syncOnce(kind) {
+        if (!activeSource || !activeSource.authenticated || !capabilities.sync || offline)
+            return
+        const key = activeSource.id + ":" + kind
+        if (automaticSyncs[key] || Object.values(jobs).some(job => job.kind === kind))
+            return
+        automaticSyncs[key] = true
+        startJob(kind)
+    }
+
+    readonly property bool offline: ["OFFLINE_MODE_AUTOMATIC", "OFFLINE_MODE_REQUESTED"].includes(network.offlineMode)
+    readonly property var scanRoots: {
+        const field = activeSource && (activeSource.settings || []).find(item => item.key === "directories")
+        try {
+            const paths = JSON.parse(field && field.value || "[]")
+            return Array.isArray(paths) ? paths : []
+        } catch (error) {
+            return []
+        }
+    }
+
     property bool playlistsLoaded: false
     function loadPlaylists() {
         Api.call("GetPlaylists", {}, reply => {
@@ -447,6 +469,7 @@ Item {
     function loadPins() {
         Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
             UiPrefs.load(reply.prefs || [])
+            Nav.restoreLibrary(UiPrefs.values.libraryView)
             materialTopBar = ((reply.prefs || []).find(pref => pref.key === "materialTopBar") || {}).value === "true"
             const scale = Number(((reply.prefs || []).find(pref => pref.key === "nowPlayingScale") || {}).value)
             if (scale > 0)

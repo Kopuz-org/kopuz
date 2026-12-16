@@ -4,24 +4,52 @@ import QtQuick.Layouts
 
 Item {
     id: page
-    property string tab: Nav.libraryTab
-    onTabChanged: Nav.libraryTab = tab
-
-    readonly property var songSort: Nav.librarySort.songs
+    readonly property string tab: Nav.libraryTab
+    readonly property bool liked: tab === "favorites"
+    readonly property var songSort: liked ? Nav.librarySort.favorites : Nav.librarySort.songs
     readonly property var albumSort: Nav.librarySort.albums
     readonly property var artistSort: Nav.librarySort.artists
-    readonly property var songFilter: Object.assign(page.search ? { search: page.search } : {}, { sort: songSort.sort, reverse: !!songSort.reverse })
-    readonly property var albumQuery: Object.assign(page.search ? { search: page.search } : {}, { sort: [{ field: albumSort.field, descending: !!albumSort.descending }] })
-    readonly property var artistQuery: Object.assign(page.search ? { search: page.search } : {}, { sort: [{ field: artistSort.field, descending: !!artistSort.descending }] })
-    readonly property string sortKind: tab === "songs" || tab === "favorites" ? "songs" : tab === "albums" || tab === "artists" ? tab : ""
+    readonly property var songFilter: Object.assign({}, filters.trackFilter, songSort)
+    readonly property var albumQuery: Object.assign({}, filters.common, { sort: [albumSort] })
+    readonly property string search: filters.search
+    readonly property var artistQuery: Object.assign(search ? { search } : {}, { sort: [artistSort] })
+    readonly property string sortKind: filters.tracks ? "songs" : tab === "albums" || tab === "artists" ? tab : ""
+    readonly property var facets: [
+        { id: "playlists", icon: "playlist", label: Api.t("playlists") },
+        { id: "songs", icon: "note", label: Api.t("tracks") },
+        { id: "albums", icon: "album", label: Api.t("albums") },
+        { id: "artists", icon: "person", label: Api.t("artists") }
+    ]
+    readonly property var view: listing.item
+    readonly property int total: view ? view.total || view.count || 0 : 0
+    readonly property bool canCycle: visible && !liked && !Nav.nowPlaying && !Nav.openPopups
+    function cycle(direction) {
+        const index = facets.findIndex(f => f.id === tab)
+        Nav.libraryView(facets[(index + direction + facets.length) % facets.length].id, filters.filters)
+    }
+    Shortcut { sequence: "Ctrl+Tab"; enabled: page.canCycle; onActivated: page.cycle(1) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: page.canCycle; onActivated: page.cycle(-1) }
+
+    function tabLabel(facet) {
+        const count = facet.id === "playlists" ? (Store.playlistsLoaded ? Store.playlists.length : undefined) : filters.counts[facet.id]
+        return count === undefined ? facet.label : facet.label + " " + String(count).replace(/\B(?=(\d{3})+(?!\d))/g, "\u2009")
+    }
+
+    function play(index, shuffled) {
+        if (filters.filters.folder)
+            Store.playTracks(view.rows, index, shuffled)
+        else
+            Store.play({ filter: songFilter }, index, shuffled)
+    }
 
     readonly property var sortOptions: ({
         songs: [
             { label: Api.t("title"), value: { sort: "TRACK_SORT_TITLE", reverse: false } },
             { label: Api.t("artist"), value: { sort: "TRACK_SORT_ARTIST", reverse: false } },
             { label: Api.t("album"), value: { sort: "TRACK_SORT_ALBUM", reverse: false } },
-            { label: Api.t("recently_added"), value: { sort: "TRACK_SORT_DATE_ADDED", reverse: true } },
-            { label: qsTr("Most Played"), value: { sort: "TRACK_SORT_PLAY_COUNT", reverse: true } }
+            { label: Api.t("duration"), value: { sort: "TRACK_SORT_FIELDS", sortFields: [{ field: "TRACK_SORT_FIELD_DURATION" }] } },
+            { label: Api.t("sort_field_date_added"), value: { sort: "TRACK_SORT_DATE_ADDED", reverse: false } },
+            { label: Api.t("library_column_plays"), value: { sort: "TRACK_SORT_PLAY_COUNT", reverse: false } }
         ],
         albums: [
             { label: Api.t("artist"), value: { field: "ALBUM_ORDER_FIELD_ARTIST", descending: false } },
@@ -29,200 +57,232 @@ Item {
             { label: Api.t("listening_year"), value: { field: "ALBUM_ORDER_FIELD_YEAR", descending: true } },
             { label: Api.t("genre"), value: { field: "ALBUM_ORDER_FIELD_GENRE", descending: false } },
             { label: Api.t("recently_added"), value: { field: "ALBUM_ORDER_FIELD_RECENTLY_ADDED", descending: true } },
-            { label: qsTr("Recently Played"), value: { field: "ALBUM_ORDER_FIELD_LAST_PLAYED", descending: true } },
-            { label: qsTr("Most Songs"), value: { field: "ALBUM_ORDER_FIELD_TRACK_COUNT", descending: true } }
+            { label: Api.t("sort_field_last_played"), value: { field: "ALBUM_ORDER_FIELD_LAST_PLAYED", descending: true } },
+            { label: Api.t("sort_field_tracks"), value: { field: "ALBUM_ORDER_FIELD_TRACK_COUNT", descending: true } }
         ],
         artists: [
             { label: Api.t("source_name"), value: { field: "ARTIST_ORDER_FIELD_NAME", descending: false } },
-            { label: qsTr("Most Songs"), value: { field: "ARTIST_ORDER_FIELD_TRACK_COUNT", descending: true } },
-            { label: qsTr("Most Albums"), value: { field: "ARTIST_ORDER_FIELD_ALBUM_COUNT", descending: true } }
+            { label: Api.t("sort_field_tracks"), value: { field: "ARTIST_ORDER_FIELD_TRACK_COUNT", descending: true } },
+            { label: Api.t("sort_field_albums"), value: { field: "ARTIST_ORDER_FIELD_ALBUM_COUNT", descending: true } }
         ]
     })
     function sameSort(a, b) {
-        return (a.sort || a.field) === (b.sort || b.field)
+        return !!b && (a.sort || a.field) === (b.sort || b.field)
     }
     function sortMenu() {
-        const current = Nav.librarySort[sortKind]
+        const current = Nav.librarySort[tab]
         const entries = sortOptions[sortKind].map(option => ({
             label: option.label,
             checked: sameSort(option.value, current),
-            action: () => Nav.setLibrarySort(sortKind, option.value)
+            action: () => Nav.setLibrarySort(page.tab, option.value)
         }))
-        const reversed = sortKind === "songs" ? !!current.reverse : !!current.descending
-        entries.push({ divider: true }, {
-            label: qsTr("Reverse Order"), icon: "swap_vert", checked: reversed,
-            action: () => Nav.setLibrarySort(sortKind, sortKind === "songs" ? { sort: current.sort, reverse: !reversed } : { field: current.field, descending: !reversed })
-        })
+        const startsDescending = ["TRACK_SORT_DATE_ADDED", "TRACK_SORT_PLAY_COUNT"].includes(current.sort)
+        const descending = sortKind === "songs" ? startsDescending !== !!current.reverse : !!current.descending
+        entries.push({ divider: true })
+        for (const down of [false, true]) {
+            entries.push({
+                label: Api.t(down ? "sort_descending" : "sort_ascending"),
+                checked: descending === down && current.sort !== "TRACK_SORT_UNSPECIFIED",
+                action: () => Nav.setLibrarySort(page.tab, page.sortKind === "songs"
+                    ? Object.assign({}, current, { reverse: down !== startsDescending }) : { field: current.field, descending: down })
+            })
+        }
+        if (liked)
+            entries.push({ label: Api.t("sort_none"), checked: current.sort === "TRACK_SORT_UNSPECIFIED",
+                action: () => Nav.setLibrarySort("favorites", { sort: "TRACK_SORT_UNSPECIFIED" }) })
         return entries
     }
 
+    readonly property bool flat: tab === "playlists" && !Store.capabilities.folders && Store.capabilities.albums === "ALBUM_PRESENTATION_REMOTE"
+    readonly property string syncKind: liked && Store.capabilities.favoritesSync === "FAVORITES_SYNC_PAGINATED"
+        ? "JOB_KIND_FAVORITES_SYNC" : flat ? "JOB_KIND_PLAYLIST_SYNC" : ""
+    readonly property string refreshKind: liked ? "" : Store.capabilities.scanFolders ? "JOB_KIND_SCAN" : Store.capabilities.sync ? "JOB_KIND_LIBRARY_SYNC" : ""
+    function running(kind) {
+        return Object.values(Store.jobs).find(job => job.kind === kind) || null
+    }
+    readonly property var job: running(refreshKind) || running(syncKind)
+    onSyncKindChanged: if (syncKind === "JOB_KIND_PLAYLIST_SYNC") Store.syncOnce(syncKind)
+    Component.onCompleted: if (flat) Store.syncOnce(syncKind)
+
     ColumnLayout {
         anchors.fill: parent
-        spacing: 16
-
+        spacing: Theme.spacing.normal
         PageHeader {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
             Layout.topMargin: Theme.spacing.extraLarge
-            title: Api.t("library")
-
+            title: Api.t(page.liked ? "favorites" : "your_library")
+            AppText {
+                visible: page.liked || filters.narrowed
+                text: Api.t(page.tab === "playlists" ? "playlist_folder_count" : "library_count", { count: page.total })
+                color: Theme.m3onSurfaceVariant
+            }
+            IconButton {
+                visible: page.liked && page.total > 0
+                icon: "play"
+                tip: Api.t("play")
+                onClicked: page.play(0, false)
+            }
+            IconButton {
+                visible: page.liked && page.total > 0
+                icon: "shuffle"
+                tip: Api.t("shuffle")
+                onClicked: page.play(0, true)
+            }
+            IconButton {
+                objectName: "favoritesRadio"
+                visible: page.liked && !!Store.capabilities.favoritesPlaylist
+                icon: "radio"
+                tip: Api.t("start_radio")
+                onClicked: Store.play({ playlistRadio: { id: Store.capabilities.favoritesPlaylist } })
+            }
+            IconButton {
+                visible: !page.liked
+                icon: "favorite_border"
+                tip: Api.t("favorites")
+                onClicked: Nav.openLibrary("favorites")
+            }
+            IconButton {
+                visible: page.refreshKind !== "" && !page.running(page.refreshKind)
+                icon: Store.capabilities.scanFolders ? "refresh" : "sync"
+                tip: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library")
+                onClicked: Store.startJob(page.refreshKind)
+            }
+            Loading {
+                visible: !!page.running(page.refreshKind)
+                size: Theme.spacing.large
+            }
+        }
+        LinearProgress {
+            visible: !!page.job
+            Layout.fillWidth: true
+            value: page.job && Number(page.job.total) ? Number(page.job.current || 0) / Number(page.job.total) : -1
+        }
+        RowLayout {
+            visible: !!page.syncKind
+            Layout.leftMargin: Theme.spacing.extraLarge
+            AppText { text: Api.t(page.liked ? "job_favorites_sync" : "job_playlist_sync") }
+            IconButton {
+                icon: "refresh"
+                tip: Api.t("refresh")
+                disabled: !!page.running(page.syncKind)
+                onClicked: Store.startJob(page.syncKind)
+            }
+        }
+        Flow {
+            id: tabs
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
+            spacing: Theme.spacing.small
+            Repeater {
+                model: page.liked ? [] : page.facets
+                delegate: Chip {
+                    required property var modelData
+                    text: page.tabLabel(modelData)
+                    icon: tabs.width > Theme.font.normal * 48 ? modelData.icon : ""
+                    selected: page.tab === modelData.id
+                    onClicked: if (!selected) Nav.libraryView(modelData.id, filters.filters)
+                }
+            }
+            IconButton {
+                id: browse
+                visible: !page.liked
+                icon: "more"
+                tip: Api.t("library")
+                onClicked: Nav.menu([
+                    { label: Api.t("genres"), checked: page.tab === "genres", action: () => Nav.libraryView("genres", {}) }
+                ].concat(Store.capabilities.scanFolders ? [
+                    { label: Api.t("folders"), checked: page.tab === "folders", action: () => Nav.libraryView("folders", {}) }
+                ] : []), browse, 0, height)
+            }
             Dropdown {
                 id: sortButton
                 visible: page.sortKind !== ""
                 text: {
                     if (!page.sortKind)
                         return ""
-                    const option = page.sortOptions[page.sortKind].find(item => page.sameSort(item.value, Nav.librarySort[page.sortKind]))
-                    return qsTr("Sort: %1").arg(option ? option.label : "")
+                    const option = page.sortOptions[page.sortKind].find(item => page.sameSort(item.value, Nav.librarySort[page.tab]))
+                    return option ? option.label : Api.t("sort_by")
                 }
-                onClicked: Nav.menu(page.sortMenu(), sortButton, 0, sortButton.height + 4)
-            }
-            SearchBar {
-                id: filterField
-                Layout.preferredWidth: 260
-                placeholder: qsTr("Filter")
-                onTextChanged: filterDelay.restart()
-            }
-            Item {
-                id: refresh
-                readonly property string kind: Store.capabilities.scanFolders ? "JOB_KIND_SCAN" : Store.capabilities.sync ? "JOB_KIND_LIBRARY_SYNC" : ""
-                readonly property bool running: Object.values(Store.jobs).some(job => job.kind === kind)
-                visible: kind !== ""
-                implicitWidth: 40
-                implicitHeight: 40
-                IconButton {
-                    anchors.fill: parent
-                    visible: !refresh.running
-                    icon: refresh.kind === "JOB_KIND_SCAN" ? "refresh" : "sync"
-                    kind: "tonal"
-                    tip: refresh.kind === "JOB_KIND_SCAN" ? qsTr("Scan Library") : qsTr("Sync with the Server")
-                    onClicked: Store.startJob(refresh.kind)
-                }
-                Loading {
-                    anchors.centerIn: parent
-                    visible: refresh.running
-                    size: 22
-                }
+                onClicked: Nav.menu(page.sortMenu(), sortButton, 0, height)
             }
         }
-
-        Flow {
+        LibraryFilters {
+            id: filters
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
-            spacing: 8
-            Repeater {
-                model: [
-                    { id: "songs", label: Api.t("search_filter_songs") },
-                    { id: "favorites", label: Api.t("favorites") },
-                    { id: "albums", label: Api.t("albums") },
-                    { id: "artists", label: Api.t("artists") },
-                    { id: "playlists", label: Api.t("playlists") },
-                    { id: "genres", label: qsTr("Genres") }
-                ].concat(Store.capabilities.scanFolders ? [{ id: "folders", label: qsTr("Folders") }] : [])
-                delegate: Chip {
-                    required property var modelData
-                    text: modelData.label
-                    selected: page.tab === modelData.id
-                    onClicked: page.tab = modelData.id
-                }
-            }
+            visible: page.tab !== "folders"
         }
-
         Loader {
+            id: listing
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sourceComponent: ({ songs: songs, favorites: favorites, albums: albums, artists: artists, playlists: playlists, genres: genres, folders: folders })[page.tab] || songs
+            sourceComponent: ({ songs, favorites: songs, albums, artists, playlists, genres, folders })[page.tab] || songs
         }
     }
 
-    Timer {
-        id: filterDelay
-        interval: 250
-        onTriggered: page.search = filterField.text.trim()
-    }
-    property string search: ""
-    readonly property string hint: Store.capabilities.scanFolders ? qsTr("Add a music folder in Settings, then scan it.") : Store.capabilities.sync ? qsTr("Sync with the server to bring your music in.") : qsTr("Your music will show up here.")
-    readonly property string hintAction: Store.capabilities.scanFolders ? qsTr("Choose Folders") : Store.capabilities.sync ? qsTr("Sync Now") : ""
-    function runHint() {
-        if (Store.capabilities.scanFolders) {
-            Nav.settings = "sources"
-            Nav.go("settings")
-        } else if (Store.capabilities.sync) {
-            Store.startJob("JOB_KIND_LIBRARY_SYNC")
-        }
-    }
-    function noMatch(what) {
-        return qsTr("No %1 match “%2”").arg(what).arg(page.search)
-    }
-    readonly property bool canCreatePlaylists: !!Store.capabilities.playlists && Store.capabilities.playlists !== "PLAYLIST_CAPABILITY_NONE"
-    function clearFilter() {
-        filterField.text = ""
-        page.search = ""
+    readonly property var empty: {
+        const source = Store.activeSource
+        if (filters.narrowed)
+            return { title: page.liked && search ? Api.t("no_results_found", { query: search }) : Api.t("library_no_matches"),
+                detail: Api.t("library_no_matches_detail"), label: Api.t("clear"), run: () => filters.clear() }
+        if (Store.offline)
+            return { title: Api.t("library_empty_offline"), detail: Api.t("library_empty_offline_detail") }
+        if (source && source.anonymous && (liked || tab === "playlists"))
+            return { title: Api.t(liked ? "source_anon_favorites" : "source_anon_playlists") }
+        const settings = () => { Nav.settings = "sources"; Nav.go("settings") }
+        if (source && (!source.authenticated || source.anonymous))
+            return { title: Api.t("library_empty_signed_out"), detail: source.name, label: Api.t("library_sign_in"), run: settings }
+        if (liked)
+            return { title: Api.t("no_favorites"), detail: Api.t("heart_track_to_add") }
+        if (tab === "playlists")
+            return { title: Api.t("no_playlists_found"), label: Store.canEditPlaylists ? Api.t("add_playlist") : "", run: () => Nav.newPlaylist([]) }
+        if (Store.capabilities.scanFolders && !Store.scanRoots.length)
+            return { title: Api.t("library_empty_no_folder"), detail: Api.t("library_empty_no_folder_detail"), label: Api.t("library_add_folder"), run: settings }
+        if (refreshKind)
+            return { title: Api.t(Store.capabilities.scanFolders ? "no_tracks_in_library" : "library_empty_not_synced"),
+                detail: Store.capabilities.scanFolders ? "" : Api.t("library_empty_not_synced_detail"),
+                label: Api.t(Store.capabilities.scanFolders ? "rescan_library" : "refresh_music_library"), run: () => Store.startJob(page.refreshKind) }
+        return { title: Api.t("no_tracks_found") }
     }
 
     Component {
         id: tableHead
         TrackHeader {
             width: ListView.view.width - 2 * Theme.spacing.large
-            x: Theme.spacing.large
         }
     }
 
     Component {
         id: songs
         PagedList {
+            id: trackList
+            leftMargin: Theme.spacing.large
+            rightMargin: Theme.spacing.large
             emptyIcon: "note"
-            emptyTitle: page.search ? page.noMatch(Api.t("songs")) : qsTr("No songs yet")
-            emptyDetail: page.search ? "" : page.hint
-            emptyActionLabel: page.search ? qsTr("Clear Filter") : page.hintAction
-            onEmptyAction: page.search ? page.clearFilter() : page.runHint()
+            emptyTitle: page.empty.title
+            emptyDetail: page.empty.detail || ""
+            emptyActionLabel: page.empty.label || ""
+            onEmptyAction: page.empty.run()
             call: "GetTracks"
             request: ({ filter: page.songFilter })
             items: reply => reply.items || []
-            stamp: Store.generation("TABLE_TRACKS")
+            stamp: Store.generation("TABLE_TRACKS") + (page.songFilter.favorite ? Store.generation("TABLE_FAVORITES") : 0)
+            folder: filters.filters.folder || ""
             header: Theme.material ? null : tableHead
             delegate: TrackRow {
                 id: song
                 required property var modelData
                 required property int index
                 width: ListView.view.width - 2 * Theme.spacing.large
-                x: Theme.spacing.large
                 track: modelData
                 position: index
-                selection: ListView.view.selection
-                onPlay: Store.play({ filter: page.songFilter }, index)
+                selection: trackList.selection
+                onPlay: page.play(index, false)
                 onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
-            }
-        }
-    }
-
-    Component {
-        id: favorites
-        PagedList {
-            emptyIcon: "favorite_border"
-            emptyTitle: page.search ? page.noMatch(qsTr("favorites")) : qsTr("No favorites yet")
-            emptyDetail: page.search ? "" : qsTr("Tap the heart on a song to keep it here.")
-            emptyActionLabel: page.search ? qsTr("Clear Filter") : ""
-            onEmptyAction: page.search ? page.clearFilter() : {}
-            readonly property var filter: Object.assign({}, page.songFilter, { favorite: true })
-            call: "GetTracks"
-            request: ({ filter: filter })
-            items: reply => reply.items || []
-            stamp: Store.generation("TABLE_TRACKS") + Store.generation("TABLE_FAVORITES")
-            header: Theme.material ? null : tableHead
-            delegate: TrackRow {
-                id: liked
-                required property var modelData
-                required property int index
-                width: ListView.view.width - 2 * Theme.spacing.large
-                x: Theme.spacing.large
-                track: modelData
-                position: index
-                selection: ListView.view.selection
-                onPlay: Store.play({ filter: liked.ListView.view.filter }, index)
-                onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => liked.play()), liked, x, y)
             }
         }
     }
@@ -243,12 +303,12 @@ Item {
         id: albums
         PagedGrid {
             emptyIcon: "album"
-            emptyTitle: page.search ? page.noMatch(qsTr("albums")) : qsTr("No albums yet")
-            emptyDetail: page.search ? "" : page.hint
-            emptyActionLabel: page.search ? qsTr("Clear Filter") : page.hintAction
-            onEmptyAction: page.search ? page.clearFilter() : page.runHint()
+            emptyTitle: page.empty.title
+            emptyDetail: page.empty.detail || ""
+            emptyActionLabel: page.empty.label || ""
+            onEmptyAction: page.empty.run()
             call: "GetAlbums"
-            lettersCall: page.search || ["ALBUM_ORDER_FIELD_ARTIST", "ALBUM_ORDER_FIELD_TITLE"].indexOf(page.albumSort.field) < 0 ? "" : "GetAlbumLetters"
+            lettersCall: filters.narrowed || ["ALBUM_ORDER_FIELD_ARTIST", "ALBUM_ORDER_FIELD_TITLE"].indexOf(page.albumSort.field) < 0 ? "" : "GetAlbumLetters"
             request: ({ query: page.albumQuery })
             items: reply => reply.albums || []
             stamp: Store.generation("TABLE_ALBUMS")
@@ -271,11 +331,11 @@ Item {
         PagedGrid {
             call: "GetArtists"
             emptyIcon: "person"
-            emptyTitle: page.search ? page.noMatch(qsTr("artists")) : qsTr("No artists yet")
-            emptyDetail: page.search ? "" : page.hint
-            emptyActionLabel: page.search ? qsTr("Clear Filter") : page.hintAction
-            onEmptyAction: page.search ? page.clearFilter() : page.runHint()
-            lettersCall: page.search || page.artistSort.field !== "ARTIST_ORDER_FIELD_NAME" ? "" : "GetArtistLetters"
+            emptyTitle: page.empty.title
+            emptyDetail: page.empty.detail || ""
+            emptyActionLabel: page.empty.label || ""
+            onEmptyAction: page.empty.run()
+            lettersCall: filters.narrowed || page.artistSort.field !== "ARTIST_ORDER_FIELD_NAME" ? "" : "GetArtistLetters"
             request: ({ query: page.artistQuery })
             items: reply => reply.artists || []
             stamp: Store.generation("TABLE_ARTISTS")
@@ -355,10 +415,10 @@ Item {
                 anchors.centerIn: parent
                 visible: grid.shown.length === 0
                 icon: "playlist"
-                title: page.search ? page.noMatch(qsTr("playlists")) : qsTr("No playlists yet")
-                detail: page.search ? "" : page.canCreatePlaylists ? qsTr("Make one to gather songs you want together.") : ""
-                actionLabel: page.search ? qsTr("Clear Filter") : page.canCreatePlaylists ? qsTr("New Playlist") : ""
-                onAction: page.search ? page.clearFilter() : Nav.menu(Nav.createMenu(), noPlaylists, noPlaylists.width / 2, noPlaylists.height)
+                title: page.empty.title
+                detail: page.empty.detail || ""
+                actionLabel: page.empty.label || ""
+                onAction: page.empty.run()
             }
         }
     }

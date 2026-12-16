@@ -10,17 +10,7 @@ ScrollPage {
     property var tracks: []
     property bool loaded: false
 
-    readonly property var roots: {
-        const source = Store.activeSource
-        const field = source ? (source.settings || []).find(item => item.key === "directories") : null
-        if (!field || !field.value)
-            return []
-        try {
-            return JSON.parse(field.value)
-        } catch (error) {
-            return []
-        }
-    }
+    readonly property var roots: Store.scanRoots
     readonly property var trail: {
         if (!path)
             return []
