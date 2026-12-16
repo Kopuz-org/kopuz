@@ -695,3 +695,44 @@ import SwiftUI
     #expect(lyrics.plainLines.map(\.text) == ["あ", "", "え", "お"])
     #expect(lyrics.plainLines.map(\.reading) == ["a", "", "e", ""])
 }
+
+@Test func homeArrangementsAreSeparateAndStayWithinBounds() throws {
+    var local = HomeLayout(catalog: false)
+    local.move(.forYou, by: -1)
+    #expect(local.order.first == .forYou)
+    local.move(.featured, by: -1)
+    local.hidden.insert(.listen)
+    local.resize(180)
+    #expect(local.height == 220)
+    local.resize(990)
+    #expect(local.height == 800)
+    let data = try JSONEncoder().encode(local)
+    #expect(HomeLayout(data: data, catalog: false) == local)
+    let catalog = HomeLayout(data: data, catalog: true)
+    #expect(catalog.order.filter { !catalog.hidden.contains($0) } == [.forYou, .catalog, .playlists])
+    local.order[0] = .forYou
+    let invalid = try JSONEncoder().encode(local)
+    #expect(HomeLayout(data: invalid, catalog: false) == HomeLayout(catalog: false))
+}
+
+@Test @MainActor func homeRanksByUIDAndKeepsSinglesInHistory() {
+    func song(_ uid: String, _ artist: String, album: String = "") -> Track {
+        .with {
+            $0.key = "ref:\(uid)"
+            $0.title = uid
+            $0.uid = uid
+            $0.artist = artist
+            $0.albumID = album
+            $0.credits = [.with { $0.key = artist; $0.name = artist }]
+        }
+    }
+    let songs = [song("a", "One", album: "A"), song("b", "Two"),
+                 song("c", "One", album: "A"), song("d", "Unknown Artist")]
+    let album = Album.with { $0.id = "A"; $0.title = "First"; $0.artist = "One" }
+    let feed = HomePage.Feed(recents: songs, jumpBackIn: [album])
+    #expect(feed.jump.count == 2)
+    #expect(feed.jump.first?.albumID == "A")
+    let ranks = HomePage.Feed.ranked(songs, counts: ["a": 2, "b": 4, "c": 3, "d": 6])
+    #expect(ranks.map(\.name) == ["One", "Two"])
+    #expect(ranks.map(\.plays) == [5, 4])
+}

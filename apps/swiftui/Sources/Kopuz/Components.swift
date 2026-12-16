@@ -358,7 +358,7 @@ struct Tile: View {
                 .padding(.bottom, 6)
             Text(title)
                 .font(.system(size: 13))
-                .foregroundStyle(colors["text"] ?? .primary)
+                .foregroundStyle(hovering && (round || symbol == "music.note.list") ? Color.accentColor : colors["text"] ?? .primary)
                 .lineLimit(1)
             if !subtitle.isEmpty {
                 Text(subtitle)
@@ -647,6 +647,7 @@ struct Shelf<Content: View>: View {
     var tileWidth: CGFloat = 170
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
+    var refresh: (() -> Void)?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var metrics = Metrics()
@@ -666,6 +667,7 @@ struct Shelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, seeAll: seeAll) {
+                if let refresh { Button("Refresh", action: refresh).buttonStyle(.link) }
                 if maxOffset > 1 { pager }
             }
             .padding(.horizontal, Self.margin)

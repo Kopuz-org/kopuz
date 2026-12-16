@@ -124,7 +124,7 @@ struct SongRequest: Equatable {
                 }
             }
             for track in read.items {
-                rows.append(LibrarySong(id: offset + rows.count, track: track, plays: stats.listenCounts[track.key] ?? 0,
+                rows.append(LibrarySong(id: offset + rows.count, track: track, plays: stats.listenCounts[track.uid] ?? 0,
                                         rating: stats.ratings[track.key] ?? 0, genre: meta[track.albumID]?.genre ?? "",
                                         year: meta[track.albumID]?.year ?? 0))
             }

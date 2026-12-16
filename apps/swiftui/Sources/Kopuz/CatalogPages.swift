@@ -829,7 +829,7 @@ struct DiscoverPage: View {
 
 /// Every page the source publishes, as a row of capsules under the title: the way into the
 /// pages that have no row of their own below.
-private struct SourcePageChips: View {
+struct SourcePageChips: View {
     private var shell: Shell { .shared }
     let pages: [Kopuz_V1_PageEntry]
 

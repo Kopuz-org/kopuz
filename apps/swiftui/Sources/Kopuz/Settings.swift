@@ -222,6 +222,7 @@ private struct GeneralSettings: View {
             SidebarSettings()
             PlayerBarSettings()
             NowPlayingSettings()
+            HomeSettings()
             NotificationSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })

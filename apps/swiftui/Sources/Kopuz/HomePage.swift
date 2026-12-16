@@ -7,15 +7,58 @@ struct HomePage: View {
     @Environment(\.windowIsFullScreen) private var fullScreen
     @State private var feed: Feed?
     @State private var error: String?
-    @State private var topGenre: String?
-    @State private var forYou: [Track] = []
-
     struct Feed {
         var recents: [Track] = []
         var jumpBackIn: [Album] = []
         var added: [Album] = []
+        var releases: [Album] = []
+        var listen: [Album] = []
+        var genre: [Album] = []
+        var artists: [Rank] = []
+        var downloads = Set<String>()
 
-        // Recent plays can arrive well after a skip, or never include a stream.
+        struct Rank: Identifiable {
+            let id: String
+            let name: String
+            var plays: UInt64
+        }
+
+        static func ranked(_ tracks: [Track], counts: [String: UInt64]) -> [Rank] {
+            var artists: [String: Rank] = [:]
+            for track in tracks.prefix(200) {
+                guard let artist = track.credits.first, artist.hasKey, known(artist.name, kind: "artist"),
+                      let plays = counts[track.uid], plays > 0 else { continue }
+                artists[artist.key, default: Rank(id: artist.key, name: artist.name, plays: 0)].plays += plays
+            }
+            return Array(artists.values.sorted {
+                if $0.plays != $1.plays { return $0.plays > $1.plays }
+                return ($0.name, $0.id) < ($1.name, $1.id)
+            }.prefix(8))
+        }
+
+        nonisolated static func known(_ name: String, kind: String) -> Bool {
+            let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return !clean.isEmpty && clean != "unknown \(kind)"
+        }
+
+        nonisolated static func named(_ album: Album) -> Bool {
+            known(album.title, kind: "album") && known(album.artist, kind: "artist")
+        }
+
+        var jump: [Banner] {
+            var seen = Set<String>()
+            var cards: [Banner] = []
+            for track in recents where !track.title.isEmpty {
+                if let album = jumpBackIn.first(where: { $0.id == track.albumID }) {
+                    if Self.named(album), seen.insert(album.id).inserted { cards.append(.album(album)) }
+                } else if Self.known(track.artist, kind: "artist") {
+                    cards.append(.song(track, album: nil))
+                }
+                if cards.count == 18 { break }
+            }
+            return cards
+        }
+
         func banner(for track: Track?) -> Banner? {
             guard let track else { return jumpBackIn.first.map(Banner.album) }
             let album = track.albumID.isEmpty ? nil : jumpBackIn.first { $0.id == track.albumID }
@@ -43,129 +86,179 @@ struct HomePage: View {
         }
     }
 
-    nonisolated private static let cardMinimum: CGFloat = 240
-    nonisolated private static let cardSpacing: CGFloat = 12
-    private static let cardGrid = [GridItem(.adaptive(minimum: cardMinimum), spacing: cardSpacing)]
-    /// How many cards the grid puts in a row, so a section shows whole rows only.
-    @State private var cardColumns = 3
+    @HomeArrangement private var layout
+    @State private var editing = false
+    @State private var confirmReset = false
+    @State private var addingSource = false
+    @State private var collection: Collection?
+    @FocusState private var focused: Bool
+    private var offline: Bool { daemon.network.offlineMode != .off || daemon.network.internetDown }
+    private var restricted: Bool { offline && daemon.activeSource?.worksOffline == false }
 
     var body: some View {
         let track = daemon.track
         ScrollView {
-            Loadable(
-                value: feed ?? (track == nil ? nil : Feed()),
-                error: error,
-                isEmpty: { feed in
-                    track == nil && feed.recents.isEmpty && feed.jumpBackIn.isEmpty && feed.added.isEmpty
-                        && daemon.playlists.isEmpty && daemon.capabilities.pages.isEmpty
-                },
-                empty: ("Nothing Here Yet", "music.note.house"),
-                emptyDescription: "Albums you add and songs you play show up here.",
-                emptyAction: ("Browse Songs", { shell.section = .library })
-            ) { feed in
-                let spacing: CGFloat = 26
-                VStack(alignment: .leading, spacing: spacing) {
-                    PageHeader("Home")
-                        .padding(.bottom, 16 - spacing)
-                    let banner = feed.banner(for: track)
-                    if let banner {
-                        NowPlayingCard(banner: banner)
+            PageHeader(title: "Home") {
+                if editing {
+                    Button("Reset…") { confirmReset = true }
+                        .confirmationDialog("Reset Home?", isPresented: $confirmReset) {
+                            Button("Reset Home", role: .destructive) { _layout.reset() }
+                        }
+                    Button("Done") { editing = false }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Customize Home", systemImage: "slider.horizontal.3") {
+                        editing = true
+                        focused = true
                     }
-                    let albums = feed.jumpBackIn.filter { $0.id != banner?.albumID }.prefix(cardColumns)
-                    if !albums.isEmpty {
-                        cardSection("Jump Back In", seeAll: { shell.section = .albums }) {
-                            ForEach(albums, id: \.id) { album in
-                                albumCard(album)
+                    .buttonBorderShape(.capsule)
+                }
+            }
+            Loadable(value: feed, error: error) { feed in
+                let visible = layout
+                let playlists = Array(daemon.playlists.lazy.filter { playlist in
+                    !restricted || playlist.trackKeys.contains(where: feed.downloads.contains)
+                }.prefix(18))
+                let empty = track == nil && feed.recents.isEmpty && feed.added.isEmpty && playlists.isEmpty
+                VStack(alignment: .leading, spacing: 26) {
+                    if let track, case .song(_, let album) = feed.banner(for: track),
+                       !visible.order.contains(.featured) || visible.hidden.contains(.featured)
+                        || track.albumID != feed.jumpBackIn.first?.id {
+                        NowPlayingCard(track: track, album: album)
+                    }
+                    if !daemon.capabilities.pages.isEmpty, !offline, !visible.hidden.contains(.catalog) {
+                        SourcePageChips(pages: daemon.capabilities.pages)
+                    }
+                    ForEach(visible.order) { row in
+                        let hidden = visible.hidden.contains(row)
+                        if editing || !hidden {
+                            if editing {
+                                ShelfEditor(row: row, layout: $layout)
+                                    .padding(12)
+                                    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
+                                    .padding(.horizontal, 28)
                             }
+                            shelf(row, feed: feed, playlists: playlists, arrangement: visible)
+                                .opacity(hidden ? 0.4 : 1)
+                                .allowsHitTesting(!hidden || row == .featured)
                         }
                     }
-                    if !feed.added.isEmpty {
-                        Shelf(title: "Recently Added", tileWidth: 150, seeAll: { shell.section = .albums }) {
-                            ForEach(feed.added, id: \.id) { album in
-                                albumTile(album)
+                    if empty && !editing && (restricted || daemon.capabilities.pages.isEmpty) {
+                        if restricted {
+                            ContentUnavailableView {
+                                Label("No Downloads", systemImage: "wifi.slash")
+                            } description: { Text("Connect to your source to find more music.") } actions: {
+                                Button("Go Online") { daemon.setOffline(false) }
                             }
-                        }
-                    }
-                    let recents = recentSongs(feed.recents).prefix(cardColumns * 2)
-                    if !recents.isEmpty {
-                        cardSection("Recently Played") {
-                            ForEach(recents, id: \.key) { track in
-                                songCard(track)
-                            }
-                        }
-                    }
-                    if let topGenre {
-                        Button {
-                            shell.open(.genre(topGenre))
-                        } label: {
-                            Label("Top Genre · \(topGenre)", systemImage: "music.quarternote.3")
-                        }.padding(.horizontal, 28)
-                    }
-                    if !forYou.isEmpty {
-                        Shelf(title: "For You", tileWidth: 150) {
-                            ForEach(forYou, id: \.key) { track in
-                                Tile(
-                                    title: track.title,
-                                    subtitle: track.artist,
-                                    artwork: track.hasArtwork ? track.artwork : nil,
-                                    symbol: "music.note",
-                                    target: .track(track.key),
-                                    play: { Playback.shared.playSong(track, radio: true) },
-                                    open: { Playback.shared.playSong(track, radio: true) },
-                                    menu: AnyView(TrackMenu(track: track, play: { Playback.shared.playSong(track, radio: true) }))
-                                )
-                                .frame(width: 150)
-                            }
-                        }
-                    }
-                    if !daemon.capabilities.pages.isEmpty {
-                        CatalogFeed()
-                    }
-                    if !daemon.playlists.isEmpty {
-                        Shelf(title: "Playlists", tileWidth: 150, seeAll: { shell.section = .playlists }) {
-                            ForEach(daemon.playlists, id: \.id) { playlist in
-                                Tile(
-                                    title: playlist.name,
-                                    subtitle: counted(playlist.trackKeys.count, "song"),
-                                    artwork: playlist.hasArtwork ? playlist.artwork : nil,
-                                    symbol: "music.note.list",
-                                    target: .playlist(playlist.id),
-                                    play: { Playback.shared.play(.playlist(playlist.id)) },
-                                    open: { shell.open(.playlist(playlist.id)) },
-                                    menu: AnyView(PlaylistActions(playlist: playlist))
-                                )
-                                .frame(width: 150)
-                            }
+                        } else {
+                            ContentUnavailableView {
+                                Label("No Albums Found", systemImage: "music.note.house")
+                            } actions: { Button("Add Source…") { addingSource = true } }
                         }
                     }
                 }
-                .padding(.top, fullScreen ? 12 : 0)
+                .padding(.top, 12)
                 .padding(.bottom, fullScreen ? 28 : 24)
             }
         }
         .navigationTitle("Home")
-        .retryableLoad(id: [daemon.generation(.recents), daemon.generation(.albums)]) { await load() }
-    }
-
-    private func cardSection<Cards: View>(
-        _ title: LocalizedStringKey,
-        seeAll: (() -> Void)? = nil,
-        @ViewBuilder cards: () -> Cards
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, seeAll: seeAll)
-            LazyVGrid(columns: Self.cardGrid, alignment: .leading, spacing: Self.cardSpacing, content: cards)
-                .onGeometryChange(for: Int.self) { proxy in
-                    max(1, Int((proxy.size.width + Self.cardSpacing) / (Self.cardMinimum + Self.cardSpacing)))
-                } action: { cardColumns = $0 }
+        .focusable().focusEffectDisabled().focused($focused)
+        .onKeyPress(.escape) {
+            guard editing else { return .ignored }
+            editing = false
+            return .handled
         }
-        .padding(.horizontal, 28)
+        .sheet(isPresented: $addingSource) { AddSourceSheet { daemon.selectSource($0) } }
+        .retryableLoad(id: [daemon.generation(.recents), daemon.generation(.albums), restricted ? 1 : 0]) { await load() }
     }
 
-    /// The latest different songs: a song played twice in a row fills one card.
-    private func recentSongs(_ tracks: [Track]) -> [Track] {
-        var seen: Set<String> = []
-        return Array(tracks.filter { seen.insert($0.key).inserted }.prefix(12))
+    @ViewBuilder private func shelf(_ row: HomeShelf, feed: Feed, playlists: [Playlist], arrangement: HomeLayout) -> some View {
+        switch row {
+        case .forYou:
+            if daemon.capabilities.trackRadio && !offline { HomeMix() }
+        case .featured:
+            if let album = feed.jumpBackIn.first {
+                FeaturedAlbum(album: album, editing: editing, layout: $layout)
+            } else if editing {
+                FeaturedAlbum(album: nil, editing: true, layout: $layout)
+            }
+        case .catalog:
+            if !offline { CatalogFeed() }
+        case .jump:
+            let cards = feed.jump
+            if !cards.isEmpty {
+                Shelf(title: row.title, tileWidth: 150) {
+                    ForEach(cards.indices, id: \.self) { index in
+                        let size: CGFloat = index == 0 ? 205 : 150
+                        switch cards[index] {
+                        case .song(let track, _): songTile(track).frame(width: size)
+                        case .album(let album): albumTile(album).frame(width: size)
+                        }
+                    }
+                }
+            }
+        case .listen:
+            if !feed.listen.isEmpty, arrangement.list {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: row.title)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns)) {
+                        ForEach(feed.listen.prefix(8), id: \.id) { album in albumCard(album) }
+                    }
+                    .onGeometryChange(for: Int.self) { min(3, max(1, Int($0.size.width / 260))) } action: { columns = $0 }
+                }.padding(.horizontal, 28)
+            } else { albums(feed.listen, title: row.title) }
+        case .additions: albums(feed.added, title: row.title)
+        case .releases: albums(feed.releases, title: row.title)
+        case .genre: albums(feed.genre, title: row.title)
+        case .artists:
+            if !feed.artists.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: row.title, seeAll: { shell.select(.artists) })
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(feed.artists.indices, id: \.self) { index in
+                            RankedArtist(rank: index + 1, artist: feed.artists[index])
+                        }
+                    }
+                }.padding(.horizontal, 28)
+            }
+        case .recents:
+            let tracks = Array(feed.recents.lazy.filter { !$0.title.isEmpty }.prefix(18))
+            if !tracks.isEmpty {
+                Shelf(title: row.title, tileWidth: 150) {
+                    ForEach(tracks.indices, id: \.self) { index in songTile(tracks[index]).frame(width: 150) }
+                }
+            }
+        case .playlists:
+            if !playlists.isEmpty {
+                Shelf(title: row.title, tileWidth: 150, seeAll: { shell.select(.playlists) }) {
+                    ForEach(playlists, id: \.id) { playlist in
+                        Tile(title: playlist.name, subtitle: counted(playlist.trackKeys.count, "song"),
+                             artwork: playlist.hasArtwork ? playlist.artwork : nil, symbol: "music.note.list",
+                             target: .playlist(playlist.id), play: { Playback.shared.play(.playlist(playlist.id)) },
+                             open: { shell.open(.playlist(playlist.id)) }, menu: AnyView(PlaylistActions(playlist: playlist)))
+                            .frame(width: 150)
+                    }
+                }
+            }
+        }
+    }
+
+    @State private var columns = 1
+
+    @ViewBuilder private func albums(_ items: [Album], title: LocalizedStringKey) -> some View {
+        if !items.isEmpty {
+            Shelf(title: title, tileWidth: 150, seeAll: { shell.select(.albums) }) {
+                ForEach(items, id: \.id) { album in albumTile(album).frame(width: 150) }
+            }
+        }
+    }
+
+    private func songTile(_ track: Track) -> some View {
+        let play = { Playback.shared.playSong(track, radio: false) }
+        return Tile(title: track.title, subtitle: track.artist, artwork: track.hasArtwork ? track.artwork : nil,
+                    symbol: "music.note", target: .track(track.key), play: play, open: {
+                        if track.albumID.isEmpty { shell.openArtist(of: track) }
+                        else { shell.openAlbum(of: track) }
+                    }, menu: AnyView(TrackMenu(track: track, play: play)))
     }
 
     private func albumCard(_ album: Album) -> some View {
@@ -180,21 +273,6 @@ struct HomePage: View {
         )
     }
 
-    private func songCard(_ track: Track) -> some View {
-        let play = { Playback.shared.playSong(track, radio: daemon.capabilities.trackRadio) }
-        return RowCard(
-            title: track.title,
-            subtitle: track.artist,
-            artwork: track.hasArtwork ? track.artwork : nil,
-            symbol: "music.note",
-            target: .track(track.key),
-            play: play,
-            open: play,
-            menu: AnyView(TrackMenu(track: track, play: play)),
-            drag: track.key
-        )
-    }
-
     private func albumTile(_ album: Album) -> some View {
         Tile(
             title: album.title,
@@ -205,52 +283,272 @@ struct HomePage: View {
             open: { shell.open(.album(id: album.id, title: album.title)) },
             menu: AnyView(AlbumMenu(id: album.id, title: album.title))
         )
-        .frame(width: 150)
+    }
+
+    private struct Collection {
+        let source: String?
+        let generation: Int
+        let restricted: Bool
+        let byID: [String: Album]
+        let added: [Album]
+        let releases: [Album]
+        let listen: [Album]
+        let genre: [Album]
+
+        nonisolated static func read(_ api: KopuzClient, source: String?, generation: Int, restricted: Bool) async throws -> Self {
+            async let top = try? api.getTopGenre(.init())
+            var albums: [Album] = []
+            repeat {
+                try Task.checkCancellation()
+                let offset = albums.count
+                let page = try await api.getAlbums(.with {
+                    $0.query.sort = [.with { $0.field = .recentlyAdded; $0.descending = true }]
+                    if restricted { $0.query.offline = true }
+                    $0.page.offset = UInt32(offset)
+                    $0.page.limit = 500
+                })
+                albums.append(contentsOf: page.albums)
+                if page.albums.isEmpty || albums.count >= page.total { break }
+            } while true
+            let genre = await top?.genre
+            let named = albums.filter { Feed.named($0) }
+            let picks = named.filter { !$0.genre.isEmpty && $0.genre == genre }
+            return Self(
+                source: source, generation: generation, restricted: restricted,
+                byID: Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                added: Array(named.prefix(18)), releases: Array(named.sorted { $0.year > $1.year }.prefix(18)),
+                listen: Array(named.shuffled().prefix(10)), genre: Array(picks.shuffled().prefix(18))
+            )
+        }
     }
 
     private func load() async {
         guard let api = daemon.api else { return }
+        let restricted = self.restricted
+        let source = daemon.activeSource?.id
+        let generation = daemon.generation(.albums)
         do {
-            async let recents = api.getRecentTracks(.with { $0.limit = 60 })
-            async let added = api.getRecentlyAddedAlbums(.with { $0.limit = 20 })
-            let tracks = try await recents.items
-            var order: [String] = []
-            for track in tracks where !track.albumID.isEmpty && !order.contains(track.albumID) {
-                order.append(track.albumID)
+            async let recents = api.getRecentTracks(.with { $0.limit = 50 })
+            async let played = try? api.getTracks(.with { $0.filter.sort = .playCount; $0.page.limit = 200 })
+            async let stats = try? api.getStats(.init())
+            let albums: Collection
+            if let collection, collection.source == source, collection.generation == generation, collection.restricted == restricted {
+                albums = collection
+            } else {
+                albums = try await Collection.read(api, source: source, generation: generation, restricted: restricted)
+                try Task.checkCancellation()
+                collection = albums
             }
-            order = Array(order.prefix(16))
-            let albums = order.isEmpty ? [] : try await api.getAlbums(.with {
-                $0.query.ids.ids = order
-                $0.page.limit = UInt32(order.count)
-            }).albums
-            let byID = Dictionary(albums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let recentAdditions = try await added.albums
-            guard !Task.isCancelled else { return }
-            feed = Feed(
-                recents: tracks,
-                jumpBackIn: order.compactMap { byID[$0] },
-                added: recentAdditions
-            )
+            let tracks = try await recents.items.filter { !restricted || $0.offline || $0.cached }
+            let ranking = await Feed.ranked(played?.items ?? [], counts: stats?.listenCounts ?? [:])
+            var downloads = Set<String>()
+            if restricted { downloads = Set(try await api.getDownloads(.init()).keys) }
+            try Task.checkCancellation()
+            var seen = Set<String>()
+            let history = tracks.compactMap { seen.insert($0.albumID).inserted ? albums.byID[$0.albumID] : nil }
+            feed = Feed(recents: tracks, jumpBackIn: history, added: albums.added, releases: albums.releases,
+                        listen: albums.listen, genre: albums.genre, artists: ranking, downloads: downloads)
             error = nil
         } catch {
-            if feed == nil { self.error = String(describing: error) }
+            if !Task.isCancelled { self.error = Daemon.describe(error) }
         }
-        async let top = try? api.getTopGenre(.init())
-        let suggestions = try? await api.getForYou(.init()).outcome
-        let genre = await top
-        guard !Task.isCancelled else { return }
-        topGenre = genre?.hasGenre == true ? genre?.genre : nil
-        if case .mix(let mix)? = suggestions { forYou = mix.items }
-        else { forYou = [] }
     }
 }
 
-/// What plays, or the album to pick up again, as a card: cover, details and actions, and the
-/// next two songs beside them when the card is wide enough.
+private struct RankedArtist: View {
+    let rank: Int
+    let artist: HomePage.Feed.Rank
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            Shell.shared.open(.artist(key: artist.id, name: artist.name))
+        } label: {
+            HStack {
+                Text(String(rank)).monospacedDigit().foregroundStyle(.secondary)
+                Artwork(ref: .with { $0.target.artistKey = artist.id }, symbol: "person.fill").cover(44, radius: 22)
+                VStack(alignment: .leading) {
+                    Text(artist.name).foregroundStyle(hovering ? Color.accentColor : .primary)
+                    Text(counted(artist.plays, "play")).font(.callout).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer(minLength: 0)
+            }.contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ArtistMenu(key: artist.id, name: artist.name) }
+        .scrollQuietHover($hovering)
+    }
+}
+
+private struct HomeMix: View {
+    @State private var tracks: [Track]?
+    @State private var error: String?
+    @State private var refresh = 0
+    @State private var loaded: String?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var motion: Animation? {
+        reduced || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.2)
+    }
+
+    var body: some View {
+        Group {
+            if let tracks, !tracks.isEmpty {
+                Shelf(title: "For You", tileWidth: 150, refresh: { refresh += 1 }) {
+                    ForEach(tracks.indices, id: \.self) { index in
+                        let song = tracks[index]
+                        let play = { Playback.shared.playSong(song, radio: true) }
+                        Tile(title: song.title, subtitle: song.artist, artwork: song.hasArtwork ? song.artwork : nil,
+                             symbol: "music.note", target: .track(song.key), play: play, open: play,
+                             menu: AnyView(TrackMenu(track: song, play: play))).frame(width: 150)
+                    }
+                }
+            } else if let error {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "For You")
+                    Text(error).foregroundStyle(.secondary).textSelection(.enabled)
+                    Button("Retry") { refresh += 1 }
+                }.padding(.horizontal, 28)
+            } else if tracks == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionHeader(title: "For You")
+                    Color.clear.frame(height: 150).overlay(alignment: .leading) {
+                        HStack(spacing: 18) {
+                            ForEach(0..<8, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(width: 150, height: 150)
+                            }
+                        }
+                    }.clipped()
+                    .overlay { ProgressView("Loading For You…") }
+                }.padding(.horizontal, 28)
+            }
+        }
+        .whileVisible("\(Daemon.shared.activeSource?.id ?? "")-\(refresh)") { await load() }
+    }
+
+    private func load() async {
+        let token = "\(Daemon.shared.activeSource?.id ?? "")-\(refresh)"
+        guard loaded != token, let api = Daemon.shared.api else { return }
+        withAnimation(motion) { tracks = nil; error = nil }
+        do {
+            let response = try await refresh > 0 ? api.refreshForYou(.init()) : api.getForYou(.init())
+            try Task.checkCancellation()
+            loaded = token
+            withAnimation(motion) {
+                if case .mix(let mix) = response.outcome { tracks = mix.items } else { tracks = [] }
+            }
+        } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+}
+
+private struct FeaturedAlbum: View {
+    let album: Album?
+    let editing: Bool
+    @Binding var layout: HomeLayout
+    @State private var start: Int?
+    @State private var width: CGFloat = 0
+    @State private var songs: [Track] = []
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if let album {
+                Button {
+                    Shell.shared.open(.album(id: album.id, title: album.title))
+                } label: {
+                    Color.black.overlay {
+                        Artwork(ref: album.hasArtwork ? album.artwork : nil)
+                            .scaledToFill().clipped()
+                    }
+                    .overlay { LinearGradient(colors: [.black.opacity(0.18), .black.opacity(0.85)], startPoint: .topTrailing, endPoint: .bottomLeading) }
+                    .clipped()
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Featured Album")
+                .accessibilityValue(album.title)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(album.title)
+                        .font(.system(size: width >= 600 ? 38 : 26, weight: .bold))
+                        .lineLimit(2).help(album.title).onTapGesture { Shell.shared.open(.album(id: album.id, title: album.title)) }
+                    if !album.artist.isEmpty && (layout.height >= 260 || width > 500) {
+                        Text("by \(album.artist)").font(.title3).lineLimit(1).allowsHitTesting(false)
+                    }
+                    actions(album)
+                }
+                .foregroundStyle(.white)
+                .padding(24)
+                .environment(\.colorScheme, .dark)
+            } else {
+                RoundedRectangle(cornerRadius: 14).fill(.quaternary).overlay {
+                    Label("Play an album to feature it here.", systemImage: "square.stack").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: CGFloat(layout.height))
+        .clipShape(.rect(cornerRadius: 14))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .contextMenu { if let album { AlbumMenu(id: album.id, title: album.title, tracks: songs) } }
+        .overlay(alignment: .bottom) {
+            if editing {
+                Capsule().fill(.secondary).frame(width: 64, height: 5)
+                    .padding(9).frame(maxWidth: .infinity).contentShape(.rect)
+                    .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
+                        let initial = start ?? layout.height
+                        start = initial
+                        layout.resize(initial + Int(drag.translation.height))
+                    }.onEnded { _ in start = nil })
+                    .accessibilityLabel("Resize Featured Album")
+                    .accessibilityAdjustableAction { direction in
+                        layout.resize(layout.height + (direction == .increment ? 40 : -40))
+                    }
+            }
+        }
+        .padding(.horizontal, 28)
+        .task(id: album?.id) {
+            songs = []
+            guard let album else { return }
+            let loaded = await Daemon.shared.albumTracks(album.id)
+            if !Task.isCancelled { songs = loaded }
+        }
+    }
+
+    private func actions(_ album: Album) -> some View {
+        let daemon = Daemon.shared
+        let favorite = !songs.isEmpty && songs.allSatisfy { daemon.isFavorite($0.key) }
+        let target = PlayTarget.album(album.id)
+        return HStack(spacing: 10) {
+            Button { Playback.shared.play(target, .album(album.id), at: 0) } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label("Start Listening", systemImage: "play.fill").fixedSize()
+                    Image(systemName: "play.fill").accessibilityLabel("Start Listening")
+                }
+            }.glassButton(prominent: true)
+            Button {
+                for song in songs where daemon.isFavorite(song.key) == favorite {
+                    daemon.setFavorite(song.key, !favorite)
+                }
+            } label: {
+                Image(systemName: favorite ? "heart.fill" : "heart")
+                    .foregroundStyle(favorite ? Color.pink : .white).frame(width: 28, height: 28)
+            }
+            .disabled(songs.isEmpty)
+            .accessibilityLabel(favorite ? "Remove Album from Favorites" : "Add Album to Favorites")
+            .buttonStyle(.plain).glassCircle()
+            Menu("More Actions", systemImage: "ellipsis") {
+                AlbumMenu(id: album.id, title: album.title, tracks: songs.isEmpty ? nil : songs)
+            }.labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
+        }
+        .controlSize(.large).buttonBorderShape(.capsule)
+    }
+}
+
+/// Keep the current queue accessible even when it is missing from recent plays.
 private struct NowPlayingCard: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    let banner: HomePage.Banner
+    let track: Track
+    let album: Album?
     /// Starts at zero so the first pass lays out without the cover or Up Next: a split view
     /// pushed wide by a too-wide first pass does not give the width back.
     @State private var width: CGFloat = 0
@@ -264,7 +562,7 @@ private struct NowPlayingCard: View {
     private static let labelHeight: CGFloat = 18
 
     var body: some View {
-        let ref = banner.artwork
+        let ref = HomePage.Banner.song(track, album: album).artwork
         HStack(spacing: 20) {
             if width >= Self.coverWidth {
                 Artwork(ref: ref, symbol: "square.stack")
@@ -298,6 +596,9 @@ private struct NowPlayingCard: View {
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
         .contentShape(.rect)
         .onTapGesture(perform: open)
+        .contextMenu {
+            TrackMenu(track: track, play: { daemon.toggle() })
+        }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
@@ -309,7 +610,7 @@ private struct NowPlayingCard: View {
     }
 
     private func loadUpNext() async {
-        guard case .song = banner, let api = daemon.api, let index = daemon.queueIndex else {
+        guard let api = daemon.api, let index = daemon.queueIndex else {
             upNext = []
             return
         }
@@ -321,27 +622,17 @@ private struct NowPlayingCard: View {
     }
 
     private func open() {
-        switch banner {
-        case .song(let track, _):
-            if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
-        case .album(let album):
-            shell.open(.album(id: album.id, title: album.title))
-        }
+        if track.albumID.isEmpty { shell.openArtist(of: track) } else { shell.openAlbum(of: track) }
     }
 
     private var info: some View {
         VStack(alignment: .leading, spacing: 3) {
-            switch banner {
-            case .song(let track, let album):
-                details(fluent(daemon.playing ? "now_playing" : "home_continue"), track.title, byline(track.artist, album?.year))
-                if let position = queuePosition {
-                    Text(position)
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-            case .album(let album):
-                details("Jump Back In", album.title, byline(album.artist, album.year))
+            details(fluent(daemon.playing ? "now_playing" : "home_continue"), track.title, byline(track.artist, album?.year))
+            if let position = queuePosition {
+                Text(position)
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
             ViewThatFits(in: .horizontal) {
                 buttons
@@ -383,24 +674,24 @@ private struct NowPlayingCard: View {
 
     @ViewBuilder
     private var buttons: some View {
-        switch banner {
-        case .song(let track, _):
-            HStack(spacing: 8) {
-                if !track.albumID.isEmpty {
-                    Button { shell.openAlbum(of: track) } label: {
-                        Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
-                    }
-                    .glassButton(prominent: true)
-                }
-                if daemon.capabilities.trackRadio {
-                    startMix { Playback.shared.playSong(track, radio: true) }
-                }
-                FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
-                    .frame(width: 28, height: 28)
-                    .glassCircle()
+        HStack(spacing: 8) {
+            Button { daemon.toggle() } label: {
+                Image(systemName: daemon.playing ? "pause.fill" : "play.fill").frame(width: 30, height: 30)
             }
-        case .album(let album):
-            albumButtons(album)
+            .accessibilityLabel(daemon.playing ? "Pause" : "Play")
+            .buttonStyle(.plain).glassCircle()
+            if !track.albumID.isEmpty {
+                Button { shell.openAlbum(of: track) } label: {
+                    Label("Open Album", systemImage: "square.stack").frame(height: Self.labelHeight)
+                }
+                .glassButton(prominent: true)
+            }
+            if daemon.capabilities.trackRadio {
+                startMix { Playback.shared.playSong(track, radio: true) }
+            }
+            FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
+                .frame(width: 28, height: 28)
+                .glassCircle()
         }
     }
 
@@ -410,37 +701,6 @@ private struct NowPlayingCard: View {
         }
         .glassButton()
         .foregroundStyle(.primary)
-    }
-
-    private func albumButtons(_ album: Album) -> some View {
-        let target = PlayTarget.album(album.id)
-        let state = Playback.shared.state(of: target)
-        let shuffling = Playback.shared.state(of: target, shuffle: true) == .loading
-        return HStack(spacing: 8) {
-            Button {
-                Playback.shared.press(target) { Playback.shared.play(target) }
-            } label: {
-                PlayLabel(state: state).frame(height: Self.labelHeight)
-            }
-            .glassButton(prominent: true)
-            .help(state.help)
-            Button {
-                Playback.shared.play(target, shuffle: true)
-            } label: {
-                Label {
-                    Text("Shuffle")
-                } icon: {
-                    if shuffling { PlayGlyph(state: .loading) } else { Image(systemName: "shuffle") }
-                }
-                .frame(height: Self.labelHeight)
-            }
-            .glassButton()
-            .foregroundStyle(.primary)
-            .help("Shuffle")
-            if daemon.capabilities.albumRadio {
-                startMix { daemon.play(.albumRadio(album.id)) }
-            }
-        }
     }
 
     private var upNextColumn: some View {
