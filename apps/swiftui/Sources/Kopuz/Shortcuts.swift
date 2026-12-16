@@ -51,6 +51,23 @@ struct KeyCombo: Hashable {
             + (Self.named[key]?.1 ?? key.uppercased())
     }
 
+    var reserved: Bool {
+        guard command || control || option else { return true }
+        return switch stored {
+        case "command+q", "command+w", "command+m", "command+h", "command+,",
+             "command+a", "command+x", "command+c", "command+v", "command+z",
+             "command+f", "command+g", "command+p", "command+tab", "command+space",
+             "command+`", "command+.", "command+?", "command+/", "command+delete",
+             "shift+command+z", "shift+command+w", "shift+command+g", "shift+command+q",
+             "shift+command+/", "shift+command+3", "shift+command+4", "shift+command+5",
+             "option+command+h", "option+command+m", "option+command+w", "option+command+space",
+             "control+command+f", "control+command+s", "control+command+space", "control+command+q",
+             "control+m", "control+tab", "control+shift+tab", "option+up", "option+down":
+            true
+        default: false
+        }
+    }
+
     var stored: String {
         ([control ? "control" : nil, option ? "option" : nil, shift ? "shift" : nil, command ? "command" : nil]
             .compactMap(\.self) + [key]).joined(separator: "+")
@@ -219,7 +236,8 @@ final class Shortcuts {
 
     func combo(_ command: Command) -> KeyCombo? {
         guard let stored = custom[command.rawValue] else { return command.standard }
-        return KeyCombo(stored: stored)
+        guard let combo = KeyCombo(stored: stored) else { return nil }
+        return combo.reserved ? nil : combo
     }
 
     func shortcut(_ command: Command) -> KeyboardShortcut? { combo(command)?.shortcut }
@@ -231,6 +249,7 @@ final class Shortcuts {
     /// Return the owner without changing either binding until the user confirms.
     @discardableResult
     func set(_ command: Command, to combo: KeyCombo?, reassign: Bool = false) -> Command? {
+        guard combo?.reserved != true else { return nil }
         if let combo, let owner = Command.allCases.first(where: { $0 != command && self.combo($0) == combo }) {
             guard reassign else { return owner }
             store(owner, nil)
@@ -413,11 +432,16 @@ private struct ShortcutRecorder: View {
     var focused: FocusState<Command?>.Binding
     @Binding var recording: Command?
     @State private var monitor: Any?
+    @State private var reserved: KeyCombo?
     @State private var conflict: (owner: Command, combo: KeyCombo)?
 
     var body: some View {
         HStack(spacing: 6) {
-            if let conflict {
+            if let reserved {
+                Text(fluent("mac_reserved_shortcut", ["v1": reserved.label]))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let conflict {
                 Text(fluent("mac_arg1_is_assigned_to_arg2", ["v1": "\(conflict.combo.label)", "v2": conflict.owner.title]))
                     .foregroundStyle(.red)
                 Button(fluent("mac_reassign")) {
@@ -454,6 +478,8 @@ private struct ShortcutRecorder: View {
 
     private func assign(_ combo: KeyCombo?) {
         conflict = nil
+        reserved = combo?.reserved == true ? combo : nil
+        guard reserved == nil else { return }
         if let owner = shortcuts.set(command, to: combo), let combo {
             conflict = (owner, combo)
         }
@@ -461,6 +487,7 @@ private struct ShortcutRecorder: View {
 
     private func record() {
         conflict = nil
+        reserved = nil
         recording = command
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

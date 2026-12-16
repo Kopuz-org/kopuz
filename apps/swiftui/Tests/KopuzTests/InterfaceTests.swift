@@ -62,3 +62,22 @@ import Testing
         }
     }
 }
+
+@Test @MainActor func fixedShortcutsRemainReservedAfterConflictsAndReloads() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let bindings = Shortcuts(defaults: defaults)
+    for name in ["command+q", "command+w", "command+h", "command+m", "command+,", "command+a",
+                 "command+f", "control+command+f", "control+command+s", "control+m", "control+tab",
+                 "option+up", "space"] {
+        let combo = try #require(KeyCombo(stored: name))
+        #expect(combo.reserved)
+        bindings.set(.next, to: combo, reassign: true)
+        #expect(bindings.combo(.next) == Command.next.standard)
+    }
+    #expect(Command.allCases.compactMap(\.standard).allSatisfy { !$0.reserved })
+    #expect(!AppDelegate.reservesSpace(NSTableView()))
+    #expect(AppDelegate.reservesSpace(NSButton()))
+    #expect(AppDelegate.reservesSpace(NSTextField()))
+}

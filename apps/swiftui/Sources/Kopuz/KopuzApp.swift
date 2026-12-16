@@ -44,6 +44,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    @MainActor static func reservesSpace(_ responder: NSResponder?) -> Bool {
+        if responder is NSTableView { return false }
+        if responder is NSText || responder is NSControl { return true }
+        guard NSApp.isFullKeyboardAccessEnabled,
+              let focused = NSApp.accessibilityFocusedUIElement as? NSAccessibilityProtocol,
+              let role = focused.accessibilityRole() else { return false }
+        return [NSAccessibility.Role.button, .checkBox, .radioButton, .popUpButton, .comboBox, .textField,
+                .textArea, .menuButton, .slider, .link].contains(role)
+    }
+
     /// Space plays and pauses, like Music, unless a text field has the focus: as a menu key
     /// equivalent it would also take the spaces typed into search.
     @MainActor
@@ -52,8 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
               let window = event.window, window.attachedSheet == nil,
               window.sheetParent == nil, !event.isARepeat,
-              !(window.firstResponder is NSControl), !NSApp.isFullKeyboardAccessEnabled,
-              !(window.firstResponder is NSText),
+              !reservesSpace(window.firstResponder),
               Daemon.shared.track != nil else { return false }
         Daemon.shared.toggle()
         return true
