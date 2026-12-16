@@ -15,6 +15,7 @@ import QuartzCore
 final class PerfHarness {
     let window: NSWindow
     private let out: FileHandle
+    private let theme: String
     private let interval: TimeInterval
     private var timer: Timer?
     private var tick: CheckedContinuation<Void, Never>?
@@ -39,7 +40,8 @@ final class PerfHarness {
     private let signposter = OSSignposter(subsystem: "moe.kopuz.perf", category: .pointsOfInterest)
     private var activity: NSObjectProtocol?
 
-    init(window: NSWindow, output: String) {
+    init(window: NSWindow, output: String, theme: String = "system") {
+        self.theme = theme
         self.window = window
         FileManager.default.createFile(atPath: output, contents: nil)
         out = FileHandle(forWritingAtPath: output) ?? .standardOutput
@@ -145,10 +147,10 @@ final class PerfHarness {
         signposter.endInterval("scenario", state)
         let wall = CACurrentMediaTime() - start
         let cpu = Self.mainThreadCPU() - cpuStart
-        write(name: name, wall: wall, cpu: cpu)
+        write(name: name, start: start, wall: wall, cpu: cpu)
     }
 
-    private func write(name: String, wall: TimeInterval, cpu: TimeInterval) {
+    private func write(name: String, start: TimeInterval, wall: TimeInterval, cpu: TimeInterval) {
         let budget = interval * 1000
         let sorted = frames.sorted()
         func percentile(_ p: Double) -> Double {
@@ -157,6 +159,9 @@ final class PerfHarness {
         let hitches = frames.map { max(0, $0 - budget) }
         let row: [String: Any] = [
             "scenario": name,
+            "theme": theme,
+            "start_uptime": start,
+            "visible": window.occlusionState.contains(.visible),
             "refresh_hz": refreshRate,
             "frames": frames.count,
             "seconds": wall,

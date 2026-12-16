@@ -22,7 +22,7 @@ enum PerfScenarios {
         try? await Task.sleep(for: .seconds(1))
         guard let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.isVisible }) else { return }
         window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: true)
-        let h = PerfHarness(window: window, output: output)
+        let h = PerfHarness(window: window, output: output, theme: Preferences.shared.config.theme)
         func wanted(_ name: String) -> Bool { only?.contains(name) ?? true }
         /// The page's scroll view once the destination has replaced the previous page: the same
         /// view under the detail column for half a second, with at least `minHeight` of content.

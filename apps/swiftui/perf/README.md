@@ -44,3 +44,31 @@ refresh interval is a hitch; `hitch ms/s` is the time over budget per second of 
 signposts (subsystem `moe.kopuz.perf`). `run.sh` signs the app with `profiling.entitlements` so
 `xctrace record --template "Time Profiler" --launch -- build/Kopuz.app/Contents/MacOS/Kopuz` can
 attach; pass the same environment as `run.sh` with `--env`.
+
+## Theme and rendering measurements
+
+Use four private daemon launches with the same library, queue and window size. Set
+`KOPUZ_CONFIG_THEME` on the **daemon** to `default`, `nord`, `album-art` and `live`.
+For Live set `KOPUZ_CONFIG_LIVE_THEME_PATH` to a file with the same palette as Nord.
+Queue the same track with a saturated cover and synced lyrics. The harness writes the
+theme reported by the daemon, the scenario start in host uptime and window visibility.
+Check those and scroll distances before comparing runs.
+
+Start the sampler once per batch in the directory containing the JSONL results.
+It reads the Apple GPU's utilization counters and WindowServer CPU time without
+attaching to the app. Stop the sampler after the last run.
+
+    swiftc -O perf/render.swift -o .build-native/theme-render
+    .build-native/theme-render "$(pgrep -x WindowServer | head -1)" > "$results/render.csv" &
+    sampler=$!
+    export KOPUZ_PERF_ONLY=songs-scroll,albums-scroll,resize,inspector-switch
+    export KOPUZ_PERF_ROUNDS=3
+    # Run the instrumented build once per daemon with KOPUZ_PERF_OUT="$results/$theme.jsonl".
+    kill "$sampler"
+    python3 perf/summarize.py "$results/"*.jsonl
+
+WindowServer CPU is milliseconds per frame, estimated from samples within each
+scenario. GPU, renderer and tiler percentages are device-wide utilization samples.
+They include other applications, overlap in time and can lag short scenarios.
+Repeat batches in reverse order on a quiet display. The summary omits rendering
+measurements for occluded runs or when there are too few samples.
