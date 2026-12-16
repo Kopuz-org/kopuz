@@ -173,8 +173,6 @@ struct SourceStateBadge: View {
 private struct SourceDetail: View {
     private var daemon: Daemon { .shared }
     let source: Source
-    @State private var answers: FormAnswers
-    @State private var saving = false
     @State private var signingIn = false
     let connecting: Bool
     let activate: () -> Void
@@ -186,7 +184,6 @@ private struct SourceDetail: View {
         self.source = source
         self.connecting = connecting
         self.activate = activate
-        _answers = State(initialValue: FormAnswers(source.settings))
     }
 
     var body: some View {
@@ -236,17 +233,15 @@ private struct SourceDetail: View {
                 SourceStorage(source: source)
             }
             if !source.settings.isEmpty {
-                SchemaFields(fields: source.settings, answers: $answers,
-                             remote: source.capabilities.browseFolders ? source : nil)
-                Section {
-                    HStack {
-                        Spacer()
-                        Button("Revert") { answers = FormAnswers(source.settings) }
-                            .disabled(answers == FormAnswers(source.settings))
-                        Button("Save") { save() }
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(saving || answers == FormAnswers(source.settings))
-                    }
+                SavedSchemaFields(fields: source.settings, remote: source.capabilities.browseFolders ? source : nil,
+                                  secretsHeld: source.authenticated) { change in
+                    guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+                    let updated = try await api.setSourceSettings(.with {
+                        $0.id = source.id
+                        $0.values = [change]
+                    })
+                    await daemon.loadSources()
+                    return updated.settings
                 }
             }
         }
@@ -255,19 +250,6 @@ private struct SourceDetail: View {
             browserAvailable = (try? await daemon.api?.canOpenBrowser(.init()).available) ?? true
         }
         .sheet(isPresented: $signingIn) { SourceSignIn(source: source) }
-    }
-
-    private func save() {
-        saving = true
-        let values = answers.fieldValues(source.settings, secrets: false)
-        Task {
-            _ = await daemon.perform { try await $0.setSourceSettings(.with {
-                $0.id = source.id
-                $0.values = values
-            }) }
-            await daemon.loadSources()
-            saving = false
-        }
     }
 
     private func signOut() {
@@ -716,13 +698,11 @@ private struct IntegrationSection: View {
     private var daemon: Daemon { .shared }
     let integration: Kopuz_V1_IntegrationInfo
     var reload: () async -> Void
-    @State private var answers: FormAnswers
     @State private var profiles: [Kopuz_V1_BrowserProfile] = []
 
     init(integration: Kopuz_V1_IntegrationInfo, reload: @escaping () async -> Void) {
         self.integration = integration
         self.reload = reload
-        _answers = State(initialValue: FormAnswers(integration.fields))
     }
 
     var body: some View {
@@ -768,22 +748,16 @@ private struct IntegrationSection: View {
                     ServiceIcon(icon: integration.icon, size: 18)
                 }
             }
-            if !integration.fields.isEmpty {
-                ForEach(integration.fields.filter(answers.visible), id: \.key) { field in
-                    SchemaFields(fields: [field], answers: $answers)
-                }
-                if answers != FormAnswers(integration.fields) {
-                    HStack {
-                        Spacer()
-                        Button("Save") {
-                            let values = answers.fieldValues(integration.fields, secrets: false) + answers.fieldValues(integration.fields, secrets: true)
-                            run { try await $0.setIntegrationSettings(.with {
-                                $0.id = integration.id
-                                $0.values = values
-                            }) }
-                        }
-                    }
-                }
+        }
+        if !integration.fields.isEmpty {
+            SavedSchemaFields(fields: integration.fields, secretsHeld: integration.configured) { change in
+                guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+                let updated = try await api.setIntegrationSettings(.with {
+                    $0.id = integration.id
+                    $0.values = [change]
+                })
+                await reload()
+                return updated.fields
             }
         }
     }

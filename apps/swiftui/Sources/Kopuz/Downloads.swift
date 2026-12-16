@@ -503,23 +503,18 @@ struct ServiceOptionsSheet: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var fields: [FieldSpec] = []
-    @State private var answers = FormAnswers()
-    @State private var saving = false
 
     var body: some View {
         VStack(spacing: 0) {
             GroupedSettingsForm {
                 if let error { Text(error).foregroundStyle(.red) }
-                SchemaFields(fields: fields, answers: $answers)
+                SavedSchemaFields(fields: fields, save: save)
             }
             .frame(minHeight: 320)
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
+                Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(saving || answers == FormAnswers(fields))
             }
             .padding(16)
         }
@@ -531,24 +526,16 @@ struct ServiceOptionsSheet: View {
                 case .artwork: fields = try await api.getArtworkSettings(.init()).fields
                 case .downloader: fields = try await api.getDownloaderSettings(.init()).fields
                 }
-                answers = FormAnswers(fields)
             } catch { self.error = Daemon.describe(error) }
         }
     }
 
-    private func save() {
-        saving = true
-        let values = answers.fieldValues(fields, secrets: false) + answers.fieldValues(fields, secrets: true)
-        Task {
-            defer { saving = false }
-            guard let api = daemon.api else { return }
-            do {
-                switch kind {
-                case .artwork: _ = try await api.setArtworkSettings(.with { $0.values = values })
-                case .downloader: _ = try await api.setDownloaderSettings(.with { $0.values = values })
-                }
-                dismiss()
-            } catch { self.error = Daemon.describe(error) }
+    private func save(_ change: Kopuz_V1_FieldValue) async throws -> [FieldSpec] {
+        guard let api = daemon.api else { throw URLError(.notConnectedToInternet) }
+        switch kind {
+        case .artwork: fields = try await api.setArtworkSettings(.with { $0.values = [change] }).fields
+        case .downloader: fields = try await api.setDownloaderSettings(.with { $0.values = [change] }).fields
         }
+        return fields
     }
 }

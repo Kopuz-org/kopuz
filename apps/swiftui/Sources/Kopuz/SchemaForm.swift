@@ -10,7 +10,7 @@ struct FormAnswers: Equatable {
     var values: [String: String] = [:]
 
     init(_ fields: [FieldSpec] = []) {
-        for field in fields where field.hasValue {
+        for field in fields where field.hasValue && field.kind.tag != .secret {
             values[field.key] = field.value
         }
     }
@@ -39,6 +39,64 @@ struct FormAnswers: Equatable {
     }
 }
 
+extension FieldSpec {
+    func matches(_ setting: Kopuz_V1_SettingKey) -> Bool {
+        guard hasConfigKey else { return false }
+        let name = configKey.filter { $0.isLetter || $0.isNumber }.lowercased()
+        return String(describing: setting).lowercased() == name
+    }
+}
+
+/// Keep edits in order when leaving one field immediately changes another.
+struct SavedSchemaFields: View {
+    let fields: [FieldSpec]
+    var remote: Source?
+    var secretsHeld = false
+    let save: (Kopuz_V1_FieldValue) async throws -> [FieldSpec]
+    @State private var answers = FormAnswers()
+    @State private var accepted = FormAnswers()
+    @State private var pending: [String: Int] = [:]
+    @State private var previous: Task<Void, Never>?
+    @State private var failure: [String: String] = [:]
+    @State private var revision: [String: Int] = [:]
+
+    var body: some View {
+        SchemaFields(fields: fields, answers: $answers, problems: failure, remote: remote,
+                     secretsHeld: secretsHeld, revision: revision, commit: submit)
+            .onChange(of: fields, initial: true) { _, fields in
+                let current = FormAnswers(fields)
+                for field in fields where pending[field.key] == nil {
+                    answers[field.key] = current[field.key]
+                    accepted[field.key] = current[field.key]
+                }
+            }
+    }
+
+    private func submit(_ change: Kopuz_V1_FieldValue) {
+        let key = change.key
+        pending[key, default: 0] += 1
+        failure[key] = nil
+        let predecessor = previous
+        previous = Task {
+            await predecessor?.value
+            do {
+                let updated = try await save(change)
+                accepted[key] = FormAnswers(updated)[key]
+                failure[key] = nil
+            } catch {
+                failure[key] = Daemon.describe(error)
+            }
+            if pending[key] == 1 {
+                answers[key] = accepted[key]
+                pending[key] = nil
+                if failure[key] != nil { revision[key, default: 0] += 1 }
+            } else {
+                pending[key, default: 1] -= 1
+            }
+        }
+    }
+}
+
 /// The rows of a daemon-described form, grouped into sections where the fields name one. Lives
 /// inside a `Form`.
 struct SchemaFields: View {
@@ -46,18 +104,31 @@ struct SchemaFields: View {
     @Binding var answers: FormAnswers
     var problems: [String: String] = [:]
     var remote: Source?
+    var secretsHeld = false
+    var revision: [String: Int] = [:]
+    var commit: ((Kopuz_V1_FieldValue) -> Void)?
 
     var body: some View {
         let shown = fields.filter(answers.visible)
         ForEach(sections(shown), id: \.title) { section in
             Section {
                 ForEach(section.fields, id: \.key) { field in
-                    SchemaField(field: field, value: $answers[field.key], problem: problems[field.key], remote: remote)
+                    SchemaField(field: field, value: binding(field.key), problem: problems[field.key],
+                                remote: remote, secretsHeld: secretsHeld, deferred: commit != nil)
+                        .id("\(field.key)-\(revision[field.key, default: 0])")
                 }
             } header: {
                 if !section.title.isEmpty { Text(section.title) }
             }
         }
+    }
+
+    private func binding(_ key: String) -> Binding<String> {
+        return Binding(get: { answers[key] }, set: { value in
+            guard answers[key] != value else { return }
+            answers[key] = value
+            commit?(.with { $0.key = key; $0.value = value })
+        })
     }
 
     private func sections(_ fields: [FieldSpec]) -> [(title: String, fields: [FieldSpec])] {
@@ -77,10 +148,36 @@ private struct SchemaField: View {
     @Binding var value: String
     let problem: String?
     let remote: Source?
+    let secretsHeld: Bool
+    let deferred: Bool
+    @State private var draft: String?
+    @FocusState private var editing: Bool
+
+    private var lock: String? {
+        guard field.hasConfigKey,
+              let key = Preferences.shared.view?.locks.first(where: { field.matches($0.key) })?.key else { return nil }
+        return Preferences.shared.lock(key)
+    }
+
+    private var text: Binding<String> {
+        guard deferred else { return $value }
+        let current = draft ?? value
+        return Binding(get: { current }, set: { draft = $0 })
+    }
+
+    private func submit() {
+        guard let draft else { return }
+        if lock == nil { value = draft }
+        self.draft = nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             control
+                .disabled(lock != nil)
+                .onSubmit { submit() }
+                .onChange(of: editing) { if !editing { submit() } }
+            if let lock { LockNote(text: lock) }
             if field.hasHelp, field.kind.tag != .note, field.kind.tag != .toggle {
                 Text(field.help.string)
                     .font(.caption)
@@ -107,9 +204,11 @@ private struct SchemaField: View {
     private var control: some View {
         switch field.kind.tag {
         case .secret:
-            SecureField(label, text: $value, prompt: placeholder)
+            SecureField(label, text: text, prompt: secretsHeld ? Text("Saved") : placeholder)
+                .focused($editing)
         case .url:
-            TextField(label, text: $value, prompt: placeholder)
+            TextField(label, text: text, prompt: placeholder)
+                .focused($editing)
                 .textContentType(.URL)
                 .autocorrectionDisabled()
         case .toggle:
@@ -134,11 +233,12 @@ private struct SchemaField: View {
         case .choice where field.kind.custom:
             LabeledContent(label) {
                 HStack(spacing: 6) {
-                    TextField(label, text: $value, prompt: placeholder)
+                    TextField(label, text: text, prompt: placeholder)
+                        .focused($editing)
                         .labelsHidden()
                     Menu {
                         ForEach(field.kind.options, id: \.value) { option in
-                            Button(option.label.string) { value = option.value }
+                            Button(option.label.string) { draft = nil; value = option.value }
                                 .disabled(option.hasUnavailable)
                         }
                     } label: {
@@ -157,7 +257,8 @@ private struct SchemaField: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         default:
-            TextField(label, text: $value, prompt: placeholder)
+            TextField(label, text: text, prompt: placeholder)
+                .focused($editing)
                 .autocorrectionDisabled()
         }
     }
