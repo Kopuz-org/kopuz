@@ -36,7 +36,7 @@ add_folder = Додати папку
 no_music_folders = Музичні папки не налаштовані
 remote_music_folders = Папки з музикою
 source_account = Обліковий запис
-source_account_help = Кожен обліковий запис має власну медіатеку. Під час перемикання вона синхронізується знову.
+source_account_help = Кожен обліковий запис має власну бібліотеку. Під час перемикання вона синхронізується знову.
 source_accounts_failed = Не вдалося завантажити облікові записи: { $error }
 parent_folder = Вгору
 use_this_folder = Додати цю папку
@@ -61,9 +61,9 @@ sign_in_with_browser = Увійти через браузер
 sign_in_anonymously = Продовжити без входу
 sign_in_browser = Браузер
 sign_in_browser_auto = Системний за умовчанням
-yt_anonymous_help = В анонімному режимі можна переглядати й слухати загальнодоступну музику, але без бібліотеки, уподобаних пісень і Огляду.
+yt_anonymous_help = В анонімному режимі можна переглядати й слухати загальнодоступну музику, але без бібліотеки, уподобаних треків і Огляду.
 soundcloud_sign_in_help = Вхід відкриває вікно браузера; kopuz зберігає лише створений ним сеанс.
-player_settings = Налаштування програвача
+player_settings = Налаштування плеєра
 discord_presence = присутність Discord
 connectivity = Підключення
 integration_connect = Підключитися до { $name }
@@ -86,7 +86,7 @@ choose_font = Вибрати шрифт
 live_theme = Matugen / Pywal (жива)
 live_theme_file = Файл палітри
 choose_palette = Вибрати палітру
-jump_to_current_song = Перейти до поточної пісні
+jump_to_current_song = Перейти до поточного треку
 hide_side_panel = Сховати бічну панель
 show_side_panel = Показати бічну панель
 show_source_toggle = Показати перемикач джерела
@@ -106,17 +106,17 @@ downloader = Завантаження
 
 # UI Actions & Buttons
 add_to_favorites = Додати до улюблених
-remove_from_favorites = Видалити з улюблених
+remove_from_favorites = Вилучити з улюблених
 dont_recommend = Не рекомендувати
 add_to_queue = Додати до черги
-play_next = Відтворити наступною
+play_next = Відтворити наступним
 add_to_playlist = Додати до плейлиста
-remove_from_playlist = Видалити з плейлиста
+remove_from_playlist = Вилучити з плейлиста
 start_radio = Запустити радіо
 radio_starting = Запуск радіо…
 radio_empty = Схожих треків не знайдено
 radio_failed = Не вдалося запустити радіо
-remove_from_queue = Видалити з черги
+remove_from_queue = Вилучити з черги
 downloading = Завантаження…
 downloading_progress = Завантаження { $done } / { $total }
 more_actions_for = Інші дії для { $name }
@@ -124,24 +124,24 @@ share_musicbrainz = Поділитися (MusicBrainz)
 share_link_copied = Посилання MusicBrainz скопійовано
 delete = Видалити
 delete_from_device = Видалити з пристрою
-delete_song = Видалити пісню
+delete_song = Видалити трек
 delete_album = Видалити альбом
-delete_playlist = Видалити список відтворення
+delete_playlist = Видалити плейлист
 delete_folder = Видалити папку
-rename_playlist = Перейменувати список відтворення
+rename_playlist = Перейменувати плейлист
 rename_folder = Перейменувати папку
 add_all_to_queue = Додати все до черги
 add_all_to_playlist = Додати все до плейлиста
 select_all = Вибрати все
 select_all_tracks = Вибрати всі треки
 deselect_all_tracks = Зняти вибір з усіх треків
-remove_from_cache = Видалити з кешу
+remove_from_cache = Вилучити з кешу
 create = Створити
 save = Зберегти
-enabled = УВІМКНЕНО
-disabled = ВИМКНЕНО
+enabled = Увімкнено
+disabled = Вимкнено
 play = Грати
-shuffle = Мішання
+shuffle = Перемішування
 
 # Navigation & Headers
 tracks = Треки
@@ -151,11 +151,11 @@ all_albums = Всі альбоми
 your_library = Ваша бібліотека
 listening_logs = Журнали прослуховування
 browse_genres = Дивитися жанри
-top_artists = Відомі виконавці
+top_artists = Топ виконавців
 new_releases = Нові релізи
 
 # Navigation Buttons
-up_next = НАСТУПНЕ
+up_next = Далі
 lyrics = Текст пісні
 track_version = Версія
 track_version_song = Пісня
@@ -206,17 +206,17 @@ music_playlist_count =
     }
 showcase_song_count =
     { $count ->
-        [one] { $count } пісня
-        [few] { $count } пісні
-        [many] { $count } пісень
-       *[other] { $count } пісні
+        [one] { $count } трек
+        [few] { $count } треки
+        [many] { $count } треків
+       *[other] { $count } треку
     }
 
 # Modal Titles
 add_playlist = Додати плейлист
 create_new_playlist = Створити новий плейлист
-playlist_name_placeholder = Назва плейлисту
-playlist_name_input = Назва плейлисту
+playlist_name_placeholder = Назва плейлиста
+playlist_name_input = Назва плейлиста
 browser_sign_in_needs_host = Для входу через браузер потрібен доступ до хост-системи. Виконайте команду нижче та перезапустіть kopuz.
 browser_playback_needs_host = Відтворення відбувається в браузері на хост-системі, до якої цей Flatpak поки не має доступу. Виконайте команду нижче та перезапустіть kopuz.
 experimental = експериментально
@@ -246,7 +246,7 @@ heart_track_to_add = Уподобайте трек поки він грає, а�
 heart_track_to_add_server = Уподобайте трек поки він грає, аби він відобразився тут і на вашому сервері.
 
 # Search & Placeholders
-search_placeholder = Шукайте виконавців, альбоми та пісні...
+search_placeholder = Шукайте виконавців, альбоми та треки...
 quick_search_placeholder = Введіть для пошуку, Enter для відтворення…
 no_results_found = Нічого не знайдено по запиту "{ $query }"
 listenbrainz_token_placeholder = Введіть свій ключ (токен) від ListenBrainz
@@ -258,7 +258,7 @@ artist_load_failed = Не вдалося завантажити цього ви�
 playlist_not_found = Плейлист не знайдено
 no_playlists_found = Плейлисти не знайдено
 playlist_folder_missing = Ця папка більше не існує.
-no_playlists_yet = Поки що ніяких плейлистів, додайте пісні з вашої бібліотеки.
+no_playlists_yet = Поки що ніяких плейлистів, додайте треки з вашої бібліотеки.
 add_music_to_get_started = Для початку додайте музику
 
 # Data Labels
@@ -287,7 +287,7 @@ artist_count =
         [many] { $count } виконавців
        *[other] { $count } виконавця
     }
-songs = пісні
+songs = треки
 min = хв
 
 # Error Messages
@@ -312,7 +312,7 @@ by_artist_full = від { $artist }
 start_listening = Починайте слухати
 listen_now = Слухайте зараз
 no_albums_found = Ніяких альбомів у вашій бібліотеці.
-no_favorites = Жодних уподобаних робіт.
+no_favorites = Улюблених ще немає.
 no_tracks_found = Немає треків.
 unknown_artist = Невідомий виконавець
 unknown_album = Невідомий альбом
@@ -337,7 +337,7 @@ yt_synced_total =
     }
 refreshing_everything = Повторне зчитування всього
 refresh = Оновити
-most_played_tracks = Ваші найбільш програні треки.
+most_played_tracks = Ваші найчастіше відтворювані треки.
 no_more_songs = Більше ніяких пісень у черзі
 server_playlist = Плейлист сервера
 folder_playlists = Плейлисти папок
@@ -349,8 +349,8 @@ maximize = Розгорнути
 close = Закрити
 mini_player = Міні-плеєр
 restore_full_player = Відновити повний плеєр
-shuffle_on = Мішання: увімкнено
-shuffle_off = Мішання: вимкнено
+shuffle_on = Перемішування: увімкнено
+shuffle_off = Перемішування: вимкнено
 repeat_off = Повтор: вимкнено
 repeat_queue = Повтор: черга
 repeat_track = Повтор: трек
@@ -441,10 +441,10 @@ move_to_folder = Перемістити до папки
 no_folders_yet = Поки немає папок.
 folder_name = Ім'я папки...
 new_folder = Нова папка
-remove_from_folder = Видалити з папки
+remove_from_folder = Вилучити з папки
 back_behavior = Поведінка кнопки «Назад»
-back_behavior_rewind = ПЕРЕМОТКА → ПОПЕРЕДНІЙ
-back_behavior_always_prev = ЗАВЖДИ ПОПЕРЕДНІЙ
+back_behavior_rewind = Перемотка → попередній
+back_behavior_always_prev = Завжди попередній
 
 downloader_title = Завантаження
 downloader_subtitle = YouTube · YouTube Music
@@ -454,7 +454,7 @@ downloader_download = Завантажити
 downloader_output_dir_placeholder = Вихідний каталог (типово - папка з музикою)
 downloader_pick_folder = Вибрати папку
 downloader_clear_history = Очистити історію
-downloader_empty_state = Знайдіть пісню, щоб почати, або вставте посилання на YouTube
+downloader_empty_state = Знайдіть трек, щоб почати, або вставте посилання на YouTube
 downloader_section_embed = Вставити у файл
 downloader_section_write = Зберігати окремими файлами
 downloader_section_behavior = Поведінка
@@ -626,14 +626,14 @@ discover_show_more = Показати більше
 discover_scroll_back = Прокрутити назад
 discover_scroll_forward = Прокрутити вперед
 catalog_page_empty = Тут поки нічого немає
-search_prompt = Шукайте пісні, альбоми, виконавців тощо
+search_prompt = Шукайте треки, альбоми, виконавців тощо
 search_showing_results_for = Показано результати для «{ $query }»
 catalog_like = Подобається
 catalog_unlike = Прибрати вподобання
 catalog_dislike = Не подобається
 catalog_undislike = Прибрати «Не подобається»
 catalog_save = Зберегти в бібліотеку
-catalog_unsave = Прибрати з бібліотеки
+catalog_unsave = Вилучити з бібліотеки
 catalog_follow = Стежити
 catalog_unfollow = Не стежити
 catalog_following = Ви стежите
@@ -646,10 +646,10 @@ playlist_privacy_unlisted = Доступ за посиланням
 playlist_privacy_private = Приватний
 playlist_delete_title = Видалити цей плейлист?
 playlist_delete_body = «{ $name }» буде назавжди видалено з { $service }.
-playlist_unsave_title = Прибрати з бібліотеки?
+playlist_unsave_title = Вилучити з бібліотеки?
 playlist_unsave_body = «{ $name }» зникне з вашої бібліотеки { $service }. Сам плейлист залишиться в { $service }.
 source_anon_playlists = Увійдіть у YouTube Music, щоб переглянути плейлисти з бібліотеки.
-source_anon_favorites = Увійдіть у YouTube Music, щоб переглянути вподобані треки.
+source_anon_favorites = Увійдіть у YouTube Music, щоб переглянути уподобані треки.
 source_anon_discover = Увійдіть у YouTube Music, щоб переглянути Огляд.
 artist_none_selected = Виконавця не вибрано
 
@@ -657,7 +657,7 @@ artist_none_selected = Виконавця не вибрано
 view_metadata = Переглянути метадані
 edit_metadata = Редагувати метадані
 edit = Редагувати
-track_number = № доріжки
+track_number = № треку
 disc_number = № диска
 disc_heading = Диск { $number }
 duration = Тривалість
@@ -671,7 +671,7 @@ duration_minutes = { $minutes } хв
 bit_depth = Розрядність
 musicbrainz_release = Реліз MusicBrainz
 musicbrainz_recording = Запис MusicBrainz
-musicbrainz_track = Доріжка MusicBrainz
+musicbrainz_track = Трек MusicBrainz
 path = Шлях
 add_photo = Додати фото
 change_photo = Змінити фото
@@ -744,7 +744,7 @@ go_to_album = Перейти до альбому
 go_to_artist = Перейти до виконавця
 new_playlist_name = Назва нового плейлиста
 playlist_name_required = Потрібна назва плейлиста
-remove_download = Видалити завантаження
+remove_download = Вилучити завантаження
 settings_connectivity = Підключення
 settings_customization = Вигляд
 settings_general = Загальне
@@ -969,7 +969,7 @@ interface_player_cover_large = Велика
 interface_player_cover_extra_large = Дуже велика
 interface_sheet_cover_description = Наскільки великою показується обкладинка на екрані «Зараз грає».
 interface_player_size = Розмір панелі плеєра
-interface_player_shuffle = Показувати мішання
+interface_player_shuffle = Показувати перемішування
 interface_player_repeat = Показувати повтор
 interface_player_volume = Показувати гучність
 interface_player_queue = Показувати кнопку черги
@@ -989,7 +989,7 @@ interface_sheet_side_description = З якого боку екрана розт�
 interface_sheet_side_left = Ліворуч
 interface_sheet_side_right = Праворуч
 interface_queue_style = Стиль черги
-interface_queue_style_description = «Розділи» згортає те, що вже грало, і повертається вгору з новою піснею. «Класичний» показує один список, який тримає поточну пісню на виду, як стара права панель.
+interface_queue_style_description = «Розділи» згортає те, що вже грало, і повертається вгору з новим треком. «Класичний» показує один список, який тримає поточний трек на виду, як стара права панель.
 interface_queue_style_sections = Розділи
 interface_queue_style_classic = Класичний
 interface_sheet_backdrop = Тло
@@ -1243,9 +1243,9 @@ service_summary_smb = Музичні файли на мережевому рес
 onboarding_welcome_blurb = Kopuz відтворює музику з цього комп'ютера, вашого власного сервера та стримінгових сервісів, усе в одному місці.
 onboarding_desktop_library_note = Якщо ви користуєтеся настільним застосунком Kopuz, ваша бібліотека вже тут
 onboarding_privacy_title = Приватність
-onboarding_privacy_discord = Статус Discord показує пісню, яка у вас грає, у вашому профілі Discord.
+onboarding_privacy_discord = Статус Discord показує трек, який у вас грає, у вашому профілі Discord.
 onboarding_privacy_updates = Перевірка оновлень запитує в GitHub найновіший випуск Kopuz під час запуску застосунку.
-onboarding_privacy_watch_history = Історія переглядів YouTube додає пісні, які ви тут слухаєте, до вашої історії YouTube, і це впливає на рекомендації.
+onboarding_privacy_watch_history = Історія переглядів YouTube додає треки, які ви тут слухаєте, до вашої історії YouTube, і це впливає на рекомендації.
 onboarding_fill_failed = Не вдалося заповнити бібліотеку. Можна синхронізувати знову в Налаштуваннях, у розділі «Джерела».
 onboarding_ready_summary =
     { $tracks ->
@@ -1285,20 +1285,20 @@ connectivity_check_urls = Перевірка з'єднання
 connectivity_check_urls_description = Адреси, які опитуються, коли джерело перестає відповідати, щоб відрізнити втрачене з'єднання від недоступного сервера. Залиште порожнім, щоб пропустити перевірку.
 error_network_down = Ви офлайн. Поки з'єднання не відновиться, грати може лише музика на цьому комп'ютері або в локальній мережі.
 offline_mode = Офлайн-режим
-offline_mode_on = Офлайн-режим увімкнено. Грають лише завантажені й кешовані пісні.
+offline_mode_on = Офлайн-режим увімкнено. Грають лише завантажені й кешовані треки.
 offline_mode_off = Офлайн-режим вимкнено.
 offline_mark = Офлайн
 cached_mark = У кеші
 offline_cache = Офлайн-кеш
-offline_cache_enabled = Зберігати відтворені пісні для прослуховування офлайн
+offline_cache_enabled = Зберігати відтворені треки для прослуховування офлайн
 offline_cache_max_size = Максимальний розмір
 offline_cache_used = Використано { $used } з { $max }
 offline_cache_clear = Очистити кеш
-offline_cache_description = Пісні, які ви слухаєте з інтернету, зберігаються на цьому комп'ютері, щоб грати без з'єднання, а наступна пісня завантажується заздалегідь. Коли кеш заповнено, першими видаляються пісні, що грали найдавніше. Завантаження зберігаються окремо й ніколи не видаляються. Вимкнення цього параметра зберігає вже кешоване.
+offline_cache_description = Треки, які ви слухаєте з інтернету, зберігаються на цьому комп'ютері, щоб грати без з'єднання, а наступний трек завантажується заздалегідь. Коли кеш заповнено, першими видаляються треки, що грали найдавніше. Завантаження зберігаються окремо й ніколи не видаляються. Вимкнення цього параметра зберігає вже кешоване.
 back_online_switch_to = Знову в мережі. Перейти до { $source }?
-onboarding_offline_cache = Зберігати відтворені пісні для прослуховування офлайн (до { $size })
-error_offline_mode = Офлайн-режим увімкнено, а ця пісня не має завантаженої чи кешованої копії.
-offline_mode_description = Грають лише завантажені й кешовані пісні, і ніщо не виходить в інтернет, доки ви це не вимкнете.
+onboarding_offline_cache = Зберігати відтворені треки для прослуховування офлайн (до { $size })
+error_offline_mode = Офлайн-режим увімкнено, а цей трек не має завантаженої чи кешованої копії.
+offline_mode_description = Грають лише завантажені й кешовані треки, і ніщо не виходить в інтернет, доки ви це не вимкнете.
 offline_mode_turn_off = Вимкнути офлайн-режим
 network_moved_offline = Немає підключення до інтернету. Перемкнено на { $source }, що працює без нього.
 back_online = Знову в мережі.
@@ -1335,7 +1335,7 @@ plugin_reads_audio = Може читати аудіо ваших треків. �
 plugin_keeps_storage = Зберігає власні дані. Встановлюйте, лише якщо довіряєте йому.
 plugin_tab_empty = Для цього треку тут нічого немає
 library_empty_offline = Офлайн поки нічого немає
-library_empty_offline_detail = Завантажуйте пісні або слухайте їх онлайн, щоб зберегти для прослуховування офлайн.
+library_empty_offline_detail = Завантажуйте треки або слухайте їх онлайн, щоб зберегти для прослуховування офлайн.
 
 # Audio CDs
 cd_rip_flac = Скопіювати у FLAC
@@ -1350,16 +1350,33 @@ removable_later = Не зараз
 removable_listen = Слухати
 removable_temporary = Тимчасово, доки не вийнято
 discord_presence_upload_cover = Вивантажувати обкладинки, недоступні для Discord
-discord_presence_upload_cover_help = Якщо MusicBrainz чи iTunes не знаходять обкладинку пісні, її власне зображення (вбудоване в локальний файл або з вашого сервера Subsonic) зменшується й вивантажується на Litterbox (або Uguu) на добу, щоб Discord міг його показати. Зображення залишає ваш комп'ютер.
+discord_presence_upload_cover_help = Якщо MusicBrainz чи iTunes не знаходять обкладинку треку, його власне зображення (вбудоване в локальний файл або з вашого сервера Subsonic) зменшується й вивантажується на Litterbox (або Uguu) на добу, щоб Discord міг його показати. Зображення залишає ваш комп'ютер.
 discord_presence_listen_button = Показувати кнопку «Слухати в Kopuz»
-discord_presence_listen_button_help = Для пісень із джерела, яке може відтворити будь-хто, як-от YouTube Music, ваша картка Discord отримує кнопку, що запускає пісню з того місця, де ви зараз, а потім ваші треки в черзі. Друзі без Kopuz потрапляють на сторінку його завантаження.
-listen_link_playing = Відтворюється надіслана пісня
+discord_presence_listen_button_help = Для треків із джерела, яке може відтворити будь-хто, як-от YouTube Music, ваша картка Discord отримує кнопку, що запускає трек з того місця, де ви зараз, а потім ваші треки в черзі. Друзі без Kopuz потрапляють на сторінку його завантаження.
+listen_link_playing = Відтворюється надісланий трек
 listen_link_invalid = Це посилання Kopuz пошкоджене або з новішої версії
 listen_link_no_source = Це посилання відтворюється з джерела, яке ви не додали
-listen_link_failed = Не вдалося відтворити надіслану пісню
+listen_link_failed = Не вдалося відтворити надісланий трек
 import_playlist = Імпортувати плейлист M3U
-playlist_imported = Імпортовано пісень: { $matched }.
-playlist_imported_partly = Імпортовано пісень: { $matched }. Немає у вашій бібліотеці: { $missing }.
+playlist_imported =
+    { $matched ->
+        [one] Імпортовано { $matched } трек.
+        [few] Імпортовано { $matched } треки.
+        [many] Імпортовано { $matched } треків.
+       *[other] Імпортовано { $matched } треку.
+    }
+playlist_imported_partly =
+    { $matched ->
+        [one] Імпортовано { $matched } трек.
+        [few] Імпортовано { $matched } треки.
+        [many] Імпортовано { $matched } треків.
+       *[other] Імпортовано { $matched } треку.
+    } { $missing ->
+        [one] { $missing } трека немає у вашій бібліотеці.
+        [few] { $missing } треків немає у вашій бібліотеці.
+        [many] { $missing } треків немає у вашій бібліотеці.
+       *[other] { $missing } треку немає у вашій бібліотеці.
+    }
 listen_address = Надавати API на TCP-адресі
 listen_address_description = <ip>:<port>, де kopuzctl та інші клієнти можуть звертатися до Kopuz без локального сокета. Будь-хто з доступом до нього може керувати відтворенням, тож залишайте 127.0.0.1, якщо не довіряєте своїй мережі. Набуває чинності після перезапуску.
 output_device = Пристрій виводу
@@ -1388,7 +1405,7 @@ sleep_timer_left = Зупинка через { $minutes } хв
 export_m3u = Експорт у M3U
 playlist_exported = Збережено треків у файл: { $count }.
 interface_notifications_track = Зараз грає
-interface_notifications_track_description = Показувати, яка пісня почалася при зміні треку.
+interface_notifications_track_description = Показувати, який трек почав грати після зміни.
 interface_notifications_track_in_app = У застосунку
 interface_notifications_track_desktop = Сповіщення робочого столу
 player_on_other_display = Плеєр на іншому екрані
@@ -1435,8 +1452,8 @@ radio_from_server = З вашого сервера
 radio_metadata_basis = AudioMuse ще не знає цих пісень, тож це радіо спирається на теги та Last.fm.
 mix_from_queue = Мікс із черги
 sonic_path_start = Почати звуковий шлях звідси
-sonic_path_end = Звуковий шлях до цієї пісні
-sonic_path_marked = Звуковий шлях починається тут. Виберіть «Звуковий шлях до цієї пісні» в іншої пісні.
+sonic_path_end = Звуковий шлях до цього треку
+sonic_path_marked = Звуковий шлях починається тут. Виберіть «Звуковий шлях до цього треку» на іншому треку.
 integration_controls = Керування плагіном
 hub_account = Обліковий запис Kopuz
 hub_public_title = Центральний сервер Kopuz
@@ -1500,7 +1517,9 @@ hub_key_needed = Потрібен ключ шифрування
 tracks_removed_from_playlist =
     { $count ->
         [one] Вилучено { $count } трек із плейлиста
-       *[other] Вилучено { $count } треків із плейлиста
+        [few] Вилучено { $count } треки з плейлиста
+        [many] Вилучено { $count } треків із плейлиста
+       *[other] Вилучено { $count } треку з плейлиста
     }
 playlist_track_move_up = Перемістити трек вище в плейлисті
 playlist_track_move_down = Перемістити трек нижче в плейлисті
@@ -1557,7 +1576,7 @@ reset_home_confirm = Повернути всі розділи «Головної
 hero_shorter = Зробити вибраний альбом нижчим
 hero_taller = Зробити вибраний альбом вищим
 for_you_failed = Не вдалося завантажити ваш мікс
-source_signed_out_discover = Увійдіть до { $source }, щоб переглядати Discover.
+source_signed_out_discover = Увійдіть до { $source }, щоб переглядати Огляд.
 server_playlist_detail = Плейлист сервера · { $detail }
 cd_rip_hide = Сховати
 cd_rip_runs_on = Копіювання триває у фоновому режимі.
@@ -1616,7 +1635,9 @@ metadata_batch_progress = Збережено { $done } з { $total }…
 metadata_batch_saved =
     { $count ->
         [one] Оновлено { $count } трек.
-       *[other] Оновлено { $count } треків.
+        [few] Оновлено { $count } треки.
+        [many] Оновлено { $count } треків.
+       *[other] Оновлено { $count } треку.
     }
 cover_read_failed = Не вдалося прочитати це зображення: { $error }
 more_options = Більше параметрів
@@ -1737,8 +1758,8 @@ qt_ok = Гаразд
 qt_created = Створено: { $name }
 qt_refreshing = Оновлення: { $name }
 qt_remove_from = Вилучити з { $name }
-qt_sonic = Звуковий шлях від { $name } до цієї пісні
-qt_sleep = Пауза після цієї пісні
+qt_sonic = Звуковий шлях від { $name } до цього треку
+qt_sleep = Пауза після цього треку
 qt_from_file = З файлу (M3U або CSV)
 qt_all_files = Усі файли
 qt_read = Не вдалося прочитати { $path }
@@ -1759,7 +1780,7 @@ qt_themes = Теми Kopuz
 qt_desktop = Використовувати кольори й шрифти стільниці.
 qt_setup = Перегляньте початкові налаштування.
 qt_status = { $label }: { $value }
-qt_rescan = Знайти додані, змінені або вилучені пісні.
+qt_rescan = Знайти додані, змінені або вилучені треки.
 qt_tray = Коли вікно закрито, музика далі грає в системному лотку.
 qt_player_size = Розмір вікна відтворення
 qt_zoom = Змінюйте розмір обкладинки, назви й тексту клавішами Ctrl+= та Ctrl+-.
@@ -1801,7 +1822,7 @@ qt_classic = Верхня панель, пласкі блоки й кольор�
 qt_material = Material 3 Expressive
 qt_expressive = Бічна панель, заокруглені блоки й кольори обкладинки.
 qt_lists = Списки
-qt_focus = Відтворити пісню у фокусі
+qt_focus = Відтворити трек у фокусі
 qt_menu = Відкрити меню
 qt_range = Вибрати діапазон
 qt_extend = Додати до вибраного
@@ -1831,7 +1852,7 @@ mac_add_to_jam = Додати до Jam
 mac_added_to_the_jam = Додано до Jam
 mac_address = Адреса
 mac_advanced = Додатково
-mac_airplay_and_sound_settings = Параметри AirPlay і звуку
+mac_airplay_and_sound_settings = Налаштування AirPlay і звуку
 mac_album_artwork = Обкладинка альбому
 mac_album_gain = Підсилення альбому
 mac_album_gain_for_albums_track_gain_otherwise = Для альбомів підсилення альбому, інакше підсилення треку
@@ -1915,7 +1936,7 @@ mac_show_lyrics = Показати текст пісні
 mac_show_up_next = Показати «Далі»
 mac_shuffle_up_next = Перемішати наступні треки
 mac_signed_out = Вхід не виконано
-mac_skip_explicit_songs = Пропускати треки з ненормативною лексикою
+mac_skip_explicit_songs = Пропускати треки з відвертим вмістом
 mac_skip_the_fade_inside_an_album_and_over_silence = Не застосовувати плавний перехід у межах альбому та під час тиші.
 mac_sound = Звук
 mac_start_station = Запустити станцію
@@ -2137,7 +2158,7 @@ mac_expand_folder = Розгорнути теку
 mac_expanded = Розгорнуто
 mac_favorite = В улюблені
 mac_filter = Фільтр
-mac_filter_explicit_tracks_from_playback = Виключати з відтворення треки з ненормативною лексикою.
+mac_filter_explicit_tracks_from_playback = Виключати з відтворення треки з відвертим вмістом.
 mac_filter_shortcuts = Фільтр сполучень клавіш
 mac_filters = Фільтри
 mac_finding_devices = Пошук пристроїв
@@ -2155,8 +2176,8 @@ mac_get_info = Відомості
 mac_getting_started = Початок роботи
 mac_go_back_online = Повернутися в мережу
 mac_go_online = Вийти в мережу
-mac_go_to_current_artist = До поточного виконавця
-mac_go_to_current_song = До поточного треку
+mac_go_to_current_artist = Перейти до поточного виконавця
+mac_go_to_current_song = Перейти до поточного треку
 mac_grid = Сітка
 mac_grid_list_or_tile_size_for = Сітка, список або розмір плиток для альбомів, виконавців і плейлистів.
 mac_hide_arg1 = Сховати { $v1 }
@@ -2246,7 +2267,7 @@ mac_month = Місяць
 mac_more = Ще
 mac_more_actions = Інші дії
 mac_most_played_songs = Найчастіше відтворювані треки
-mac_move_or_hide_shelves_resize_the = Переміщуйте або ховайте добірки, змінюйте розмір обраного альбому й макет розділу «Слухати зараз».
+mac_move_or_hide_shelves_resize_the = Переміщуйте або ховайте добірки, змінюйте розмір вибраного альбому й макет розділу «Слухати зараз».
 mac_move_song = Перемістити трек
 mac_move_to_arg1 = Перемістити до { $v1 }
 mac_move_to_new_folder = Перемістити до нової теки
@@ -2371,7 +2392,7 @@ mac_recent_commands = Останні команди
 mac_recent_items_kept = Кількість останніх елементів
 mac_reconnecting_to_kopuz_attempt_arg1 = Повторне під’єднання до Kopuz (спроба { $v1 })
 mac_reduce_motion_throughout_the_app = Зменшити рух у всьому застосунку.
-mac_refresh_artist_artwork = Оновити фото виконавця
+mac_refresh_artist_artwork = Оновити зображення виконавця
 mac_refresh_everything = Оновити все
 mac_refresh_favorites = Оновити улюблені
 mac_refresh_playlists = Оновити плейлисти
@@ -2407,7 +2428,7 @@ mac_reset_home = Скинути головну сторінку
 mac_reset_home_question = Скинути головну сторінку?
 mac_reset_order = Скинути порядок
 mac_reset_pin_order = Скинути порядок закріплених елементів
-mac_resize_featured_album = Змінити розмір обраного альбому
+mac_resize_featured_album = Змінити розмір вибраного альбому
 mac_restore_library = Відновити бібліотеку
 mac_restore_the_default_layout_and_remove = Відновити типовий макет і відкріпити елементи бічної панелі. Музика й плейлисти залишаться в бібліотеці.
 mac_restore_the_default_settings_for_this_section = Відновити типові налаштування розділу.
@@ -2488,7 +2509,7 @@ mac_sign_in_to_see_favorites = Увійдіть для перегляду улю
 mac_sign_in_to_see_playlists = Увійдіть для перегляду плейлистів
 mac_sign_in_to_test_this_source = Увійдіть для перевірки джерела.
 mac_sign_in_with_browser = Увійти через браузер
-mac_size_cover_shuffle_repeat_lyrics_favorite = Розмір, обкладинка, мішання, повтор, текст, улюблені, гучність і якість звуку.
+mac_size_cover_shuffle_repeat_lyrics_favorite = Розмір, обкладинка, перемішування, повтор, текст, улюблені, гучність і якість звуку.
 mac_skip_setup = Пропустити налаштування
 mac_socket = Сокет
 mac_soften_the_lyrics_around_the_current_line = Пом’якшити рядки тексту навколо поточного.
@@ -2523,10 +2544,10 @@ mac_submit = Надіслати
 mac_subscribe = Підписатися
 mac_subscribed = Ви підписані
 mac_suggest_related_artists_on_artist_pages = Пропонувати схожих виконавців на сторінках виконавців.
-mac_switch_between_song_and_video = Перемикатися між треком і відео
+mac_switch_between_song_and_video = Перемикатися між піснею і відео
 mac_switch_sources_at_the_top_of_the_sidebar = Перемикайте джерела вгорі бічної панелі.
 mac_switch_to_arg1 = Перемкнутися на { $v1 }
-mac_switch_to_song = Перемкнутися на трек
+mac_switch_to_song = Перемкнутися на пісню
 mac_switch_to_video = Перемкнутися на відео
 mac_switching_source = Зміна джерела
 mac_sync = Синхронізація
@@ -2537,7 +2558,7 @@ mac_system_default_arg1 = Системний варіант ({ $v1 })
 mac_takes_effect_the_next_time_kopuz_opens = Набуде чинності під час наступного запуску Kopuz.
 mac_taller = Вище
 mac_testing = Перевірка
-mac_that_setting_is_locked_by_a_settings_file = Цей параметр заблоковано файлом налаштувань.
+mac_that_setting_is_locked_by_a_settings_file = Це налаштування заблоковано файлом налаштувань.
 mac_the_album_is_larger_than_500_mb = Розмір альбому перевищує 500 МБ.
 mac_the_clipboard_did_not_take_the_image = Не вдалося скопіювати зображення до буфера обміну
 mac_the_files_will_stay_in_your_library = Файли залишаться в бібліотеці.
@@ -2561,12 +2582,12 @@ mac_this_music_service_is_unavailable = Музичний сервіс недос
 mac_this_song_is_no_longer_available = Цей трек більше недоступний.
 mac_this_source_needs_a_browser_for_playback = Для відтворення з цього джерела потрібен браузер.
 mac_top_result = Найкращий збіг
-mac_top_songs = Популярні треки
+mac_top_songs = Топ треків
 mac_track_arg1_of_arg2_in_queue = Трек { $v1 } із { $v2 } у черзі
-mac_turn_off_shuffle = Вимкнути мішання
-mac_turn_on_shuffle = Увімкнути мішання
-mac_turn_shuffle_off = Вимкнути випадковий порядок
-mac_turn_shuffle_on = Увімкнути випадковий порядок
+mac_turn_off_shuffle = Вимкнути перемішування
+mac_turn_on_shuffle = Увімкнути перемішування
+mac_turn_shuffle_off = Вимкнути перемішування
+mac_turn_shuffle_on = Увімкнути перемішування
 mac_uninstall = Видалити
 mac_uninstall_arg1_question = Видалити { $v1 }?
 mac_unpin = Відкріпити
