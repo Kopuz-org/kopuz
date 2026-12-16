@@ -23,3 +23,12 @@ import Testing
     #expect(activityBadge(9) == Text(verbatim: "9"))
     #expect(activityBadge(10) == Text(verbatim: "9+"))
 }
+
+@Test @MainActor func shortListsGiveTheirLengthInSeconds() {
+    let original = Strings.selected
+    defer { Strings.useLanguage(original) }
+    Strings.useLanguage("en")
+    let songs = (0..<6).map { index in Track.with { $0.key = "\(index)"; $0.durationMs = 1_000 } }
+    #expect(songsAndLength(songs).hasSuffix(", 6 seconds"))
+    #expect(songsAndLength(songs.map { song in var long = song; long.durationMs = 600_000; return long }).hasSuffix(", 1 hour"))
+}

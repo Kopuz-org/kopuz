@@ -231,7 +231,9 @@ func songsAndLength(_ tracks: [Track]) -> String {
     var line = counted(tracks.count, .song)
     let total = tracks.reduce(UInt64(0)) { $0 + $1.durationMs }
     if total > 0 {
-        line += ", " + Duration.milliseconds(Int64(total)).formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(Strings.locale))
+        // Under a minute, whole minutes would read "0 minutes".
+        let units: Set<Duration.UnitsFormatStyle.Unit> = total < 60_000 ? [.seconds] : [.hours, .minutes]
+        line += ", " + Duration.milliseconds(Int64(total)).formatted(.units(allowed: units, width: .wide).locale(Strings.locale))
     }
     return line
 }
