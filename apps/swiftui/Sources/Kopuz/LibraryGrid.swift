@@ -151,7 +151,6 @@ struct LibraryGridPage: View {
     @State private var error: String?
     @State private var retry = 0
     @State private var selection = RowSelection()
-    @State private var position = ScrollPosition(idType: Route.self)
     @State private var width: CGFloat = 900
     @State private var typed = ""
     @State private var lastTyped = ContinuousClock.now
@@ -185,30 +184,32 @@ struct LibraryGridPage: View {
         let request = Request(filter: filter, sort: sort, descending: descending,
                               generation: daemon.generation(facet == .albums ? .albums : facet == .artists ? .artists : .playlists),
                               retry: retry, folder: folderID, source: daemon.activeSource?.id)
-        VStack(spacing: 0) {
-            header
-            LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
-            controls
-            if let error {
-                ContentUnavailableView {
-                    Label("Couldn’t Load Library", systemImage: "exclamationmark.triangle")
-                } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
-            } else if let cards {
-                if folderID != nil && folder == nil {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                header
+                LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
+                controls(proxy)
+                if let error {
                     ContentUnavailableView {
-                        Label("Folder Not Found", systemImage: "folder.badge.questionmark")
-                    } actions: { Button("Playlists") { Shell.shared.select(.playlists) } }
-                } else if cards.isEmpty {
-                    if folder != nil, !filter.narrowed {
-                        ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Use Move to Folder in a playlist’s menu."))
+                        Label("Couldn’t Load Library", systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
+                } else if let cards {
+                    if folderID != nil && folder == nil {
+                        ContentUnavailableView {
+                            Label("Folder Not Found", systemImage: "folder.badge.questionmark")
+                        } actions: { Button("Playlists") { Shell.shared.select(.playlists) } }
+                    } else if cards.isEmpty {
+                        if folder != nil, !filter.narrowed {
+                            ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Use Move to Folder in a playlist’s menu."))
+                        } else {
+                            EmptyLibrary(filter: filterBinding, playlists: facet == .playlists)
+                        }
                     } else {
-                        EmptyLibrary(filter: filterBinding, playlists: facet == .playlists)
+                        grid(cards, proxy: proxy)
                     }
                 } else {
-                    grid(cards)
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .navigationTitle(title)
@@ -240,14 +241,14 @@ struct LibraryGridPage: View {
         }
     }
 
-    private var controls: some View {
+    private func controls(_ proxy: ScrollViewProxy) -> some View {
         HStack {
             if let cards { Text(counted(cards.count, facet.noun)).foregroundStyle(.secondary) }
             Spacer()
             if !letters.isEmpty {
                 Menu("Jump to Letter", systemImage: "textformat.abc") {
                     ForEach(letters, id: \.letter) { item in
-                        Button(item.letter) { jump(Int(item.offset)) }
+                        Button(item.letter) { jump(Int(item.offset), proxy: proxy, anchor: .top) }
                     }
                 }.fixedSize()
             }
@@ -267,7 +268,7 @@ struct LibraryGridPage: View {
         .padding(.horizontal, 28).padding(.vertical, 8)
     }
 
-    private func grid(_ cards: [LibraryCard]) -> some View {
+    private func grid(_ cards: [LibraryCard], proxy: ScrollViewProxy) -> some View {
         let items = Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .top), count: columns)
         let selected = selection.picked.compactMap { cards.indices.contains($0) ? cards[$0] : nil }
         return ScrollView {
@@ -291,13 +292,11 @@ struct LibraryGridPage: View {
                         .id(card.id)
                 }
             }
-            .scrollTargetLayout()
             .padding(.horizontal, 28).padding(.vertical, 6)
         }
-        .scrollPosition($position)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .focusable().focusEffectDisabled().focused($focused)
-        .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards) }
+        .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards, proxy: proxy) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !selected.isEmpty {
                 SelectionBar(count: selected.count, clear: { selection.clear() }, resolve: { try await resolve(selected) }) {
@@ -363,13 +362,13 @@ struct LibraryGridPage: View {
         }
     }
 
-    private func jump(_ index: Int) {
+    private func jump(_ index: Int, proxy: ScrollViewProxy, anchor: UnitPoint? = nil) {
         guard let cards, cards.indices.contains(index) else { return }
         selection.cursor = index
-        position.scrollTo(id: cards[index].id)
+        proxy.scrollTo(cards[index].id, anchor: anchor)
     }
 
-    private func handle(_ key: KeyPress, cards: [LibraryCard]) -> KeyPress.Result {
+    private func handle(_ key: KeyPress, cards: [LibraryCard], proxy: ScrollViewProxy) -> KeyPress.Result {
         let cursor = selection.cursor ?? 0
         if key.modifiers.contains(.command) {
             guard key.key == "a" else { return .ignored }
@@ -386,14 +385,14 @@ struct LibraryGridPage: View {
                 if selection.picked.isEmpty { selection.pick(cursor, extending: false) }
                 selection.pick(index, extending: true)
             }
-            jump(index)
+            jump(index, proxy: proxy)
         default:
             guard key.characters.count == 1, key.characters.first?.isLetter == true else { return .ignored }
             let now = ContinuousClock.now
             if lastTyped.duration(to: now) > .milliseconds(900) { typed = "" }
             lastTyped = now
             typed += key.characters.lowercased()
-            if let index = cards.firstIndex(where: { $0.title.lowercased().hasPrefix(typed) }) { jump(index) }
+            if let index = cards.firstIndex(where: { $0.title.lowercased().hasPrefix(typed) }) { jump(index, proxy: proxy) }
         }
         return .handled
     }
