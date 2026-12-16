@@ -1,0 +1,130 @@
+pragma Singleton
+import QtQuick
+import Kopuz
+
+QtObject {
+    id: index
+    property var target: null
+
+    function open(category, title) {
+        target = title ? { category, title } : null
+        Nav.settings = category
+        Nav.go("settings")
+    }
+
+    readonly property var categories: [
+        { id: "general", icon: "settings", label: Api.t("settings_general"), page: "SettingsGeneral.qml" },
+        { id: "interface", icon: "tune", label: Api.t("settings_interface"), page: "SettingsInterface.qml" },
+        { id: "playback", icon: "play", label: Api.t("settings_group_playback"), page: "SettingsPlayback.qml" },
+        { id: "sound", icon: "tune", label: qsTr("Sound"), page: "SettingsSound.qml" },
+        { id: "lyrics", icon: "lyrics", label: Api.t("lyrics"), page: "SettingsLyrics.qml" },
+        { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
+        { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
+        { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
+        { id: "plugins", icon: "extension", label: Api.t("plugins"), page: "SettingsPlugins.qml" },
+        { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
+    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: "Hyprland", page: "SettingsHyprland.qml" }] : [])
+
+    // The palette can search settings without constructing every page or starting its reads.
+    readonly property var labels: ({
+        general: [
+            Api.t("appearance"), Api.t("language"), qsTr("Style"), qsTr("Theme source"),
+            (Theme.source === "palette") && Api.t("settings_group_theme"),
+            (Theme.source === "live") && Api.t("live_theme_file"), Api.t("custom_font"),
+            (Theme.supportsBackdrop) && Api.t("cover_art_background"),
+            (Theme.supportsBackdrop) && Api.t("custom_background"),
+            (Theme.backdrop) && Api.t("cover_art_darkening"), (Theme.backdrop) && Api.t("cover_art_blur"),
+            qsTr("Setup"), qsTr("Updates"), qsTr("Check for updates automatically"), Api.t("library"),
+            qsTr("Fetch missing artwork automatically"),
+            (Store.capabilities.sync || Store.capabilities.scanFolders) && Api.t("sync_interval"),
+            (Store.capabilities.sync || Store.capabilities.scanFolders) && qsTr("Refresh the library"),
+            qsTr("Network"), qsTr("Work offline"), Api.t("offline_cache"), Api.t("offline_cache_enabled"),
+            Api.t("offline_cache_max_size"), Api.t("library_column_quality"), Api.t("menu_window"),
+            qsTr("Minimize to tray"), qsTr("Now Playing size"), Api.t("interface_motion"),
+            qsTr("Reduce animations")
+        ],
+        interface: [
+            Api.t("interface_general"), Api.t("interface_motion"), Api.t("interface_accent"),
+            (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
+            Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
+            Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),
+            Api.t("titlebar_mode"), Api.t("keyboard_shortcuts"), Api.t("shortcuts_editor_hint"),
+            Api.t("interface_nav"), Api.t("interface_nav_position"),
+            (Nav.position === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
+            Api.t("interface_panel"), Api.t("interface_panel_shown"), Api.t("interface_panel_side"),
+            Api.t("interface_panel_width"), (!Store.pins.length) && Api.t("interface_panel_no_pins"),
+            Api.t("interface_panel_show_pins"), Api.t("interface_panel_show_playlists"),
+            Api.t("interface_panel_playlist_covers"), Api.t("interface_player"), Api.t("player_bar_position"),
+            Api.t("interface_player_size"), Api.t("interface_player_cover"), Api.t("interface_player_shuffle"),
+            Api.t("interface_player_repeat"), Api.t("interface_player_volume"), Api.t("interface_player_queue"),
+            Api.t("interface_player_lyrics"), Api.t("interface_player_favorite"),
+            Api.t("interface_player_quality"), Api.t("interface_player_mini_frameless"),
+            Api.t("interface_player_mini_hides_main"), Api.t("interface_player_tray_lyrics"),
+            Api.t("interface_sheet"), Api.t("fullscreen_use_player_bar"), Api.t("interface_sheet_tab"),
+            Api.t("interface_sheet_side"), Api.t("interface_queue_side"), qsTr("Queue width"),
+            qsTr("Lyrics width"), Api.t("interface_queue_style"), Api.t("interface_lyrics_size"),
+            Api.t("interface_sheet_backdrop"), qsTr("Now Playing cover size"), Api.t("interface_library"),
+            Api.t("library_density"), Api.t("library_default_view"), Api.t("library_tile_size"), Api.t("home"),
+            Api.t("interface_palette"), Api.t("palette_history"), Api.t("palette_recents"),
+            Api.t("palette_current_track_first"), Api.t("interface_notifications"),
+            Api.t("interface_notifications_errors"), Api.t("interface_notifications_track"),
+            qsTr("Recent notifications")
+        ].concat(Nav.destinations.map(item => item.label), UiPrefs.home.map(item => item.label),
+            UiPrefs.jobKinds.map(item => item.label), Store.pins.map(item => item.title)),
+        playback: [
+            Api.t("settings_group_output"), Api.t("output_device"),
+            (Store.config.outputDevice || Store.config.exclusiveOutput) && qsTr("Exclusive access"),
+            Api.t("sample_rate"), qsTr("When the output device changes"), qsTr("Channels"), qsTr("Transitions"),
+            Api.t("crossfade"), Api.t("smart_crossfade"), qsTr("Previous button"), Api.t("volume_scroll_step"),
+            Api.t("settings_group_streaming"),
+            (Store.capabilities.streamQuality) && Api.t("library_column_quality"), qsTr("Autoplay"),
+            Api.t("skip_sponsors"), (Store.capabilities.explicitFlags) && qsTr("Skip explicit songs"),
+            (Store.capabilities.watchHistory) && qsTr("Pause listening history")
+        ],
+        sound: [
+            Api.t("replay_gain"), qsTr("Mode"), Api.t("replay_gain_prevent_clipping"),
+            qsTr("Normalize streamed music"), Api.t("replay_gain_preamp"), qsTr("Gain for untagged songs"),
+            Api.t("equalizer"), Api.t("eq_preset"), Api.t("eq_preamp")
+        ],
+        lyrics: [
+            Api.t("lyrics"), Api.t("prefer_word_synced_lyrics"), Api.t("prefer_local_lyrics"),
+            Api.t("romanize_lyrics"), qsTr("Timing"), Api.t("lyrics_offset_auto"), Api.t("lyrics_offset"),
+            qsTr("Look"), Api.t("lyrics_depth_blur"), Api.t("lyrics_depth_blur_strength")
+        ],
+        advanced: [
+            qsTr("Remote access"), qsTr("Address"), qsTr("Kopuz Hub"), Api.t("server"),
+            qsTr("Sync favorites and playlists"), qsTr("Allow remote control from other devices"), Api.t("logs"),
+            Api.t("enable_tracing"), Api.t("open_logs_folder"), Api.t("export_logs"), Api.t("track_version"),
+            Api.t("daemon_version"), qsTr("Running for")
+        ],
+        hyprland: [
+            qsTr("Only available on Hyprland"), qsTr("Match Hyprland's corner rounding"),
+            qsTr("Use Hyprland's border color as the accent"), qsTr("Lyrics on the desktop"),
+            qsTr("Show synced lyrics over the desktop"), qsTr("Position"), qsTr("Global shortcuts"),
+            qsTr("Offer global shortcuts"), (UiPrefs.values.hyprShortcuts) && qsTr("All of them"),
+            qsTr("Colors for your setup"), qsTr("Share Kopuz's colors"),
+            (UiPrefs.values.hyprExport) && qsTr("Hyprland"), (UiPrefs.values.hyprExport) && qsTr("Hyprlock"),
+            (UiPrefs.values.hyprExport) && qsTr("Waybar")
+        ],
+        sources: Store.activeSource ? [qsTr("Service"), qsTr("Status"),
+            Store.activeSource.capabilities?.uploads && Api.t("upload_music"),
+            !Store.activeSource.permanent && qsTr("Remove this source")] : [],
+        account: [qsTr("Kopuz Hub"), Hub.signedIn && Api.t("hub_passkeys"), Hub.signedIn && qsTr("Sync"),
+            Hub.signedIn && qsTr("Account key"), Hub.signedIn && Api.t("hub_devices")]
+    })
+
+    readonly property var entries: {
+        const list = []
+        for (const section of categories) {
+            const id = section.id
+            list.push({ label:section.label, detail:Api.t("settings"), icon:section.icon,
+                run:() => index.open(id, ""), key:"s:" + id })
+            for (const label of new Set(labels[id] || [])) {
+                if (label && label !== section.label)
+                    list.push({ label, detail:section.label, icon:section.icon,
+                        run:() => index.open(id, label), key:"s:" + id + ":" + label })
+            }
+        }
+        return list
+    }
+}

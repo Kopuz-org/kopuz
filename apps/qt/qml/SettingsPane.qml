@@ -23,16 +23,26 @@ ScrollPage {
         return found
     }
 
+    function positionHighlight() {
+        if (!flash.parent || !highlight.running || moving) return
+        const y = flash.parent.mapToItem(contentItem, 0, 0).y
+        contentY = Math.max(0, Math.min(contentHeight - height, y - Theme.spacing.extraLarge))
+    }
     function reveal(target) {
-        const y = target.mapToItem(contentItem, 0, 0).y
-        contentY = Math.max(0, Math.min(contentHeight - height, y - 28))
-        flash.parent = target
+        flash.parent = target.headingItem || target
         highlight.restart()
+        Qt.callLater(positionHighlight)
+    }
+    // A row can wrap during the first layout pass after a category change.
+    onBodyHeightChanged: if (highlight.running) Qt.callLater(positionHighlight)
+    onMovementStarted: {
+        highlight.stop()
+        flash.opacity = 0
     }
 
     property Rectangle flash: Rectangle {
         anchors.fill: parent
-        radius: 16
+        radius: Theme.rounding.large
         color: Theme.primary
         opacity: 0
         z: 2

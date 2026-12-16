@@ -17,20 +17,29 @@ Item {
     }
     Component.onDestruction: Store.flushConfig()
     property string category: Nav.settings
-    onCategoryChanged: Nav.settings = category
+    onCategoryChanged: {
+        Nav.settings = category
+        if (destination && destination.category !== category) SettingsIndex.target = null
+    }
 
-    readonly property var categories: [
-        { id: "general", icon: "settings", label: Api.t("settings_general"), page: "SettingsGeneral.qml" },
-        { id: "interface", icon: "tune", label: Api.t("settings_interface"), page: "SettingsInterface.qml" },
-        { id: "playback", icon: "play", label: Api.t("settings_group_playback"), page: "SettingsPlayback.qml" },
-        { id: "sound", icon: "tune", label: qsTr("Sound"), page: "SettingsSound.qml" },
-        { id: "lyrics", icon: "lyrics", label: Api.t("lyrics"), page: "SettingsLyrics.qml" },
-        { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
-        { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
-        { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
-        { id: "plugins", icon: "extension", label: Api.t("plugins"), page: "SettingsPlugins.qml" },
-        { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
-    ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: "Hyprland", page: "SettingsHyprland.qml" }] : [])
+    readonly property var categories: SettingsIndex.categories
+    readonly property var destination: SettingsIndex.target
+    onDestinationChanged: if (destination) {
+        category = destination.category
+        Qt.callLater(locate)
+    }
+
+    function locate() {
+        if (!destination || destination.category !== current.id || Nav.section !== "settings") return
+        const pane = pages.itemAt(categories.indexOf(current))?.item
+        if (!pane) return
+        const title = destination.title
+        const match = pane.matches(title.toLowerCase(), current).filter(row => row.label === title)
+        const entry = match.find(row => row.target !== row.card) || match[0]
+        if (!entry && pane.outputs?.loading) return
+        SettingsIndex.target = null
+        if (entry) choose(entry)
+    }
 
     readonly property bool compact: width < 820 || (!Theme.material && Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR")
     readonly property var current: categories.find(item => item.id === category) || categories[0]
@@ -167,7 +176,12 @@ Item {
                     readonly property bool current: modelData.id === page.current.id
                     objectName: current ? "settingsPane" : ""
                     anchors.fill: parent
-                    readonly property bool filtering: !!page.query
+                    readonly property bool filtering: !!page.query || (current && !!page.destination)
+                    onLoaded: if (current && page.destination) Qt.callLater(page.locate)
+                    Connections {
+                        target: parent.current && page.destination ? parent.item?.outputs ?? null : null
+                        function onLoadingChanged() { Qt.callLater(page.locate) }
+                    }
                     active: page.available && (current || filtering)
                     asynchronous: !current
                     source: modelData.page

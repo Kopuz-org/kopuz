@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 ColumnLayout {
     id: card
+    readonly property alias headingItem: headingRow
     property string title
     property bool resettable: false
     property bool collapsed: false
@@ -20,6 +21,7 @@ ColumnLayout {
     spacing: 8
 
     Item {
+        id: headingRow
         Layout.fillWidth: true
         implicitHeight: Math.max(Theme.toolbarButton, heading.implicitHeight)
         visible: card.title.length > 0

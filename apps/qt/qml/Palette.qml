@@ -118,19 +118,6 @@ Popup {
         { label: Api.t("downloads"), icon: "download", go: () => Nav.go("downloads") }
     ]
 
-    readonly property var settings: [
-        { id: "general", label: Api.t("general") },
-        { id: "interface", label: Api.t("settings_interface") },
-        { id: "playback", label: Api.t("playback_extras") },
-        { id: "sound", label: qsTr("Sound and Equalizer") },
-        { id: "lyrics", label: Api.t("lyrics") },
-        { id: "sources", label: Api.t("sources") },
-        { id: "account", label: qsTr("Account and Jam") },
-        { id: "integrations", label: qsTr("Integrations") },
-        { id: "plugins", label: Api.t("plugins") },
-        { id: "advanced", label: qsTr("Advanced") }
-    ].concat(Hyprland.available ? [{ id: "hyprland", label: "Hyprland" }] : [])
-
     function library(tab) {
         Nav.openLibrary(tab)
     }
@@ -275,8 +262,7 @@ Popup {
                 run: () => Nav.openItem(hit), menu: () => box.catalogActions(hit), key: "catalog:" + hit.id
             })), 8)
             add(Api.t("palette_navigate"), rank(destinations), 4)
-            add(Api.t("settings"), rank(settings.map(item => ({ label: item.label, detail: Api.t("settings"),
-                icon: "settings", run: () => { Nav.settings = item.id; Nav.go("settings") }, key: "s:" + item.id }))), 4)
+            add(Api.t("settings"), rank(SettingsIndex.entries), 6)
         }
         if (!out.length && !loading)
             out.push({ head: needle ? Api.t("no_results_found", { query: needle }) : Api.t("palette_empty") })
