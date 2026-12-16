@@ -2192,6 +2192,7 @@ mac_loading_song_info = Songinfos werden geladen
 mac_loading_stations = Sender werden geladen
 mac_loading_video = Video wird geladen
 mac_local_folders = Lokale Ordner
+mac_your_server = Dein Server
 mac_local_outputs_apply_when_kopuz_plays = Lokale Ausgänge gelten bei direkter Audiowiedergabe durch Kopuz.
 mac_logs_exported = Protokolle exportiert
 mac_low_contrast_arg1_to_1_aim = Geringer Kontrast ({ $v1 } zu 1). Strebe mindestens 4,5 zu 1 an.

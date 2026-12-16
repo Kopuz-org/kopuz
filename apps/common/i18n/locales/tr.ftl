@@ -2137,6 +2137,7 @@ mac_loading_song_info = Şarkı bilgileri yükleniyor
 mac_loading_stations = İstasyonlar yükleniyor
 mac_loading_video = Video yükleniyor
 mac_local_folders = Yerel klasörler
+mac_your_server = Sunucunuz
 mac_local_outputs_apply_when_kopuz_plays = Kopuz sesi doğrudan oynatırken yerel çıkışlar kullanılır.
 mac_logs_exported = Günlükler dışa aktarıldı
 mac_low_contrast_arg1_to_1_aim = Düşük kontrast ({ $v1 }:1). En az 4,5:1 hedefleyin.

@@ -2153,6 +2153,7 @@ mac_loading_song_info = mi kama jo e sona kalama
 mac_loading_stations = mi kama jo e tomo kalama
 mac_loading_video = mi kama jo e sitelen tawa
 mac_local_folders = poki lon ilo ni
+mac_your_server = ilo pana sina
 mac_local_outputs_apply_when_kopuz_plays = ilo Kopuz li pana e kalama tan ona la nasin pana ni li lon.
 mac_logs_exported = mi pana e sitelen sona
 mac_low_contrast_arg1_to_1_aim = ante kule li lili ({ $v1 } tawa 1). o wile e 4.5 tawa 1 anu mute.

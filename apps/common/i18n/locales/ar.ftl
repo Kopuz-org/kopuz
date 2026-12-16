@@ -2232,6 +2232,7 @@ mac_loading_song_info = جارٍ تحميل معلومات الأغنية
 mac_loading_stations = جارٍ تحميل المحطات
 mac_loading_video = جارٍ تحميل الفيديو
 mac_local_folders = مجلدات محلية
+mac_your_server = خادمك
 mac_local_outputs_apply_when_kopuz_plays = تُستخدم المخارج المحلية عندما يشغّل Kopuz الصوت مباشرة.
 mac_logs_exported = صُدّرت السجلات
 mac_low_contrast_arg1_to_1_aim = تباين منخفض ({ $v1 } إلى 1). استهدف 4.5 إلى 1 على الأقل.

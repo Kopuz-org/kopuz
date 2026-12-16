@@ -2174,6 +2174,7 @@ mac_loading_song_info = Nummerinformatie laden
 mac_loading_stations = Zenders laden
 mac_loading_video = Video laden
 mac_local_folders = Lokale mappen
+mac_your_server = Je server
 mac_local_outputs_apply_when_kopuz_plays = Lokale uitgangen gelden als Kopuz rechtstreeks audio afspeelt.
 mac_logs_exported = Logboeken geëxporteerd
 mac_low_contrast_arg1_to_1_aim = Laag contrast ({ $v1 } op 1). Streef naar minstens 4,5 op 1.

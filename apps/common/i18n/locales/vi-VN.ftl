@@ -2122,6 +2122,7 @@ mac_loading_song_info = Đang tải thông tin bài hát
 mac_loading_stations = Đang tải đài
 mac_loading_video = Đang tải video
 mac_local_folders = Thư mục cục bộ
+mac_your_server = Máy chủ của bạn
 mac_local_outputs_apply_when_kopuz_plays = Đầu ra cục bộ có hiệu lực khi Kopuz phát âm thanh trực tiếp.
 mac_logs_exported = Đã xuất nhật ký
 mac_low_contrast_arg1_to_1_aim = Độ tương phản thấp ({ $v1 } trên 1). Nên đạt ít nhất 4,5 trên 1.

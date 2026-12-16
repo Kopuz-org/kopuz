@@ -2184,6 +2184,7 @@ mac_loading_song_info = טעינת פרטי השיר
 mac_loading_stations = טעינת תחנות
 mac_loading_video = טעינת וידאו
 mac_local_folders = תיקיות מקומיות
+mac_your_server = השרת שלכם
 mac_local_outputs_apply_when_kopuz_plays = הפלטים המקומיים חלים כשהשמע מתנגן ישירות ב־Kopuz.
 mac_logs_exported = היומנים יוצאו
 mac_low_contrast_arg1_to_1_aim = ניגודיות נמוכה ({ $v1 } ל־1). מומלץ לפחות 4.5 ל־1.

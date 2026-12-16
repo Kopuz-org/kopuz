@@ -2176,6 +2176,7 @@ mac_loading_song_info = Φόρτωση πληροφοριών τραγουδιο
 mac_loading_stations = Φόρτωση σταθμών
 mac_loading_video = Φόρτωση βίντεο
 mac_local_folders = Τοπικοί φάκελοι
+mac_your_server = Ο διακομιστής σας
 mac_local_outputs_apply_when_kopuz_plays = Οι τοπικές έξοδοι ισχύουν όταν το Kopuz αναπαράγει απευθείας ήχο.
 mac_logs_exported = Έγινε εξαγωγή αρχείων καταγραφής
 mac_low_contrast_arg1_to_1_aim = Χαμηλή αντίθεση ({ $v1 } προς 1). Στόχος τουλάχιστον 4,5 προς 1.

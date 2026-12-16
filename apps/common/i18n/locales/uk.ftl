@@ -2253,6 +2253,7 @@ mac_loading_song_info = Завантаження даних треку
 mac_loading_stations = Завантаження станцій
 mac_loading_video = Завантаження відео
 mac_local_folders = Локальні теки
+mac_your_server = Ваш сервер
 mac_local_outputs_apply_when_kopuz_plays = Локальні виходи діють, коли Kopuz відтворює звук безпосередньо.
 mac_logs_exported = Журнали експортовано
 mac_low_contrast_arg1_to_1_aim = Низька контрастність ({ $v1 } до 1). Бажано принаймні 4,5 до 1.

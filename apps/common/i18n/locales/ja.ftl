@@ -2149,6 +2149,7 @@ mac_loading_song_info = 曲の情報を読み込み中
 mac_loading_stations = 放送局を読み込み中
 mac_loading_video = 動画を読み込み中
 mac_local_folders = ローカルフォルダ
+mac_your_server = あなたのサーバー
 mac_local_outputs_apply_when_kopuz_plays = Kopuz がオーディオを直接再生するときにローカル出力が適用されます。
 mac_logs_exported = ログを書き出しました
 mac_low_contrast_arg1_to_1_aim = コントラストが低すぎます（{ $v1 }対1）。4.5対1以上を目指してください。

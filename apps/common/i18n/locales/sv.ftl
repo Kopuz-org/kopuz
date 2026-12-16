@@ -2170,6 +2170,7 @@ mac_loading_song_info = Läser in låtinformation
 mac_loading_stations = Läser in stationer
 mac_loading_video = Läser in video
 mac_local_folders = Lokala mappar
+mac_your_server = Din server
 mac_local_outputs_apply_when_kopuz_plays = Lokala utgångar används när Kopuz spelar upp ljud direkt.
 mac_logs_exported = Loggar exporterade
 mac_low_contrast_arg1_to_1_aim = Låg kontrast ({ $v1 } mot 1). Sikta på minst 4,5 mot 1.

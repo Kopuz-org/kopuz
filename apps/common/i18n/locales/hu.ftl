@@ -2148,6 +2148,7 @@ mac_loading_song_info = Dal adatainak betöltése
 mac_loading_stations = Állomások betöltése
 mac_loading_video = Videó betöltése
 mac_local_folders = Helyi mappák
+mac_your_server = A szervered
 mac_local_outputs_apply_when_kopuz_plays = A helyi kimenetek a Kopuz közvetlen hanglejátszásakor érvényesek.
 mac_logs_exported = Naplók exportálva
 mac_low_contrast_arg1_to_1_aim = Alacsony kontraszt ({ $v1 }:1). A cél legalább 4,5:1.

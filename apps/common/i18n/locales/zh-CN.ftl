@@ -2151,6 +2151,7 @@ mac_loading_song_info = 正在载入歌曲信息
 mac_loading_stations = 正在载入电台
 mac_loading_video = 正在载入视频
 mac_local_folders = 本地文件夹
+mac_your_server = 你的服务器
 mac_local_outputs_apply_when_kopuz_plays = Kopuz 直接播放音频时使用本地输出。
 mac_logs_exported = 已导出日志
 mac_low_contrast_arg1_to_1_aim = 对比度较低（{ $v1 } 比 1）。建议至少达到 4.5 比 1。

@@ -2153,6 +2153,7 @@ mac_loading_song_info = 󱤴󱤖󱤓󱤉󱥡󱤕
 mac_loading_stations = 󱤴󱤖󱤓󱤉󱥭󱤕
 mac_loading_video = 󱤴󱤖󱤓󱤉󱥠󱥩
 mac_local_folders = 󱥓󱤬󱤎󱥁
+mac_your_server = 󱤎󱥌󱥞
 mac_local_outputs_apply_when_kopuz_plays = 󱤎 Kopuz 󱤧󱥌󱤉󱤕󱥧󱥆󱤡󱤿󱥌󱥁󱤧󱤬.
 mac_logs_exported = 󱤴󱥌󱤉󱥠󱥡
 mac_low_contrast_arg1_to_1_aim = 󱤆󱤞󱤧󱤨 ({ $v1 } 󱥩 1). 󱥄󱥷󱤉 4.5 󱥩 1 󱤇󱤼.

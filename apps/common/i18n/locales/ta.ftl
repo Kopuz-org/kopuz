@@ -2178,6 +2178,7 @@ mac_loading_song_info = பாடல் தகவலை ஏற்றுகிற
 mac_loading_stations = நிலையங்களை ஏற்றுகிறது
 mac_loading_video = காணொளியை ஏற்றுகிறது
 mac_local_folders = உள்ளூர் கோப்புறைகள்
+mac_your_server = உங்கள் சேவையகம்
 mac_local_outputs_apply_when_kopuz_plays = Kopuz நேரடியாக ஒலியை இயக்கும்போது உள்ளூர் வெளியீடுகள் பொருந்தும்.
 mac_logs_exported = பதிவுகள் ஏற்றுமதியாயின
 mac_low_contrast_arg1_to_1_aim = குறைந்த வேறுபாடு ({ $v1 } க்கு 1). குறைந்தது 4.5 க்கு 1 ஆக இருக்கட்டும்.

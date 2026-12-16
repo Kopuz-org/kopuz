@@ -2151,6 +2151,7 @@ mac_loading_song_info = Memuat info lagu
 mac_loading_stations = Memuat stasiun
 mac_loading_video = Memuat video
 mac_local_folders = Folder lokal
+mac_your_server = Server Anda
 mac_local_outputs_apply_when_kopuz_plays = Keluaran lokal berlaku saat Kopuz memutar audio secara langsung.
 mac_logs_exported = Log diekspor
 mac_low_contrast_arg1_to_1_aim = Kontras rendah ({ $v1 } banding 1). Usahakan setidaknya 4,5 banding 1.

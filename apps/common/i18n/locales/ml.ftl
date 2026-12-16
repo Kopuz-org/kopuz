@@ -2182,6 +2182,7 @@ mac_loading_song_info = പാട്ടിന്റെ വിവരങ്ങൾ 
 mac_loading_stations = സ്റ്റേഷനുകൾ ലോഡ് ചെയ്യുന്നു
 mac_loading_video = വീഡിയോ ലോഡ് ചെയ്യുന്നു
 mac_local_folders = പ്രാദേശിക ഫോൾഡറുകൾ
+mac_your_server = നിങ്ങളുടെ സെർവർ
 mac_local_outputs_apply_when_kopuz_plays = Kopuz നേരിട്ട് ഓഡിയോ പ്ലേ ചെയ്യുമ്പോൾ പ്രാദേശിക ഔട്ട്‌പുട്ടുകൾ ബാധകമാണ്.
 mac_logs_exported = ലോഗുകൾ കയറ്റുമതി ചെയ്തു
 mac_low_contrast_arg1_to_1_aim = കുറഞ്ഞ ദൃശ്യതീവ്രത ({ $v1 } ന് 1). കുറഞ്ഞത് 4.5 ന് 1 ആക്കുക.

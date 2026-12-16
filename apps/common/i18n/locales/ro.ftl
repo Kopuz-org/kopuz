@@ -2205,6 +2205,7 @@ mac_loading_song_info = Se încarcă informațiile piesei
 mac_loading_stations = Se încarcă posturile
 mac_loading_video = Se încarcă videoclipul
 mac_local_folders = Dosare locale
+mac_your_server = Serverul tău
 mac_local_outputs_apply_when_kopuz_plays = Ieșirile locale se aplică atunci când Kopuz redă direct sunetul.
 mac_logs_exported = Jurnale exportate
 mac_low_contrast_arg1_to_1_aim = Contrast redus ({ $v1 } la 1). Încearcă cel puțin 4,5 la 1.

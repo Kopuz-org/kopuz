@@ -2128,6 +2128,7 @@ mac_loading_song_info = 곡 정보 불러오는 중
 mac_loading_stations = 스테이션 불러오는 중
 mac_loading_video = 동영상 불러오는 중
 mac_local_folders = 로컬 폴더
+mac_your_server = 내 서버
 mac_local_outputs_apply_when_kopuz_plays = Kopuz에서 오디오를 직접 재생할 때 로컬 출력이 적용됩니다.
 mac_logs_exported = 로그 내보냄
 mac_low_contrast_arg1_to_1_aim = 대비가 낮습니다({ $v1 } 대 1). 최소 4.5 대 1을 권장합니다.
