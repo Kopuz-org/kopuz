@@ -308,7 +308,7 @@ struct SongsTable: View {
             }
             return .handled
         }
-        .alternatingRowBackgrounds()
+        .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .reportsTableScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {

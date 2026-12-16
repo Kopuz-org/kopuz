@@ -294,6 +294,7 @@ struct LibraryGridPage: View {
             }
             .padding(.horizontal, 28).padding(.vertical, 6)
         }
+        .belowPinnedControls()
         .onGeometryChange(for: Int.self) { [size] proxy in
             max(1, Int((proxy.size.width - 56 + 18) / CGFloat(size + 18)))
         } action: { gridColumns = $0 }

@@ -764,9 +764,21 @@ private struct PlayerBarSpacing: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let inset = PlayerBar.clearance + PlayerBar.height * (size.scale - 1)
         if #available(macOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: top ? .top : .bottom)
+            content.scrollEdgeEffectStyle(.soft, for: .vertical)
                 .safeAreaBar(edge: top ? .top : .bottom, spacing: 0) {
                     Color.clear.frame(height: inset).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black.opacity(0.3), .black],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: top ? inset + 56 : 70)
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(0.3), .clear],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: top ? 28 : inset + 12)
+                    }
+                    .ignoresSafeArea(.container, edges: .top)
                 }
         } else {
             content.contentMargins(top ? .top : .bottom, inset, for: .scrollContent)
@@ -775,10 +787,44 @@ private struct PlayerBarSpacing: ViewModifier {
 }
 
 extension View {
+    func belowPinnedControls() -> some View {
+        modifier(PinnedScrollEdge())
+    }
+
+    /// SwiftUI's table header sits inside the scroll view. Keep it opaque and let the
+    /// scrolling rows recede below it without clipping the area under the floating player.
+    func pinnedScrollEdge(scrolled: Bool, header: CGFloat = 0) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                if scrolled {
+                    Color.black.frame(height: header)
+                    LinearGradient(colors: [.clear, .black.opacity(0.28), .black],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 36)
+                }
+                Color.black.padding(.bottom, -PlayerBar.clearance)
+            }
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
+    }
+
     /// Tells the page's toolbar whether this table is scrolled off its top. A Table sends SwiftUI
     /// no scroll geometry, so a probe watches its clip view.
     func reportsTableScroll() -> some View {
         modifier(TableScrollReport())
+    }
+}
+
+private struct PinnedScrollEdge: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 0.5 } action: { _, value in
+                scrolled = value
+            }
+            .pinnedScrollEdge(scrolled: scrolled)
+            .contentMargins(.trailing, 6, for: .scrollIndicators)
     }
 }
 
@@ -789,28 +835,36 @@ private struct TableScrolled: PreferenceKey {
 
 private struct TableScrollReport: ViewModifier {
     @State private var scrolled = false
+    @State private var header: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .background(TableScrollProbe(scrolled: $scrolled))
+            .contentMargins(.trailing, 6, for: .scrollIndicators)
+            .background(TableScrollProbe(scrolled: $scrolled, header: $header))
+            .pinnedScrollEdge(scrolled: scrolled, header: header)
             .preference(key: TableScrolled.self, value: scrolled)
     }
 }
 
 private struct TableScrollProbe: NSViewRepresentable {
     @Binding var scrolled: Bool
+    @Binding var header: CGFloat
 
     func makeNSView(context: Context) -> Probe { Probe() }
 
     func updateNSView(_ probe: Probe, context: Context) {
         probe.report = { value in if scrolled != value { scrolled = value } }
+        probe.measure = { value in if header != value { header = value } }
         probe.attach()
     }
 
     final class Probe: NSView {
         var report: (Bool) -> Void = { _ in }
+        var measure: (CGFloat) -> Void = { _ in }
         private weak var scroll: NSScrollView?
+        private var headerHeight: CGFloat = 0
         private var observer: NSObjectProtocol?
+        private var pending = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -826,14 +880,37 @@ private struct TableScrollProbe: NSViewRepresentable {
 
         /// Runs after the current update, once the table is in the window and laid out.
         func attach() {
-            DispatchQueue.main.async { [weak self] in self?.find() }
+            guard !pending else { return }
+            pending = true
+            DispatchQueue.main.async { [weak self] in
+                self?.pending = false
+                self?.find()
+            }
+        }
+
+        /// A hit test can miss an inactive or masked table. Walk nearby siblings once at
+        /// attachment and keep the clip-view observer until the table leaves the window.
+        private func tableScrollView() -> NSScrollView? {
+            let center = NSPoint(x: bounds.midX, y: bounds.midY)
+            var child: NSView = self
+            while let parent = child.superview {
+                var stack = parent.subviews.filter { $0 !== child }
+                while let view = stack.popLast() {
+                    guard !view.isHidden, view.bounds.contains(view.convert(center, from: self)) else { continue }
+                    if let scroll = view as? NSScrollView, scroll.documentView is NSTableView { return scroll }
+                    stack.append(contentsOf: view.subviews)
+                }
+                child = parent
+            }
+            return nil
         }
 
         private func find() {
-            guard let window, let root = window.contentView?.superview else { return detach() }
-            var hit = root.hitTest(convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil))
-            while let view = hit, !(view is NSScrollView) { hit = view.superview }
-            guard let found = hit as? NSScrollView, found.documentView is NSTableView else { return detach() }
+            guard let window else { return detach() }
+            let candidate = scroll?.window === window ? scroll : tableScrollView()
+            guard let found = candidate, let table = found.documentView as? NSTableView else { return detach() }
+            headerHeight = table.headerView?.bounds.height ?? 0
+            measure(headerHeight)
             guard found !== scroll else { return }
             detach()
             scroll = found
@@ -847,7 +924,7 @@ private struct TableScrollProbe: NSViewRepresentable {
 
         private func update() {
             guard let scroll else { return }
-            report(scroll.contentView.bounds.minY + scroll.contentInsets.top > 0.5)
+            report(scroll.contentView.bounds.minY + scroll.contentInsets.top + headerHeight > 0.5)
         }
 
         private func detach() {
