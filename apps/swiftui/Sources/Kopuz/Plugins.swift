@@ -276,9 +276,12 @@ struct PluginsSettings: View {
                     Text(failure).textSelection(.enabled)
                 }
             } else if let catalog {
+                Section {
+                    Text(fluent("plugins_description")).foregroundStyle(.secondary)
+                }
                 if catalog.hasMarketplaceError {
                     Section {
-                        Label(catalog.marketplaceError, systemImage: "exclamationmark.triangle.fill")
+                        Label(fluent("plugins_marketplace_unreachable", ["error": catalog.marketplaceError]), systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.secondary)
                     }
                 }
