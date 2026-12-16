@@ -21,7 +21,11 @@ final class Plugins {
         async let actions = api.getPluginActions(.init())
         async let panels = api.getPluginPanels(.init())
         self.actions = (try? await actions.actions) ?? []
-        self.panels = (try? await panels.panels) ?? []
+        guard let offered = try? await panels.panels, !Task.isCancelled else { return }
+        self.panels = offered
+        let shell = Shell.shared
+        if !Pane.available.contains(shell.pane) { shell.pane = .queue }
+        if let side = shell.nowPlayingSide, !Pane.available.contains(side) { shell.nowPlayingSide = .lyrics }
     }
 
     func actions(for place: Kopuz_V1_ActionPlace) -> [PluginAction] {
@@ -91,15 +95,19 @@ struct PluginActionItems: View {
     }
 }
 
-/// Every plugin panel for a place, one under another, each rendered for its item.
+extension PluginPanel {
+    var paneID: String { "panel:\(plugin.utf8.count):\(plugin)\(id)" }
+}
 struct PluginPanels: View {
     private var plugins: Plugins { .shared }
     let place: Kopuz_V1_PanelPlace
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
+    var selected: String?
 
     var body: some View {
-        ForEach(plugins.panels(for: place), id: \.self) { panel in
-            PluginPanelView(panel: panel, target: target)
+        ForEach(plugins.panels(for: place).filter { selected == nil || selected == $0.paneID }, id: \.self) { panel in
+            PluginPanelView(panel: panel, target: target, showEmpty: selected != nil)
+                .id(String(describing: target))
         }
     }
 }
@@ -108,6 +116,8 @@ private struct PluginPanelView: View {
     private var daemon: Daemon { .shared }
     let panel: PluginPanel
     let target: Kopuz_V1_RenderPluginPanelRequest.OneOf_Target
+    let showEmpty: Bool
+    @State private var loaded = false
     @State private var blocks: [Kopuz_V1_PanelBlock] = []
     @State private var tracks: [String: [Track]] = [:]
 
@@ -122,8 +132,14 @@ private struct PluginPanelView: View {
                 }
             }
         }
+        if showEmpty && loaded && blocks.isEmpty {
+            ContentUnavailableView("Nothing Here", systemImage: "puzzlepiece.extension")
+        }
         Color.clear.frame(height: 0)
-            .task(id: "\(panel.plugin)-\(panel.id)-\(String(describing: target))") { await render() }
+            .task(id: "\(panel.plugin)-\(panel.id)-\(String(describing: target))") {
+                await render()
+                if !Task.isCancelled { loaded = true }
+            }
     }
 
     @ViewBuilder

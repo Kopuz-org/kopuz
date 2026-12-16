@@ -15,11 +15,11 @@ struct InspectorPane: View {
                 .opacity(pane == .lyrics ? 1 : 0)
                 .allowsHitTesting(pane == .lyrics)
                 .accessibilityHidden(pane != .lyrics)
-            if pane == .panels {
+            if case .plugin(let id) = pane {
                 if let key = Daemon.shared.track?.key {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            PluginPanels(place: .nowPlaying, target: .trackKey(key))
+                            PluginPanels(place: .nowPlaying, target: .trackKey(key), selected: id)
                         }
                         .padding(.vertical, 12)
                     }
@@ -37,7 +37,7 @@ struct InspectorSwitcher: View {
     var body: some View {
         @Bindable var shell = Shell.shared
         Picker("Pane", selection: $shell.pane) {
-            ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+            ForEach(Pane.available) { pane in
                 Text(pane.title).tag(pane)
             }
         }

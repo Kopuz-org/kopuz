@@ -18,7 +18,7 @@ struct NowPlayingSettings: View {
         Section("Now Playing") {
             Picker("Opens on", selection: $shell.nowPlayingSide) {
                 Text("Artwork Only").tag(Pane?.none)
-                ForEach(Pane.allCases.filter { $0 != .panels || !Plugins.shared.panels(for: .nowPlaying).isEmpty }) { pane in
+                ForEach(Pane.available) { pane in
                     Text(pane.title).tag(Optional(pane))
                 }
             }
@@ -133,7 +133,7 @@ struct NowPlayingView: View {
             switch side {
             case .lyrics: LyricsPane(large: true).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
             case .queue: QueuePane(bottom: Metrics.bottom).transition(.opacity)
-            case .panels: panels(track).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
+            case .plugin(let id): panels(track, selected: id).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -149,11 +149,11 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func panels(_ track: Track?) -> some View {
+    private func panels(_ track: Track?, selected: String) -> some View {
         if let track {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    PluginPanels(place: .nowPlaying, target: .trackKey(track.key))
+                    PluginPanels(place: .nowPlaying, target: .trackKey(track.key), selected: selected)
                 }
                 .padding(.vertical, 20)
             }
@@ -357,7 +357,7 @@ private struct PaneControls: View {
     }
 
     private var panes: [Pane] {
-        [.lyrics, .queue] + (Plugins.shared.panels(for: .nowPlaying).isEmpty ? [] : [.panels])
+        [.lyrics, .queue] + Pane.available.dropFirst(2)
     }
 }
 

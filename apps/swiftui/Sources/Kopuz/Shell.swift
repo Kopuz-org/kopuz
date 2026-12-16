@@ -160,16 +160,37 @@ enum Prompt: Identifiable {
     }
 }
 
-enum Pane: String, CaseIterable, Identifiable {
-    case queue, lyrics, panels
+enum Pane: Hashable, Identifiable, RawRepresentable {
+    case queue, lyrics, plugin(String)
 
     var id: Self { self }
 
-    var title: LocalizedStringKey {
+    init?(rawValue: String) {
+        switch rawValue {
+        case "queue": self = .queue
+        case "lyrics": self = .lyrics
+        case let id where id.hasPrefix("panel:"): self = .plugin(id)
+        default: return nil
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .queue: "queue"
+        case .lyrics: "lyrics"
+        case .plugin(let id): id
+        }
+    }
+
+    @MainActor static var available: [Self] {
+        [.queue, .lyrics] + Plugins.shared.panels(for: .nowPlaying).map { .plugin($0.paneID) }
+    }
+
+    @MainActor var title: LocalizedStringKey {
         switch self {
         case .queue: "Up Next"
         case .lyrics: "Lyrics"
-        case .panels: "Plugins"
+        case .plugin(let id): "\(Plugins.shared.panels.first { $0.paneID == id }?.title ?? String(localized: "Plugins"))"
         }
     }
 
@@ -177,7 +198,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .queue: "list.bullet"
         case .lyrics: "quote.bubble"
-        case .panels: "puzzlepiece.extension"
+        case .plugin: "puzzlepiece.extension"
         }
     }
 }
