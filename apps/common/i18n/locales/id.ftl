@@ -46,9 +46,9 @@ folder_browse_failed = Tidak dapat menampilkan folder: { $error }
 add_source = Tambah Sumber
 connect_to_librefm = Hubungkan ke Libre.fm
 librefm_connected = Libre.fm Terhubung
-server_details = Detail Peladen
+server_details = Detail Server
 source_name = Nama
-server_url = URL Peladen
+server_url = URL Server
 choose_service = Pilih Layanan
 cancel = Batal
 login = Masuk
@@ -78,7 +78,7 @@ device_change_resume = Tetap putar
 device_change_pause = Jeda
 sample_rate_mode = Laju sampel output
 sample_rate_mode_system = Ikuti sistem
-sample_rate_mode_source = Samakan dengan trek
+sample_rate_mode_source = Samakan dengan lagu
 settings_group_streaming = Streaming
 stream_quality = Kualitas streaming
 stream_quality_low = Rendah
@@ -122,13 +122,13 @@ titlebar_custom = Kustom (app-drawn)
 titlebar_system = Dekorasi Sistem
 titlebar_off = Tanpa bilah judul
 volume = Volume
-server = Peladen
+server = Server
 source = Sumber
 sources = Sumber
 manage_sources = Kelola sumber
 source_on_this_device = Di perangkat ini
 downloader = Unduhan
-downloader_title = Unduh
+downloader_title = Unduhan
 downloader_subtitle = YouTube · YouTube Music
 downloader_options = Opsi
 downloader_url_placeholder = Judul, artis, atau album, atau tempel tautan…
@@ -169,7 +169,7 @@ update_retry = Coba lagi
 add_to_favorites = Tambahkan ke Favorit
 remove_from_favorites = Hapus dari Favorit
 dont_recommend = Jangan Rekomendasikan
-add_to_queue = Tambahkan ke Antrian
+add_to_queue = Tambahkan ke Antrean
 play_next = Putar Berikutnya
 add_to_playlist = Tambahkan ke Daftar Putar
 remove_from_playlist = Hapus dari Daftar Putar
@@ -177,7 +177,7 @@ start_radio = Mulai Radio
 radio_starting = Memulai radio…
 radio_empty = Tidak ada lagu serupa ditemukan
 radio_failed = Tidak dapat memulai radio
-remove_from_queue = Hapus dari Antrian
+remove_from_queue = Hapus dari Antrean
 downloading = Mengunduh…
 downloading_progress = Mengunduh { $done } / { $total }
 more_actions_for = Tindakan lainnya untuk { $name }
@@ -191,11 +191,11 @@ delete_playlist = Hapus Daftar Putar
 delete_folder = Hapus Folder
 rename_playlist = Namai ulang Daftar Putar
 rename_folder = Namai ulang Folder
-add_all_to_queue = Tambahkan Semua ke Antrian
+add_all_to_queue = Tambahkan Semua ke Antrean
 add_all_to_playlist = Tambahkan Semua ke Daftar Putar
 select_all = Pilih semua
-select_all_tracks = Pilih semua trek
-deselect_all_tracks = Batalkan pilihan semua trek
+select_all_tracks = Pilih semua lagu
+deselect_all_tracks = Batalkan pilihan semua lagu
 remove_from_cache = Hapus dari Tembolok
 create = Buat
 save = Simpan
@@ -205,13 +205,13 @@ maximize = Maksimalkan
 close = Tutup
 mini_player = Pemutar mini
 restore_full_player = Kembalikan pemutar utuh
-enabled = DIAKTIFKAN
-disabled = DINONAKTIFKAN
+enabled = Aktif
+disabled = Nonaktif
 play = Putar
 shuffle = Acak
 
 # Navigation & Headers
-tracks = Trek
+tracks = Lagu
 albums = Album
 artists = Artis
 all_albums = Semua Album
@@ -222,7 +222,7 @@ top_artists = Artis Teratas
 new_releases = Rilis Baru
 
 # Navigation Buttons
-up_next = BERIKUTNYA
+up_next = Berikutnya
 lyrics = Lirik
 track_version = Versi
 track_version_song = Lagu
@@ -236,15 +236,24 @@ instrumental_break = Instrumental
 no_previous_songs = Tidak ada lagu sebelumnya
 playlist_tracks_added =
     { $count ->
-        [one] { $count } trek ditambahkan ke { $playlist }
-       *[other] { $count } trek ditambahkan ke { $playlist }
+        [one] { $count } lagu ditambahkan ke { $playlist }
+       *[other] { $count } lagu ditambahkan ke { $playlist }
     }
-playlist_already_holds = { $playlist } sudah memuat trek ini
-playlist_track_count = { $count } trek
+playlist_already_holds = { $playlist } sudah memuat lagu ini
+playlist_track_count =
+    { $count ->
+       *[other] { $count } lagu
+    }
 playlist_folder_count = { $count } daftar putar
 playlists_synced_count = { $count } daftar putar tersinkron
-playlists_loading_tracks = Memuat trek — daftar putar { $done } / { $count } ({ $remaining } tersisa)
-music_playlist_count = Musik • { $count } trek
+playlists_loading_tracks =
+    { $count ->
+       *[other] Memuat lagu: daftar putar { $done } / { $count } ({ $remaining } tersisa)
+    }
+music_playlist_count =
+    { $count ->
+       *[other] Musik • { $count } lagu
+    }
 showcase_song_count = { $count } lagu
 
 # Modal Titles
@@ -257,15 +266,15 @@ browser_playback_needs_host = Pemutaran berjalan di browser pada host, yang belu
 experimental = eksperimental
 sponsored = bersponsor
 copy = Salin
-media_server = Peladen Media
-saved_servers = Peladen yang Tersimpan
+media_server = Server Media
+saved_servers = Server yang Tersimpan
 switch_to_server = Beralih
 active_server = Aktif
-no_saved_servers = Tidak ada peladen tersimpan
+no_saved_servers = Tidak ada server tersimpan
 jellyfin = Jellyfin
 subsonic = Subsonic
 custom_manual = Kustom (manual API)
-server_name_optional = Nama peladen (opsional)
+server_name_optional = Nama server (opsional)
 server_url_placeholder = http://localhost:8096
 subsonic_url_placeholder = http://localhost:4533
 nextcloud_url_placeholder = https://cloud.example.com
@@ -278,13 +287,13 @@ spotify_client_id = Client ID
 spotify_client_id_help = Buat aplikasi Spotify dengan redirect URI http://127.0.0.1:8898/callback dan tempel Client ID-nya di sini. Pemutaran memerlukan Premium. https://developer.spotify.com/dashboard
 change = Ubah
 heart_track_to_add = Tekan tombol suka pada lagu yang diputar untuk menambahkannya di sini.
-heart_track_to_add_server = Tekan tombol suka pada lagu yang diputar untuk menambahkannya disini dan tersinkron di peladen anda.
+heart_track_to_add_server = Tekan tombol suka pada lagu yang diputar untuk menambahkannya disini dan tersinkron di server Anda.
 
 # Search & Placeholders
-search_placeholder = Cari untuk artis, album atau trek...
+search_placeholder = Cari untuk artis, album atau lagu...
 quick_search_placeholder = Ketik untuk mencari, Enter untuk memutar…
 no_results_found = Tidak ada hasil yang ditemukan untuk "{ $query }"
-listenbrainz_token_placeholder = Masukkan token ListenBrainz anda
+listenbrainz_token_placeholder = Masukkan token ListenBrainz Anda
 
 # Empty States
 album_not_found = Album tidak ditemukan
@@ -293,7 +302,7 @@ artist_load_failed = Tidak dapat memuat artis ini: { $error }
 playlist_not_found = Daftar putar tidak ditemukan
 no_playlists_found = Tidak ada daftar putar ditemukan
 playlist_folder_missing = Folder ini sudah tidak ada.
-no_playlists_yet = Tidak ada daftar putar. Tambahkan lagu dari pustaka anda!
+no_playlists_yet = Tidak ada daftar putar. Tambahkan lagu dari pustaka Anda!
 add_music_to_get_started = Tambahkan musik untuk memulai
 
 # Data Labels
@@ -301,68 +310,77 @@ title = Judul
 time = Waktu
 genre = Genre
 plays = Pemutaran
-track_count = { $count } trek
+track_count =
+    { $count ->
+       *[other] { $count } lagu
+    }
 album_count = { $count } album
 artist_count = { $count } artis
 songs = lagu
 min = mnt
 
 # Error Messages
-invalid_server_url = URL peladen tidak valid
+invalid_server_url = URL server tidak valid
 server_name_required = Nama server wajib diisi
 username_and_password_required = Nama pengguna dan kata sandi diperlukan
 login_failed = Gagal masuk: { $error }
 apple_music_storefront_required = Masukkan ID storefront Apple Music.
-apple_music_token_required = Masukkan media-user-token Apple Music anda, atau masuk lewat peramban.
-spotify_client_id_required = Masukkan Client ID aplikasi Spotify anda (buat di developer.spotify.com).
+apple_music_token_required = Masukkan media-user-token Apple Music Anda, atau masuk lewat peramban.
+spotify_client_id_required = Masukkan Client ID aplikasi Spotify Anda (buat di developer.spotify.com).
 signin_failed = Gagal masuk: { $error }
-error_server_not_configured = Peladen belum dikonfigurasikan atau kredensial tidak ada
+error_server_not_configured = Server belum dikonfigurasikan atau kredensial tidak ada
 error_fetch_songs = Gagal mengambil lagu untuk album '{ $album_id }': { $error }
 unsupported_provider = { $service } dikonfigurasikan, tetapi halaman ini tidak tersedia untuk layanan ini
-unsupported_provider_desc = Penjelajahan penyedia yang ditentukan untuk { $service } akan ditambahkan di peladen baru abstraksi
+unsupported_provider_desc = Penjelajahan penyedia yang ditentukan untuk { $service } akan ditambahkan di server baru abstraksi
 
 # Additional Keys
-no_genres_found = Tidak ada genre yang ditemukan di pustaka anda.
+no_genres_found = Tidak ada genre yang ditemukan di pustaka Anda.
 jump_back_in = Lompat kembali ke
 by_artist = Oleh
 by_artist_full = Oleh { $artist }
 start_listening = Mulai mendengarkan
 listen_now = Dengarkan sekarang
-no_albums_found = Tidak ada album yang ditemukan di pustaka anda.
+no_albums_found = Tidak ada album yang ditemukan di pustaka Anda.
 no_favorites = Tidak ada favorit.
-no_tracks_found = Tidak ada trek yang ditemukan.
+no_tracks_found = Tidak ada lagu yang ditemukan.
 unknown_artist = Artis tidak Diketahui
 unknown_album = Album tidak Diketahui
 unknown_title = Judul tidak Diketahui
 unknown_genre = tidak Diketahui
-no_tracks_in_library = Tidak ada trek yang ditemukan di pustaka anda.
+no_tracks_in_library = Tidak ada lagu yang ditemukan di pustaka Anda.
 no_songs_here = Tidak ada lagu disini.
-syncing_with_server = Menyinkronkan dengan peladen...
-yt_syncing_progress = Menyinkronkan — { $count } trek yang telah dimuat sejauh ini
-yt_synced_total = { $count } sukai trek yang disinkronkan
+syncing_with_server = Menyinkronkan dengan server...
+yt_syncing_progress =
+    { $count ->
+       *[other] Menyinkronkan: { $count } lagu yang telah dimuat sejauh ini
+    }
+yt_synced_total =
+    { $count ->
+       *[other] { $count } lagu yang disukai disinkronkan
+    }
 refreshing_everything = Membaca ulang semuanya
 refresh = Segarkan
 discover = Jelajahi
 discover_more_failed = Tidak dapat memuat hasil lainnya
 discover_more_loading = Muat lainnya…
-discover_failed = Tidak dapat memuat Discover: { $error }
+discover_failed = Tidak dapat memuat Jelajahi: { $error }
 discover_show_all = Tampilkan semua
 catalog_page_explore = Jelajahi
 catalog_page_charts = Tangga lagu
 catalog_page_moods = Suasana hati & genre
 catalog_page_podcasts = Podcast
-catalog_page_library_songs = Lagu kamu
-catalog_page_library_albums = Album kamu
-catalog_page_library_artists = Artis kamu
+catalog_page_library_songs = Lagu Anda
+catalog_page_library_albums = Album Anda
+catalog_page_library_artists = Artis Anda
 catalog_page_subscriptions = Langganan
-catalog_page_library_podcasts = Podcast kamu
+catalog_page_library_podcasts = Podcast Anda
 catalog_page_uploads = Unggahan
 catalog_page_history = Riwayat
 search_filter_all = Semua
 search_filter_songs = Lagu
 search_filter_videos = Video
-search_filter_community_playlists = Playlist komunitas
-search_filter_featured_playlists = Playlist unggulan
+search_filter_community_playlists = Daftar putar komunitas
+search_filter_featured_playlists = Daftar putar unggulan
 search_filter_episodes = Episode
 search_filter_profiles = Profil
 discover_show_more = Tampilkan lebih banyak
@@ -375,8 +393,8 @@ catalog_like = Suka
 catalog_unlike = Hapus suka
 catalog_dislike = Tidak suka
 catalog_undislike = Hapus tidak suka
-catalog_save = Simpan ke perpustakaan
-catalog_unsave = Hapus dari perpustakaan
+catalog_save = Simpan ke pustaka
+catalog_unsave = Hapus dari pustaka
 catalog_follow = Ikuti
 catalog_unfollow = Berhenti mengikuti
 catalog_following = Mengikuti
@@ -387,17 +405,17 @@ playlist_privacy = Siapa yang dapat melihat
 playlist_privacy_public = Publik
 playlist_privacy_unlisted = Tidak publik
 playlist_privacy_private = Pribadi
-playlist_delete_title = Hapus playlist ini?
+playlist_delete_title = Hapus daftar putar ini?
 playlist_delete_body = “{ $name }” akan dihapus dari { $service } untuk selamanya.
-playlist_unsave_title = Hapus dari perpustakaan Anda?
-playlist_unsave_body = “{ $name }” keluar dari perpustakaan { $service } Anda. Playlist-nya tetap ada di { $service }.
-source_anon_playlists = Masuk ke YouTube Music untuk melihat daftar putar pustaka anda.
-source_anon_favorites = Masuk ke YouTube Music untuk melihat lagu yang anda sukai.
+playlist_unsave_title = Hapus dari pustaka Anda?
+playlist_unsave_body = “{ $name }” keluar dari pustaka { $service } Anda. Daftar putarnya tetap ada di { $service }.
+source_anon_playlists = Masuk ke YouTube Music untuk melihat daftar putar pustaka Anda.
+source_anon_favorites = Masuk ke YouTube Music untuk melihat lagu yang Anda sukai.
 source_anon_discover = Masuk ke YouTube Music untuk membuka Jelajahi.
 artist_none_selected = Tidak ada artis yang dipilih
-most_played_tracks = Trek yang sering anda putar.
-no_more_songs = Tidak ada lagu lain di antrian
-server_playlist = Peladen Daftar Putar
+most_played_tracks = Lagu yang sering Anda putar.
+no_more_songs = Tidak ada lagu lain di antrean
+server_playlist = Daftar Putar Server
 folder_playlists = Folder Daftar Putar
 folder_playlist = Folder
 featured_album = Album yang Difiturkan
@@ -440,8 +458,8 @@ position_top = Atas
 shuffle_on = Acak: Aktif
 shuffle_off = Acak: Mati
 repeat_off = Ulangi: Mati
-repeat_queue = Ulangi: Antri
-repeat_track = Ulangi: Trek
+repeat_queue = Ulangi: Antrean
+repeat_track = Ulangi: Lagu
 rescan_library = Pindai ulang Pustaka
 refresh_music_library = Segarkan Pustaka Musik
 listenbrainz = ListenBrainz
@@ -489,7 +507,7 @@ theme_group_custom = Kustom
 colors = Warna
 preview = Pratinjau
 save_theme = Simpan Tema
-track_title = Judul Trek
+track_title = Judul Lagu
 
 # Color Labels
 bg = Latar Belakang
@@ -518,7 +536,7 @@ eq_preset_loudness = Loudness
 eq_preset_custom = Kustom
 replay_gain = Normalisasi volume
 replay_gain_mode_off = Mati
-replay_gain_mode_track = Trek
+replay_gain_mode_track = Lagu
 replay_gain_mode_album = Album
 replay_gain_mode_auto = Otomatis
 replay_gain_prevent_clipping = Cegah kliping
@@ -531,13 +549,13 @@ folder_name = Nama folder...
 new_folder = Folder Baru
 remove_from_folder = Hapus dari Folder
 back_behavior = Tindakan Tombol Kembali
-back_behavior_rewind = MUNDUR → BERIKUTNYA
-back_behavior_always_prev = SELALU BERIKUTNYA
+back_behavior_rewind = Mundur, lalu sebelumnya
+back_behavior_always_prev = Selalu sebelumnya
 
-metadata_read_failed = Tidak dapat memuat metadata trek
+metadata_read_failed = Tidak dapat memuat metadata lagu
 metadata = Metadata
 auto_fetch_covers = Otomatis mengambil sampul album
-prefer_local_lyrics = Prefer lirik lokal (.lrc / disematkan, bukan daring fallback)
+prefer_local_lyrics = Utamakan lirik lokal (.lrc / tersemat, tanpa cadangan daring)
 romanize_lyrics = Romanisasi lirik
 prefer_word_synced_lyrics = Cari lirik yang disinkronkan per kata
 lyrics_depth_blur = Buramkan baris lirik berdasarkan jarak dari baris aktif
@@ -559,7 +577,7 @@ radio_powered_by = Didukung oleh radio-browser.info
 radio_loading_stations = Memuat stasiun…
 radio_search_failed = Tidak dapat menghubungi radio-browser.info
 radio_subtitle = Tune in ke live internet radio streams
-radio_no_stations_match = Tidak ada stasiun yang sesuai dengan pencarian anda
+radio_no_stations_match = Tidak ada stasiun yang sesuai dengan pencarian Anda
 radio_station_col = Stasiun
 radio_description_col = Deskripsi
 radio_streams_col = Stream
@@ -589,7 +607,7 @@ saving = Menyimpan...
 view_metadata = Lihat metadata
 edit_metadata = Sunting metadata
 edit = Sunting
-track_number = Trek #
+track_number = No. lagu
 disc_number = Disk #
 disc_heading = Disk { $number }
 duration = Durasi
@@ -603,7 +621,7 @@ duration_minutes = { $minutes } mnt
 bit_depth = Kedalaman bit
 musicbrainz_release = Rilis MusicBrainz
 musicbrainz_recording = Rekaman MusicBrainz
-musicbrainz_track = Trek MusicBrainz
+musicbrainz_track = Lagu MusicBrainz
 path = Jalur
 add_photo = Tambahkan foto
 change_photo = Ubah foto
@@ -626,7 +644,7 @@ sort_field_duration = Durasi
 sort_field_date_added = Tanggal ditambahkan
 sort_field_last_played = Terakhir diputar
 sort_field_name = Nama
-sort_field_tracks = Trek
+sort_field_tracks = Lagu
 sort_field_albums = Album
 view_grid = Tampilan kisi
 view_list = Tampilan daftar
@@ -638,7 +656,7 @@ spotify_player = Pemutar Spotify
 spotify_player_auto = Otomatis (utamakan Soloist)
 spotify_browser_only = Hanya browser
 spotify_pairing_title = Menunggu pemasangan Spotify
-spotify_pairing = Buka Spotify di jaringan yang sama dan pilih Kopuz dari daftar perangkat. Trek Anda akan mulai otomatis.
+spotify_pairing = Buka Spotify di jaringan yang sama dan pilih Kopuz dari daftar perangkat. Lagu Anda akan mulai otomatis.
 spotify_connect_device = Perangkat pemutaran Spotify
 spotify_connect_device_other = Perangkat lain
 spotify_connect_device_this = Aplikasi ini
@@ -671,7 +689,7 @@ interface_scale_description = Menskalakan teks dan kontrol di seluruh aplikasi.
 
 choose = Pilih
 daemon_unreachable = Tidak dapat menjangkau daemon kopuz
-download_offline = Unduh Offline
+download_offline = Unduh Luring
 go_to_album = Buka Album
 go_to_artist = Buka Artis
 new_playlist_name = Nama daftar putar baru
@@ -687,7 +705,7 @@ settings_player = Pemutar
 settings_tools = Alat
 share = Bagikan
 share_copied = Tautan disalin
-share_no_page = Tidak menemukan halaman untuk trek ini
+share_no_page = Tidak menemukan halaman untuk lagu ini
 share_no_album_page = Tidak menemukan halaman untuk album ini
 link_unknown = Tautan ini tidak dapat dibuka
 explicit = Eksplisit
@@ -709,7 +727,7 @@ first_run_streaming_hint = Proses masuk membuka browser Anda; Kopuz tidak pernah
 first_run_services_failed = Tidak dapat memuat layanan
 first_run_no_services = Tidak ada layanan tersedia
 first_run_sync_title = Membangun pustaka Anda
-first_run_sync_hint = Berjalan di latar belakang. Trek muncul begitu ditemukan.
+first_run_sync_hint = Berjalan di latar belakang. Lagu muncul begitu ditemukan.
 first_run_waiting_sign_in = Menunggu Anda menyelesaikan proses masuk…
 first_run_progress = { $current } dari { $total }
 first_run_go_to_library = Buka pustaka
@@ -717,8 +735,8 @@ first_run_back = Kembali
 first_run_skip = Lewati dulu
 
 play_pause = Putar/Jeda
-next_track = Trek Berikutnya
-previous_track = Trek Sebelumnya
+next_track = Lagu Berikutnya
+previous_track = Lagu Sebelumnya
 seek_forward = Maju Cepat
 seek_backward = Mundur Cepat
 volume_up = Naikkan Volume
@@ -739,11 +757,11 @@ waiting_for_browser = Menunggu browser Anda…
 signed_in = Sudah masuk
 metadata_number_invalid = Masukkan angka, atau kosongkan untuk menghapus tag.
 metadata_batch_keep = Biarkan apa adanya
-metadata_batch_partial = Menyimpan { $saved } dari { $total } trek, lalu: { $error }
+metadata_batch_partial = Menyimpan { $saved } dari { $total } lagu, lalu: { $error }
 metadata_batch_count =
     { $count ->
-        [one] Menyunting { $count } trek
-       *[other] Menyunting { $count } trek
+        [one] Mengedit { $count } lagu
+       *[other] Mengedit { $count } lagu
     }
 interface_font_load_failed = Tidak dapat memuat font kustom. Pastikan file tersebut font OpenType atau TrueType yang dapat dibaca.
 interface_font = Font antarmuka
@@ -753,7 +771,7 @@ interface_font_placeholder = Bawaan tema
 theme_description = Palet warna yang dipakai untuk menggambar seluruh aplikasi.
 auto_check_updates_description = Cari rilis Kopuz baru saat dimulai.
 minimize_to_tray_description = Menutup jendela membuat Kopuz tetap berjalan di baki.
-back_behavior_description = Apa yang dilakukan tombol kembali di tengah sebuah trek.
+back_behavior_description = Apa yang dilakukan tombol kembali di tengah sebuah lagu.
 cover_art_background_description = Pakai sampul saat ini sebagai latar belakang jendela.
 cover_art_background_off = Mati
 cover_art_background_cover = Sampul
@@ -762,20 +780,20 @@ custom_background_description = Gambar yang dipakai menggantikan latar belakang 
 custom_font_description = File font yang dimuat untuk menggambar antarmuka.
 reduce_animations_description = Kurangi transisi dan gerakan di seluruh aplikasi.
 show_source_toggle_description = Taruh pengalih sumber di bilah jendela.
-show_row_images_description = Gambar thumbnail sampul di daftar trek dan album.
+show_row_images_description = Gambar thumbnail sampul di daftar lagu dan album.
 download_quality_description = Bitrate penyimpanan unduhan, bila sumber menawarkan pilihan.
 prefer_local_lyrics_description = Pakai file .lrc dan lirik tersemat saja; jangan tanya layanan lirik.
 romanize_lyrics_description = Tampilkan bacaan Latin di bawah baris lirik beraksara lain, seperti Korea, kana Jepang, Mandarin, atau Kiril.
 prefer_word_synced_lyrics_description = Minta setiap penyedia lirik untuk pewaktuan per kata, dan periksa lagi lirik yang disimpan tanpa itu. Memakai lebih banyak permintaan jaringan.
 lyrics_offset_description = Geser lirik terhadap audio, dalam milidetik.
 lyrics_offset_auto_description = Geser sesuai latensi output yang diukur mesin, saat ini { $latency } md.
-crossfade_description = Tumpang tindihkan akhir satu trek dengan awal trek berikutnya.
+crossfade_description = Tumpang tindihkan akhir satu lagu dengan awal lagu berikutnya.
 smart_crossfade = Crossfade pintar
 smart_crossfade_description = Putar lagu dalam satu album tanpa fade, dan mulai fade di tempat musik berakhir alih-alih setelah heningnya.
 volume_scroll_step_description = Seberapa jauh satu gulir di atas kontrol volume menggesernya.
 channel_mode_description = Petakan ulang kanal output, untuk satu speaker atau headphone yang rusak.
 device_change_behavior_description = Apa yang dilakukan pemutaran saat perangkat output audio berganti.
-sample_rate_mode_description = Resample ke laju sistem, atau ikuti laju tiap trek.
+sample_rate_mode_description = Resample ke laju sistem, atau ikuti laju tiap lagu.
 equalizer_description = Kurva penguatan yang diterapkan pada semua yang diputar.
 enable_tracing_description = Tulis jejak performa untuk mendiagnosis kelambatan.
 language_auto = Bawaan sistem
@@ -799,7 +817,7 @@ palette_mode_commands = Perintah
 palette_mode_artists = Artis
 palette_mode_albums = Album
 palette_mode_playlists = Daftar putar
-palette_current_track = Trek saat ini · { $title }
+palette_current_track = Lagu saat ini · { $title }
 palette_recent_commands = Terbaru
 palette_recent_searches = Pencarian terbaru
 palette_commands = Perintah
@@ -815,7 +833,7 @@ palette_history_description = Palet yang kosong menawarkan yang terakhir dipakai
 palette_recents = Berapa banyak yang diingat
 palette_recents_description = Di luar batas ini, yang paling lama dilupakan.
 palette_recents_count = { $count }
-palette_current_track_first = Tindakan trek saat ini lebih dulu
+palette_current_track_first = Tindakan lagu saat ini lebih dulu
 palette_current_track_first_description = Saat sesuatu sedang diputar, perintah miliknya berada di urutan teratas.
 
 downloads = Unduhan
@@ -845,7 +863,7 @@ cut = Potong
 paste = Tempel
 scanning_library = Memindai pustaka…
 network_offline_banner = Tidak ada koneksi internet, beralih ke mode luring
-network_online_banner = Kembali online, beralih ke mode server
+network_online_banner = Kembali daring, beralih ke mode server
 keep_server_mode = Tetap di mode server
 tray_show_hide = Tampilkan / Sembunyikan Kopuz
 tray_quit = Keluar dari Kopuz
@@ -857,7 +875,7 @@ job_scan = Pemindaian pustaka
 job_library_sync = Sinkronisasi pustaka
 job_favorites_sync = Sinkronisasi favorit
 job_playlist_sync = Sinkronisasi daftar putar
-job_download = Mengunduh trek
+job_download = Mengunduh lagu
 job_url_download = Unduhan dari URL
 job_audio_rip = Rip cakram
 job = Tugas latar belakang
@@ -867,7 +885,7 @@ job_scheduled = Terjadwal
 job_done = Selesai
 job_stopped = Dihentikan
 removed_from_queue = "{ $title }" dihapus dari antrean
-queue_replaced = Antrian diganti
+queue_replaced = Antrean diganti
 unfavorited_count = { $count } dihapus dari Favorit
 track_removed_from_playlist = Dihapus dari daftar putar
 interface_notifications = Notifikasi
@@ -886,7 +904,7 @@ cleared_upcoming = { $count } dihapus dari antrean
 shuffle_upcoming = Acak yang berikutnya
 save_queue_as_playlist = Simpan antrean sebagai daftar putar
 related = Terkait
-related_soon = Trek terkait belum tersedia
+related_soon = Lagu terkait belum tersedia
 playback_extras = Pemutaran
 sleep_timer = Timer tidur
 playback_speed = Kecepatan pemutaran
@@ -906,7 +924,7 @@ interface_player_queue = Tampilkan tombol antrean
 interface_player_lyrics = Tampilkan tombol lirik
 interface_player_favorite = Tampilkan tombol favorit
 interface_player_quality = Tampilkan kualitas audio
-interface_player_quality_description = Format trek, kedalaman bit, dan laju sampel di sampingnya di bilah, serta statistik lengkapnya di Sedang Diputar.
+interface_player_quality_description = Format lagu, kedalaman bit, dan laju sampel di sampingnya di bilah, serta statistik lengkapnya di Sedang Diputar.
 interface_player_mini_frameless = Sembunyikan bilah judul pemutar mini
 interface_player_mini_frameless_description = Seret pemutar mini lewat tepi atasnya sebagai gantinya.
 interface_player_mini_hides_main = Minimalkan Kopuz saat pemutar mini terbuka
@@ -978,8 +996,8 @@ library_default_view = Kisi dibuka sebagai
 library_default_view_description = Apakah album, artis, dan daftar putar dimulai sebagai kartu atau baris.
 library_artist_tracks =
     { $count ->
-        [one] { $count } trek
-       *[other] { $count } trek
+        [one] { $count } lagu
+       *[other] { $count } lagu
     }
 library_selected = { $count } dipilih
 library_whole_selection = Semua yang cocok
@@ -996,7 +1014,7 @@ library_empty_not_synced = Belum ada apa-apa di sini
 library_empty_not_synced_detail = Tarik pustaka dari server untuk mengisinya.
 interface_library = Pustaka
 playlist_empty = Daftar putar ini kosong
-playlist_empty_detail = Tambahkan trek ke sini dari mana saja di pustaka.
+playlist_empty_detail = Tambahkan lagu ke sini dari mana saja di pustaka.
 
 home_continue = Lanjutkan
 home_queue_left = { $count } lagi
@@ -1074,20 +1092,20 @@ smb_help = Hubungkan ke share atau subfolder SMB 2/3, lalu masuk dengan akun NAS
 invalid_smb_url = Masukkan smb://host/share atau smb://host/share/folder, tanpa kredensial di URL.
 
 browser_sessions_heading = Sudah masuk
-browser_sessions_checking = Memeriksa browser kamu…
+browser_sessions_checking = Memeriksa browser Anda…
 browser_session_name = { $browser } · { $profile }
 browser_session_use = Gunakan
 browser_session_importing = Sedang masuk…
-browser_session_help = Kopuz menyalin sesi dari profil browser yang kamu pilih. Browser boleh tetap terbuka.
+browser_session_help = Kopuz menyalin sesi dari profil browser yang Anda pilih. Browser boleh tetap terbuka.
 
 playback_error_session_expired = Masuk Anda ke { $source } telah kedaluwarsa. Masuk lagi untuk terus memutar.
 playback_error_challenged = { $source } ingin memastikan Anda bukan bot. Tunggu beberapa menit lalu coba lagi.
-playback_error_refused = { $source } menolak memutar trek ini. Akun Anda baik-baik saja: masalahnya ada di { $source } dan biasanya hilang sendiri.
+playback_error_refused = { $source } menolak memutar lagu ini. Akun Anda baik-baik saja: masalahnya ada di { $source } dan biasanya hilang sendiri.
 playback_error_unreachable = Tidak dapat menjangkau { $source }. Periksa koneksi Anda lalu coba lagi.
-playback_error_unavailable = { $source } tidak dapat memutar trek ini. Trek mungkin sudah dihapus, dijadikan privat, atau diblokir di wilayah Anda.
+playback_error_unavailable = { $source } tidak dapat memutar lagu ini. Lagu mungkin sudah dihapus, dijadikan privat, atau diblokir di wilayah Anda.
 playback_sign_in_again = Masuk lagi
 playback_try_again = Coba lagi
-playback_skip = Lewati trek
+playback_skip = Lewati lagu
 playback_copy_details = Salin detail
 playback_details_copied = Detail disalin
 source_signed_out = ● Keluar
@@ -1149,7 +1167,7 @@ service_summary_jellyfin = Musik dari server Jellyfin Anda sendiri
 service_summary_subsonic = Navidrome, Airsonic, atau server Subsonic Anda sendiri
 service_summary_custom = Server lain dengan API yang kompatibel dengan Subsonic, di alamat yang Anda masukkan
 service_summary_ytmusic = YouTube Music dengan akun gratis atau Premium, atau lanjutkan tanpa masuk
-service_summary_soundcloud = Trek, daftar putar, dan suka dari akun SoundCloud Anda
+service_summary_soundcloud = Lagu, daftar putar, dan suka dari akun SoundCloud Anda
 service_summary_applemusic = Katalog Apple Music dan pustaka Anda; pemutaran memerlukan langganan
 service_summary_spotify = Pustaka Spotify Anda dengan pemutaran lewat Soloist di desktop atau Spotify Connect
 service_summary_nextcloud = File musik yang tersimpan di Nextcloud Anda
@@ -1164,8 +1182,8 @@ onboarding_privacy_watch_history = Riwayat tontonan YouTube menambahkan lagu yan
 onboarding_fill_failed = Pustaka tidak dapat diisi. Anda dapat menyinkronkan lagi dari Pengaturan, Sumber.
 onboarding_ready_summary =
     { $tracks ->
-        [one] { $tracks } trek
-       *[other] { $tracks } trek
+        [one] { $tracks } lagu
+       *[other] { $tracks } lagu
     }, { $albums ->
         [one] { $albums } album
        *[other] { $albums } album
@@ -1174,8 +1192,8 @@ onboarding_start_listening = Mulai mendengarkan
 onboarding_run_again = Jalankan pengaturan lagi
 onboarding_probe_found =
     { $count ->
-        [one] { $count } trek ditemukan
-       *[other] { $count } trek ditemukan
+        [one] { $count } lagu ditemukan
+       *[other] { $count } lagu ditemukan
     }
 onboarding_probe_empty = Tidak ada musik di folder ini
 onboarding_probe_unreachable = Tidak dapat menjangkau { $url }
@@ -1192,7 +1210,7 @@ daemon_not_answering = Daemon Kopuz sudah berjalan tetapi tidak menjawab. Keluar
 retry = Coba lagi
 connectivity_check_urls = Pemeriksaan konektivitas
 connectivity_check_urls_description = Alamat yang ditanyai saat sebuah sumber berhenti menjawab, untuk membedakan koneksi terputus dari server yang mati. Kosongkan untuk melewati pemeriksaan.
-error_network_down = Anda sedang offline. Sampai koneksi kembali, hanya musik di komputer ini atau jaringan lokal Anda yang dapat diputar.
+error_network_down = Anda sedang luring. Sampai koneksi kembali, hanya musik di komputer ini atau jaringan lokal Anda yang dapat diputar.
 offline_mode = Mode luring
 offline_mode_on = Mode luring aktif. Hanya unduhan dan lagu di cache yang diputar.
 offline_mode_off = Mode luring nonaktif.
@@ -1204,20 +1222,20 @@ offline_cache_max_size = Ukuran maksimum
 offline_cache_used = { $used } dari { $max } terpakai
 offline_cache_clear = Hapus cache
 offline_cache_description = Lagu yang Anda streaming dari internet disimpan di komputer ini agar dapat diputar tanpa koneksi, dan lagu berikutnya diambil lebih dulu. Setelah cache penuh, lagu yang paling lama diputar dihapus lebih dulu. Unduhan disimpan terpisah dan tidak pernah dihapus. Mematikan ini membiarkan isi cache tetap ada.
-back_online_switch_to = Kembali online, beralih ke { $source }?
+back_online_switch_to = Kembali daring, beralih ke { $source }?
 onboarding_offline_cache = Simpan lagu yang Anda putar untuk didengarkan secara luring (hingga { $size })
 error_offline_mode = Mode luring aktif, dan lagu ini tidak punya salinan terunduh atau di cache untuk diputar.
 offline_mode_description = Hanya unduhan dan lagu di cache yang diputar, dan tidak ada yang menjangkau internet sampai Anda mematikannya.
 offline_mode_turn_off = Matikan mode luring
 network_moved_offline = Tidak ada koneksi internet. Beralih ke { $source }, yang bekerja tanpanya.
-back_online = Kembali online.
-back_online_still_offline = Kembali online. Mode luring tetap aktif sampai Anda mematikannya.
+back_online = Kembali daring.
+back_online_still_offline = Kembali daring. Mode luring tetap aktif sampai Anda mematikannya.
 source_needs_internet = Perlu internet
 discover_your_mixes = Mix Anda
 discover_never_played = Belum pernah diputar
 discover_forgotten_favorites = Favorit yang terlupakan
 plugins = Plugin
-plugins_description = Plugins add sources to Kopuz. Official ones ship with it and update with it. Community ones come from the marketplace: they run sandboxed, reach only the hosts they list, and install or remove with one click.
+plugins_description = Plugin menambahkan sumber dan integrasi ke Kopuz. Plugin resmi disertakan dan diperbarui bersama Kopuz. Plugin komunitas berasal dari marketplace: berjalan dalam sandbox, hanya menjangkau host yang tercantum, dan dapat dipasang atau dihapus dengan satu klik.
 plugins_installed = Terpasang
 plugins_marketplace = Marketplace
 plugins_marketplace_unreachable = Marketplace tidak dapat dijangkau: { $error }
@@ -1240,18 +1258,18 @@ plugin_integration_hint = Menambahkan integrasi, bukan sumber. Aktifkan di bawah
 plugin_set_up = Siapkan
 plugin_controls_playback = Dapat memutar, menjeda, melewati, dan mengubah isi antrean. Pasang hanya jika Anda memercayainya.
 plugin_reads_library = Dapat melihat pustaka, daftar putar, dan favorit Anda. Pasang hanya jika Anda memercayainya.
-plugin_reads_audio = Dapat membaca audio trek Anda. Pasang hanya jika Anda memercayainya.
+plugin_reads_audio = Dapat membaca audio lagu Anda. Pasang hanya jika Anda memercayainya.
 plugin_keeps_storage = Menyimpan datanya sendiri. Pasang hanya jika Anda memercayainya.
-plugin_tab_empty = Tidak ada apa-apa di sini untuk trek ini
+plugin_tab_empty = Tidak ada apa-apa di sini untuk lagu ini
 library_empty_offline = Belum ada yang tersedia secara luring
-library_empty_offline_detail = Unduh lagu, atau putar saat online, untuk menyimpannya agar dapat didengarkan secara luring.
+library_empty_offline_detail = Unduh lagu, atau putar saat daring, untuk menyimpannya agar dapat didengarkan secara luring.
 
 # Audio CDs
 cd_rip_flac = Rip ke FLAC
-cd_rip_help = Simpan semua trek sebagai file FLAC lossless. Pemutaran berhenti selama proses rip. File yang sudah ada dipertahankan. Memerlukan ffmpeg.
+cd_rip_help = Simpan semua lagu sebagai file FLAC lossless. Pemutaran berhenti selama proses rip. File yang sudah ada dipertahankan. Memerlukan ffmpeg.
 cd_output_directory = Folder output (jalur absolut di komputer yang menjalankan Kopuz)
 cd_rip_finished = Rip selesai. Anda dapat menambahkan folder output ke pustaka lokal.
-cd_rip_cancelled = Rip dibatalkan. Trek yang sudah selesai dipertahankan.
+cd_rip_cancelled = Rip dibatalkan. Lagu yang sudah selesai dipertahankan.
 
 removable_found = Media removable ditemukan
 removable_listen_help = Beralih ke cakram ini dan mulai mendengarkan? Cakram tetap tersedia selama terpasang. Mencabutnya mengembalikan Anda ke sumber sebelumnya dengan pemutaran dihentikan.
@@ -1282,7 +1300,7 @@ output_target_lost_paused = Speaker berhenti merespons. Pemutaran kembali ke kom
 output_target_lost_stopped = Speaker berhenti merespons dan pemutaran berhenti.
 output_target_refused = Speaker tidak menerima audio, jadi pemutaran tetap di tempatnya.
 exclusive_output = Mode eksklusif
-exclusive_output_description = Pegang perangkat keras kartu yang dipilih sendirian, tanpa pencampuran, pada laju sampel tiap trek. Tidak ada yang lain dapat memutar di sana selama itu; di PipeWire, lepaskan kartu lebih dulu dengan pw-reserve.
+exclusive_output_description = Pegang perangkat keras kartu yang dipilih sendirian, tanpa pencampuran, pada laju sampel tiap lagu. Tidak ada yang lain dapat memutar di sana selama itu; di PipeWire, lepaskan kartu lebih dulu dengan pw-reserve.
 pin_to_sidebar = Sematkan ke bilah samping
 unpin_from_sidebar = Lepas sematan dari bilah samping
 pinned = Disematkan
@@ -1297,7 +1315,7 @@ sleep_timer_left = Berhenti dalam { $minutes } mnt
 export_m3u = Ekspor sebagai M3U
 playlist_exported = { $count } lagu disimpan ke berkas.
 interface_notifications_track = Sedang diputar
-interface_notifications_track_description = Beri tahu lagu apa yang mulai saat trek berganti.
+interface_notifications_track_description = Beri tahu lagu apa yang mulai saat lagu berganti.
 interface_notifications_track_in_app = Di aplikasi
 interface_notifications_track_desktop = Notifikasi desktop
 player_on_other_display = Pemutar di layar lain
@@ -1384,7 +1402,7 @@ hub_jam_copy_invite = Salin tautan undangan
 hub_jam_invite_copied = Tautan undangan Jam disalin
 hub_jam_members = Pendengar
 hub_jam_queue = Antrean Jam
-hub_jam_add_current = Tambahkan trek saat ini
+hub_jam_add_current = Tambahkan lagu saat ini
 
 hub_sync_now = Sinkronkan sekarang
 hub_sync_status_synced = Tersinkron
@@ -1522,7 +1540,7 @@ metadata_batch_saved =
 cover_read_failed = Tidak dapat membaca gambar itu: { $error }
 more_options = Opsi lainnya
 folder_name_required = Nama folder wajib diisi
-playlist_link_required = Tempel tautan playlist
+playlist_link_required = Tempel tautan daftar putar
 prompt_answer_required = Masukkan jawaban
 onboarding_connect_slow_no_address = Ini memakan waktu lebih lama dari biasanya. Coba lagi sebentar lagi.
 listening_show_stats = Tampilkan statistik mendengarkan
@@ -1531,7 +1549,7 @@ listening_hide_stats = Sembunyikan statistik mendengarkan
 marketplace = Marketplace
 marketplace_themes = Tema
 marketplace_themes_description = Jelajahi dan pasang tema yang dibagikan oleh komunitas.
-marketplace_themes_empty = Belum ada tema komunitas. Bagikan punyamu dari Tampilan di Pengaturan.
+marketplace_themes_empty = Belum ada tema komunitas. Bagikan milik Anda dari Tampilan di Pengaturan.
 marketplace_themes_unreachable = Tidak dapat menjangkau marketplace tema: { $error }
 marketplace_theme_apply = Terapkan
 marketplace_theme_active = Aktif
@@ -1560,14 +1578,14 @@ welcome_title = Selamat datang di Kopuz
 source_state_auth_expired = Sesi masuk kedaluwarsa
 source_state_offline = Tidak terjangkau
 source_state_checking = Memeriksa…
-source_state_online = Online
+source_state_online = Daring
 change_cover = Ubah Sampul
 refresh_artist_image = Segarkan Gambar Artis
 refresh_discover = Segarkan Jelajahi
 genres = Genre
 folders = Folder
 import_playlist_csv = Impor daftar putar CSV
-listening_top_tracks = Trek teratas
+listening_top_tracks = Lagu teratas
 jam_host = Host
 jam_error = Jam tidak terhubung
 jam_name = Nama sesi
@@ -1638,7 +1656,7 @@ qt_ok = Oke
 qt_created = Dibuat: { $name }
 qt_refreshing = Menyegarkan { $name }
 qt_remove_from = Hapus dari { $name }
-qt_sonic = Jalur suara dari { $name } ke sini
+qt_sonic = Jalur sonik dari { $name } ke sini
 qt_sleep = Jeda setelah lagu ini
 qt_from_file = Dari berkas (M3U atau CSV)
 qt_all_files = Semua berkas
@@ -2401,14 +2419,14 @@ mac_song_density = Kerapatan lagu
 mac_songs_added_to_this_playlist_appear_here = Lagu yang ditambahkan ke daftar putar ini akan muncul di sini.
 mac_songs_you_downloaded_will_stay_on_this_mac = Lagu yang Anda unduh akan tetap ada di Mac ini.
 mac_songs_you_play_or_add_to_the_queue_show_up_here = Lagu yang Anda putar atau tambahkan ke antrean muncul di sini.
-mac_sonic_path_starts_here_pick_named = Jalur suara dimulai di sini. Pilih “Jalur suara ke sini” pada lagu lain.
+mac_sonic_path_starts_here_pick_named = Jalur sonik dimulai di sini. Pilih “Jalur sonik ke sini” pada lagu lain.
 mac_sound_settings = Pengaturan suara
 mac_sources_arg1 = Sumber ({ $v1 })
 mac_space = Spasi
 mac_speakers_headphones_or_system_default = Pengeras suara, headphone, atau bawaan sistem.
 mac_standard_wide_or_full_width = Standar, lebar, atau lebar penuh.
 mac_start = Mulai
-mac_start_a_mix_from_the_queue = Mulai campuran dari antrean
+mac_start_a_mix_from_the_queue = Mulai Mix dari antrean
 mac_start_mix = Mulai campuran
 mac_start_page = Halaman awal
 mac_start_with_my_queue = Mulai dengan antrean saya
@@ -2466,8 +2484,8 @@ mac_top_songs = Lagu teratas
 mac_track_arg1_of_arg2_in_queue = Lagu { $v1 } dari { $v2 } dalam antrean
 mac_turn_off_shuffle = Matikan acak
 mac_turn_on_shuffle = Nyalakan acak
-mac_turn_shuffle_off = Nonaktifkan pengacakan
-mac_turn_shuffle_on = Aktifkan pengacakan
+mac_turn_shuffle_off = Matikan acak
+mac_turn_shuffle_on = Nyalakan acak
 mac_uninstall = Copot pemasangan
 mac_uninstall_arg1_question = Copot { $v1 }?
 mac_unpin = Lepas sematan
