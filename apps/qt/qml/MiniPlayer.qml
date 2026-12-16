@@ -14,6 +14,7 @@ Window {
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
     signal expand
+    Shortcut { sequence: "Escape"; enabled: mini.visible; onActivated: mini.expand() }
 
     onClosing: close => {
         close.accepted = false

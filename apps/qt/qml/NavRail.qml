@@ -161,6 +161,7 @@ Item {
                         selected: modelData.kind === "folder" && modelData.open
                         onClicked: Store.rowOpen(modelData)
                         onMenu: (x, y) => Nav.menu(Store.rowMenu(modelData), listed, x, y)
+                        PlaylistDrop { playlist: listed.modelData.playlist || null }
                     }
                 }
             }

@@ -405,13 +405,15 @@ TestCase {
         }
         compare(pane.total, 1203)
         compare(pane.entries.length, 1007)
-        compare(pane.entries[4].index, 200)
-        pane.dragFrom = 1
-        pane.dragSlot = 3
-        pane.drop()
-        compare(Api.waiting.pop().request.move, { from: 197, to: 198 })
+        compare(pane.entries[4].key, "200")
+        pane.drop({ kind: "queue", position: 197 }, 199)
+        tryVerify(() => Api.waiting.some(call => call.name === "EditQueue"))
+        const edit = Api.waiting.find(call => call.name === "EditQueue")
+        compare(edit.request.move, { from: 197, to: 198 })
+        compare(pane.entries[2].key, "197")
+        edit.done({})
         pane.historyOpen = true
-        compare(pane.entries[0].index, 0)
-        compare(pane.entries[1202].index, 1202)
+        compare(pane.entries[0].key, "0")
+        compare(pane.entries[1202].key, "1202")
     }
 }

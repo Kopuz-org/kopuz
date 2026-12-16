@@ -178,7 +178,9 @@ ApplicationWindow {
         sequence: "Escape"
         enabled: !shortcutsSheet.recording && !commandPalette.opened && !window.popupOpen && !window.typing
         onActivated: {
-            if (Nav.nowPlaying)
+            if (Nav.mini)
+                Nav.mini = false
+            else if (Nav.nowPlaying)
                 Nav.nowPlaying = false
             else if (window.visibility === Window.FullScreen)
                 window.showNormal()

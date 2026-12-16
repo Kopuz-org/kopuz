@@ -6,6 +6,9 @@ ColumnLayout {
     property string place
     property var target: ({})
     property var rendered: []
+    property string selected: ""
+    property bool loading: false
+    property int serial: 0
 
     Layout.fillWidth: true
     Layout.leftMargin: Theme.spacing.extraLarge
@@ -13,28 +16,35 @@ ColumnLayout {
     spacing: 16
     visible: rendered.length > 0
 
-    readonly property string stamp: JSON.stringify(target) + ":" + Plugins.panels.length
+    readonly property string stamp: JSON.stringify([target, place, selected, Plugins.panels])
     onStampChanged: render()
     Component.onCompleted: render()
 
     function render() {
-        const list = Plugins.panelsFor(place)
-        const asked = stamp
+        const asked = ++serial
+        const list = Plugins.panelsFor(place).filter(panel => !selected || selected === JSON.stringify([panel.plugin, panel.id]))
+        rendered = []
+        loading = false
         if (list.length === 0 || Object.keys(target).length === 0) {
             rendered = []
             return
         }
+        loading = true
         const out = []
         let left = list.length
+        function settled() {
+            if (--left || !panels || asked !== panels.serial)
+                return
+            panels.rendered = out.filter(item => item && item.blocks.length > 0)
+            panels.loading = false
+        }
         list.forEach((panel, at) => {
             Api.call("RenderPluginPanel", Object.assign({ plugin: panel.plugin, id: panel.id }, target), reply => {
                 const blocks = reply.blocks || []
                 const keys = [].concat(...blocks.filter(block => block.tracks).map(block => block.tracks.keys || []))
                 const finish = byKey => {
                     out[at] = { panel: panel, blocks: blocks.map(block => block.tracks ? { tracks: (block.tracks.keys || []).map(key => byKey[key]).filter(track => !!track) } : block) }
-                    left -= 1
-                    if (left === 0 && asked === panels.stamp)
-                        panels.rendered = out.filter(item => item && item.blocks.length > 0)
+                    settled()
                 }
                 if (keys.length === 0)
                     finish({})
@@ -45,11 +55,7 @@ ColumnLayout {
                             map[track.key] = track
                         finish(map)
                     }, () => finish({}))
-            }, () => {
-                left -= 1
-                if (left === 0 && asked === panels.stamp)
-                    panels.rendered = out.filter(item => item && item.blocks.length > 0)
-            })
+            }, settled)
         })
     }
 

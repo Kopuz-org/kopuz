@@ -175,6 +175,7 @@ ScrollPage {
     TrackColumn {
         primaryList: true
         table: listing
+        reorder: page.reorderable ? page.move : null
         removeRows: page.editable ? indices => page.removeTracks(indices) : null
         id: column
         tracks: page.tracks

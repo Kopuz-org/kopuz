@@ -19,6 +19,7 @@ ColumnLayout {
     property bool primaryList: false
     property bool canDelete: false
     property var removeRows: null
+    property var reorder: null
     property Selection selection: Selection {
         rows: column.tracks
         active: column.visible && column.primaryList && column.tracks.length > 0
@@ -124,6 +125,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 track: entry.modelData
                 table: column.table
+                reorder: column.reorder
                 position: entry.index
                 last: entry.index === column.tracks.length - 1
                 numbered: column.numbered

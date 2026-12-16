@@ -20,6 +20,7 @@ Rectangle {
 
     readonly property string preferredTab: UiPrefs.values.sheetTab
     property string side: preferredTab
+    onSideChanged: if (side && side !== preferredTab && !stageWindow) UiPrefs.set("sheetTab", side)
     onPreferredTabChanged: if (side) side = preferredTab
     Connections {
         target: Nav

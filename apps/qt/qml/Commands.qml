@@ -29,6 +29,7 @@ QtObject {
         { id: "queue.mix", group: Api.t("shortcuts_queue"), label: qsTr("Mix from the Queue"), icon: "radio", keys: [], when: () => Store.queueLength > 0 && !!Store.capabilities.mixRadio, run: () => Store.mixQueue() },
         { id: "queue.clear", group: Api.t("shortcuts_queue"), label: qsTr("Clear Up Next"), icon: "clear_all", keys: [], when: () => Store.queueLength > 1, run: () => Store.clearUpcoming() },
 
+        { id: "view.dock", group: Api.t("view"), label: Api.t("show_side_panel"), icon: "queue", keys: [], when: () => !Nav.pane && !Nav.nowPlaying, run: () => Nav.openDock() },
         { id: "view.queue", group: Api.t("view"), label: qsTr("Show Queue"), icon: "queue", keys: ["Q"], typing: false, run: () => Nav.togglePane("queue") },
         { id: "view.lyrics", group: Api.t("view"), label: qsTr("Show Lyrics"), icon: "lyrics", keys: ["L"], typing: false, run: () => Nav.togglePane("lyrics") },
         { id: "view.fullscreen", group: Api.t("view"), label: qsTr("Now Playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },

@@ -55,9 +55,9 @@ Item {
         IconButton {
             icon: "queue"
             toggle: true
-            checked: Nav.paneOpen("queue")
-            tip: qsTr("Show Queue")
-            onClicked: Nav.togglePane("queue")
+            checked: !!Nav.pane
+            tip: Api.t(checked ? "hide_side_panel" : "up_next")
+            onClicked: Nav.pane = checked ? "" : "queue"
         }
         IconButton {
             id: bell

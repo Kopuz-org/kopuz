@@ -484,31 +484,20 @@ Item {
         })
     }
 
-    function jump(index) {
-        Api.call("EditQueue", { jump: { index: index } })
-    }
-
-    function moveInQueue(from, to) {
-        if (from !== to && from >= 0 && to >= 0)
-            Api.call("EditQueue", { move: { from: from, to: to } })
-    }
-
     function clearUpcoming() {
-        Api.call("EditQueue", { clearUpcoming: {} })
+        if (QueueState.viewers && !QueueState.loading) {
+            QueueState.clear()
+            return
+        }
+        Api.queue(items => {
+            QueueState.tracks = items.map(item => item.track)
+            QueueState.current = queueIndex
+            QueueState.clear()
+        })
     }
 
     function shuffleUpcoming() {
         Api.call("EditQueue", { shuffleUpcoming: {} })
-    }
-
-    function removeFromQueue(indexes) {
-        const ordered = Array.from(new Set(indexes)).sort((a, b) => b - a)
-        function step(at) {
-            if (at >= ordered.length)
-                return
-            Api.call("EditQueue", { remove: { index: ordered[at] } }, () => step(at + 1), () => step(at + 1))
-        }
-        step(0)
     }
 
     function selectSource(id) {

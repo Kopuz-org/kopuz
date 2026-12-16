@@ -22,7 +22,7 @@ Rectangle {
     function present(notice) {
         current = notice
         shown = true
-        hide.interval = notice.level === "NOTICE_LEVEL_ERROR" || notice.action ? 7000 : 4200
+        hide.interval = notice.action?.timeout || (notice.level === "NOTICE_LEVEL_ERROR" || notice.action ? 7000 : 4200)
         hide.restart()
     }
 
@@ -43,7 +43,7 @@ Rectangle {
             const notice = { text: Store.notice, level: Store.noticeLevel, action: Store.noticeAction }
             if (!UiPrefs.values.errors && notice.level === "NOTICE_LEVEL_ERROR")
                 return
-            if (toast.shown && toast.current && toast.current.text === notice.text)
+            if (toast.shown && !notice.action && toast.current && toast.current.text === notice.text)
                 hide.restart()
             else if (toast.shown)
                 toast.waiting = toast.waiting.filter(item => item.text !== notice.text).concat([notice]).slice(-4)

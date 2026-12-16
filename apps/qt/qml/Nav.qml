@@ -10,7 +10,16 @@ QtObject {
     property int openPopups: 0
     property bool canPair: false
     property bool paired: false
-    onPaneChanged: if (!pane || pane === "panels") paired = false
+    onPaneChanged: {
+        if (!pane || pane === "panels")
+            paired = false
+        if (pane && pane !== UiPrefs.values.dockTab)
+            UiPrefs.set("dockTab", pane)
+    }
+    function openDock(name = UiPrefs.values.dockTab) {
+        paired = false
+        pane = name === "panels" && !Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length ? "queue" : name
+    }
 
     function paneOpen(name) {
         return pane === name || (paired && canPair && (name === "queue" || name === "lyrics"))
@@ -114,13 +123,14 @@ QtObject {
         promptRequested(spec)
     }
 
-    function newPlaylist(tracks) {
+    function newPlaylist(tracks, initial = "") {
         if (!Store.canEditPlaylists) {
             Store.raise(Api.t("error_server_not_configured"), "NOTICE_LEVEL_ERROR")
             return
         }
         prompt({
-            title: qsTr("New playlist"),
+            title: initial ? Api.t("save_queue_as_playlist") : qsTr("New playlist"),
+            value: initial,
             icon: "playlist_add",
             placeholder: Api.t("source_name"),
             confirm: Api.t("create"),
@@ -924,6 +934,7 @@ QtObject {
     }
 
     function openOutputMenu(anchor) {
+        pane = ""
         let outputs = null
         let devices = Store.activeSource ? null : []
         const finish = () => {

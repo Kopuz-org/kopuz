@@ -18,6 +18,27 @@ Item {
     property bool keyed: false
     readonly property bool selected: !!selection && selection.count > 0 && selection.has(selection.idFor(track))
 
+    property var reorder: null
+    RowDrag {
+        kind: "tracks"
+        position: row.position
+        owner: row.selection
+        label: (row.track.title || "") + (row.selected && row.selection.count > 1 ? " +" + (row.selection.count - 1) : "")
+        collect: done => row.selected ? row.selection.resolve(done) : done([row.track])
+    }
+    RowDrop {
+        enabled: !!row.reorder
+        keys: ["tracks"]
+        z: 4
+        accepts: source => !!row.reorder && source.owner === row.selection && source.position !== row.position
+        onPlaced: (source, after) => {
+            const slot = row.position + Number(after)
+            const to = slot > source.position ? slot - 1 : slot
+            if (source.position !== to)
+                row.reorder(source.position, to)
+        }
+    }
+
     signal play
     signal menu(real x, real y)
 
@@ -212,6 +233,13 @@ Item {
             onClicked: Store.setFavorite(row.track.key, !row.favorite)
         }
 
+        IconButton {
+            icon: "more"
+            size: Theme.spacing.extraLarge
+            tip: Api.t("palette_hint_actions")
+            opacity: row.hovered || containsMouse || focused ? 1 : 0
+            onClicked: row.menu(x, y + height)
+        }
         AppText {
             Layout.preferredWidth: 48
             horizontalAlignment: Text.AlignRight

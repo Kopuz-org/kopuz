@@ -6,6 +6,10 @@ Item {
     required property string kind
     required property real available
     required property real otherWidth
+    readonly property var pluginTabs: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").map(panel => ({
+        label: panel.title, value: JSON.stringify([panel.plugin, panel.id])
+    }))
+    readonly property string pluginTab: pluginTabs.find(tab => tab.value === UiPrefs.values.dockPlugin)?.value || pluginTabs[0]?.value || ""
     readonly property bool lyrics: kind === "lyrics"
     readonly property bool onLeft: UiPrefs.values.queueSide === "left"
     readonly property string preference: lyrics ? "lyricsWidth" : "queueWidth"
@@ -33,10 +37,41 @@ Item {
         clip: true
 
         PaneCorners { radius: parent.radius }
-        Loader {
+        ColumnLayout {
             anchors.fill: parent
-            active: Nav.paneOpen(side.kind)
-            sourceComponent: side.lyrics ? lyricsPage : side.kind === "panels" ? pluginsPage : queuePage
+            spacing: Theme.spacing.small
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: Theme.spacing.small
+                spacing: Theme.spacing.smaller
+                Segmented {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
+                        .concat(side.pluginTabs)
+                    value: side.kind === "panels" ? side.pluginTab : side.kind
+                    objectName: "dockTabs"
+                    onChosen: value => {
+                        if (value === "queue" || value === "lyrics")
+                            Nav.openDock(value)
+                        else {
+                            UiPrefs.set("dockPlugin", value)
+                            Nav.openDock("panels")
+                        }
+                    }
+                }
+                IconButton {
+                    icon: "close"
+                    tip: Api.t("close")
+                    onClicked: Nav.togglePane(side.kind)
+                }
+            }
+            Loader {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: Nav.paneOpen(side.kind)
+                sourceComponent: side.lyrics ? lyricsPage : side.kind === "panels" ? pluginsPage : queuePage
+            }
         }
     }
 
@@ -77,42 +112,25 @@ Item {
 
     Component {
         id: queuePage
-        QueuePane { onCloseRequested: Nav.togglePane("queue") }
+        QueuePane { heading: false }
     }
     Component {
         id: lyricsPage
-        ColumnLayout {
-            spacing: 8
-            RowLayout {
-                Layout.leftMargin: 20
-                Layout.rightMargin: 8
-                Layout.topMargin: 14
-                AppText {
-                    Layout.fillWidth: true
-                    text: Api.t("lyrics")
-                    color: Theme.m3onSurface
-                    font.pixelSize: Theme.font.title
-                    font.weight: Font.Bold
-                }
-                IconButton {
-                    icon: "close"
-                    tip: qsTr("Close")
-                    onClicked: Nav.togglePane("lyrics")
-                }
-            }
-            LyricsView {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                Layout.margins: 16
-                fontSize: Theme.font.title
-            }
-        }
+        LyricsView { fontSize: Theme.font.title }
     }
     Component {
         id: pluginsPage
         ScrollPage {
             topPadding: 20
+            EmptyState {
+                Layout.alignment: Qt.AlignHCenter
+                visible: !panels.loading && !panels.rendered.length
+                title: Api.t("catalog_page_empty")
+                icon: "extension"
+            }
             PluginPanels {
+                id: panels
+                selected: side.pluginTab
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 place: "PANEL_PLACE_NOW_PLAYING"

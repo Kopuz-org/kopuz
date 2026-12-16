@@ -3,318 +3,293 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 Item {
-    id: pane
-    property var allEntries: []
+    id: queuePane
+    property bool heading: true
     property bool historyOpen: false
-    readonly property bool sections: UiPrefs.values.queueStyle === "sections" && Store.queueIndex > 0
-    readonly property var entries: sections && !historyOpen ? allEntries.slice(Store.queueIndex) : allEntries
+    property bool following: true
+    readonly property bool sections: UiPrefs.values.queueStyle === "sections" && QueueState.current >= 0
+    readonly property int first: sections && !historyOpen ? QueueState.current : 0
+    readonly property int total: QueueState.tracks.length
+    readonly property int current: QueueState.current
+    readonly property var entries: QueueState.tracks.slice(first)
     signal closeRequested()
-    property int total: 0
-    property int serial: 0
-    property int dragFrom: -1
-    property int dragSlot: -1
-    readonly property int upcoming: Math.max(0, total - Store.queueIndex - 1)
-    readonly property real stride: 62
 
-    function drop() {
-        const from = dragFrom
-        const slot = dragSlot
-        dragFrom = -1
-        dragSlot = -1
-        if (from < 0 || slot < 0 || from >= entries.length)
+    Component.onCompleted: ++QueueState.viewers
+    Component.onDestruction: --QueueState.viewers
+    onCurrentChanged: Qt.callLater(follow)
+    onSectionsChanged: Qt.callLater(follow)
+    onTotalChanged: Qt.callLater(follow)
+    function follow() {
+        if (!following || current < first || !total)
             return
-        const to = from < slot ? slot - 1 : slot
-        if (to !== from && to < entries.length)
-            Store.moveInQueue(entries[from].index, entries[to].index)
+        if (!list.activeFocus)
+            list.currentIndex = current - first
+        if (sections && !historyOpen)
+            list.positionViewAtBeginning()
+        else
+            list.positionViewAtIndex(current - first, sections ? ListView.Beginning : ListView.Center)
     }
-
-    function slotAt(item, y) {
-        const at = list.contentItem.mapFromItem(item, 0, y).y
-        return Math.max(0, Math.min(entries.length, Math.round(at / stride)))
+    function rearm() {
+        following = true
+        follow()
     }
-
-    readonly property string stamp: Store.queueRevision + "-" + Store.queueEpoch + "-" + Store.queueIndex
-    onStampChanged: reload.restart()
-    Component.onCompleted: load()
-
+    function scrollEdge(item, y) {
+        if (!item) {
+            scroll.step = 0
+            return
+        }
+        const local = list.mapFromItem(item, 0, y).y
+        const edge = Theme.spacing.extraLarge
+        scroll.step = local < edge ? -Theme.spacing.small : local > list.height - edge ? Theme.spacing.small : 0
+    }
     Timer {
-        id: reload
-        interval: 60
-        onTriggered: pane.load()
+        id: scroll
+        property real step: 0
+        interval: 16
+        repeat: true
+        running: step !== 0
+        onTriggered: {
+            queuePane.following = false
+            list.contentY = list.wheel.clamp(list.contentY + step)
+        }
     }
-
-    function load() {
-        serial += 1
-        const mine = serial
-        Api.queue(items => {
-            if (mine !== pane.serial)
-                return
-            pane.historyOpen = false
-            pane.allEntries = items
-            pane.total = items.length
-            const at = pane.entries.findIndex(entry => entry.index === Store.queueIndex)
-            if (at >= 0)
-                list.positionViewAtIndex(at, ListView.Beginning)
-        }, () => {})
+    function play(at) {
+        following = true
+        QueueState.jump(at)
+        Qt.callLater(follow)
+    }
+    function move(from, to) {
+        if (to < 0 || to >= total)
+            return
+        if (to < first)
+            historyOpen = true
+        QueueState.move(from, to)
+        list.currentIndex = to - first
+    }
+    function drop(source, at) {
+        scroll.step = 0
+        if (source.kind === "queue") {
+            const from = source.position
+            const to = at > from ? at - 1 : at
+            if (from !== to)
+                Qt.callLater(queuePane.move, from, to)
+        } else {
+            source.collect(rows => QueueState.insert(at, rows))
+        }
+    }
+    function options(at) {
+        const entries = Nav.trackMenu(QueueState.tracks[at], () => queuePane.play(at)).filter(entry => !entry.destructive)
+        const edits = []
+        if (at > 0)
+            edits.push({ label: Api.t("move_up"), icon: "arrow_up", action: () => queuePane.move(at, at - 1) })
+        if (at + 1 < total)
+            edits.push({ label: Api.t("move_down"), icon: "arrow_down", action: () => queuePane.move(at, at + 1) })
+        edits.push({ label: Api.t("remove_from_queue"), icon: "remove", action: () => QueueState.remove(at) })
+        return entries.concat([{ divider: true }], edits)
     }
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 8
-
+        spacing: Theme.spacing.small
         RowLayout {
+            visible: queuePane.heading
             Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 8
-            Layout.topMargin: 16
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.small
+            Layout.topMargin: Theme.spacing.normal
             AppText {
                 Layout.fillWidth: true
-                text: qsTr("Up next")
+                text: Api.t("up_next")
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
                 font.weight: Font.Bold
             }
-            AppText {
-                text: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), pane.total)
-                color: Theme.m3onSurfaceVariant
-                font.pixelSize: Theme.font.smaller
-            }
             IconButton {
                 icon: "close"
-                size: 36
                 tip: Api.t("close")
-                onClicked: pane.closeRequested()
+                onClicked: queuePane.closeRequested()
             }
         }
 
-        Flow {
+        RowLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            spacing: 8
-            TextButton {
-                kind: "tonal"
-                height_: 34
-                icon: "shuffle"
-                text: Api.t("shuffle")
-                disabled: pane.upcoming < 2
-                onClicked: Store.shuffleUpcoming()
-            }
-            TextButton {
-                kind: "tonal"
-                height_: 34
-                icon: "save"
-                text: Api.t("save")
-                disabled: pane.entries.length === 0
-                onClicked: Nav.newPlaylist(pane.allEntries.map(entry => entry.track))
-            }
-            TextButton {
-                kind: "tonal"
-                height_: 34
-                icon: "clear_all"
-                text: Api.t("clear")
-                disabled: pane.upcoming === 0
-                onClicked: Store.clearUpcoming()
+            Layout.leftMargin: Theme.spacing.normal
+            Layout.rightMargin: Theme.spacing.normal
+            visible: !QueueState.radio && queuePane.total > 0
+            AppText {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: !!QueueState.origin
+                text: Api.t("playing_from") + " " + (QueueState.origin?.label || "")
+                color: Theme.primary
+                font.pixelSize: Theme.font.smaller
+                elide: Text.ElideRight
+                StateLayer {
+                    role: Accessible.Link
+                    label: parent.text
+                    onActivated: {
+                        Nav.nowPlaying = false
+                        QueueState.origin.open()
+                    }
+                }
             }
             TextButton {
                 kind: "text"
-                height_: 34
-                icon: "graphic_eq"
-                text: Api.t("now_playing")
-                visible: Store.queueIndex >= 0
-                onClicked: {
-                    const at = pane.entries.findIndex(entry => entry.index === Store.queueIndex)
-                    if (at >= 0)
-                        list.positionViewAtIndex(at, ListView.Beginning)
-                }
+                text: (queuePane.current + 1) + "/" + queuePane.total + " · " + Api.clock(QueueState.duration)
+                onClicked: queuePane.rearm()
+                HoverHandler { id: summaryHover }
+                Tooltip { text: Api.t("jump_to_current_song"); shown: summaryHover.hovered }
             }
         }
-
-        TextButton {
-            visible: pane.sections
-            Layout.leftMargin: 16
-            kind: "text"
-            text: pane.historyOpen ? qsTr("Hide played songs") : qsTr("Show played songs (%1)").arg(Store.queueIndex)
-            onClicked: {
-                pane.historyOpen = !pane.historyOpen
-                list.positionViewAtBeginning()
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.normal
+            Layout.rightMargin: Theme.spacing.normal
+            visible: queuePane.total > 0
+            spacing: Theme.spacing.small
+            IconButton {
+                icon: "shuffle"
+                tip: Api.t("shuffle_upcoming")
+                disabled: QueueState.upcoming < 2
+                onClicked: QueueState.edit({ shuffleUpcoming: {} })
+            }
+            IconButton {
+                icon: "save"
+                tip: Api.t("save_queue_as_playlist")
+                disabled: !queuePane.total
+                onClicked: Nav.newPlaylist(QueueState.tracks, Api.t("up_next"))
+            }
+            IconButton {
+                icon: "clear_all"
+                tip: Api.t("clear_upcoming")
+                disabled: !QueueState.upcoming
+                onClicked: QueueState.clear()
+            }
+            Item { Layout.fillWidth: true }
+            IconButton {
+                visible: !!Store.capabilities.mixRadio
+                disabled: !queuePane.total
+                icon: "radio"
+                tip: Api.t("mix_from_queue")
+                onClicked: Store.mixQueue()
             }
         }
 
         ListView {
             id: list
+            objectName: "queueList"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            model: pane.entries
+            model: queuePane.entries
             clip: true
-            spacing: 2
-            bottomMargin: 24
+            spacing: Theme.unit / 2
+            bottomMargin: Theme.spacing.large
             boundsBehavior: Flickable.StopAtBounds
-            property Wheel wheel: Wheel { flick: list }
-            ScrollBar.vertical: ThemedScrollBar {}
-
-            Rectangle {
-                parent: list.contentItem
-                visible: pane.dragSlot >= 0 && pane.dragSlot !== pane.dragFrom && pane.dragSlot !== pane.dragFrom + 1
-                x: 16
-                width: list.width - 32
-                y: pane.dragSlot * pane.stride - 2
-                height: 3
-                radius: 1.5
-                color: Theme.primary
-                z: 2
+            activeFocusOnTab: true
+            keyNavigationEnabled: true
+            Accessible.role: Accessible.List
+            onDraggingChanged: if (dragging) queuePane.following = false
+            property Wheel wheel: Wheel {
+                flick: list
+                onWheel: queuePane.following = false
+            }
+            ScrollBar.vertical: ThemedScrollBar { onPressedChanged: if (pressed) queuePane.following = false }
+            Keys.onShortcutOverride: event => {
+                if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_Return, Qt.Key_Enter].includes(event.key))
+                    event.accepted = true
+            }
+            Keys.onPressed: event => {
+                if (currentIndex < 0)
+                    return
+                const at = currentIndex + queuePane.first
+                if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                    queuePane.following = false
+                    const step = event.key === Qt.Key_Up ? -1 : 1
+                    if (event.modifiers & Qt.AltModifier)
+                        queuePane.move(at, at + step)
+                    else
+                        currentIndex = Math.max(0, Math.min(count - 1, currentIndex + step))
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                    queuePane.play(at)
+                else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)
+                    QueueState.remove(at)
+                else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))
+                    Nav.menu(queuePane.options(at), currentItem, 0, currentItem.height)
+                else
+                    return
+                event.accepted = true
             }
 
-            Timer {
-                id: edgeScroll
-                property real speed: 0
-                interval: 16
-                repeat: true
-                running: pane.dragFrom >= 0 && speed !== 0
-                onTriggered: list.contentY = Math.max(list.originY, Math.min(list.contentY + speed, list.originY + list.contentHeight - list.height))
+            header: TextButton {
+                visible: queuePane.sections && queuePane.current > 0
+                height: visible ? implicitHeight : 0
+                kind: "text"
+                text: Api.t("queue_history") + " (" + Math.max(0, queuePane.current) + ")"
+                icon: queuePane.historyOpen ? "arrow_up" : "arrow_down"
+                onClicked: {
+                    queuePane.historyOpen = !queuePane.historyOpen
+                    list.positionViewAtBeginning()
+                }
             }
-
-            delegate: Item {
+            delegate: Column {
                 id: entry
                 required property var modelData
                 required property int index
-                readonly property bool current: modelData.index === Store.queueIndex
-                readonly property bool played: modelData.index < Store.queueIndex
+                readonly property int at: index + queuePane.first
                 width: ListView.view.width
-                height: 60
-                opacity: pane.dragFrom === entry.index ? 0.4 : 1
-                ListView.delayRemove: pane.dragFrom === entry.index
-                Component.onDestruction: if (pane.dragFrom === entry.index) pane.dragFrom = -1
-
-                function options() {
-                    const here = entry.modelData.index
-                    const last = pane.entries.length - 1
-                    const list = [{ label: Api.t("play"), icon: "play", action: () => Store.jump(here) }]
-                    if (entry.index > 0)
-                        list.push({ label: qsTr("Move Up"), icon: "arrow_up", action: () => Store.moveInQueue(here, pane.entries[entry.index - 1].index) })
-                    if (entry.index < last)
-                        list.push({ label: qsTr("Move Down"), icon: "arrow_down", action: () => Store.moveInQueue(here, pane.entries[entry.index + 1].index) })
-                    return list.concat([
-                        { label: Api.t("remove_from_queue"), icon: "remove", action: () => Store.removeFromQueue([here]) },
-                        { divider: true }
-                    ])
+                AppText {
+                    visible: queuePane.sections && (entry.at === queuePane.current || entry.at === queuePane.current + 1)
+                    text: entry.at === queuePane.current ? Api.t("queue_now") : Api.t("queue_next_up") + " (" + QueueState.upcoming + ")"
+                    color: Theme.m3onSurfaceVariant
+                    font.weight: Font.DemiBold
+                    padding: Theme.spacing.normal
                 }
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    radius: !Theme.material ? Theme.rounding.normal : entry.current ? height / 2 : 5
-                    topLeftRadius: Theme.material && !entry.current && entry.index === 0 ? 18 : radius
-                    topRightRadius: topLeftRadius
-                    bottomLeftRadius: Theme.material && !entry.current && entry.index === pane.entries.length - 1 ? 18 : radius
-                    bottomRightRadius: bottomLeftRadius
-                    color: entry.current ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerLow : "transparent"
-                    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
-                    Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
-                    StateLayer {
-                        focusable: false
-                        radius: parent.radius
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onActivated: Store.jump(entry.modelData.index)
-                        onMenuRequested: (x, y) => Nav.menu(entry.options().concat(Nav.trackMenu(entry.modelData.track).slice(3)), entry, x, y)
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.RightButton)
-                                Nav.menu(entry.options().concat(Nav.trackMenu(entry.modelData.track).slice(3)), entry, mouse.x, mouse.y)
-                        }
-                    }
-                }
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    spacing: 12
-                    opacity: entry.played ? 0.5 : 1
-
-                    Cover {
-                        Layout.preferredWidth: 44
-                        Layout.preferredHeight: 44
-                        artwork: entry.modelData.track.artwork || null
-                        radius: Theme.rounding.small
-                        Equalizer {
-                            anchors.centerIn: parent
-                            visible: entry.current
-                            color: "white"
-                        }
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: parent.radius
-                            color: Theme.alpha(Theme.scrim, 0.45)
-                            visible: entry.current
-                            z: -1
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 1
-                        AppText {
-                            Layout.fillWidth: true
-                            text: entry.modelData.track.title
-                            color: entry.current ? Theme.m3onSecondaryContainer : Theme.m3onSurface
-                            font.pixelSize: Theme.font.normal
-                            font.weight: entry.current ? Font.DemiBold : Font.Normal
-                            elide: Text.ElideRight
-                        }
-                        AppText {
-                            Layout.fillWidth: true
-                            text: entry.modelData.track.artist
-                            color: entry.current ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
-                            font.pixelSize: Theme.font.smaller
-                            elide: Text.ElideRight
-                        }
-                    }
-                    AppText {
-                        text: Api.clock(entry.modelData.track.durationMs)
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.smaller
-                        font.features: { "tnum": 1 }
-                    }
-                    Item {
-                        Layout.preferredWidth: 28
-                        Layout.fillHeight: true
-                        Icon {
-                            anchors.centerIn: parent
-                            name: "drag"
-                            size: 20
-                            color: Theme.m3onSurfaceVariant
-                            opacity: handle.containsMouse || handle.pressed ? 1 : 0.55
-                        }
-                        MouseArea {
-                            id: handle
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            preventStealing: true
-                            cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                            onPressed: mouse => {
-                                pane.dragFrom = entry.index
-                                pane.dragSlot = pane.slotAt(handle, mouse.y)
-                            }
-                            onPositionChanged: mouse => {
-                                if (!pressed)
-                                    return
-                                pane.dragSlot = pane.slotAt(handle, mouse.y)
-                                const y = list.mapFromItem(handle, 0, mouse.y).y
-                                edgeScroll.speed = y < 48 ? -8 : y > list.height - 48 ? 8 : 0
-                            }
-                            onReleased: {
-                                edgeScroll.speed = 0
-                                pane.drop()
-                            }
-                            onCanceled: {
-                                edgeScroll.speed = 0
-                                pane.dragFrom = -1
-                                pane.dragSlot = -1
-                            }
-                        }
-                    }
+                QueueRow {
+                    width: entry.width
+                    track: entry.modelData
+                    position: entry.at
+                    keyed: list.activeFocus && list.currentIndex === entry.index
+                    pane: queuePane
                 }
             }
+            DropArea {
+                parent: list
+                width: list.width
+                y: Math.max(0, list.contentHeight + list.originY - list.contentY)
+                height: Math.max(0, list.height - y)
+                keys: ["tracks", "queue"]
+                onDropped: event => {
+                    event.acceptProposedAction()
+                    queuePane.drop(event.source, queuePane.total)
+                }
+                Rectangle {
+                    width: parent.width
+                    height: Theme.spacing.smaller
+                    visible: parent.containsDrag
+                    color: Theme.primary
+                }
+            }
+            EmptyState {
+                parent: list
+                anchors.centerIn: parent
+                visible: !queuePane.total && !QueueState.loading
+                icon: "playlist"
+                error: !!QueueState.failure
+                title: Api.t(error ? "library_read_failed" : "no_more_songs")
+                detail: QueueState.failure
+                actionLabel: error ? Api.t("retry") : ""
+                onAction: QueueState.load()
+            }
         }
+    }
+    IconButton {
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.margins: Theme.spacing.large
+        visible: !queuePane.following && queuePane.current >= 0
+        icon: "graphic_eq"
+        kind: "filled"
+        tip: Api.t("jump_to_current_song")
+        onClicked: queuePane.rearm()
     }
 }
