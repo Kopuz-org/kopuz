@@ -106,6 +106,14 @@ final class Daemon {
 
     var activeSource: Source? { sources.first(where: \.active) }
     var capabilities: Kopuz_V1_SourceCapabilities { activeSource?.capabilities ?? .init() }
+    /// Offline mode on a source that needs the network, where a page lists only the songs with a
+    /// downloaded or cached copy.
+    var offlineReads: Bool { network.offlineMode != .off && activeSource?.worksOffline == false }
+
+    /// The songs of `tracks` that play under `offlineReads`.
+    func playable(_ tracks: [Track]) -> [Track] {
+        offlineReads ? tracks.filter { $0.offline || $0.cached } : tracks
+    }
     /// Seconds of the song per second of playback.
     private(set) var speed: Double = 1
     private(set) var sleepTimer = SleepTimer(.init())

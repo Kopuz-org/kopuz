@@ -83,6 +83,10 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var symbol = "square.stack"
     var facts = ""
     var summary = ""
+    /// The subject's menu, opened on the cover with the picture items after it.
+    var coverMenu: AnyView?
+    /// The suggested file name for Save Image, without its extension.
+    var pictureName = ""
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
     @State private var large = false
@@ -92,6 +96,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         HStack(alignment: .bottom, spacing: large ? 30 : 22) {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
                 .cover(radius: 10)
+                .modifier(HeaderCoverMenu(menu: coverMenu, artwork: artwork, name: pictureName))
                 .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) }
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
             VStack(alignment: .leading, spacing: 0) {
@@ -130,6 +135,20 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) >= 230 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
+        }
+    }
+}
+
+private struct HeaderCoverMenu: ViewModifier {
+    let menu: AnyView?
+    let artwork: Kopuz_V1_ArtworkRef?
+    let name: String
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content.pictureMenu(artwork, name: name) { menu }
+        } else {
+            content
         }
     }
 }
@@ -255,7 +274,9 @@ struct AlbumPage: View {
                 DetailHeader(
                     title: album?.title ?? title,
                     artwork: album?.hasArtwork == true ? album?.artwork : nil,
-                    facts: facts
+                    facts: facts,
+                    coverMenu: AnyView(AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks)),
+                    pictureName: album.map { "\($0.artist) - \($0.title)" } ?? title
                 ) {
                     if let album {
                         if album.hasArtistKey, !album.artistKey.isEmpty {
@@ -298,7 +319,7 @@ struct AlbumPage: View {
             if let tracks { Playback.shared.play(row: index, of: tracks, from: .album(id)) }
         }
         .navigationTitle(album?.title ?? title)
-        .retryableLoad(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
+        .retryableLoad(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))-\(daemon.offlineReads)") {
             guard let api = daemon.api else { return }
             do {
                 let answer = try await api.getAlbum(.with { $0.id = id })
@@ -316,7 +337,7 @@ struct AlbumPage: View {
                 }
                 guard !Task.isCancelled else { return }
                 album = answer.hasAlbum ? answer.album : nil
-                tracks = loaded
+                tracks = daemon.playable(loaded)
                 error = nil
             } catch {
                 if tracks == nil { self.error = String(describing: error) }
@@ -386,6 +407,19 @@ struct ArtistPage: View {
     @State private var allSongs = false
     @State private var wide = false
     @State private var remote: Kopuz_V1_CatalogDetail?
+    @State private var songSort: SongField?
+    @State private var songsDescending = false
+    @WindowSetting("artist.albums.list") private var albumList = false
+    @WindowSetting("artist.albums.sort") private var albumSort: ArtistAlbumOrder = .year
+    @WindowSetting("artist.albums.descending") private var albumsDescending = true
+
+    /// The songs in the order the list shows them, which is the order they play in.
+    private var songs: [Track]? {
+        guard let tracks, let songSort, allSongs || tracks.count <= songLimit else { return tracks }
+        return sortedSongs(tracks, by: songSort, descending: songsDescending)
+    }
+
+    private var songLimit: Int { (wide && (tracks?.count ?? 0) > 4 ? 2 : 1) * 4 }
 
     var body: some View {
         ScrollView {
@@ -401,6 +435,7 @@ struct ArtistPage: View {
                         } shuffle: {
                             Playback.shared.play(.artist(key), shuffle: true)
                         }
+                        SelectAllSongs()
                         if let remote, CatalogMarks.shared.offers(.follow, remote.actions) {
                             CatalogMarkButton(mark: .follow, actions: remote.actions)
                         }
@@ -408,22 +443,33 @@ struct ArtistPage: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 34) {
-                    Loadable(value: tracks, error: error, isEmpty: \.isEmpty) { tracks in
+                    Loadable(value: songs, error: error, isEmpty: \.isEmpty) { tracks in
                         topSongs(tracks)
                     }
                     if !albums.isEmpty {
-                        Shelf(title: fluent("albums")) {
-                            ForEach(albums, id: \.id) { album in
-                                Tile(
-                                    title: album.title,
-                                    subtitle: album.year > 0 ? String(album.year) : "",
-                                    artwork: album.hasArtwork ? album.artwork : nil,
-                                    target: .album(album.id),
-                                    play: { Playback.shared.play(.album(album.id)) },
-                                    open: { shell.open(.album(id: album.id, title: album.title)) },
-                                    menu: AnyView(AlbumMenu(id: album.id, title: album.title))
-                                )
-                                .frame(width: 170)
+                        if albumList {
+                            VStack(alignment: .leading, spacing: 10) {
+                                SectionHeader(title: fluent("albums")) { albumOptions }
+                                    .padding(.horizontal, 28)
+                                VStack(spacing: 2) {
+                                    ForEach(albums, id: \.id) { AlbumListRow(album: $0) }
+                                }
+                                .padding(.horizontal, 18)
+                            }
+                        } else {
+                            Shelf(title: fluent("albums"), accessory: AnyView(albumOptions)) {
+                                ForEach(albums, id: \.id) { album in
+                                    Tile(
+                                        title: album.title,
+                                        subtitle: album.year > 0 ? String(album.year) : "",
+                                        artwork: album.hasArtwork ? album.artwork : nil,
+                                        target: .album(album.id),
+                                        play: { Playback.shared.play(.album(album.id)) },
+                                        open: { shell.open(.album(id: album.id, title: album.title)) },
+                                        menu: AnyView(AlbumMenu(id: album.id, title: album.title))
+                                    )
+                                    .frame(width: 170)
+                                }
                             }
                         }
                     }
@@ -435,8 +481,8 @@ struct ArtistPage: View {
             .padding(.bottom, 24)
             .onGeometryChange(for: Bool.self) { $0.size.width >= 1000 } action: { wide = $0 }
         }
-        .trackSelection(tracks, deletable: true) { index in
-            if let tracks { Playback.shared.play(row: index, of: tracks, from: .artist(key)) }
+        .trackSelection(songs, deletable: true) { index in
+            if let songs { Playback.shared.play(row: index, of: songs, from: .artist(key)) }
         }
         .navigationTitle(artist?.name ?? name)
         .task(id: "\(key)-\(daemon.activeSource?.id ?? "")") {
@@ -449,16 +495,17 @@ struct ArtistPage: View {
                 $0.id = key
             })
         }
-        .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))") {
+        .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))-\(daemon.offlineReads)-\(albumSort)-\(albumsDescending)") {
             guard let api = daemon.api else { return }
+            let order = Kopuz_V1_AlbumOrder.with {
+                $0.field = albumSort.albumField
+                $0.descending = albumsDescending
+            }
             do {
                 async let detail = api.getArtist(.with { $0.key = key })
                 async let discography = api.getAlbums(.with {
                     $0.query.artistKey = key
-                    $0.query.sort = [.with {
-                        $0.field = .year
-                        $0.descending = true
-                    }]
+                    $0.query.sort = [order]
                     $0.page.limit = 200
                 })
                 let loaded = try await readAll { page in
@@ -470,7 +517,7 @@ struct ArtistPage: View {
                 }
                 artist = try await detail.info
                 albums = (try? await discography.albums) ?? []
-                tracks = loaded
+                tracks = daemon.playable(loaded)
                 error = nil
             } catch {
                 if tracks == nil { self.error = String(describing: error) }
@@ -481,13 +528,14 @@ struct ArtistPage: View {
     /// The first few songs, in two columns read top to bottom on a wide window, or all of them.
     private func topSongs(_ tracks: [Track]) -> some View {
         let columns = wide && tracks.count > 4 ? 2 : 1
-        let limit = columns * 4
+        let limit = songLimit
         let shown = allSongs ? tracks : Array(tracks.prefix(limit))
         let perColumn = Int((Double(shown.count) / Double(columns)).rounded(.up))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeading(title: fluent("mac_top_songs"))
                 Spacer()
+                if allSongs || tracks.count <= limit { songSortMenu }
                 if tracks.count > limit {
                     Button(allSongs ? Strings.label("discover_show_less", "Show Less") : fluent("menu_show_all")) {
                         withAppAnimation(.snappy(duration: 0.25)) { allSongs.toggle() }
@@ -510,12 +558,139 @@ struct ArtistPage: View {
         }
     }
 
+    /// Sorts the whole list only, so the top few songs stay the daemon's own pick.
+    private var songSortMenu: some View {
+        Menu(Strings.label("sort_by", "Sort By"), systemImage: "arrow.up.arrow.down") {
+            Picker(Strings.label("sort_by", "Sort By"), selection: $songSort) {
+                Text(fluent("mac_unsorted")).tag(SongField?.none)
+                ForEach([SongField.title, .artist, .album, .duration], id: \.self) { Text($0.displayName).tag(Optional($0)) }
+            }
+            if songSort != nil {
+                Picker(fluent("mac_order"), selection: $songsDescending) {
+                    Text(fluent("sort_ascending")).tag(false)
+                    Text(fluent("sort_descending")).tag(true)
+                }
+            }
+        }
+        .labelStyle(.iconOnly)
+        .fixedSize()
+        .help(Strings.label("sort_by", "Sort By"))
+    }
+
+    /// Only the orders some album has data for.
+    private var albumOptions: some View {
+        var fields: [ArtistAlbumOrder] = [.title]
+        if albums.contains(where: { $0.year > 0 }) { fields.append(.year) }
+        if albums.contains(where: { !$0.genre.trimmingCharacters(in: .whitespaces).isEmpty }) { fields.append(.genre) }
+        let offered = fields
+        return Menu(fluent("view"), systemImage: "slider.horizontal.3") {
+            Picker(Strings.label("sort_by", "Sort By"), selection: $albumSort) {
+                ForEach(offered, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            Picker(fluent("mac_order"), selection: $albumsDescending) {
+                Text(fluent("sort_ascending")).tag(false)
+                Text(fluent("sort_descending")).tag(true)
+            }
+            Divider()
+            Picker(fluent("view"), selection: $albumList) {
+                Text(fluent("mac_grid")).tag(false)
+                Text(fluent("layout_list")).tag(true)
+            }
+        }
+        .labelStyle(.iconOnly)
+        .fixedSize()
+        .help(fluent("mac_view_options"))
+    }
+
     private var facts: String {
         guard let artist else { return "" }
         var parts: [String] = []
         if artist.albumCount > 0 { parts.append(counted(artist.albumCount, .album)) }
         parts.append(counted(artist.trackCount, .song))
         return parts.joined(separator: " · ")
+    }
+}
+
+enum ArtistAlbumOrder: String {
+    case title, year, genre
+
+    var displayName: String {
+        switch self {
+        case .title: fluent("sort_field_title")
+        case .year: fluent("sort_field_year")
+        case .genre: fluent("sort_field_genre")
+        }
+    }
+
+    var albumField: Kopuz_V1_AlbumOrderField {
+        switch self {
+        case .title: .title
+        case .year: .year
+        case .genre: .genre
+        }
+    }
+}
+
+/// `tracks` by one of the song columns; an album keeps its own disc and track order inside it.
+func sortedSongs(_ tracks: [Track], by field: SongField, descending: Bool) -> [Track] {
+    func ascending(_ a: Track, _ b: Track) -> ComparisonResult {
+        switch field {
+        case .artist: a.artist.localizedStandardCompare(b.artist)
+        case .album: a.album.localizedStandardCompare(b.album)
+        case .duration: a.durationMs == b.durationMs ? .orderedSame : a.durationMs < b.durationMs ? .orderedAscending : .orderedDescending
+        default: a.title.localizedStandardCompare(b.title)
+        }
+    }
+    return tracks.sorted { a, b in
+        let order = ascending(a, b)
+        if order != .orderedSame { return order == (descending ? .orderedDescending : .orderedAscending) }
+        guard field == .album else { return false }
+        let left = (a.hasDiscNumber ? a.discNumber : 0, a.hasTrackNumber ? a.trackNumber : 0)
+        let right = (b.hasDiscNumber ? b.discNumber : 0, b.hasTrackNumber ? b.trackNumber : 0)
+        if left != right { return left < right }
+        return a.title.localizedStandardCompare(b.title) == .orderedAscending
+    }
+}
+
+/// An album as one row: cover, title, year and genre, for the artist page's list view.
+private struct AlbumListRow: View {
+    let album: Album
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            Shell.shared.open(.album(id: album.id, title: album.title))
+        } label: {
+            HStack(spacing: 12) {
+                Artwork(ref: album.hasArtwork ? album.artwork : nil, symbol: "square.stack")
+                    .cover(40, radius: 5)
+                Text(album.title).lineLimit(1)
+                Spacer(minLength: 12)
+                Text(album.genre).foregroundStyle(.secondary).lineLimit(1)
+                Text(album.year > 0 ? String(album.year) : "")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .frame(minWidth: 40, alignment: .trailing)
+            }
+            .padding(6)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .leading) {
+            if hovering {
+                Button(fluent("play"), systemImage: "play.fill") { Playback.shared.play(.album(album.id)) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.35), in: .rect(cornerRadius: 5))
+                    .padding(.leading, 6)
+            }
+        }
+        .scrollQuietHover($hovering)
+        .pictureMenu(album.hasArtwork ? album.artwork : nil, name: "\(album.artist) - \(album.title)") {
+            AlbumMenu(id: album.id, title: album.title)
+        }
     }
 }
 

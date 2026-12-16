@@ -89,3 +89,23 @@ import Testing
     let result = PaletteItem.commandRows(builtIn + plugin)
     #expect(result.map(\.id) == builtIn.prefix(8).map(\.id) + plugin.prefix(4).map(\.id))
 }
+
+@Test @MainActor func artistSongsSortByAlbumKeepEachAlbumsRunningOrder() {
+    func song(_ title: String, _ album: String, disc: UInt32, number: UInt32, ms: UInt64 = 0) -> Track {
+        .with {
+            $0.title = title
+            $0.album = album
+            $0.discNumber = disc
+            $0.trackNumber = number
+            $0.durationMs = ms
+        }
+    }
+    let tracks = [
+        song("Zed", "B", disc: 1, number: 2, ms: 3), song("Alpha", "B", disc: 2, number: 1, ms: 1),
+        song("Mid", "A", disc: 1, number: 9, ms: 2), song("Beta", "B", disc: 1, number: 1, ms: 4),
+    ]
+    #expect(sortedSongs(tracks, by: .album, descending: false).map(\.title) == ["Mid", "Beta", "Zed", "Alpha"])
+    #expect(sortedSongs(tracks, by: .album, descending: true).map(\.title) == ["Beta", "Zed", "Alpha", "Mid"])
+    #expect(sortedSongs(tracks, by: .title, descending: false).map(\.title) == ["Alpha", "Beta", "Mid", "Zed"])
+    #expect(sortedSongs(tracks, by: .duration, descending: true).map(\.title) == ["Beta", "Zed", "Mid", "Alpha"])
+}

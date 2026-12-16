@@ -632,6 +632,8 @@ struct Shelf<Content: View>: View {
     /// Opens the shelf's full page from the header's "See All" link.
     var seeAll: (() -> Void)?
     var refresh: (() -> Void)?
+    /// A control at the end of the header, before the paging arrows.
+    var accessory: AnyView?
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var paging = ShelfPaging()
@@ -644,6 +646,7 @@ struct Shelf<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: title, seeAll: seeAll) {
                 if let refresh { Button(fluent("refresh"), action: refresh).buttonStyle(.link) }
+                accessory
                 if paging.overflow { pager }
             }
             .padding(.horizontal, Self.margin)
