@@ -136,6 +136,7 @@ private struct SetupGuide: View {
     @State private var login: Source?
     @State private var slow = false
     @State private var scanning = false
+    @State private var filling = false
     @State private var busy = false
     @State private var failure: String?
     @State private var summary: String?
@@ -326,7 +327,7 @@ private struct SetupGuide: View {
                     .font(.system(size: 44)).foregroundStyle(.secondary)
                 Text("Ready to Listen").font(.title.bold())
             } else { Text("Building Your Library").font(.title2.bold()) }
-            if busy || !jobs.isEmpty {
+            if busy || filling || !jobs.isEmpty {
                 ProgressView(value: SetupStep.fraction(jobs)).progressViewStyle(.linear)
                 ForEach(jobs, id: \.id) { job in JobProgressView(job: job) }
                 Text("Your library will keep updating in the background.").foregroundStyle(.secondary)
@@ -378,6 +379,7 @@ private struct SetupGuide: View {
                 }
                 self.added = nil
                 scanning = false
+                filling = false
                 failure = nil
                 jobIDs = []
                 await daemon.loadSources()
@@ -419,6 +421,9 @@ private struct SetupGuide: View {
             }
             guard !Task.isCancelled, daemon.activeSource?.id == id else { return }
             scanning = true
+            summary = nil
+            filling = true
+            defer { if !Task.isCancelled { filling = false } }
             let kinds: [Kopuz_V1_JobKind] = source.capabilities.scanFolders ? [.scan] :
                 (source.capabilities.sync ? [.librarySync, .playlistSync, .favoritesSync] : [])
             let running = try await api.getJobs(.init()).jobs.filter { $0.state == .running }

@@ -221,8 +221,14 @@ private struct FolderListField: View {
                     }
                 }
                 Button {
-                    store(paths.filter { $0 != selection })
-                    selection = nil
+                    guard let selection, paths.contains(selection) else { return }
+                    let before = paths
+                    let after = before.filter { $0 != selection }
+                    store(after)
+                    self.selection = nil
+                    Daemon.shared.raise(.init(level: .info, text: "Removed \((selection as NSString).lastPathComponent)") {
+                        if paths == after { store(before) }
+                    })
                 } label: {
                     Image(systemName: "minus").frame(width: 22, height: 18)
                 }

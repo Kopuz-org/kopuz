@@ -632,12 +632,14 @@ struct IntegrationsSettings: View {
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
     @State private var integrations: [Kopuz_V1_IntegrationInfo] = []
+    @State private var failure: String?
+    @State private var request = 0
 
     var body: some View {
         Group {
             if collapsed {
                 GroupedSettingsForm {
-                    DisclosureGroup("Discord") { discord }
+                    integrationFailure
                     ForEach(integrations, id: \.id) { integration in
                         DisclosureGroup(integration.name.string) {
                             IntegrationSection(integration: integration) { await load() }
@@ -648,13 +650,31 @@ struct IntegrationsSettings: View {
                 SettingsForm {
                     Section("Discord") { discord }
                     IntegrationControls()
+                    integrationFailure
                     ForEach(integrations, id: \.id) { integration in
                         IntegrationSection(integration: integration) { await load() }
                     }
                 }
             }
         }
-        .task(id: daemon.configRevision) { await load() }
+        .onChange(of: daemon.configRevision) { request += 1 }
+        .task(id: request) {
+            while !Task.isCancelled {
+                await load()
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
+    }
+
+    @ViewBuilder private var integrationFailure: some View {
+        if let failure {
+            LabeledContent {
+                Button("Retry") { request += 1 }
+            } label: {
+                Text("Couldn’t Load Integrations")
+                Text(failure).textSelection(.enabled)
+            }
+        }
     }
 
     @ViewBuilder private var discord: some View {
@@ -666,8 +686,14 @@ struct IntegrationsSettings: View {
     }
 
     private func load() async {
-        if let list = await daemon.perform({ try await $0.getIntegrations(.init()) }) {
-            integrations = list.integrations
+        guard let api = daemon.api else { failure = fluent("daemon_unreachable"); return }
+        do {
+            let list = try await api.getIntegrations(.init()).integrations
+            guard !Task.isCancelled else { return }
+            if list != integrations { integrations = list }
+            failure = nil
+        } catch {
+            if !Task.isCancelled { failure = Daemon.describe(error) }
         }
     }
 
