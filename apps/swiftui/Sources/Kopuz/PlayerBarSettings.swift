@@ -14,19 +14,19 @@ enum BarSize: String, CaseIterable {
 
 struct PlayerBarSettings: View {
     private var preferences: Preferences { .shared }
-    @AppStorage("bar.size") private var size = BarSize.normal
-    @AppStorage("bar.cover") private var cover = 44
-    @AppStorage("bar.shuffle") private var shuffle = true
-    @AppStorage("bar.repeat") private var loop = true
-    @AppStorage("bar.volume") private var volume = true
-    @AppStorage("bar.queue") private var queue = true
-    @AppStorage("bar.lyrics") private var lyrics = true
-    @AppStorage("bar.favorite") private var favorite = true
-    @AppStorage("bar.quality") private var quality = false
-    @AppStorage("mini.frameless") private var frameless = false
-    @AppStorage("mini.hideLibrary") private var hideLibrary = false
-    @AppStorage("menu.enabled") private var menuEnabled = false
-    @AppStorage("menu.lyrics") private var menuLyrics = false
+    @WindowSetting("bar.size") private var size = BarSize.normal
+    @WindowSetting("bar.cover") private var cover = 44
+    @WindowSetting("bar.shuffle") private var shuffle = true
+    @WindowSetting("bar.repeat") private var loop = true
+    @WindowSetting("bar.volume") private var volume = true
+    @WindowSetting("bar.queue") private var queue = true
+    @WindowSetting("bar.lyrics") private var lyrics = true
+    @WindowSetting("bar.favorite") private var favorite = true
+    @WindowSetting("bar.quality") private var quality = false
+    @WindowSetting("mini.frameless") private var frameless = false
+    @WindowSetting("mini.hideLibrary") private var hideLibrary = false
+    @WindowSetting("menu.enabled") private var menuEnabled = false
+    @WindowSetting("menu.lyrics") private var menuLyrics = false
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {

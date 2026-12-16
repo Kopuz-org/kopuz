@@ -6,12 +6,12 @@ enum SheetBackdrop: String, CaseIterable {
 }
 
 struct NowPlayingSettings: View {
-    @AppStorage("queue.classic") private var classic = false
-    @AppStorage("queue.left") private var queueLeft = false
-    @AppStorage("sheet.left") private var sheetLeft = false
-    @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
-    @AppStorage("sheet.hero") private var hero = 0
-    @AppStorage("lyrics.size") private var lyricsSize = 100.0
+    @WindowSetting("queue.classic") private var classic = false
+    @WindowSetting("queue.left") private var queueLeft = false
+    @WindowSetting("sheet.left") private var sheetLeft = false
+    @WindowSetting("sheet.backdrop") private var backdrop = SheetBackdrop.palette
+    @WindowSetting("sheet.hero") private var hero = 0
+    @WindowSetting("lyrics.size") private var lyricsSize = 100.0
 
     var body: some View {
         @Bindable var shell = Shell.shared
@@ -59,9 +59,9 @@ struct NowPlayingSettings: View {
 /// and the lyrics or queue beside it.
 struct NowPlayingView: View {
     var separateWindow = false
-    @AppStorage("sheet.left") private var left = false
-    @AppStorage("sheet.backdrop") private var backdrop = SheetBackdrop.palette
-    @AppStorage("sheet.hero") private var hero = 0
+    @WindowSetting("sheet.left") private var left = false
+    @WindowSetting("sheet.backdrop") private var backdrop = SheetBackdrop.palette
+    @WindowSetting("sheet.hero") private var hero = 0
     private var daemon: Daemon { .shared }
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -196,7 +196,7 @@ private struct Metrics {
 /// The cover with the song, seek bar, transport and volume under it, all aligned to the cover's
 /// edges.
 private struct PlayerColumn: View {
-    @AppStorage("bar.quality") private var quality = false
+    @WindowSetting("bar.quality") private var quality = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let track: Track?

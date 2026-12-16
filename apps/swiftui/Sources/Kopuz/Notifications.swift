@@ -67,8 +67,8 @@ extension Daemon {
 }
 
 struct NotificationSettings: View {
-    @AppStorage("notifications.hideErrors") private var hideErrors = false
-    @AppStorage("notifications.track") private var track = TrackNotification.off
+    @WindowSetting("notifications.hideErrors") private var hideErrors = false
+    @WindowSetting("notifications.track") private var track = TrackNotification.off
 
     var body: some View {
         Section("Notifications") {
@@ -103,11 +103,11 @@ struct NotificationSettings: View {
 
 private struct JobNotification: View {
     let kind: Kopuz_V1_JobKind
-    @AppStorage private var hidden: Bool
+    @WindowSetting private var hidden: Bool
 
     init(kind: Kopuz_V1_JobKind) {
         self.kind = kind
-        _hidden = AppStorage(wrappedValue: false, "notifications.hideJob.\(kind.rawValue)")
+        _hidden = WindowSetting(wrappedValue: false, "notifications.hideJob.\(kind.rawValue)")
     }
 
     var body: some View {

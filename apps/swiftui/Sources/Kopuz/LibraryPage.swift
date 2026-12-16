@@ -81,11 +81,11 @@ struct SongsTable: View {
     private var daemon: Daemon { .shared }
     private var favorites: Bool { scope == .favorites }
     private var activity: Bool { scope == .listening }
-    @AppStorage private var columns: TableColumnCustomization<LibrarySong>
-    @AppStorage private var field: SongField
-    @AppStorage private var descending: Bool
-    @AppStorage private var group: String
-    @AppStorage("library.compact") private var compact = false
+    @WindowSetting private var columns: TableColumnCustomization<LibrarySong>
+    @WindowSetting private var field: SongField
+    @WindowSetting private var descending: Bool
+    @WindowSetting private var group: String
+    @WindowSetting("library.compact") private var compact = false
     private var images: Bool { Preferences.shared.config.showRowImages }
     @State private var standaloneFilter = LibraryFilter()
     private var filterBinding: Binding<LibraryFilter> {
@@ -102,10 +102,10 @@ struct SongsTable: View {
     init(_ scope: Scope = .songs) {
         self.scope = scope
         let key = scope.rawValue
-        _columns = AppStorage(wrappedValue: TableColumnCustomization(), "\(key).columns")
-        _field = AppStorage(wrappedValue: scope == .favorites ? .liked : scope == .listening ? .plays : .added, "\(key).sort")
-        _descending = AppStorage(wrappedValue: scope != .favorites, "\(key).descending")
-        _group = AppStorage(wrappedValue: "", "\(key).group")
+        _columns = WindowSetting(wrappedValue: TableColumnCustomization(), "\(key).columns")
+        _field = WindowSetting(wrappedValue: scope == .favorites ? .liked : scope == .listening ? .plays : .added, "\(key).sort")
+        _descending = WindowSetting(wrappedValue: scope != .favorites, "\(key).descending")
+        _group = WindowSetting(wrappedValue: "", "\(key).group")
     }
 
     private var order: SongOrder { SongOrder(field: field, order: descending ? .reverse : .forward) }

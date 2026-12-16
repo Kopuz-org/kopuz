@@ -87,7 +87,7 @@ struct HomePage: View {
     }
 
     @HomeArrangement private var layout
-    @AppStorage("tips.dismissed") private var tipsDismissed = false
+    @WindowSetting("tips.dismissed") private var tipsDismissed = false
     @State private var editing = false
     @State private var confirmReset = false
     @State private var addingSource = false

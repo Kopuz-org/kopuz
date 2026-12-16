@@ -134,10 +134,10 @@ struct LibraryGridPage: View {
     private var daemon: Daemon { .shared }
     let facet: GridFacet
     let folderID: String?
-    @AppStorage private var sort: GridOrder
-    @AppStorage private var descending: Bool
-    @AppStorage private var list: Bool
-    @AppStorage private var size: Int
+    @WindowSetting private var sort: GridOrder
+    @WindowSetting private var descending: Bool
+    @WindowSetting private var list: Bool
+    @WindowSetting private var size: Int
     private var images: Bool { Preferences.shared.config.showRowImages }
     @State private var cards: [LibraryCard]?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
@@ -151,7 +151,7 @@ struct LibraryGridPage: View {
     @State private var error: String?
     @State private var retry = 0
     @State private var selection = RowSelection()
-    @State private var width: CGFloat = 900
+    @State private var gridColumns = 4
     @State private var typed = ""
     @State private var lastTyped = ContinuousClock.now
     @FocusState private var focused: Bool
@@ -160,15 +160,15 @@ struct LibraryGridPage: View {
         self.facet = facet
         self.folderID = folderID
         let key = facet.rawValue
-        _sort = AppStorage(wrappedValue: .title, "\(key).order")
-        _descending = AppStorage(wrappedValue: false, "\(key).descending")
-        _list = AppStorage(wrappedValue: false, "\(key).list")
-        _size = AppStorage(wrappedValue: 180, "\(key).tile")
+        _sort = WindowSetting(wrappedValue: .title, "\(key).order")
+        _descending = WindowSetting(wrappedValue: false, "\(key).descending")
+        _list = WindowSetting(wrappedValue: false, "\(key).list")
+        _size = WindowSetting(wrappedValue: 180, "\(key).tile")
     }
 
     private var folder: Kopuz_V1_PlaylistFolderInfo? { daemon.folders.first { $0.id == folderID } }
     private var title: LocalizedStringKey { folderID == nil ? LocalizedStringKey(fluent(facet.rawValue)) : "\(folder?.name ?? "Folder")" }
-    private var columns: Int { list ? 1 : max(1, Int((width - 56 + 18) / CGFloat(size + 18))) }
+    private var columns: Int { list ? 1 : gridColumns }
 
     private struct Request: Equatable {
         let filter: LibraryFilter
@@ -294,7 +294,9 @@ struct LibraryGridPage: View {
             }
             .padding(.horizontal, 28).padding(.vertical, 6)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Int.self) { [size] proxy in
+            max(1, Int((proxy.size.width - 56 + 18) / CGFloat(size + 18)))
+        } action: { gridColumns = $0 }
         .focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards, proxy: proxy) }
         .safeAreaInset(edge: .bottom, spacing: 0) {

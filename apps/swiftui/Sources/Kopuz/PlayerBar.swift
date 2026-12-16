@@ -7,7 +7,7 @@ struct PlayerBar: View {
     static let bottomInset: CGFloat = 12
     static var top: Bool { Preferences.shared.config.playerBarPosition == .top }
     static var clearance: CGFloat { height + bottomInset + 14 }
-    @AppStorage("bar.size") private var size = BarSize.normal
+    @WindowSetting("bar.size") private var size = BarSize.normal
     fileprivate static let leadingInset: CGFloat = 13
     /// Keeps the volume slider's end out of the capsule's round end.
     fileprivate static let trailingInset: CGFloat = 24
@@ -120,8 +120,8 @@ private struct BarZones: Layout {
 /// The cover, then the title and its favorite button over the artist.
 private struct NowPlaying: View {
     let compact: Bool
-    @AppStorage("bar.favorite") private var favorite = true
-    @AppStorage("bar.quality") private var quality = false
+    @WindowSetting("bar.favorite") private var favorite = true
+    @WindowSetting("bar.quality") private var quality = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -232,7 +232,7 @@ private struct MovingTitle: View {
 /// The playing song's cover, which opens Now Playing: under the pointer it dims and shows the
 /// expand glyph, as Music's does.
 private struct BarCover: View {
-    @AppStorage("bar.cover") private var cover = 44
+    @WindowSetting("bar.cover") private var cover = 44
     private var size: CGFloat { CGFloat(cover) }
     let track: Track?
     @State private var hovering = false
@@ -319,8 +319,8 @@ private struct SeekRow: View {
 }
 
 struct Transport: View {
-    @AppStorage("bar.shuffle") private var shuffle = true
-    @AppStorage("bar.repeat") private var loop = true
+    @WindowSetting("bar.shuffle") private var shuffle = true
+    @WindowSetting("bar.repeat") private var loop = true
     private var daemon: Daemon { .shared }
     let modes: Bool
 
@@ -365,9 +365,9 @@ struct Transport: View {
 }
 
 private struct Extras: View {
-    @AppStorage("bar.volume") private var showVolume = true
-    @AppStorage("bar.queue") private var showQueue = true
-    @AppStorage("bar.lyrics") private var showLyrics = true
+    @WindowSetting("bar.volume") private var showVolume = true
+    @WindowSetting("bar.queue") private var showQueue = true
+    @WindowSetting("bar.lyrics") private var showLyrics = true
     @Environment(\.openWindow) private var openWindow
     @State private var quick = false
     private var daemon: Daemon { .shared }
@@ -512,7 +512,7 @@ private struct VolumeSlider: View {
 struct PlaybackClock: View {
     let duration: Double
     let position: Double
-    @AppStorage("bar.remaining") private var remaining = false
+    @WindowSetting("bar.remaining") private var remaining = false
 
     var body: some View {
         Button {
@@ -757,7 +757,7 @@ private struct PageToolbar: ViewModifier {
 
 private struct PlayerBarSpacing: ViewModifier {
     let top: Bool
-    @AppStorage("bar.size") private var size = BarSize.normal
+    @WindowSetting("bar.size") private var size = BarSize.normal
 
     @ViewBuilder func body(content: Content) -> some View {
         let inset = PlayerBar.clearance + PlayerBar.height * (size.scale - 1)

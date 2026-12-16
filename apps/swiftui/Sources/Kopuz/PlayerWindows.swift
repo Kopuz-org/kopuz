@@ -332,8 +332,8 @@ private struct MiniPlayer: View {
     private var daemon: Daemon { .shared }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    @AppStorage("mini.frameless") private var frameless = false
-    @AppStorage("mini.hideLibrary") private var hideLibrary = false
+    @WindowSetting("mini.frameless") private var frameless = false
+    @WindowSetting("mini.hideLibrary") private var hideLibrary = false
     @State private var scrub: Double?
 
     var body: some View {

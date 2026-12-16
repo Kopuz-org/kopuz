@@ -1,6 +1,89 @@
 import KopuzProto
 import SwiftUI
 
+/// Live window resizing writes frames to UserDefaults many times a second. Only invalidate
+/// views reading the particular preference that changed, including its control in Settings.
+@MainActor private var windowSettings: [String: AnyObject] = [:]
+
+@MainActor @propertyWrapper
+struct WindowSetting<Value: Equatable> {
+    @Observable fileprivate final class Entry {
+        var value: Value
+        let save: (Value) -> Void
+
+        init(_ value: Value, save: @escaping (Value) -> Void) {
+            self.value = value
+            self.save = save
+        }
+    }
+
+    private let entry: Entry
+
+    private init(_ key: String, load: () -> Value, save: @escaping (Value) -> Void) {
+        if let stored = windowSettings[key] as? Entry {
+            entry = stored
+        } else {
+            entry = Entry(load(), save: save)
+            windowSettings[key] = entry
+        }
+    }
+
+    private init(_ key: String, fallback: Value, read: (UserDefaults) -> Value?) {
+        self.init(key) {
+            let defaults = UserDefaults.standard
+            return defaults.object(forKey: key) == nil ? fallback : read(defaults) ?? fallback
+        } save: { UserDefaults.standard.set($0, forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value == Bool {
+        self.init(key, fallback: fallback) { $0.bool(forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value == Int {
+        self.init(key, fallback: fallback) { $0.integer(forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value == Double {
+        self.init(key, fallback: fallback) { $0.double(forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value == String {
+        self.init(key, fallback: fallback) { $0.string(forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value == Data {
+        self.init(key, fallback: fallback) { $0.data(forKey: key) }
+    }
+
+    init(wrappedValue fallback: Value, _ key: String) where Value: RawRepresentable, Value.RawValue == String {
+        self.init(key) {
+            UserDefaults.standard.string(forKey: key).flatMap { Value(rawValue: $0) } ?? fallback
+        } save: { UserDefaults.standard.set($0.rawValue, forKey: key) }
+    }
+
+    init<Row>(wrappedValue fallback: Value, _ key: String) where Value == TableColumnCustomization<Row> {
+        self.init(key) {
+            guard let data = UserDefaults.standard.data(forKey: key) else { return fallback }
+            return (try? JSONDecoder().decode(Value.self, from: data)) ?? fallback
+        } save: { value in
+            if let data = try? JSONEncoder().encode(value) { UserDefaults.standard.set(data, forKey: key) }
+        }
+    }
+
+    var wrappedValue: Value {
+        get { entry.value }
+        nonmutating set {
+            guard entry.value != newValue else { return }
+            entry.save(newValue)
+            entry.value = newValue
+        }
+    }
+
+    var projectedValue: Binding<Value> {
+        Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
+    }
+}
+
 enum Destination: Hashable {
     /// `library` is the Songs page.
     case home, artists, albums, library, favorites, playlists, discover, radio, genres, stats, downloads, folders

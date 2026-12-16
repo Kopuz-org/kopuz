@@ -51,8 +51,8 @@ struct HomeLayout: Codable, Equatable {
 
 @propertyWrapper @MainActor
 struct HomeArrangement: DynamicProperty {
-    @AppStorage("home.local") private var local = Data()
-    @AppStorage("home.catalog") private var catalog = Data()
+    @WindowSetting("home.local") private var local = Data()
+    @WindowSetting("home.catalog") private var catalog = Data()
     private var usesCatalog: Bool { !Daemon.shared.capabilities.pages.isEmpty }
 
     var wrappedValue: HomeLayout {

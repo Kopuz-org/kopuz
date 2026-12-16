@@ -58,7 +58,7 @@ final class SidebarLayout {
 }
 
 struct SidebarSettings: View {
-    @AppStorage("navigation.start") private var start = "home"
+    @WindowSetting("navigation.start") private var start = "home"
     private var layout: SidebarLayout { .shared }
     private var pins: Pins { .shared }
 

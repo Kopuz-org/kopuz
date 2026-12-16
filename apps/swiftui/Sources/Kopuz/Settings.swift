@@ -272,9 +272,9 @@ struct LockNote: View {
 }
 
 private struct GeneralSettings: View {
-    @AppStorage("albums.list") private var list = false
-    @AppStorage("albums.tile") private var size = 180
-    @AppStorage("library.compact") private var compact = false
+    @WindowSetting("albums.list") private var list = false
+    @WindowSetting("albums.tile") private var size = 180
+    @WindowSetting("library.compact") private var compact = false
     @State private var artwork = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }

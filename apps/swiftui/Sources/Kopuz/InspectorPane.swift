@@ -84,7 +84,7 @@ struct QueuePane: View {
     @State private var following = true
     @State private var error: String?
     @State private var retry = 0
-    @AppStorage("queue.classic") private var classic = false
+    @WindowSetting("queue.classic") private var classic = false
     private var shell: Shell { .shared }
     private var current: UInt32? { daemon.queueIndex }
     private var items: [Kopuz_V1_QueueItem] { contents.items }
@@ -511,7 +511,7 @@ struct LyricsPane: View {
     private var daemon: Daemon { .shared }
     var large = false
     @State private var lyrics: Kopuz_V1_Lyrics?
-    @AppStorage("lyrics.size") private var percent = 100.0
+    @WindowSetting("lyrics.size") private var percent = 100.0
     @State private var failure: String?
     @State private var retry = 0
     @State private var loading = false

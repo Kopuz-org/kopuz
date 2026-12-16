@@ -7,7 +7,7 @@ struct ContentView: View {
     @FocusState private var searchFocused: Bool
     @State private var room = ColumnRoom()
     @State private var columns = NavigationSplitViewVisibility.all
-    @AppStorage("queue.left") private var queueLeft = false
+    @WindowSetting("queue.left") private var queueLeft = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -818,7 +818,7 @@ struct SourceMenu: View {
 
 private struct StatusBanners: View {
     private var daemon: Daemon { .shared }
-    @AppStorage("updates.dismissed") private var dismissed = ""
+    @WindowSetting("updates.dismissed") private var dismissed = ""
 
     var body: some View {
         VStack(spacing: 0) {
