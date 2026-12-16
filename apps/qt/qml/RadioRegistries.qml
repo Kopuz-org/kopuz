@@ -1,113 +1,129 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
 SettingsCard {
     id: card
-    title: qsTr("Radio station lists")
-
     readonly property var registries: Store.config.radioRegistries || []
-    property var pending: ({})
-    property string error: ""
-
-    function edit(op) {
-        Api.call("EditConfig", { edits: [{ radioRegistries: op }] }, report => {
-            if (report.view)
-                Store.configView = report.view
-        })
-    }
-
-    function setPending(url, on) {
-        const next = Object.assign({}, pending)
-        if (on)
-            next[url] = true
-        else
-            delete next[url]
-        pending = next
-    }
-
-    function validate(url, done) {
+    readonly property int active: registries.filter(row => row.enabled).length
+    title: Api.t("radio_registries") + " · " + Api.t("radio_registries_active",{enabled_count:active,total:registries.length})
+    collapsed: true
+    property string pending
+    property string error
+    function apply(entry, on, adding = false) {
+        if (pending || Store.lockFor("radioRegistries")) return
+        pending = entry.url
         error = ""
-        setPending(url, true)
-        Api.call("ValidateRadioRegistry", { url: url }, reply => {
-            card.setPending(url, false)
-            done(reply.stations || 0)
-        }, failure => {
-            card.setPending(url, false)
-            card.error = qsTr("%1 didn't answer as a station list: %2").arg(url).arg(failure.message)
-        })
-    }
-
-    function setEnabled(entry, on) {
-        if (!on) {
-            edit({ put: { url: entry.url, enabled: false, isDefault: !!entry.isDefault } })
-            return
-        }
-        validate(entry.url, stations => {
-            card.edit({ put: { url: entry.url, enabled: true, isDefault: !!entry.isDefault } })
-            Store.raise(qsTr("Using %1 (%2 stations)").arg(entry.url).arg(stations))
-        })
-    }
-
-    function add() {
-        Nav.prompt({
-            title: qsTr("Add a station list"),
-            icon: "radio",
-            placeholder: Api.t("radio_registry_url_placeholder"),
-            confirm: Api.t("add"),
-            input: true,
-            done: text => {
-                const url = text.trim()
-                if (!url)
-                    return
-                card.validate(url, stations => {
-                    if (!card.registries.some(entry => entry.url === url))
-                        card.edit({ put: { url: url, enabled: true, isDefault: false } })
-                    Store.raise(qsTr("Added %1 (%2 stations)").arg(url).arg(stations))
-                })
+        function save(count) {
+            if (!card) return
+            if (adding && !addDialog.opened) {
+                card.pending = ""
+                return
             }
+            if (adding && card.registries.some(row => row.url === entry.url)) {
+                card.pending = ""
+                card.error = Api.t("radio_registry_exists")
+                return
+            }
+            Store.editRegistry(Object.assign({},entry,{enabled:on}), false, ok => {
+                if (!card) return
+                card.pending = ""
+                if (ok && adding) {
+                    addDialog.close()
+                    Store.raise(Api.t("radio_registry_found",{count}))
+                } else if (ok && on) Store.raise(Api.t("radio_registry_enabled",{url:entry.url}))
+            })
+        }
+        if (!on) save(0)
+        else Api.call("ValidateRadioRegistry", {url:entry.url}, reply => save(reply.stations || 0), failure => {
+            if (!card) return
+            card.pending = ""
+            if (adding && !addDialog.opened) return
+            card.error = Api.t(adding ? "radio_registry_import_failed" : "radio_registry_enable_failed",{error:failure.message})
         })
     }
-
+    function add(text) {
+        const url = text.trim()
+        if (!url) error = Api.t("radio_registry_empty_path")
+        else if (registries.some(entry => entry.url === url)) error = Api.t("radio_registry_exists")
+        else apply({url,isDefault:false}, true, true)
+    }
     Repeater {
         model: card.registries
         delegate: SettingRow {
             id: row
             required property var modelData
-            title: modelData.url
-            subtitle: card.pending[modelData.url] ? qsTr("Checking…") : modelData.isDefault ? qsTr("Built in") : ""
+            title: modelData.isDefault ? Api.t("radio_default_registry") : modelData.url
+            subtitle: modelData.isDefault ? modelData.url : ""
+            lockKey: "radioRegistries"
+            disabled: !!card.pending
+            Loading { visible: card.pending === row.modelData.url; size: Theme.navIcon }
             IconButton {
                 visible: !row.modelData.isDefault
                 icon: "delete"
-                size: 32
+                size: Theme.toolbarButton
                 tip: Api.t("remove")
-                onClicked: card.edit({ remove: { url: row.modelData.url } })
+                onClicked: Store.editRegistry(row.modelData,true)
             }
             Switch {
+                label: row.title
                 checked: !!row.modelData.enabled
-                onToggled: value => card.setEnabled(row.modelData, value)
+                onToggled: value => card.apply(row.modelData, value)
             }
         }
     }
-
     AppText {
         Layout.fillWidth: true
-        Layout.leftMargin: 20
-        Layout.rightMargin: 20
-        visible: card.error.length > 0
+        Layout.margins: Theme.spacing.larger
+        visible: !!card.error && !addDialog.visible
         text: card.error
         color: Theme.error
-        font.pixelSize: Theme.font.smaller
         wrapMode: Text.Wrap
     }
-
     SettingRow {
-        title: qsTr("Another list")
-        subtitle: qsTr("A URL or a local path to a registry's index.json.")
+        title: Api.t(card.registries.length ? "add_radio_registry" : "radio_registries_empty")
+        lockKey: "radioRegistries"
+        disabled: !!card.pending
         TextButton {
             kind: "outlined"
             icon: "add"
-            text: qsTr("Add…")
-            onClicked: card.add()
+            text: Api.t("add")
+            onClicked: addDialog.open()
+        }
+        Dialog {
+            id: addDialog
+            objectName: "addRegistry"
+            title: Api.t("add_radio_registry")
+            onClosed: card.error = ""
+            onOpened: {
+                card.error = ""
+                address.text = ""
+                address.focusInput()
+            }
+            TextInputField {
+                id: address
+                Layout.fillWidth: true
+                enabled: !card.pending
+                placeholder: Api.t("radio_registry_url_placeholder")
+                onAccepted: value => card.add(value)
+                onEdited: card.error = ""
+            }
+            AppText {
+                Layout.fillWidth: true
+                visible: !!text
+                text: card.error
+                color: Theme.error
+                wrapMode: Text.Wrap
+            }
+            actions: [
+                TextButton { text: Api.t("cancel"); kind: "text"; onClicked: addDialog.close() },
+                Loading { visible: !!card.pending; size: Theme.navIcon },
+                TextButton {
+                    text: Api.t("add")
+                    disabled: !!card.pending
+                    onClicked: card.add(address.text)
+                }
+            ]
         }
     }
 }

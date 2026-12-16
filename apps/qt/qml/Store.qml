@@ -472,6 +472,31 @@ Item {
         }
     }
 
+    function editRegistry(entry, remove, done = () => {}) {
+        if (remove && entry.isDefault) return
+        const op = remove ? {remove:{url:entry.url}} : {put:entry}
+        function failed(reason) {
+            store.raise(reason, "NOTICE_LEVEL_ERROR")
+            done(false)
+        }
+        Api.call("EditConfig", {edits:[{radioRegistries:op}]}, report => {
+            if (report.view) store.configView = report.view
+            const result = report.outcomes?.[0]
+            if (result?.locked !== undefined || result?.invalid) {
+                failed(result.invalid?.reason || Api.t("error_setting_locked"))
+                return
+            }
+            if (remove) {
+                store.raise(Api.t("radio_registry_removed",{url:entry.url}), "NOTICE_LEVEL_INFO",
+                    {label:Api.t("undo"), timeout:6000, run:() => {
+                        if (!(store.config.radioRegistries || []).some(row => row.url === entry.url))
+                            store.editRegistry(entry,false)
+                    }})
+            }
+            done(true)
+        }, error => failed(error.message))
+    }
+
     function changeFolder(id, folder, adding, complete = () => {}) {
         function failed(error) {
             store.raise(error.message, "NOTICE_LEVEL_ERROR")
