@@ -1,83 +1,128 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
 
-ColumnLayout {
+Controls.Popup {
     id: tray
-    spacing: 8
-
-    readonly property var running: Object.keys(Store.jobs).map(id => Store.jobs[id]).filter(job => !job.automatic && job.kind !== "JOB_KIND_SCAN")
-
-    function title(kind) {
-        switch (kind) {
-        case "JOB_KIND_SCAN": return qsTr("Scanning the library")
-        case "JOB_KIND_LIBRARY_SYNC": return qsTr("Syncing the library")
-        case "JOB_KIND_FAVORITES_SYNC": return qsTr("Syncing favorites")
-        case "JOB_KIND_PLAYLIST_SYNC": return qsTr("Syncing playlists")
-        case "JOB_KIND_DOWNLOAD": return qsTr("Downloading")
-        case "JOB_KIND_URL_DOWNLOAD": return qsTr("Downloading a link")
-        case "JOB_KIND_AUDIO_RIP": return qsTr("Saving audio")
-        default: return qsTr("Working")
-        }
+    objectName: "activityPopup"
+    parent: Controls.Overlay.overlay
+    focus: true
+    margins: Theme.spacing.normal
+    padding: Theme.spacing.larger
+    width: Math.min(Theme.minimumPageWidth * 0.8, (parent?.width || 0) - 2 * margins)
+    height: Math.min(implicitHeight, (parent?.height || 0) - 2 * margins)
+    readonly property var running: Object.values(Store.jobs)
+    readonly property var entries: running.concat(Store.recentJobs)
+    readonly property bool scanning: running.some(job => job.kind === "JOB_KIND_SCAN")
+    function show(anchor) {
+        const point = anchor.mapToItem(parent, anchor.width, anchor.height)
+        x = Math.max(margins, Math.min(point.x - width, parent.width - width - margins))
+        y = Math.max(margins, Math.min(point.y + Theme.unit, parent.height - height - margins))
+        open()
     }
-
-    Repeater {
-        model: tray.running
-        delegate: Rectangle {
-            id: card
-            required property var modelData
-            Layout.preferredWidth: 300
-            implicitHeight: body.implicitHeight + 20
-            radius: Theme.rounding.normal
-            color: Theme.surfaceContainerHigh
-            border.width: 1
-            border.color: Theme.outlineVariant
-
+    onAboutToShow: Nav.openPopups += 1
+    onClosed: Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+    Component.onDestruction: if (visible) Nav.openPopups = Math.max(0, Nav.openPopups - 1)
+    background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
+    contentItem: ColumnLayout {
+        spacing: Theme.spacing.normal
+        ScrollHeader {
+            Layout.fillWidth: true
+            edges: indicator.edges
+            AppText {
+                Layout.fillWidth: true
+                color: Theme.m3onSurface
+                text: Api.t("activity")
+                font.pixelSize: Theme.font.large
+                font.weight: Font.DemiBold
+            }
+        }
+        AppText {
+            visible: !tray.entries.length
+            Layout.fillWidth: true
+            color: Theme.m3onSurfaceVariant
+            text: Api.t("activity_idle")
+        }
+        Flickable {
+            id: scroller
+            visible: !!tray.entries.length
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: rows.implicitHeight
+            contentHeight: rows.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: scroller }
+            Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
             ColumnLayout {
-                id: body
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: 14
-                anchors.rightMargin: 6
-                spacing: 6
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    ColumnLayout {
+                id: rows
+                width: parent.width
+                spacing: Theme.spacing.larger
+                Repeater {
+                    model: tray.visible ? tray.entries.length : 0
+                    delegate: ColumnLayout {
+                        id: job
+                        required property int index
+                        readonly property var modelData: tray.entries[index] || {}
+                        readonly property bool finished: !!modelData.expires
+                        readonly property bool stopping: Store.stopping.has(modelData.id)
                         Layout.fillWidth: true
-                        spacing: 0
-                        AppText {
+                        spacing: Theme.unit
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: tray.title(card.modelData.kind)
-                            color: Theme.m3onSurface
-                            font.pixelSize: Theme.font.normal
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
+                            spacing: Theme.spacing.small
+                            Icon {
+                                visible: job.finished
+                                name: job.modelData.ok ? "check" : "error"
+                                size: Theme.font.normal
+                                color: job.modelData.ok ? Theme.primary : Theme.error
+                            }
+                            AppText {
+                                Layout.fillWidth: true
+                                color: Theme.m3onSurface
+                                font.weight: Font.DemiBold
+                                text: Store.jobName(job.modelData.kind)
+                                elide: Text.ElideRight
+                            }
+                            AppText {
+                                visible: !!job.modelData.automatic
+                                color: Theme.m3onSurfaceVariant
+                                font.pixelSize: Theme.font.small
+                                text: Api.t("job_scheduled")
+                            }
+                            TextButton {
+                                visible: !job.finished
+                                disabled: job.stopping
+                                kind: "text"
+                                textColor: Theme.error
+                                text: Api.t(job.stopping ? "stopping" : "stop")
+                                onClicked: Store.stopJob(job.modelData.id)
+                            }
                         }
                         AppText {
                             Layout.fillWidth: true
-                            readonly property var job: card.modelData
-                            visible: text.length > 0
-                            text: [job.message || job.phase || "", job.total ? (job.current || 0) + " / " + job.total : ""].filter(part => !!part).join("  ·  ")
+                            visible: !!text
+                            text: job.finished ? job.modelData.outcome : [job.modelData.message || job.modelData.phase,
+                                job.modelData.total ? (job.modelData.current || 0) + " / " + job.modelData.total : ""].filter(Boolean).join(" · ")
                             color: Theme.m3onSurfaceVariant
-                            font.pixelSize: Theme.font.small
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
+                        }
+                        LinearProgress {
+                            visible: !job.finished
+                            Layout.fillWidth: true
+                            value: job.modelData.total ? (job.modelData.current || 0) / job.modelData.total : -1
                         }
                     }
-                    IconButton {
-                        icon: "close"
-                        size: 30
-                        tip: Api.t("stop")
-                        onClicked: Store.stopJob(card.modelData.id)
-                    }
-                }
-                LinearProgress {
-                    Layout.fillWidth: true
-                    Layout.rightMargin: 8
-                    value: card.modelData.total ? (card.modelData.current || 0) / card.modelData.total : -1
                 }
             }
+        }
+        Chip {
+            visible: !tray.scanning && !!Store.capabilities.scanFolders
+            Layout.alignment: Qt.AlignRight
+            text: Api.t("rescan_library")
+            icon: "refresh"
+            onClicked: Store.startJob("JOB_KIND_SCAN")
         }
     }
 }

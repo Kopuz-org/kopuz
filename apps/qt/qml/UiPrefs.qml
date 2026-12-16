@@ -46,13 +46,13 @@ QtObject {
     }
 
     readonly property var jobKinds: [
-        { id: "JOB_KIND_SCAN", label: qsTr("Library scan") },
-        { id: "JOB_KIND_LIBRARY_SYNC", label: qsTr("Library sync") },
-        { id: "JOB_KIND_FAVORITES_SYNC", label: qsTr("Favorites sync") },
-        { id: "JOB_KIND_PLAYLIST_SYNC", label: qsTr("Playlist sync") },
-        { id: "JOB_KIND_DOWNLOAD", label: Api.t("downloads") },
-        { id: "JOB_KIND_URL_DOWNLOAD", label: qsTr("Link downloads") },
-        { id: "JOB_KIND_AUDIO_RIP", label: qsTr("Audio extraction") }
+        { id: "JOB_KIND_SCAN", label: Api.t("job_scan") },
+        { id: "JOB_KIND_LIBRARY_SYNC", label: Api.t("job_library_sync") },
+        { id: "JOB_KIND_FAVORITES_SYNC", label: Api.t("job_favorites_sync") },
+        { id: "JOB_KIND_PLAYLIST_SYNC", label: Api.t("job_playlist_sync") },
+        { id: "JOB_KIND_DOWNLOAD", label: Api.t("job_download") },
+        { id: "JOB_KIND_URL_DOWNLOAD", label: Api.t("job_url_download") },
+        { id: "JOB_KIND_AUDIO_RIP", label: Api.t("job_audio_rip") }
     ]
     readonly property bool compact: values.density === "compact" || (values.density === "system" && Desktop.compact)
     readonly property bool table: values.view === "table"

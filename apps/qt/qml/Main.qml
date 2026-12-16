@@ -35,9 +35,8 @@ ApplicationWindow {
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: UiPrefs.playerHeight(width / uiScale)
     readonly property real uiScale: Math.min(width / 760, height / 560, UiPrefs.values.scale / 100)
-    readonly property real floatingInset: Nav.nowPlaying ? 0 : Math.ceil(Math.max(
-        picked.visible ? picked.height + picked.anchors.bottomMargin - bottomInset : 0,
-        jobs.visible && jobs.height > 0 ? jobs.height + jobs.anchors.bottomMargin - bottomInset : 0) / uiScale)
+    readonly property real floatingInset: Nav.nowPlaying || !picked.visible ? 0
+        : Math.ceil((picked.height + picked.anchors.bottomMargin - bottomInset) / uiScale)
     Binding {
         target: Nav
         property: "floatingInset"
@@ -965,16 +964,6 @@ ApplicationWindow {
             window.visibility = saved.visibility
             saved = null
         }
-    }
-
-    JobsTray {
-        id: jobs
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 16
-        anchors.bottomMargin: window.bottomInset + 16
-        z: 15
-        visible: !Nav.nowPlaying && !Nav.mini
     }
 
     SelectionBar {

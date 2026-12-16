@@ -47,21 +47,6 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         PanelToggle {}
-        IconButton {
-            id: bell
-            icon: "notifications"
-            size: 40
-            tip: Store.unreadNotices > 0 ? qsTr("Notifications (%1 new)").arg(Store.unreadNotices) : Api.t("notifications")
-            onClicked: Nav.menu(Nav.noticesMenu(), bell, 0, bell.height + 4)
-            Rectangle {
-                visible: Store.unreadNotices > 0
-                anchors.top: parent.top
-                anchors.right: parent.right
-                width: 8
-                height: 8
-                radius: 4
-                color: Theme.error
-            }
-        }
+        StatusCluster {}
     }
 }

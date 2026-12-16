@@ -57,10 +57,34 @@ Item {
         next.delete(id)
         stopping = next
     }
+    property var recentJobs: []
+    function jobName(kind) {
+        return UiPrefs.jobKinds.find(item => item.id === kind)?.label || Api.t("activity")
+    }
+    function rememberJob(job) {
+        const outcome = job.error?.message || Api.t(job.ok ? "job_done" : "job_stopped")
+        const entry = Object.assign({ outcome, expires: Date.now() + 5000 }, job)
+        recentJobs = recentJobs.filter(item => item.id !== job.id).concat([entry])
+        expireJobs.schedule()
+    }
+    Timer {
+        id: expireJobs
+        function schedule() {
+            if (!store.recentJobs.length) return
+            interval = Math.max(1, store.recentJobs[0].expires - Date.now())
+            restart()
+        }
+        onTriggered: {
+            store.recentJobs = store.recentJobs.filter(item => item.expires > Date.now())
+            schedule()
+        }
+    }
     signal jobFinished(var job)
     readonly property bool offlineReads: offline && !!activeSource && !activeSource.worksOffline
     property var downloads: new Set()
     property var downloading: new Set()
+    property var downloadStatuses: []
+    readonly property var failedDownloads: downloadStatuses.filter(item => item.state === "DOWNLOAD_ITEM_FAILED")
     property int downloadRead: 0
 
     function refreshDownloads() {
@@ -68,6 +92,7 @@ Item {
         if (!capabilities.downloads) {
             downloads = new Set()
             downloading = new Set()
+            downloadStatuses = []
             return
         }
         Api.call("GetDownloads", {}, reply => {
@@ -75,8 +100,9 @@ Item {
                 downloads = new Set(reply.keys || [])
         }, () => {})
         Api.call("GetDownloadStatuses", {}, reply => {
-            if (mine === downloadRead)
-                downloading = new Set((reply.items || []).filter(item => item.state !== "DOWNLOAD_ITEM_FAILED").map(item => item.key))
+            if (mine !== downloadRead) return
+            downloadStatuses = reply.items || []
+            downloading = new Set(downloadStatuses.filter(item => item.state !== "DOWNLOAD_ITEM_FAILED").map(item => item.key))
         }, () => {})
     }
     onCapabilitiesChanged: refreshDownloads()
@@ -237,6 +263,8 @@ Item {
             loadConfig()
         } else if (event.jobProgress) {
             const next = Object.assign({}, jobs)
+            if (event.jobProgress.kind === "JOB_KIND_DOWNLOAD" && !downloadRefresh.running)
+                downloadRefresh.start()
             next[event.jobProgress.id] = event.jobProgress
             jobs = next
         } else if (event.jobFinished) {
@@ -244,13 +272,14 @@ Item {
             delete next[event.jobFinished.id]
             jobs = next
             const job = event.jobFinished
+            rememberJob(job)
             releaseJob(job.id)
             jobFinished(job)
             if (job.kind === "JOB_KIND_DOWNLOAD")
                 refreshDownloads()
             const kind = UiPrefs.jobKinds.find(item => item.id === job.kind)
-            if (kind && !job.automatic)
-                raise(Api.t(job.ok ? "job_finished" : "job_failed", { job: kind.label }),
+            if (kind && (!job.automatic || !job.ok))
+                raise(job.error?.message || Api.t(job.ok ? "job_finished" : "job_failed", { job: kind.label }),
                       job.ok ? "NOTICE_LEVEL_INFO" : "NOTICE_LEVEL_ERROR", null, job.kind)
         } else if (event.notice) {
             const { code, message, level } = event.notice

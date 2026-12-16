@@ -95,32 +95,8 @@ Rectangle {
             tip: qsTr("Listening")
             onClicked: Nav.go("stats")
         }
-        IconButton {
-            visible: !bar.sidebar && !UiPrefs.values.hiddenNav.includes("downloads")
-            icon: "download"
-            size: 32
-            toggle: true
-            checked: Nav.section === "downloads"
-            tip: Api.t("downloads")
-            onClicked: Nav.go("downloads")
-        }
         PanelToggle {}
-        IconButton {
-            id: bell
-            icon: "notifications"
-            size: 32
-            tip: Store.unreadNotices > 0 ? qsTr("Notifications (%1 new)").arg(Store.unreadNotices) : Api.t("notifications")
-            onClicked: Nav.menu(Nav.noticesMenu(), bell, 0, bell.height + 4)
-            Rectangle {
-                visible: Store.unreadNotices > 0
-                anchors.top: parent.top
-                anchors.right: parent.right
-                width: 8
-                height: 8
-                radius: 4
-                color: Theme.error
-            }
-        }
+        StatusCluster {}
         SourceButton {
             visible: Store.config.showSourceToggle !== false
             compact: !railOnly

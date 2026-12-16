@@ -70,7 +70,7 @@ Rectangle {
                 spacing: 2
 
                 Repeater {
-                    model: Nav.visibleDestinations.filter(item => item.id !== "search")
+                    model: Nav.visibleDestinations.filter(item => item.id !== "search" && item.id !== "downloads")
                     delegate: DrawerItem {
                         required property var modelData
                         width: more.width
@@ -82,6 +82,12 @@ Rectangle {
                             : Nav.section === modelData.id
                         onClicked: Nav.destination(modelData.id)
                     }
+                }
+
+                StatusCluster {
+                    visible: !Store.materialTopBar
+                    vertical: !rail.expanded
+                    anchors.horizontalCenter: parent.horizontalCenter
                 }
 
                 Repeater {
