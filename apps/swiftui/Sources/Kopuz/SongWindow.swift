@@ -45,6 +45,28 @@ enum SongField: String, CaseIterable {
     func visible(activity: Bool) -> Bool {
         self == .artist || self == .album || self == .duration || (activity && (self == .plays || self == .genre))
     }
+
+    /// Column IDs in the order the table declares them: title, the optional ones, the heart.
+    static let columnIDs = ["title"] + optionalColumns.map(\.rawValue) + ["favorite"]
+
+    /// The optional columns a table `width` wide leaves out, the first of GPUI's shed order going
+    /// first, so the rest keep a readable width instead of the table scrolling sideways.
+    static func shed(_ shown: [Self], width: CGFloat) -> Set<Self> {
+        let order: [Self] = [.genre, .format, .sampleRate, .depth, .bitrate, .plays, .rating, .album, .artist]
+        func floor(_ field: Self) -> CGFloat { field == .artist || field == .album ? 150 : field == .genre ? 120 : 70 }
+        var kept = shown
+        var dropped = Set<Self>()
+        for field in order {
+            // Title and its lead cell, the heart, and a gap per column.
+            let needed = 200 + 24 + kept.reduce(0) { $0 + floor($1) } + CGFloat(kept.count + 2) * 12
+            if needed <= width { break }
+            if let index = kept.firstIndex(of: field) {
+                kept.remove(at: index)
+                dropped.insert(field)
+            }
+        }
+        return dropped
+    }
 }
 
 /// AppKit writes the current widths back through columnCustomization as the table
@@ -92,6 +114,36 @@ final class SongColumns {
             guard !Task.isCancelled, let data = try? JSONEncoder().encode(next) else { return }
             UserDefaults.standard.set(data, forKey: key)
         }
+    }
+
+    // TableColumnCustomization keeps the order a header drag leaves but has no API to read or
+    // set it. Its Codable form carries it as `columnOrder`, a list of explicit column IDs.
+    func order(_ standard: [String]) -> [String] {
+        access(keyPath: \.value)
+        guard let data = try? JSONEncoder().encode(current),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let saved = object["columnOrder"] as? [[String: Any]] else { return standard }
+        let ids = saved.compactMap { (($0["base"] as? [String: Any])?["explicit"] as? [String: Any])?["_0"] as? String }
+        return ids.filter(standard.contains) + standard.filter { !ids.contains($0) }
+    }
+
+    /// Put `id` on the other side of its neighbour among the `shown` columns, as GPUI's
+    /// Move Column Left and Right do.
+    func move(_ id: String, left: Bool, shown: [String], standard: [String]) {
+        var all = order(standard)
+        let visible = all.filter(shown.contains)
+        guard let at = visible.firstIndex(of: id) else { return }
+        let side = left ? at - 1 : at + 1
+        guard visible.indices.contains(side) else { return }
+        all.removeAll { $0 == id }
+        guard let neighbour = all.firstIndex(of: visible[side]) else { return }
+        all.insert(id, at: left ? neighbour : neighbour + 1)
+        guard let data = try? JSONEncoder().encode(current),
+              var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        object["columnOrder"] = all.map { ["base": ["explicit": ["_0": $0]]] }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: object),
+              let next = try? JSONDecoder().decode(Value.self, from: encoded) else { return }
+        value = next
     }
 }
 

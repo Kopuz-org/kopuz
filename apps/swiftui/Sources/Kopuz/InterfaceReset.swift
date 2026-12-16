@@ -54,7 +54,7 @@ enum InterfaceGroup: String, CaseIterable {
                 flag("artists.similar", true)
             case .navigation:
                 WindowSetting(wrappedValue: "home", "navigation.start").wrappedValue = "home"
-                sidebar.pageWidth = 0
+                sidebar.pageWidth = 1400
                 edits.append(.showSourceToggle(true))
             case .sidebar:
                 sidebar.order = []
@@ -79,7 +79,7 @@ enum InterfaceGroup: String, CaseIterable {
                     WindowSetting(wrappedValue: GridOrder.title, facet + ".order").wrappedValue = .title
                     number(facet + ".tile", 180)
                 }
-                flag("library.compact", false)
+                for scope in ["songs", "favorites", "listening"] { flag(scope + ".compact", false) }
                 edits.append(.showRowImages(true))
             case .notifications:
                 flag("notifications.hideErrors", false)

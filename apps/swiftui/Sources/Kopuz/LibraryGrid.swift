@@ -165,8 +165,7 @@ struct LibraryGridPage: View {
     @State private var selection = RowSelection()
     @State private var gridColumns = 4
     @State private var compactControls = true
-    @State private var typed = ""
-    @State private var lastTyped = ContinuousClock.now
+    @State private var typeAhead = GridCursor()
     @FocusState private var focused: Bool
 
     init(_ facet: GridFacet, folderID: String? = nil) {
@@ -207,7 +206,7 @@ struct LibraryGridPage: View {
                     .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
                 if let error {
                     ContentUnavailableView {
-                        Label(fluent("mac_couldn_t_load_library"), systemImage: "exclamationmark.triangle")
+                        Label(fluent("library_read_failed"), systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let cards {
@@ -288,7 +287,7 @@ struct LibraryGridPage: View {
                 }
             }
             if folderID == nil {
-                LibraryRefresh(playlists: facet == .playlists)
+                LibraryRefresh(playlists: facet == .playlists, total: cards?.count ?? 0)
                 if !compactControls {
                     sortPicker.labelsHidden().fixedSize()
                     Button(descending ? fluent("sort_descending") : fluent("sort_ascending"), systemImage: descending ? "arrow.down" : "arrow.up") {
@@ -428,8 +427,7 @@ struct LibraryGridPage: View {
         case .escape where !selection.picked.isEmpty: selection.clear()
         case .return where cards.indices.contains(cursor): activate(cards[cursor], index: cursor, flags: [])
         case .upArrow, .downArrow, .leftArrow, .rightArrow:
-            let step = key.key == .upArrow ? -columns : key.key == .downArrow ? columns : key.key == .leftArrow ? -1 : 1
-            let index = selection.cursor == nil ? 0 : min(max(0, cursor + step), cards.count - 1)
+            let index = GridCursor.move(selection.cursor, key: key.key, columns: columns, count: cards.count)
             if key.modifiers.contains(.shift) {
                 if selection.picked.isEmpty { selection.pick(cursor, extending: false) }
                 selection.pick(index, extending: true)
@@ -437,11 +435,7 @@ struct LibraryGridPage: View {
             jump(index, proxy: proxy)
         default:
             guard key.characters.count == 1, key.characters.first?.isLetter == true else { return .ignored }
-            let now = ContinuousClock.now
-            if lastTyped.duration(to: now) > .milliseconds(900) { typed = "" }
-            lastTyped = now
-            typed += key.characters.lowercased()
-            if let index = cards.firstIndex(where: { $0.title.lowercased().hasPrefix(typed) }) { jump(index, proxy: proxy) }
+            if let index = typeAhead.type(key.characters, in: cards.map(\.title)) { jump(index, proxy: proxy) }
         }
         return .handled
     }
@@ -523,6 +517,26 @@ struct LibraryGridPage: View {
                 updatePlaylists()
             }
         } catch { if !Task.isCancelled { self.error = Daemon.describe(error) } }
+    }
+}
+
+/// A grid's keyboard cursor: arrows move a tile or a row, and letters typed within 900 ms of
+/// each other jump to the first title starting with them.
+struct GridCursor {
+    private var typed = ""
+    private var last = ContinuousClock.now
+
+    static func move(_ cursor: Int?, key: KeyEquivalent, columns: Int, count: Int) -> Int {
+        guard let cursor else { return 0 }
+        let step = key == .upArrow ? -columns : key == .downArrow ? columns : key == .leftArrow ? -1 : 1
+        return min(max(0, cursor + step), count - 1)
+    }
+
+    mutating func type(_ characters: String, in titles: [String], now: ContinuousClock.Instant = .now) -> Int? {
+        if last.duration(to: now) > .milliseconds(900) { typed = "" }
+        last = now
+        typed += characters.lowercased()
+        return titles.firstIndex { $0.lowercased().hasPrefix(typed) }
     }
 }
 

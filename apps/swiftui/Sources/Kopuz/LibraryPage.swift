@@ -89,7 +89,7 @@ struct SongsTable: View {
     @WindowSetting private var field: SongField
     @WindowSetting private var descending: Bool
     @WindowSetting private var group: String
-    @WindowSetting("library.compact") private var compact = false
+    @WindowSetting private var compact: Bool
     private var images: Bool { Preferences.shared.window.showRowImages }
     @State private var standaloneFilter = LibraryFilter()
     private var filterBinding: Binding<LibraryFilter> {
@@ -102,6 +102,7 @@ struct SongsTable: View {
     @State private var retry = 0
     @State private var loading = Set<Int>()
     @State private var narrow = false
+    @State private var shed = Set<SongField>()
 
     init(_ scope: Scope = .songs) {
         self.scope = scope
@@ -110,6 +111,7 @@ struct SongsTable: View {
         _field = WindowSetting(wrappedValue: scope == .favorites ? .liked : scope == .listening ? .plays : .added, "\(key).sort")
         _descending = WindowSetting(wrappedValue: scope != .favorites, "\(key).descending")
         _group = WindowSetting(wrappedValue: "", "\(key).group")
+        _compact = WindowSetting(wrappedValue: false, "\(key).compact")
     }
 
     private var order: SongOrder { SongOrder(field: field, order: descending ? .reverse : .forward) }
@@ -153,7 +155,7 @@ struct SongsTable: View {
             controls
             if let error {
                 ContentUnavailableView {
-                    Label(fluent("mac_couldn_t_load_songs"), systemImage: "exclamationmark.triangle")
+                    Label(fluent("library_read_failed"), systemImage: "exclamationmark.triangle")
                 } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let window {
@@ -169,6 +171,9 @@ struct SongsTable: View {
             }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { narrow = $0 }
+        .onGeometryChange(for: Set<SongField>.self) { [shown = SongField.optionalColumns.filter(visible)] proxy in
+            SongField.shed(shown, width: proxy.size.width)
+        } action: { shed = $0 }
         .task(id: request) { await load(request) }
     }
 
@@ -179,7 +184,7 @@ struct SongsTable: View {
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if !activity { LibraryRefresh(favorites: favorites) }
+            if !activity { LibraryRefresh(favorites: favorites, total: window?.total ?? 0) }
             if favorites, daemon.capabilities.hasFavoritesPlaylist {
                 Button(fluent("mac_start_station"), systemImage: "dot.radiowaves.left.and.right") {
                     daemon.play(.playlistRadio(daemon.capabilities.favoritesPlaylist))
@@ -216,6 +221,7 @@ struct SongsTable: View {
                     }))
                 }
                 Button(fluent("mac_reset_columns")) { columns.value = .init() }
+                if !narrow { moveEntries }
             }
             .fixedSize().labelStyle(.iconOnly)
             if let window, window.total > 0 {
@@ -224,6 +230,28 @@ struct SongsTable: View {
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 6)
+    }
+
+    /// The header's Move Column Left and Right, for every shown column with a neighbour that way.
+    @ViewBuilder private var moveEntries: some View {
+        let shown = ["title"] + SongField.optionalColumns.filter { visible($0) && !shed.contains($0) }.map(\.rawValue)
+        let ordered = columns.order(SongField.columnIDs).filter(shown.contains)
+        if ordered.count > 1 {
+            Divider()
+            ForEach(Array(ordered.enumerated()), id: \.element) { index, id in
+                let name = id == "title" ? fluent("title") : SongField(rawValue: id)?.displayName ?? id
+                if index > 0 {
+                    Button(fluent("column_move_left", ["column": name])) {
+                        columns.move(id, left: true, shown: shown, standard: SongField.columnIDs)
+                    }
+                }
+                if index < ordered.count - 1 {
+                    Button(fluent("column_move_right", ["column": name])) {
+                        columns.move(id, left: false, shown: shown, standard: SongField.columnIDs)
+                    }
+                }
+            }
+        }
     }
 
     private func target(_ window: SongWindow) -> PlayTarget {
@@ -248,6 +276,7 @@ struct SongsTable: View {
         let narrow = narrow
         let covers = images && !compact
         let selected = selection
+        let fitted = SongField.optionalColumns.filter { !shed.contains($0) }
         return Table(of: LibrarySong.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columns.binding) {
             TableColumn(fluent("title"), sortUsing: SongOrder(field: .title)) { song in
                 if song.track.key.isEmpty {
@@ -263,7 +292,7 @@ struct SongsTable: View {
             .customizationID("title")
             .disabledCustomizationBehavior(.visibility)
             if !narrow {
-                TableColumnForEach(SongField.optionalColumns, id: \.self) { column in
+                TableColumnForEach(fitted, id: \.self) { column in
                     TableColumn(Text(column.displayName), sortUsing: SongOrder(field: column)) { song in
                         SongValue(song: song, field: column)
                     }

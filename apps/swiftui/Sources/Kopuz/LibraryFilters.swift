@@ -203,6 +203,8 @@ struct LibraryFilterBar: View {
 struct LibraryRefresh: View {
     var favorites = false
     var playlists = false
+    /// What the page lists, which a finished favorites or playlist sync reports as brought in.
+    var total = 0
     private var daemon: Daemon { .shared }
 
     private var kind: Kopuz_V1_JobKind? {
@@ -219,6 +221,10 @@ struct LibraryRefresh: View {
                 JobProgressView(job: job).frame(maxWidth: 200)
             }
             let syncing = daemon.jobs.values.contains { $0.kind == kind }
+            if (favorites || playlists) && !syncing && total > 0 {
+                Label("\(kind.title) · \(total)", systemImage: "checkmark")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
             if favorites || playlists || !syncing {
                 Button(fluent("refresh"), systemImage: "arrow.clockwise") { daemon.startJob(kind) }
                     .disabled(syncing)
@@ -242,50 +248,84 @@ struct EmptyLibrary: View {
         message.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // The same choice, in the same order, as GPUI's library states.
     @ViewBuilder private var message: some View {
         let source = daemon.activeSource
+        let anonymous = source?.anonymous == true
+        let signedOut = source.map { !$0.authenticated && !$0.anonymous } ?? false
         if filter.narrowed {
-            ContentUnavailableView {
-                Label(fluent("mac_no_matches"), systemImage: "magnifyingglass")
-            } actions: {
-                Button(fluent("mac_clear_filters")) { filter = .init() }
+            if favorites, filter == LibraryFilter(search: filter.search) {
+                ContentUnavailableView {
+                    Label(fluent("no_results_found", ["query": filter.search]), systemImage: "magnifyingglass")
+                } actions: {
+                    Button(fluent("clear")) { filter = .init() }
+                }
+            } else {
+                ContentUnavailableView {
+                    Label(fluent("library_no_matches"), systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text(fluent("library_no_matches_detail"))
+                } actions: {
+                    Button(fluent("clear")) { filter = .init() }
+                }
             }
         } else if daemon.network.offlineMode != .off {
             ContentUnavailableView {
-                Label(fluent("mac_no_downloaded_songs"), systemImage: "wifi.slash")
+                Label(fluent("library_empty_offline"), systemImage: "icloud.slash")
+            } description: {
+                Text(fluent("library_empty_offline_detail"))
             } actions: {
                 Button(Strings.label("offline_mode_turn_off", "Turn Off Offline Mode")) { daemon.setOffline(false) }
                     .disabled(daemon.network.internetDown)
             }
-        } else if source?.anonymous == true && (favorites || playlists) {
-            ContentUnavailableView(favorites ? fluent("mac_sign_in_to_see_favorites") : fluent("mac_sign_in_to_see_playlists"), systemImage: "person.crop.circle")
-        } else if let source, !source.authenticated || source.anonymous {
+        } else if anonymous && (favorites || playlists) {
+            ContentUnavailableView(fluent(favorites ? "source_anon_favorites" : "source_anon_playlists"),
+                                   systemImage: favorites ? "heart" : "music.note.list")
+        } else if let source, signedOut || anonymous {
             ContentUnavailableView {
-                Label(fluent("mac_sign_in_to_arg1", ["v1": source.name]), systemImage: "person.crop.circle")
+                Label(fluent("library_empty_signed_out"), systemImage: "person.crop.circle")
+            } description: {
+                Text(source.name)
             } actions: {
-                Button(Strings.label("hub_sign_in", "Sign In") + "…", action: sources)
+                Button(Strings.label("library_sign_in", "Sign In") + "…", action: sources)
             }
         } else if favorites {
-            ContentUnavailableView(fluent("mac_no_favorites"), systemImage: "heart", description: Text(fluent("mac_click_the_heart_on_a_song_to_add_it_here")))
+            ContentUnavailableView(fluent("no_favorites"), systemImage: "heart", description: Text(fluent("heart_track_to_add")))
         } else if playlists {
             ContentUnavailableView {
-                Label(fluent("mac_no_playlists"), systemImage: "music.note.list")
+                Label(fluent("no_playlists_found"), systemImage: "music.note.list")
             } actions: {
                 if daemon.capabilities.playlists != .none {
-                    Button(fluent("mac_new_playlist") + "…") { Shell.shared.prompt = .newPlaylist([]) }
+                    Button(Strings.label("add_playlist", "Add Playlist") + "…") { Shell.shared.prompt = .newPlaylist([]) }
                 }
             }
-        } else {
+        } else if daemon.capabilities.scanFolders && !daemon.musicFolders.isEmpty {
             ContentUnavailableView {
-                Label(fluent("mac_no_music"), systemImage: "music.note")
+                Label(fluent("no_tracks_in_library"), systemImage: "folder")
             } actions: {
-                if daemon.capabilities.scanFolders, daemon.musicFolders.isEmpty {
-                    Button(fluent("add_folder") + "…", action: sources)
-                } else {
-                    LibraryRefresh().labelStyle(.titleAndIcon)
-                }
+                Button(fluent("rescan_library")) { daemon.startJob(.scan) }
+                    .disabled(daemon.jobs.values.contains { $0.kind == .scan })
+            }
+        } else if daemon.capabilities.scanFolders {
+            ContentUnavailableView {
+                Label(fluent("library_empty_no_folder"), systemImage: "folder")
+            } description: {
+                Text(fluent("library_empty_no_folder_detail"))
+            } actions: {
+                Button(Strings.label("library_add_folder", "Add a Music Folder") + "…", action: sources)
+            }
+        } else if daemon.capabilities.sync {
+            ContentUnavailableView {
+                Label(fluent("library_empty_not_synced"), systemImage: "arrow.clockwise")
+            } description: {
+                Text(fluent("library_empty_not_synced_detail"))
+            } actions: {
+                Button(fluent("refresh_music_library")) { daemon.startJob(.librarySync) }
+                    .disabled(daemon.jobs.values.contains { $0.kind == .librarySync })
             }
             .task(id: source?.id) { daemon.syncOnce(.librarySync) }
+        } else {
+            ContentUnavailableView(fluent("no_tracks_found"), systemImage: "music.note")
         }
     }
 

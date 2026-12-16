@@ -254,7 +254,7 @@ struct LockNote: View {
 private struct GeneralSettings: View {
     @WindowSetting("albums.list") private var list = false
     @WindowSetting("albums.tile") private var size = 180
-    @WindowSetting("library.compact") private var compact = false
+    @WindowSetting("songs.compact") private var compact = false
     @State private var artwork = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
@@ -282,7 +282,11 @@ private struct GeneralSettings: View {
                     }
                 }))
                 .settingTarget("grid")
-                Picker(fluent("mac_song_density"), selection: $compact) {
+                Picker(fluent("mac_song_density"), selection: Binding(get: { compact }, set: { value in
+                    for scope in ["songs", "favorites", "listening"] {
+                        WindowSetting(wrappedValue: false, "\(scope).compact").wrappedValue = value
+                    }
+                })) {
                     Text(fluent("library_density_comfortable")).tag(false)
                     Text(fluent("library_density_compact")).tag(true)
                 }
