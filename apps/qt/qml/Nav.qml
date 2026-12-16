@@ -458,7 +458,7 @@ QtObject {
         if ((track.credits || []).some(credit => credit.key))
             entries.push({ label: qsTr("Go to Artist"), icon: "person", action: () => nav.openArtistOf(track) })
         const more = []
-        more.push({ label: Store.capabilities.editTags ? qsTr("Edit Info…") : qsTr("Song Info"), icon: Store.capabilities.editTags ? "edit" : "info", action: () => nav.editRequested(track) })
+        more.push({ label: Api.t("view_metadata"), icon: "info", action: () => nav.editRequested(track) })
         if (Store.capabilities.downloads) {
             if (track.offline || Store.downloads.has(track.key))
                 more.push({ label: Api.t("remove_download"), icon: "delete", action: () => Api.call("RemoveDownload", { key: track.key }) })
@@ -502,7 +502,7 @@ QtObject {
         if (Store.capabilities.editTags)
             more.push({ label: qsTr("Edit Info…"), icon: "edit", action: () => nav.albumTracks(album, tracks => nav.batchEditRequested(tracks)) })
         if (Store.capabilities.editTags)
-            more.push({ label: qsTr("Change Cover…"), icon: "edit", action: () => nav.pickArtwork({ album: album.id }) }, { label: qsTr("Remove Cover"), icon: "remove", action: () => nav.removeArtwork({ album: album.id }) })
+            more.push({ label: qsTr("Change Cover…"), icon: "edit", action: () => nav.pickArtwork({ album: album.id }) }, { label: Api.t("remove_cover"), icon: "remove", action: () => nav.removeArtwork({ album: album.id }) })
         if (Store.capabilities.editTags)
             more.push({ label: qsTr("Delete…"), icon: "delete", destructive: true, submenu: !!Store.capabilities.deleteFromDisk, action: () => nav.deleteAlbum(album) })
         if (more.length > 0)
@@ -897,7 +897,7 @@ QtObject {
 
     function pickArtwork(target) {
         fileRequested({
-            title: qsTr("Pick an image"), nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp)")],
+            title: Api.t("choose_image"), nameFilters: [qsTr("Images (*.jpg *.jpeg *.png *.webp *.gif *.avif *.bmp)")],
             done: path => {
                 const bytes = Daemon.readBase64(path)
                 if (!bytes) {
@@ -905,14 +905,16 @@ QtObject {
                     return
                 }
                 const ext = (path.split(".").pop() || "").toLowerCase()
-                const type = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"
+                const type = ["png","webp","gif","avif","bmp"].includes(ext) ? "image/" + ext : "image/jpeg"
                 Api.call("UploadArtwork", { target: target, contentType: type, bytes: bytes }, () => Store.raise(qsTr("Picture changed")))
             }
         })
     }
 
     function removeArtwork(target) {
-        Api.call("RemoveArtwork", target, () => Store.raise(qsTr("Picture removed")))
+        prompt({ title: Api.t("remove_cover"), text: Api.t("remove_cover_body"),
+            icon:"delete", destructive:true, confirm:Api.t("remove_cover"),
+            done: () => Api.call("RemoveArtwork", target, () => Store.raise(qsTr("Picture removed"))) })
     }
 
     function goPage(id, title) {

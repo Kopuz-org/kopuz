@@ -135,7 +135,9 @@ ApplicationWindow {
         function onTrackChanged() {
             if (!Store.track)
                 return
-            if (window.opening === "artist")
+            if (window.opening === "metadata")
+                Nav.editRequested(Store.track)
+            else if (window.opening === "artist")
                 Nav.openArtistOf(Store.track)
             else
                 Nav.openAlbum(Store.track.albumId, Store.track.album)
@@ -196,7 +198,7 @@ ApplicationWindow {
                 Nav.pane = part
             else if (sectionPages[part])
                 Nav.section = part
-            else if (part === "artist" || part === "album")
+            else if (part === "artist" || part === "album" || part === "metadata")
                 window.opening = part
             else if (part.startsWith("genre:"))
                 Qt.callLater(() => Nav.open("GenrePage", { genre: part.slice(6) }))

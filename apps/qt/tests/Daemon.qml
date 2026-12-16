@@ -32,6 +32,7 @@ QtObject {
     property string trayMenu: ""
     function updateTray(json) { trayMenu = json; return !!json }
     function t(key, args) { return key }
+    function readBase64(path) { return path === "/missing.png" ? "" : "aQ==" }
     function exportImage(bytes, path) { return true }
     function setLanguage(language) {}
     function languages() { return '[["en","English"]]' }
