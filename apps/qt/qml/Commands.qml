@@ -44,7 +44,7 @@ QtObject {
         { id: "nav.forward", group: qsTr("Go"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
         { id: "nav.home", group: qsTr("Go"), label: Api.t("home"), icon: "home", keys: ["Ctrl+1"], run: () => Nav.go("home") },
         { id: "nav.library", group: qsTr("Go"), label: Api.t("library"), icon: "library", keys: ["Ctrl+2"], run: () => Nav.go("library") },
-        { id: "nav.discover", group: qsTr("Go"), label: Api.t("discover"), icon: "explore", keys: ["Ctrl+3"], when: () => !!Store.capabilities.discover, run: () => Nav.go("discover") },
+        { id: "nav.discover", group: qsTr("Go"), label: Api.t("discover"), icon: "explore", keys: ["Ctrl+3"], when: () => Store.canDiscover, run: () => Nav.go("discover") },
         { id: "nav.radio", group: qsTr("Go"), label: Api.t("radio"), icon: "radio", keys: ["Ctrl+4"], run: () => Nav.go("radio") },
         { id: "nav.stats", group: qsTr("Go"), label: qsTr("Listening Stats"), icon: "stats", keys: ["Ctrl+5"], run: () => Nav.go("stats") },
         { id: "nav.downloads", group: qsTr("Go"), label: Api.t("downloads"), icon: "download", keys: ["Ctrl+6"], run: () => Nav.go("downloads") },

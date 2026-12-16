@@ -26,6 +26,8 @@ Item {
     property var sources: []
     property var activeSource: null
     property var capabilities: ({})
+    readonly property bool canDiscover: !!capabilities.discover || !!capabilities.completePlayHistory
+        || (capabilities.pages || []).some(page => page.landing)
     property var playlists: []
     property var favorites: ({})
     property var generations: ({})

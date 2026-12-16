@@ -84,7 +84,7 @@ QtObject {
         { id: "favorites", icon: "favorite", label: Api.t("favorites") }
     ], UiPrefs.values.navOrder)
     readonly property var visibleDestinations: destinations.filter(item =>
-        !UiPrefs.values.hiddenNav.includes(item.id) && (item.id !== "discover" || Store.capabilities.discover))
+        !UiPrefs.values.hiddenNav.includes(item.id) && (item.id !== "discover" || Store.canDiscover))
 
     function destination(id) {
         if (id === "favorites" || id === "playlists") {

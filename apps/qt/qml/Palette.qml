@@ -64,7 +64,7 @@ Popup {
 
     readonly property var places: [
         { label: Api.t("home"), icon: "home", go: () => Nav.go("home") },
-        { label: Api.t("discover"), icon: "explore", go: () => Nav.go("discover"), when: () => !!Store.capabilities.discover },
+        { label: Api.t("discover"), icon: "explore", go: () => Nav.go("discover"), when: () => Store.canDiscover },
         { label: Api.t("search"), icon: "search", go: () => Nav.go("search") },
         { label: Api.t("search_filter_songs"), icon: "note", go: () => box.library("songs") },
         { label: Api.t("favorites"), icon: "favorite", go: () => box.library("favorites") },

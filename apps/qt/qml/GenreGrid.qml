@@ -53,45 +53,10 @@ GridView {
         required property string modelData
         width: grid.cellWidth
         height: grid.cellHeight
-        Rectangle {
-            id: card
+        GenreCard {
             anchors.fill: parent
-            anchors.margins: 6
-            radius: area.pressed ? Theme.rounding.normal : Theme.rounding.large
-            color: GenreColors.of(cell.modelData)
-            Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
-            AppText {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 16
-                text: cell.modelData
-                color: "white"
-                font.pixelSize: Theme.font.title
-                font.weight: Font.Bold
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-            }
-            StateLayer {
-                id: area
-                radius: card.radius
-                color: "white"
-                label: cell.modelData
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onActivated: Nav.open("GenrePage", { genre: cell.modelData })
-                onMenuRequested: (x, y) => Nav.menu([
-                    { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
-                    { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
-                ], card, x, y)
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton)
-                        Nav.menu([
-                            { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: cell.modelData } }) },
-                            { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: cell.modelData } }, null, true) }
-                        ], card, mouse.x, mouse.y)
-                }
-            }
+            anchors.margins: Theme.unit
+            genre: cell.modelData
         }
     }
 
