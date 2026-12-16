@@ -24,6 +24,10 @@ public sealed class LyricLineView : StackPanel
         Children.Add(_text);
         Children.Add(_romanized);
         DataContextChanged += (_, args) => Bind(args.NewValue as LyricItem);
+        // Brushes are resolved once per paint, so a theme or palette change repaints with the new ones.
+        Loaded += (_, _) => global::Kopuz.Theme.Changed += Paint;
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= Paint;
+        ActualThemeChanged += (_, _) => Paint();
     }
 
     private void Bind(LyricItem? item)
@@ -64,11 +68,13 @@ public sealed class LyricLineView : StackPanel
     private void Paint()
     {
         if (_item is null) return;
-        var lit = global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
-        var dim = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush");
+        // The now-playing view is dark whatever the window is, so resolve for this element's own theme.
+        var dark = ActualTheme == ElementTheme.Dark;
+        var lit = global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush", dark);
+        var dim = global::Kopuz.Theme.Brush("TextFillColorTertiaryBrush", dark);
         var baseOpacity = _item.Line.Background ? .75 : 1;
         Opacity = (_item.Current ? 1 : _item.Past ? .45 : .6) * baseOpacity;
-        _romanized.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
+        _romanized.Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush", dark);
         if (_item.Interlude && _item.Current && _item.End is { } end && end > _item.Line.StartMs)
         {
             var share = Math.Clamp((double)(_item.Position - (long)_item.Line.StartMs) / (end - _item.Line.StartMs), 0, 1);

@@ -36,8 +36,13 @@ public sealed class TileRowView : Grid
         Children.Add(text);
         Children.Add(_play);
         PointerEntered += (_, _) => _play.Opacity = 1;
-        PointerExited += (_, _) => _play.Opacity = 0;
+        // A keyboard user tabbing onto Play must see what Space will press.
+        PointerExited += (_, _) => _play.Opacity = _play.FocusState == FocusState.Keyboard ? 1 : 0;
+        _play.GotFocus += (_, _) => { if (_play.FocusState == FocusState.Keyboard) _play.Opacity = 1; };
+        _play.LostFocus += (_, _) => _play.Opacity = 0;
         DataContextChanged += (_, _) => Apply();
+        Loaded += (_, _) => global::Kopuz.Theme.Changed += Apply;
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= Apply;
         ContextRequested += OnContextRequested;
     }
 

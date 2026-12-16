@@ -188,9 +188,14 @@ public sealed partial class SidePanel : UserControl
     private void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
         if (args.Items.FirstOrDefault() is not TrackItem item || item.QueuePosition is not uint from) return;
-        var to = _queue.Items.IndexOf(item);
-        if (to < 0 || to == from) return;
-        Edit(new QueueEditRequest { Move = new QueueEditRequest.Types.Move { From = from, To = (uint)to } });
+        var rows = _queue.Items.OfType<TrackItem>().Where(row => row.QueuePosition is not null).ToList();
+        // The daemon's positions in order; a row's slot in this list is where it now sits in the queue.
+        var positions = rows.Select(row => row.QueuePosition!.Value).Order().ToList();
+        var index = rows.IndexOf(item);
+        if (index < 0 || positions[index] == from) return;
+        Edit(new QueueEditRequest { Move = new QueueEditRequest.Types.Move { From = from, To = positions[index] } });
+        // Rows keep their pre-drag positions until the next snapshot; renumber so an edit before it hits the right row.
+        for (var slot = 0; slot < rows.Count; slot++) rows[slot].QueuePosition = positions[slot];
     }
 
     private void OnShuffleUpcoming(object sender, RoutedEventArgs args) =>

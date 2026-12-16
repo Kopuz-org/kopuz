@@ -53,6 +53,7 @@ public sealed partial class SourcesPage : KopuzPage
         var sources = await Session.Daemon.Api.GetSourcesAsync(new GetSourcesRequest(), cancellationToken: token);
         token.ThrowIfCancellationRequested();
         _list.Children.Clear();
+        _reportBlocks.Clear();
         foreach (var source in sources.Sources.OrderByDescending(source => source.Active)) _list.Children.Add(Card(source));
         _state.Content = sources.Sources.Count == 0
             ? Message("", "No music sources yet", "Add a folder of music on this PC, or connect a service you use.")
@@ -88,9 +89,9 @@ public sealed partial class SourcesPage : KopuzPage
             Text = Format.Join(service, status, source.HasDetail ? source.Detail : null),
             Style = (Style)Application.Current.Resources["Secondary"], TextWrapping = TextWrapping.Wrap,
         };
-        var report = new TextBlock { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         if (source.Capabilities?.StorageQuota == true && source.Authenticated) _ = ShowQuotaAsync(source, detail);
-        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { name, detail, report } };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
+            Children = { name, detail, ReportBlock(source.Id, Operation.Test), ReportBlock(source.Id, Operation.Upload) } };
 
         var commands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (!source.Active)
@@ -110,9 +111,9 @@ public sealed partial class SourcesPage : KopuzPage
         AutomationProperties(more, "More options");
         var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         if (source.Settings.Count > 0) Actions.Add(menu, "Settings…", "", () => _ = ConfigureAsync(source));
-        Actions.Add(menu, "Test connection", "", () => _ = TestAsync(source, report));
+        Actions.Add(menu, "Test connection", "", () => _ = TestAsync(source));
         if (source.Capabilities?.Accounts == true && source.Authenticated) Actions.Add(menu, "Switch account…", "\uE748", () => _ = SwitchAccountAsync(source));
-        if (source.Capabilities?.Uploads == true && source.Authenticated) Actions.Add(menu, "Upload songs…", "\uE898", () => _ = UploadAsync(source, report));
+        if (source.Capabilities?.Uploads == true && source.Authenticated) Actions.Add(menu, "Upload songs…", "\uE898", () => _ = UploadAsync(source));
         if (source.Authenticated && signIn is SignInKind.Password or SignInKind.Browser)
             Actions.Add(menu, "Sign in again…", "", () => _ = SignInAsync(source, signIn));
         if (!source.Permanent)
@@ -179,65 +180,81 @@ public sealed partial class SourcesPage : KopuzPage
         }
     }
 
-    /// <summary>Streams picked audio files to the source in chunks, one call per file.</summary>
-    private static async Task UploadAsync(SourceInfo source, TextBlock report)
+    /// <summary>Streams picked audio files to the source: a header message, then the audio in chunks, one call per file.</summary>
+    private async Task UploadAsync(SourceInfo source)
     {
         var picker = new Windows.Storage.Pickers.FileOpenPicker { SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.MusicLibrary };
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(Session.Window));
         foreach (var extension in new[] { ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac", ".wma" }) picker.FileTypeFilter.Add(extension);
         var files = await picker.PickMultipleFilesAsync();
         if (files.Count == 0) return;
-        report.Visibility = Visibility.Visible;
         var done = 0;
         foreach (var file in files)
         {
-            report.Text = $"Uploading {file.Name} ({done + 1} of {files.Count})…";
+            Report(source.Id, Operation.Upload, $"Uploading {file.Name} ({done + 1} of {files.Count})…");
             try
             {
                 using var stream = await file.OpenStreamForReadAsync();
                 using var call = Session.Daemon.Api.UploadTrack(cancellationToken: Session.Lifetime);
+                // kopuzd takes the first message as metadata only and refuses one that carries audio.
+                await call.RequestStream.WriteAsync(new TrackUploadChunk { SourceId = source.Id, Filename = file.Name, TotalBytes = (ulong)stream.Length });
                 var buffer = new byte[256 * 1024];
                 int read;
-                var first = true;
                 while ((read = await stream.ReadAsync(buffer)) > 0)
-                {
-                    var chunk = new TrackUploadChunk { Content = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) };
-                    if (first)
-                    {
-                        chunk.SourceId = source.Id;
-                        chunk.Filename = file.Name;
-                        chunk.TotalBytes = (ulong)stream.Length;
-                        first = false;
-                    }
-                    await call.RequestStream.WriteAsync(chunk);
-                }
+                    await call.RequestStream.WriteAsync(new TrackUploadChunk { Content = Google.Protobuf.ByteString.CopyFrom(buffer, 0, read) });
                 await call.RequestStream.CompleteAsync();
                 await call.ResponseAsync;
                 done++;
             }
             catch (Exception error) when (error is RpcException or IOException or UnauthorizedAccessException)
             {
-                report.Text = $"{file.Name}: {(error is RpcException rpc ? rpc.Status.Detail : error.Message)}";
+                Report(source.Id, Operation.Upload, $"{file.Name}: {(error is RpcException rpc ? rpc.Status.Detail : error.Message)}");
                 return;
             }
         }
-        report.Text = done == 1 ? "Uploaded 1 song." : $"Uploaded {done} songs.";
+        Report(source.Id, Operation.Upload, done == 1 ? "Uploaded 1 song." : $"Uploaded {done} songs.");
     }
 
-    private async Task TestAsync(SourceInfo source, TextBlock report)
+    private async Task TestAsync(SourceInfo source)
     {
-        report.Visibility = Visibility.Visible;
-        report.Text = "Testing the connection…";
+        Report(source.Id, Operation.Test, "Testing the connection…");
         try
         {
             var result = await Session.Daemon.Api.TestSourceConnectionAsync(new SourceId { Id = source.Id }, cancellationToken: Session.Lifetime);
-            report.Text = result.Checks.Count == 0 ? "Nothing to test for this source." :
-                string.Join("\n", result.Checks.Select(check => $"{check.Step}: {check.Detail}"));
+            Report(source.Id, Operation.Test, result.Checks.Count == 0 ? "Nothing to test for this source." :
+                string.Join("\n", result.Checks.Select(check => $"{check.Step}: {check.Detail}")));
         }
         catch (RpcException error)
         {
-            report.Text = error.Status.Detail;
+            Report(source.Id, Operation.Test, error.Status.Detail);
         }
+    }
+
+    private enum Operation { Test, Upload }
+
+    // Each operation reports per source, kept here rather than on a card: a library refresh rebuilds the cards while
+    // an upload or a test is still running, and its result belongs on the new card.
+    private readonly Dictionary<(string Source, Operation Operation), string> _reports = new();
+    private readonly Dictionary<(string Source, Operation Operation), TextBlock> _reportBlocks = new();
+
+    private TextBlock ReportBlock(string source, Operation operation)
+    {
+        var block = new TextBlock { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+        _reportBlocks[(source, operation)] = block;
+        if (_reports.TryGetValue((source, operation), out var text))
+        {
+            block.Text = text;
+            block.Visibility = Visibility.Visible;
+        }
+        return block;
+    }
+
+    private void Report(string source, Operation operation, string text)
+    {
+        _reports[(source, operation)] = text;
+        if (!_reportBlocks.TryGetValue((source, operation), out var block)) return;
+        block.Text = text;
+        block.Visibility = Visibility.Visible;
     }
 
     private async Task ConfigureAsync(SourceInfo source)

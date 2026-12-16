@@ -91,11 +91,11 @@ public sealed partial class HomePage : KopuzPage
                     }).ToList(), strapline: "A mix from radios of the songs you like") { Tag = "for_you" });
                     break;
                 case "recently_added" when (await recentAlbums)?.Albums is { Count: > 0 } albums:
-                    built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Title.ToLowerInvariant()).Select(Tiles.Album).ToList(),
+                    built.Add(new Shelf("Recently added", albums.DistinctBy(album => album.Id).Select(Tiles.Album).ToList(),
                         () => Session.Navigate(typeof(AlbumsPage), "Recent")));
                     break;
                 case "new_releases" when (await newest)?.Albums is { Count: > 0 } releases:
-                    built.Add(new Shelf("New releases", releases.Where(album => album.Year > 0).DistinctBy(album => album.Title.ToLowerInvariant()).Take(12)
+                    built.Add(new Shelf("New releases", releases.Where(album => album.Year > 0).DistinctBy(album => album.Id).Take(12)
                         .Select(Tiles.Album).ToList(), () => Session.Navigate(typeof(AlbumsPage), "Year")));
                     break;
                 case "made_for_you" when (await topGenre)?.HasGenre == true && (await topGenre)!.Genre.Length > 0:
@@ -273,7 +273,11 @@ public sealed partial class HomePage : KopuzPage
         };
         play.Click += (_, _) =>
         {
-            if (Session.Daemon.Track?.Key == track.Key) Session.Daemon.Toggle();
+            // Play resumes a paused track but never pauses a playing one, whatever the label says.
+            if (Session.Daemon.Track?.Key == track.Key)
+            {
+                if (!Session.Daemon.Playing) Session.Daemon.Toggle();
+            }
             else Session.Daemon.Play(new QueueContext { Tracks = new QueueContext.Types.TrackKeys { Keys = { track.Key } } });
         };
         var grid = new Grid { ColumnSpacing = 20, Padding = new Thickness(18) };
@@ -322,7 +326,8 @@ public sealed partial class HomePage : KopuzPage
         {
             return await call;
         }
-        catch (RpcException error) when (error.StatusCode is StatusCode.Unimplemented or StatusCode.NotFound or StatusCode.FailedPrecondition or StatusCode.Unavailable or StatusCode.InvalidArgument)
+        // Every shelf is optional: one that fails (a source backend's Internal, say) is left out and the rest still show.
+        catch (RpcException error) when (error.StatusCode != StatusCode.Cancelled)
         {
             return null;
         }

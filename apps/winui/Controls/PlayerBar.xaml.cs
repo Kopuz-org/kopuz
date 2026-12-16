@@ -95,8 +95,12 @@ public sealed partial class PlayerBar : UserControl
             : global::Kopuz.Theme.Brush("TextFillColorPrimaryBrush");
     }
 
+    /// <summary>Counts menu openings; an answer for an earlier opening, maybe for another source, is dropped.</summary>
+    private int _devicesOpening;
+
     private async void OnDevicesOpening(object? sender, object args)
     {
+        var opening = ++_devicesOpening;
         DevicesMenu.Items.Clear();
         if (Session.Source is not { } source) return;
         var loading = new MenuFlyoutItem { Text = "Looking for devices…", IsEnabled = false };
@@ -104,6 +108,7 @@ public sealed partial class PlayerBar : UserControl
         try
         {
             var devices = await Session.Daemon.Api.GetExternalDevicesAsync(new ExternalDevicesRequest { SourceId = source.Id }, cancellationToken: Session.Lifetime);
+            if (opening != _devicesOpening || Session.Source?.Id != source.Id) return;
             DevicesMenu.Items.Clear();
             var here = new RadioMenuFlyoutItem { Text = "This PC", GroupName = "device", IsChecked = devices.Devices.All(device => !device.Active) };
             here.Click += (_, _) => _ = SelectDeviceAsync(source.Id, null);
@@ -117,7 +122,7 @@ public sealed partial class PlayerBar : UserControl
         }
         catch (Grpc.Core.RpcException error)
         {
-            loading.Text = error.Status.Detail;
+            if (opening == _devicesOpening) loading.Text = error.Status.Detail;
         }
     }
 

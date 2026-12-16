@@ -29,15 +29,21 @@ public sealed partial class MainWindow
     private bool _shellBuilt;
     private Look? _shell;
 
+    private bool? _playlistsPanelOpen;
+
+    /// <summary>Read from disk once; the choice holds for the session even when saving it fails.</summary>
     private bool PlaylistsPanelOpen
     {
         get
         {
-            try { return File.ReadAllText(PlaylistsPanelPath).Trim() != "closed"; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return true; }
+            if (_playlistsPanelOpen is { } open) return open;
+            try { _playlistsPanelOpen = File.ReadAllText(PlaylistsPanelPath).Trim() != "closed"; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { _playlistsPanelOpen = true; }
+            return _playlistsPanelOpen.Value;
         }
         set
         {
+            _playlistsPanelOpen = value;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(PlaylistsPanelPath)!);
@@ -89,7 +95,16 @@ public sealed partial class MainWindow
     /// <summary>Moves the search box and source switcher to whichever bar the look puts them in, and swaps the chrome around the page.</summary>
     private void ApplyShell()
     {
-        if (_shell == _look) return;
+        if (_shell == _look)
+        {
+            // Same layout, but a new palette replaced the brushes the chrome and the play button hold.
+            if (_look == Look.Kopuz)
+            {
+                Player.ApplyLook(true);
+                UpdateKopuzChrome((ContentFrame.Content as KopuzPage)?.Section);
+            }
+            return;
+        }
         _shell = _look;
         var kopuz = _look == Look.Kopuz;
         if (kopuz) BuildKopuzShell();

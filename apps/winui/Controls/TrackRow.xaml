@@ -40,16 +40,22 @@
         </Border>
 
         <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="1">
-            <StackPanel Orientation="Horizontal" Spacing="6">
+            <!-- A star column bounds the title, so its ellipsis applies before the badges are pushed out. -->
+            <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <TextBlock x:Name="TitleText" Text="{x:Bind Item.Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
                            FontWeight="Normal" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxLines="1" />
-                <Border x:Name="ExplicitBadge" Visibility="Collapsed" CornerRadius="2" Padding="4,0" VerticalAlignment="Center"
+                <Border x:Name="ExplicitBadge" Grid.Column="1" Visibility="Collapsed" CornerRadius="2" Padding="4,0" VerticalAlignment="Center"
                         Background="{ThemeResource ControlStrongFillColorDefaultBrush}" AutomationProperties.Name="Explicit">
                     <TextBlock Text="E" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                 </Border>
-                <FontIcon x:Name="OfflineGlyph" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
+                <FontIcon x:Name="OfflineGlyph" Grid.Column="2" Glyph="&#xE73E;" FontSize="12" Visibility="Collapsed"
                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" ToolTipService.ToolTip="Downloaded" />
-            </StackPanel>
+            </Grid>
             <TextBlock x:Name="SubtitleText" Text="{x:Bind Item.Artist, Mode=OneWay}" Style="{StaticResource Secondary}"
                        FontSize="12" Visibility="Collapsed" />
         </StackPanel>

@@ -65,6 +65,8 @@ public sealed partial class DiscoverPage : KopuzPage
     private readonly ContentPresenter _state = new();
     private readonly Button _more = new() { Content = "Show more", HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     private string _continuation = "";
+    /// <summary>The current load's token: a reload or leaving cancels it, so an older Show more cannot touch the new shelves.</summary>
+    private CancellationToken _loadToken = new(canceled: true);
 
     public DiscoverPage()
     {
@@ -73,8 +75,10 @@ public sealed partial class DiscoverPage : KopuzPage
         _more.Click += async (_, _) =>
         {
             _more.IsEnabled = false;
-            try { await LoadPageAsync(Session.Lifetime); }
-            catch (RpcException error) { Session.Error(error); }
+            var token = _loadToken;
+            try { await LoadPageAsync(token); }
+            catch (RpcException error) when (!token.IsCancellationRequested) { Session.Error(error); }
+            catch (Exception error) when (error is RpcException or OperationCanceledException) { }
             finally { _more.IsEnabled = true; }
         };
         Content = new ScrollViewer
@@ -89,12 +93,17 @@ public sealed partial class DiscoverPage : KopuzPage
     {
         _shelves.Children.Clear();
         _state.Content = Disconnected();
+        // An old cursor must not be sent once the daemon is gone.
+        _continuation = "";
+        _more.Visibility = Visibility.Collapsed;
     }
 
     protected override async Task LoadAsync(CancellationToken token)
     {
+        _loadToken = token;
         _shelves.Children.Clear();
         _continuation = "";
+        _more.Visibility = Visibility.Collapsed;
         _state.Content = new ProgressRing { IsActive = true };
         try
         {

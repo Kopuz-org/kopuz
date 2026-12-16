@@ -129,18 +129,53 @@ internal static class Theme
     /// <summary>Fills <paramref name="resources"/> with the brushes for one look; the caller re-themes the tree after.</summary>
     private static ResourceDictionary? Overrides;
 
-    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the app's own.</summary>
-    public static Brush Brush(string key) =>
-        Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush ? brush : (Brush)Application.Current.Resources[key];
+    private static bool _dark;
+
+    /// <summary>Raised after <see cref="Fill"/> swaps the brushes, for views that hold resolved brushes.</summary>
+    public static event Action? Changed;
+
+    /// <summary><see cref="Brush(string)"/> for a surface whose own theme may differ from the window's, such as the
+    /// always-dark player: the look's overrides apply only when the two agree.</summary>
+    public static Brush Brush(string key, bool dark)
+    {
+        if (dark == _dark) return Brush(key);
+        var saved = _dark;
+        _dark = dark;
+        try { return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key]; }
+        finally { _dark = saved; }
+    }
+
+    /// <summary>A theme brush as the window shows it: the look's override where it sets one, else the variant of the
+    /// window's theme, which can differ from the app's when Windows look picks Light or Dark explicitly.</summary>
+    public static Brush Brush(string key)
+    {
+        if (Overrides is not null && Overrides.TryGetValue(key, out var value) && value is Brush brush) return brush;
+        return Themed(Application.Current.Resources, key) as Brush ?? (Brush)Application.Current.Resources[key];
+    }
+
+    private static object? Themed(ResourceDictionary dictionary, string key)
+    {
+        // WinUI's own resources name the dark variant "Default".
+        foreach (var variant in _dark ? new[] { "Dark", "Default" } : new[] { "Light" })
+            if (dictionary.ThemeDictionaries.TryGetValue(variant, out var themed) && themed is ResourceDictionary variantDictionary
+                && variantDictionary.TryGetValue(key, out var found))
+                return found;
+        for (var i = dictionary.MergedDictionaries.Count - 1; i >= 0; i--)
+            if (Themed(dictionary.MergedDictionaries[i], key) is { } found)
+                return found;
+        return null;
+    }
 
     public static void Fill(ResourceDictionary resources, Palette? palette, bool dark)
     {
+        _dark = dark;
         resources.ThemeDictionaries.Clear();
         var themed = new ResourceDictionary();
         Toggles(themed, palette, dark);
         if (palette is not null) Kopuz(themed, palette);
         resources.ThemeDictionaries[dark ? "Dark" : "Light"] = themed;
         Overrides = themed;
+        Changed?.Invoke();
     }
 
     private static SolidColorBrush Brush(Color color) => new(color);

@@ -11,7 +11,9 @@ internal static class SongToasts
     private static readonly string FlagPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Kopuz", "WinUI", "song-notifications");
 
-    private static readonly string CoverPath = Path.Combine(Path.GetTempPath(), "kopuz-now-playing.png");
+    /// <summary>Overlapping requests each write their own file, so one cannot lock another out of its cover.</summary>
+    private static string CoverPath(int generation) => Path.Combine(Path.GetTempPath(), $"kopuz-now-playing-{generation % 4}.png");
+    private static int _generation;
     private static bool _registered;
     private static string? _lastKey;
 
@@ -60,6 +62,7 @@ internal static class SongToasts
     {
         if (track.Key == _lastKey) return;
         _lastKey = track.Key;
+        var generation = ++_generation;
         if (windowActive || !Enabled || !_registered) return;
         var builder = new AppNotificationBuilder()
             .AddText(track.Title)
@@ -67,7 +70,10 @@ internal static class SongToasts
             .MuteAudio()
             .SetTag("now-playing")
             .SetGroup("kopuz");
-        if (track.Artwork is not null && await SaveCoverAsync(track)) builder.SetAppLogoOverride(new Uri(CoverPath), AppNotificationImageCrop.Default);
+        if (track.Artwork is not null && await SaveCoverAsync(track, CoverPath(generation)))
+            builder.SetAppLogoOverride(new Uri(CoverPath(generation)), AppNotificationImageCrop.Default);
+        // A newer track's notification went out while this one waited for its cover.
+        if (generation != _generation) return;
         try
         {
             AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask().Wait(500);
@@ -78,12 +84,12 @@ internal static class SongToasts
         }
     }
 
-    private static async Task<bool> SaveCoverAsync(TrackInfo track)
+    private static async Task<bool> SaveCoverAsync(TrackInfo track, string path)
     {
         try
         {
             using var response = Session.Daemon.Api.GetArtwork(new ArtworkRequest { Track = track.Key }, cancellationToken: Session.Lifetime);
-            await using var file = File.Create(CoverPath);
+            await using var file = File.Create(path);
             await foreach (var chunk in response.ResponseStream.ReadAllAsync(Session.Lifetime))
             {
                 chunk.Data.WriteTo(file);

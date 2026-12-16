@@ -289,18 +289,32 @@ internal static class Actions
             var continuation = "";
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var first = true;
+            var daemon = Session.Daemon;
+            var owned = -1;
             for (var page = 0; page < 50; page++)
             {
                 var request = new CatalogDetailRequest { Kind = kind, Id = id };
                 if (continuation.Length > 0) request.Continuation = continuation;
-                var detail = await Session.Daemon.Api.GetCatalogDetailAsync(request, cancellationToken: Session.Lifetime);
+                var detail = await daemon.Api.GetCatalogDetailAsync(request, cancellationToken: Session.Lifetime);
+                // Another Play replaced the queue meanwhile; the rest of this catalog is not wanted there.
+                if (!first && daemon.QueueGeneration != owned) return;
                 var keys = new QueueContext.Types.TrackKeys();
                 keys.Keys.AddRange(detail.Tracks.Select(track => track.Key).Where(seen.Add));
                 if (keys.Keys.Count > 0)
                 {
-                    if (first) Session.Daemon.Play(new QueueContext { Tracks = keys });
-                    else Session.Daemon.ChangeQueue(new QueueContext { Tracks = keys }, QueueMode.Append);
-                    first = false;
+                    if (first)
+                    {
+                        // A refused replacement (all explicit, say) keeps the old queue, so the next page tries again.
+                        if (await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Replace))
+                        {
+                            first = false;
+                            owned = daemon.QueueGeneration;
+                        }
+                    }
+                    else if (daemon.QueueGeneration == owned)
+                    {
+                        await daemon.TryChangeQueueAsync(new QueueContext { Tracks = keys }, QueueMode.Append);
+                    }
                 }
                 var next = detail.HasContinuation ? detail.Continuation : "";
                 if (next.Length == 0 || next == continuation) break;
@@ -409,15 +423,19 @@ internal static class Actions
             cancellationToken: token).ResponseAsync);
     }
 
+    /// <summary>A cover travels in one gRPC message, which kopuzd caps at tonic's default 4 MiB; leave room for the
+    /// rest of the message.</summary>
+    private const long MaxImageBytes = 4 * 1024 * 1024 - 64 * 1024;
+
     public static async Task UploadArtworkAsync(ArtworkTarget target)
     {
         try
         {
             if (await Dialogs.PickImageAsync() is not { } file) return;
             using var stream = await file.OpenStreamForReadAsync();
-            if (stream.Length is 0 or > 32 * 1024 * 1024)
+            if (stream.Length is 0 or > MaxImageBytes)
             {
-                Session.Notify("Choose an image no larger than 32 MB.", InfoBarSeverity.Warning);
+                Session.Notify("Choose an image no larger than 3.9 MB.", InfoBarSeverity.Warning);
                 return;
             }
             var bytes = new byte[(int)stream.Length];
@@ -643,7 +661,7 @@ internal static class Actions
                 try
                 {
                     using var stream = await selected.OpenStreamForReadAsync();
-                    if (stream.Length is 0 or > 32 * 1024 * 1024) return "Choose an image no larger than 32 MB.";
+                    if (stream.Length is 0 or > MaxImageBytes) return "Choose an image no larger than 3.9 MB.";
                     var bytes = new byte[(int)stream.Length];
                     await stream.ReadExactlyAsync(bytes, token);
                     patch.Cover = new ArtworkChange { Set = ByteString.CopyFrom(bytes) };

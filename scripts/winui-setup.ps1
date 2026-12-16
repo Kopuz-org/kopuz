@@ -5,7 +5,9 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $winui = Join-Path $root 'apps\winui'
 $publish = Join-Path $winui 'bin\publish\win-x64'
-$daemon = Join-Path $root 'target\release'
+# The build writes where Cargo is told to, so package from the same place rather than a stale checkout copy.
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$daemon = Join-Path $target 'release'
 $out = Join-Path $winui 'bin\setup'
 
 if (!$SkipDaemon) {

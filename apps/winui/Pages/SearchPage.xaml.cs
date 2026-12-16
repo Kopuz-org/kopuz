@@ -38,6 +38,7 @@ public sealed partial class SearchPage : KopuzPage
         List.ItemsSource = null;
         _continuation = "";
         State.Content = new ProgressRing { IsActive = true, Margin = new Thickness(0, 32, 0, 0) };
+        _loadToken = token;
 
         var radio = Session.Capabilities.SearchRadio;
         var set = new TrackSet(TrackColumns.Library)
@@ -47,6 +48,15 @@ public sealed partial class SearchPage : KopuzPage
         _set = Track(set);
         List.ItemsSource = set.Items;
         await LoadPageAsync(token);
+    }
+
+    /// <summary>The current search's token: Show more for an older search is cancelled with it and cannot touch the new results.</summary>
+    private CancellationToken _loadToken = new(canceled: true);
+
+    /// <summary>A failed search replaces the spinner with a way to try again; navigating to the same query would not.</summary>
+    protected override void ShowError(RpcException error)
+    {
+        State.Content = Message("\uE783", "Search didn't work", error.Status.Detail, ("Try again", Reload, false));
     }
 
     private async Task LoadPageAsync(CancellationToken token)
@@ -90,6 +100,8 @@ public sealed partial class SearchPage : KopuzPage
         var filters = Session.Capabilities.SearchFilters;
         _choosing = true;
         Filters.Items.Clear();
+        // A filter the new source does not offer would send a search this source cannot run.
+        if (_filter is not null && filters.All(filter => filter.Id != _filter)) _filter = null;
         if (filters.Count == 0)
         {
             Filters.Visibility = Visibility.Collapsed;
@@ -119,9 +131,11 @@ public sealed partial class SearchPage : KopuzPage
 
     private async void OnMore(object sender, RoutedEventArgs args)
     {
+        var token = _loadToken;
         MoreButton.IsEnabled = false;
-        try { await LoadPageAsync(Session.Lifetime); }
-        catch (RpcException error) { Session.Error(error); }
-        finally { MoreButton.IsEnabled = true; }
+        try { await LoadPageAsync(token); }
+        catch (RpcException error) when (!token.IsCancellationRequested) { Session.Error(error); }
+        catch (Exception error) when (error is RpcException or OperationCanceledException) { }
+        finally { if (token == _loadToken) MoreButton.IsEnabled = true; }
     }
 }

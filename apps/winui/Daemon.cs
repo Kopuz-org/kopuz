@@ -81,8 +81,11 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private static SecurityIdentifier? User { get; } = WindowsIdentity.GetCurrent().User;
 
-    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for the stable flavor.</summary>
-    public static string PipeName { get; } = $"kopuz-{User?.Value}";
+    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for the stable flavor;
+    /// <c>KOPUZ_SOCKET</c> picks another, as it does for the GPUI app, so a dev run never reaches the real daemon.</summary>
+    public static string PipeName { get; } = Environment.GetEnvironmentVariable("KOPUZ_SOCKET") is { Length: > 0 } socket
+        ? socket.Replace(@"\\.\pipe\", "", StringComparison.OrdinalIgnoreCase)
+        : $"kopuz-{User?.Value}";
 
     public bool Connected
     {
@@ -157,11 +160,37 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     internal void Play(QueueContext context, uint index = 0) => ChangeQueue(context, QueueMode.Replace, index);
 
+    /// <summary>Counts queue replacements, so a loader still feeding an older queue can tell it was replaced.</summary>
+    internal int QueueGeneration { get; private set; }
+
     internal void ChangeQueue(QueueContext context, QueueMode mode, uint? index = null)
     {
         var request = new SetQueueRequest { Mode = mode, Context = context };
         if (index.HasValue) request.StartIndex = index.Value;
+        if (mode == QueueMode.Replace) QueueGeneration++;
         Send(token => _client.SetQueueAsync(request, cancellationToken: token).ResponseAsync);
+    }
+
+    /// <summary><see cref="ChangeQueue"/> for a caller that needs to know whether the daemon took it.</summary>
+    internal async Task<bool> TryChangeQueueAsync(QueueContext context, QueueMode mode)
+    {
+        if (mode == QueueMode.Replace) QueueGeneration++;
+        var token = _stop.Token;
+        try
+        {
+            await _client.SetQueueAsync(new SetQueueRequest { Mode = mode, Context = context }, cancellationToken: token).ResponseAsync;
+            CommandError = "";
+            return true;
+        }
+        catch (RpcException error) when (!token.IsCancellationRequested)
+        {
+            CommandError = error.Status.Detail;
+            return false;
+        }
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     internal void EditQueue(QueueEditRequest edit) => Send(token =>
