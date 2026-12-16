@@ -135,7 +135,9 @@ Item {
     function desktopScheme(palette, dark) {
         // A portal may supply the preference without a matching platform palette.
         const matched = (palette.window.hslLightness < 0.5) === dark
-        const base = Palettes.named[dark ? "default" : "default-light"]
+        const base = dark
+            ? { bg: "#222226", raised: "#2e2e32", text: "#ffffff", danger: "#ff7b7b" }
+            : Palettes.named["default-light"]
         const bg = matched ? palette.window : base.bg
         const ink = matched ? palette.windowText : base.text
         const raised = matched && (palette.base.hslLightness < 0.5) === dark ? palette.base : base.raised
@@ -279,7 +281,13 @@ Item {
         ColorAnimation { duration: 600; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
     }
 
-    readonly property real desktopRadius: Hyprland.available && (UiPrefs.values.hyprRounding || system) ? Hyprland.rounding : system ? Desktop.radius : -1
+    readonly property real desktopRadius: {
+        if (material)
+            return -1
+        if (Hyprland.available && (UiPrefs.values.hyprRounding || system) && Hyprland.rounding >= 0)
+            return Hyprland.rounding
+        return system ? Desktop.radius : -1
+    }
     function corner(fallback) {
         return fallback > 0 && desktopRadius >= 0 ? desktopRadius : fallback
     }
@@ -292,7 +300,7 @@ Item {
         readonly property real full: 1000
     }
 
-    readonly property real unit: system ? Math.max(4, Math.min(10, Desktop.hints.spacing || 6)) : 6
+    readonly property real unit: system ? Desktop.spacing : 6
     // Leave room for the cover, title and actions in a detail header.
     readonly property real minimumPageWidth: 560
     readonly property real paneRadius: corner(material ? 24 : 0)
@@ -314,8 +322,8 @@ Item {
     readonly property FontScale font: FontScale {}
     component FontScale: QtObject {
         readonly property real normal: Math.max(theme.system ? 12 : 14, Desktop.pixels)
-        readonly property real small: Math.max(12, normal - 2)
-        readonly property real smaller: Math.max(12, normal - 1)
+        readonly property real small: Math.max(11, Math.round(normal * 0.85))
+        readonly property real smaller: Math.max(12, Math.round(normal * 0.93))
         readonly property real larger: normal + 1
         readonly property real large: normal + 4
         readonly property real title: normal + 8

@@ -41,7 +41,7 @@ Item {
     Rectangle {
         id: shape
         anchors.fill: parent
-        radius: !Theme.material ? button.round : area.pressed ? button.squared : (button.toggle && button.checked ? button.squared : button.round)
+        radius: !Theme.material ? Theme.corner(button.round) : area.pressed ? button.squared : (button.toggle && button.checked ? button.squared : button.round)
         property real join: area.pressed ? 10 : button.checked ? button.round : 5
         topLeftRadius: button.connected ? (button.first ? button.round : join) : radius
         bottomLeftRadius: topLeftRadius

@@ -10,6 +10,7 @@
 #include <QtQml/QQmlApplicationEngine>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QStyle>
+#include <QtWidgets/QSizePolicy>
 
 extern "C" {
 char *kopuz_translate_text(const char *source);
@@ -26,10 +27,13 @@ public:
     {
         const QFont font = QApplication::font();
         auto *style = QApplication::style();
+        int spacing = style->pixelMetric(QStyle::PM_LayoutVerticalSpacing);
+        if (spacing <= 0)
+            spacing = style->layoutSpacing(QSizePolicy::DefaultType, QSizePolicy::DefaultType, Qt::Vertical);
         return {
             {"family", font.family()},
             {"pixels", QFontInfo(font).pixelSize()},
-            {"spacing", style->pixelMetric(QStyle::PM_LayoutVerticalSpacing)},
+            {"spacing", spacing},
             // Fusion is the generic fallback and carries no desktop scrollbar preference.
             {"alwaysShowScrollbars", style->name().compare(QStringLiteral("fusion"), Qt::CaseInsensitive) != 0
                                          && !style->styleHint(QStyle::SH_ScrollBar_Transient)},

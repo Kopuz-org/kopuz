@@ -105,6 +105,39 @@ TestCase {
         compare(Theme.interfaceFont, "Test UI")
     }
 
+    function test_desktop_metrics() {
+        UiPrefs.set("themeSource", "desktop")
+        for (const spacing of [-1, 0, undefined]) {
+            Desktop.hints = { session: "KDE", spacing, pixels: -1 }
+            compare(Theme.unit, 6)
+            compare(Desktop.pixels, 14)
+            verify(!Desktop.compact)
+        }
+        for (const session of ["KDE", "GNOME", "sway", "qtile", "xmonad", "dwm", "herbstluftwm", "leftwm"]) {
+            Desktop.hints = { session, pixels: 13, spacing: 5 }
+            Theme.forced = "kopuz"
+            const radius = session === "KDE" ? 6 : session === "GNOME" ? 10 : 8
+            compare(Theme.rounding.normal, radius)
+            compare(Theme.rounding.extraLarge, radius * 2)
+            compare(Theme.font.small, 11)
+            compare(Theme.font.smaller, 12)
+            Theme.forced = "material"
+            compare(Theme.unit, 5)
+            compare(Theme.rounding.normal, 17)
+            compare(Theme.rounding.extraLarge, 32)
+            compare(Theme.corner(24), 24)
+        }
+    }
+
+    function test_dark_preference_with_light_palette() {
+        const white = Qt.color("white")
+        const scheme = Theme.desktopScheme({ window: white, base: white, windowText: Qt.color("black"),
+            accent: Qt.color("#3584e4"), highlightedText: white }, true)
+        compare(scheme.surface, "#222226")
+        compare(scheme.surfaceContainerLow, "#2e2e32")
+        verify(Theme.contrast(scheme.onSurface, scheme.surfaceContainerHigh) >= 4.5)
+    }
+
     function test_frame() {
         compare(Desktop.decoration("KDE", false), "system")
         compare(Desktop.decoration("ubuntu:GNOME", false), "custom")

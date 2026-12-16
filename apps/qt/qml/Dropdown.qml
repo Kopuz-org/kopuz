@@ -8,7 +8,7 @@ Rectangle {
 
     implicitWidth: Math.min(280, Math.max(140, label.implicitWidth + 56))
     implicitHeight: 40
-    radius: 12
+    radius: Theme.material ? Theme.rounding.small : Theme.rounding.large
     color: area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
     border.width: 1
     border.color: Theme.outlineVariant

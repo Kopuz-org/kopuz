@@ -14,9 +14,9 @@ Rectangle {
 
     implicitWidth: 240
     implicitHeight: 44
-    radius: 4
-    topLeftRadius: 10
-    topRightRadius: 10
+    radius: Theme.material ? 4 : Theme.rounding.small
+    topLeftRadius: Theme.material ? Theme.rounding.small : Theme.rounding.normal
+    topRightRadius: topLeftRadius
     color: Theme.surfaceContainerHighest
 
     TextField {
