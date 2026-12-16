@@ -223,7 +223,7 @@ new_releases = Phát hành mới
 
 # Navigation Buttons
 up_next = TIẾP THEO
-lyrics = LỜI BÀI HÁT
+lyrics = Lời bài hát
 track_version = Phiên bản
 track_version_song = Bài hát
 track_version_video = Video

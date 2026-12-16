@@ -156,7 +156,7 @@ new_releases = Lansări Noi
 
 # Navigation Buttons
 up_next = URMEAZĂ
-lyrics = VERSURI
+lyrics = Versuri
 track_version = Versiune
 track_version_song = Melodie
 track_version_video = Videoclip

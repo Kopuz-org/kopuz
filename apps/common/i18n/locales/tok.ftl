@@ -156,7 +156,7 @@ new_releases = kalama sin
 
 # Navigation Buttons
 up_next = POKA
-lyrics = SITELEN
+lyrics = sitelen
 track_version = nasin
 track_version_song = kalama musi
 track_version_video = sitelen tawa

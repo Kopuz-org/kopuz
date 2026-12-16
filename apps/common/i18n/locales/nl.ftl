@@ -223,7 +223,7 @@ new_releases = Nieuwe releases
 
 # Navigation Buttons
 up_next = HIERNA
-lyrics = SONGTEKST
+lyrics = Songtekst
 track_version = Versie
 track_version_song = Nummer
 track_version_video = Video

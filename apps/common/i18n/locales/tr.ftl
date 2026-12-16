@@ -156,7 +156,7 @@ new_releases = Yeni Çıkanlar
 
 # Navigation Buttons
 up_next = SIRADAKI
-lyrics = SÖZLER
+lyrics = Sözler
 track_version = Sürüm
 track_version_song = Şarkı
 track_version_video = Video

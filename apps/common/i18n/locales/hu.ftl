@@ -156,7 +156,7 @@ new_releases = Új megjelenések
 
 # Navigation Buttons
 up_next = KÖVETKEZŐ
-lyrics = DALSZÖVEG
+lyrics = Dalszöveg
 track_version = Változat
 track_version_song = Dal
 track_version_video = Videó

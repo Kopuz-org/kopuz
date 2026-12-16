@@ -190,7 +190,7 @@ new_releases = Lançamentos
 
 # Navigation Buttons
 up_next = A SEGUIR
-lyrics = LETRAS
+lyrics = Letras
 track_version = Versão
 track_version_song = Música
 track_version_video = Vídeo

@@ -223,7 +223,7 @@ new_releases = Rilis Baru
 
 # Navigation Buttons
 up_next = BERIKUTNYA
-lyrics = LIRIK
+lyrics = Lirik
 track_version = Versi
 track_version_song = Lagu
 track_version_video = Video

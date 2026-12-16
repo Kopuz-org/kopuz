@@ -157,7 +157,7 @@ new_releases = Новые релизы
 
 # Navigation Buttons
 up_next = ДАЛЕЕ
-lyrics = ТЕКСТ
+lyrics = Текст
 track_version = Версия
 track_version_song = Песня
 track_version_video = Видео

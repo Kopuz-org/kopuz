@@ -156,7 +156,7 @@ new_releases = Neuerscheinungen
 
 # Navigation Buttons
 up_next = ALS NÄCHSTES
-lyrics = SONGTEXT
+lyrics = Songtext
 track_version = Version
 track_version_song = Song
 track_version_video = Video

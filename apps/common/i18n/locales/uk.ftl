@@ -156,7 +156,7 @@ new_releases = Нові релізи
 
 # Navigation Buttons
 up_next = НАСТУПНЕ
-lyrics = ТЕКСТ ПІСНІ
+lyrics = Текст пісні
 track_version = Версія
 track_version_song = Пісня
 track_version_video = Відео

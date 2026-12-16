@@ -223,7 +223,7 @@ new_releases = Mga Bagong Release
 
 # Navigation Buttons
 up_next = SUSUNOD
-lyrics = LYRICS
+lyrics = Lyrics
 track_version = Bersyon
 track_version_song = Kanta
 track_version_video = Video
