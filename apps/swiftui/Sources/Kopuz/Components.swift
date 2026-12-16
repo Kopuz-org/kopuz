@@ -154,6 +154,10 @@ struct TrackRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if track.offline {
+                Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel("Downloaded").help("Downloaded")
+            }
             Group {
                 if hovering || daemon.isFavorite(track.key) {
                     FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
@@ -1022,7 +1026,7 @@ struct DownloadItems: View {
             let missing = tracks.filter { !$0.offline }.map(\.key)
             let kept = tracks.filter(\.offline).map(\.key)
             if !missing.isEmpty {
-                Button(title, systemImage: "arrow.down.circle") { daemon.download(missing) }
+                DownloadButton(keys: missing, title: title)
             }
             if !kept.isEmpty {
                 Button("Remove Download", systemImage: "arrow.down.circle.dotted") {

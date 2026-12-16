@@ -841,7 +841,7 @@ struct NoticeToast: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             if let undo = notice.undo {
-                Button(fluent("undo")) {
+                Button(notice.actionLabel ?? fluent("undo")) {
                     undo()
                     Daemon.shared.dismissNotice(notice.id)
                 }

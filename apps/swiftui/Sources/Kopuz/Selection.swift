@@ -119,6 +119,11 @@ struct SelectionBar<More: View>: View {
                 .fixedSize()
                 .help("Add to Playlist")
             }
+            if Daemon.shared.capabilities.downloads {
+                Button("Download", systemImage: "arrow.down.circle") {
+                    Task { await run { Daemon.shared.download($0.filter { !$0.offline }.map(\.key)) } }
+                }.help("Download")
+            }
             if let delete {
                 Button("Delete…", systemImage: "trash", role: .destructive, action: delete)
                     .help("Delete from Disk…")

@@ -148,6 +148,7 @@ struct ContentView: View {
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
+        .sheet(isPresented: Bindable(RipSession.shared).shown) { RipSheet() }
         .sheet(isPresented: $shell.showingShortcuts) { ShortcutsSheet() }
         .sheet(isPresented: $shell.quickControls) {
             VStack {
@@ -402,7 +403,7 @@ private struct ShellChrome: ViewModifier {
             .frame(maxWidth: .infinity)
             .safeAreaInset(edge: .top, spacing: 0) { StatusBanners() }
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { NotificationBell() }
+                ToolbarItemGroup(placement: .primaryAction) { ActivityButtons() }
                 ToolbarItemGroup(placement: .navigation) {
                     Button("Back", systemImage: "chevron.left") { Command.back.run() }
                         .disabled(!shell.canGoBack)

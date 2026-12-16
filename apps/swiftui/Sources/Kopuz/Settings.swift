@@ -444,12 +444,13 @@ struct JobProgressView: View {
         let stopping = daemon.stoppingJobs.contains(job.id)
         HStack {
             progress
-            Button("Cancel", systemImage: "xmark.circle.fill") { daemon.cancelJob(job.id) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Cancel \(job.kind.title)")
-                .help(stopping ? "Stopping…" : "Cancel")
-                .disabled(stopping)
+            if stopping {
+                Text("Stopping…").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Button("Stop", systemImage: "xmark.circle.fill") { daemon.cancelJob(job.id) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    .accessibilityLabel("Stop \(job.kind.title)").help("Stop")
+            }
         }
     }
 
@@ -461,10 +462,10 @@ struct JobProgressView: View {
                 Text(job.hasMessage ? job.message : "\(job.current) of \(job.total)")
             }
         } else {
-            ProgressView {
-                Text(job.kind.title)
+            VStack(alignment: .leading) {
+                ProgressView(job.kind.title).progressViewStyle(.linear)
+                if job.hasMessage { Text(job.message).font(.caption).foregroundStyle(.secondary) }
             }
-            .progressViewStyle(.linear)
         }
     }
 }

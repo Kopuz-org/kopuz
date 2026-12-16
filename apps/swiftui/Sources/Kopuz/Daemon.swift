@@ -69,6 +69,7 @@ final class Daemon {
     /// Bumped when the settings files change, so the settings window rereads them.
     private(set) var configRevision = 0
     /// Jobs running now, by id: library scans and syncs, downloads.
+    private(set) var finishedJobs: [JobOutcome] = []
     private(set) var jobs: [String: Kopuz_V1_JobProgress] = [:]
     private(set) var network = Kopuz_V1_NetworkStatus()
     private(set) var update: Kopuz_V1_UpdateStatus?
@@ -192,6 +193,7 @@ final class Daemon {
             }
             api = nil
             connected = false
+            RipSession.shared.disconnected()
             await waitForRetry()
         }
     }
@@ -259,13 +261,21 @@ final class Daemon {
             await loadSources()
         case .jobProgress(let progress):
             jobs[progress.id] = progress
+            if progress.kind == .download { Downloads.shared.refresh(id: progress.id) }
         case .jobFinished(let finished):
             jobs[finished.id] = nil
-            stoppingJobs.remove(finished.id)
-            if !finished.automatic {
-                let result = fluent(finished.ok ? "job_finished" : "job_failed", ["job": finished.kind.title])
-                let detail = finished.hasError ? "\(result): \(finished.error.displayMessage)" : result
-                raise(.init(level: finished.ok ? .info : .error, text: detail, job: finished.kind))
+            let stopping = stoppingJobs.remove(finished.id) != nil
+            let rip = RipSession.shared
+            let outcome = JobOutcome(finished, stopped: stopping || (rip.stopping && rip.jobID == finished.id))
+            if outcome.kind == .audioRip { RipSession.shared.finished(outcome) }
+            finishedJobs.removeAll { $0.id == outcome.id }
+            finishedJobs.insert(outcome, at: 0)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.finishedJobs.removeAll { $0.id == outcome.id }
+            }
+            if outcome.kind != .download || !Downloads.shared.finish(outcome) {
+                if let notice = outcome.notification { raise(notice) }
             }
         case .notice(let notice):
             let text = notice.hasMessage && !notice.message.isEmpty
@@ -291,6 +301,7 @@ final class Daemon {
                 stoppingJobs.formIntersection(jobs.keys)
             }
             await reloadEverything()
+            if let job = jobs.values.first(where: { $0.kind == .download }) { Downloads.shared.refresh(id: job.id) }
             await Pins.shared.load()
             attempts = 0
             connected = true
@@ -453,7 +464,10 @@ final class Daemon {
 
     func loadSources() async {
         guard let api, let answer = try? await api.getSources(.init()) else { return }
-        if activeSource?.id != answer.sources.first(where: \.active)?.id { playbackError = nil }
+        if activeSource?.id != answer.sources.first(where: \.active)?.id {
+            playbackError = nil
+            Downloads.shared.clear()
+        }
         sources = answer.sources
     }
 
@@ -830,7 +844,7 @@ struct Notice: Identifiable, Equatable {
     var job: Kopuz_V1_JobKind?
     var song = false
     var repeats = 1
-    /// Takes back what the notice reports; the toast offers it as a button.
+    var actionLabel: String?
     var undo: (@MainActor () -> Void)?
 
     static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }

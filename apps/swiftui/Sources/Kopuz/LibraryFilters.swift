@@ -146,8 +146,11 @@ struct LibraryRefresh: View {
         if let kind {
             if let job = daemon.runningJobs.first(where: { $0.kind == kind }) {
                 JobProgressView(job: job).frame(maxWidth: 200)
-            } else {
+            }
+            let syncing = daemon.jobs.values.contains { $0.kind == kind }
+            if favorites || playlists || !syncing {
                 Button("Refresh", systemImage: "arrow.clockwise") { daemon.startJob(kind) }
+                    .disabled(syncing)
                     .labelStyle(.iconOnly)
                     .help(kind == .scan ? "Rescan Library" : favorites ? "Refresh Favorites" : playlists ? "Refresh Playlists" : "Refresh Music Library")
             }

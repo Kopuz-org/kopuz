@@ -94,9 +94,7 @@ struct TrackMenu: View {
                 if tracks.allSatisfy(\.offline) {
                     Button("Remove Download", systemImage: "arrow.down.circle.dotted") { daemon.removeDownloads(keys) }
                 } else {
-                    Button("Download", systemImage: "arrow.down.circle") {
-                        daemon.download(tracks.filter { !$0.offline }.map(\.key))
-                    }
+                    DownloadButton(keys: tracks.filter { !$0.offline }.map(\.key))
                 }
             }
             if capabilities.ripAudio {

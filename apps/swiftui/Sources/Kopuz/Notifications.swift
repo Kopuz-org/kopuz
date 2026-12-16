@@ -121,7 +121,8 @@ struct NotificationBell: View {
 
     var body: some View {
         let unseen = daemon.notices.unseen
-        Button("Notifications", systemImage: unseen > 0 ? "bell.badge.fill" : "bell") { open.toggle() }
+        Button("Notifications", systemImage: "bell") { open.toggle() }
+            .statusCount(unseen)
             .accessibilityValue(Text("\(unseen) unread"))
             .help("Notifications")
             .popover(isPresented: $open) {

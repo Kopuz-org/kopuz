@@ -834,3 +834,77 @@ import SwiftUI
     #expect(!empty.contains { $0.id == "action-play" || $0.id == "action-export" })
     #expect(empty.contains { $0.id == "action-pin" })
 }
+
+@Test func downloadBatchesKeepFailuresAndForgetOlderJobs() {
+    var batch = DownloadBatch()
+    batch.update(job: "a", statuses: [
+        .with { $0.key = "one"; $0.state = .downloadItemDownloading },
+        .with { $0.key = "two"; $0.state = .downloadItemQueued },
+        .with { $0.key = "three"; $0.state = .downloadItemFailed },
+    ])
+    #expect(batch.inFlight == ["one", "two"])
+    batch.update(job: "a", statuses: [.with { $0.key = "two"; $0.state = .downloadItemDownloading }])
+    #expect(batch.failed == ["three"])
+    #expect(batch.items.map(\.state) == [.done, .downloading, .failed])
+    batch.finish(id: "a", success: true)
+    #expect(batch.pending == 0)
+    #expect(batch.items.map(\.state) == [.done, .done, .failed])
+    batch.update(job: "b", statuses: [.with { $0.key = "three" }])
+    batch.finish(id: "a", success: true)
+    #expect(batch.job == "b")
+    #expect(batch.items.map(\.id) == ["three"])
+    #expect(batch.failed.isEmpty)
+    batch.finish(id: "b", success: false)
+    #expect(batch.failed == ["three"])
+}
+
+@Test @MainActor func jobsRespectSchedulingAndStopRequests() async throws {
+    let daemon = Daemon()
+    var finished = Kopuz_V1_JobFinished.with { $0.id = "scan"; $0.kind = .scan; $0.automatic = true; $0.ok = true }
+    #expect(JobOutcome(finished, stopped: false).notification == nil)
+    try await daemon.handle(.with { $0.jobProgress = .with { $0.kind = .scan; $0.id = "scan" } })
+    #expect(daemon.runningJobs.count == 1)
+    try await daemon.handle(.with { $0.jobFinished = finished })
+    #expect(daemon.runningJobs.isEmpty)
+    #expect(daemon.finishedJobs.first?.success == true)
+    #expect(daemon.notices.history.isEmpty)
+    finished.ok = false
+    #expect(JobOutcome(finished, stopped: false).notification?.level == .error)
+    #expect(JobOutcome(finished, stopped: true).notification == nil)
+    finished.ok = true
+    finished.automatic = false
+    #expect(JobOutcome(finished, stopped: false).notification?.level == .info)
+}
+
+@Test func uploadQueueAcceptsUniqueAudioAndRejectsLargeFiles() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let small = directory.appendingPathComponent("song.wav")
+    let large = directory.appendingPathComponent("large.wav")
+    try Data([1]).write(to: small)
+    try Data([1]).write(to: large)
+    let file = try FileHandle(forWritingTo: large)
+    try file.truncate(atOffset: UploadEntry.maxBytes + 1)
+    try file.close()
+    var entries: [UploadEntry] = []
+    #expect(UploadEntry.append([small, small, large, directory.appendingPathComponent("note.txt")], to: &entries))
+    #expect(!UploadEntry.append([small], to: &entries))
+    try #require(entries.count == 2)
+    #expect(entries[0].status == .waiting)
+    #expect(entries[0].size == 1)
+    guard case .failed = entries[1].status else { Issue.record("Oversized upload accepted"); return }
+}
+
+@Test @MainActor func unsupportedSourceToolsLayOutAndIgnoreUnrelatedJobs() {
+    let source = Source.with { $0.name = "Upload test" }
+    let upload = NSHostingView(rootView: MusicUploadSheet(source: source))
+    #expect(upload.fittingSize.width >= 520)
+    let rip = NSHostingView(rootView: RipSheet())
+    #expect(rip.fittingSize.width >= 460)
+    let session = RipSession()
+    session.present(["song"])
+    session.finished(JobOutcome(.with { $0.kind = .scan; $0.id = "unrelated" }, stopped: false))
+    #expect(session.keys == ["song"])
+    #expect(session.message == nil)
+}

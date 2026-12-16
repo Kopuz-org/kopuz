@@ -2,12 +2,116 @@ import AppKit
 import KopuzProto
 import SwiftUI
 
+struct DownloadBatch {
+    enum State { case queued, downloading, failed, done }
+
+    struct Item: Identifiable {
+        let id: String
+        var state: State
+    }
+
+    private(set) var job: String?
+    private(set) var items: [Item] = []
+    private(set) var inFlight = Set<String>()
+    var pending: Int { inFlight.count }
+    private(set) var failed: [String] = []
+    var summary: String { String(localized: "\(items.count - failed.count - pending) downloaded, \(failed.count) failed") }
+
+    mutating func update(job id: String, statuses: [Kopuz_V1_DownloadItemStatus]) {
+        if job != id {
+            self = DownloadBatch()
+            job = id
+        }
+        var seen = Set<String>()
+        var states: [String: State] = [:]
+        for status in statuses {
+            switch status.state {
+            case .downloadItemDownloading: states[status.key] = .downloading
+            case .downloadItemFailed: states[status.key] = .failed
+            default: states[status.key] = .queued
+            }
+        }
+        for index in items.indices {
+            let item = items[index]
+            seen.insert(item.id)
+            items[index].state = states[item.id] ?? (item.state == .failed ? .failed : .done)
+        }
+        for status in statuses where seen.insert(status.key).inserted {
+            items.append(Item(id: status.key, state: states[status.key] ?? .queued))
+        }
+        recount()
+    }
+
+    mutating func finish(id: String, success: Bool) {
+        guard id == job else { return }
+        job = nil
+        for index in items.indices where items[index].state == .queued || items[index].state == .downloading {
+            items[index].state = success ? .done : .failed
+        }
+        recount()
+    }
+
+    private mutating func recount() {
+        inFlight = Set(items.compactMap { $0.state == .queued || $0.state == .downloading ? $0.id : nil })
+        failed = items.compactMap { $0.state == .failed ? $0.id : nil }
+    }
+}
+
+@MainActor @Observable
+final class Downloads {
+    static let shared = Downloads()
+    private(set) var batch = DownloadBatch()
+    @ObservationIgnored private var request: Task<Void, Never>?
+    @ObservationIgnored private var refreshAgain = false
+
+    func clear() {
+        request?.cancel()
+        request = nil
+        batch = DownloadBatch()
+    }
+
+    func started(id: String, keys: [String]) {
+        guard (batch.job != id || batch.items.isEmpty), Daemon.shared.finishedJobs.allSatisfy({ $0.id != id }) else { return }
+        let queued = keys.map { key in Kopuz_V1_DownloadItemStatus.with { $0.key = key } }
+        batch.update(job: id, statuses: queued)
+    }
+
+    func refresh(id: String) {
+        guard let api = Daemon.shared.api else { return }
+        if batch.job != id { clear(); batch.update(job: id, statuses: []) }
+        if request != nil { refreshAgain = true; return }
+        request = Task {
+            repeat {
+                refreshAgain = false
+                let statuses = try? await api.getDownloadStatuses(.init())
+                guard !Task.isCancelled else { return }
+                if let statuses { batch.update(job: id, statuses: statuses.items) }
+            } while refreshAgain
+            request = nil
+        }
+    }
+
+    func finish(_ outcome: JobOutcome) -> Bool {
+        request?.cancel()
+        request = nil
+        guard batch.job == outcome.id, !batch.items.isEmpty else { return false }
+        batch.finish(id: outcome.id, success: outcome.success)
+        guard !outcome.stopped, !outcome.automatic || !outcome.success else { return true }
+        let message = outcome.success ? batch.summary : "\(batch.summary). \(outcome.message)"
+        Daemon.shared.raise(Notice(level: outcome.success ? .info : .error, text: message, job: .download,
+                                  actionLabel: String(localized: "View")) { Shell.shared.select(.downloads) })
+        return true
+    }
+}
+
 extension Daemon {
     /// Keep songs on this Mac through the source's own downloads.
     func download(_ keys: [String]) {
+        let keys = keys.filter { !Downloads.shared.batch.inFlight.contains($0) }
         guard !keys.isEmpty else { return }
         Task {
-            if await perform({ try await $0.startDownloads(.with { $0.keys = keys }) }) != nil {
+            if let result = await perform({ try await $0.startDownloads(.with { $0.keys = keys }) }) {
+                Downloads.shared.started(id: result.jobID, keys: keys)
                 raise(Notice(level: .info, text: String(localized: "Downloading \(counted(keys.count, "song"))")))
             }
         }
@@ -15,13 +119,23 @@ extension Daemon {
 
     /// Save songs' audio as files in a folder the person picks.
     func ripAudio(_ keys: [String]) {
-        guard !keys.isEmpty, let folder = chooseFolders(multiple: false).first else { return }
-        Task {
-            _ = await perform { try await $0.ripAudio(.with {
-                $0.keys = keys
-                $0.outputDir = folder
-            }) }
+        guard !keys.isEmpty else { return }
+        RipSession.shared.present(keys)
+    }
+}
+
+struct DownloadButton: View {
+    let keys: [String]
+    var title: LocalizedStringKey = "Download"
+
+    var body: some View {
+        let busy = !Downloads.shared.batch.inFlight.isDisjoint(with: keys)
+        Button { Daemon.shared.download(keys) } label: {
+            if busy {
+                Label { Text("Downloading…") } icon: { ProgressView().controlSize(.small) }
+            } else { Label(title, systemImage: "arrow.down.circle") }
         }
+        .disabled(busy || keys.isEmpty)
     }
 }
 
@@ -29,13 +143,21 @@ extension Daemon {
 struct DownloadsPage: View {
     private var daemon: Daemon { .shared }
     @FocusState private var linkFocused: Bool
+    @State private var addingURL = false
+    @State private var failure: String?
+    @State private var starting = false
+    @State private var requested: Set<String> = []
     @State private var url = ""
     @State private var format = ""
     @State private var formats: [Kopuz_V1_ChoiceOption] = []
     @State private var query = ""
     @State private var candidates: [Kopuz_V1_DownloadCandidate]?
     @State private var searching = false
-    @State private var active: [Kopuz_V1_DownloadItemStatus] = []
+    private var batch: DownloadBatch { Downloads.shared.batch }
+    private var activeJob: Kopuz_V1_JobProgress? {
+        daemon.runningJobs.first { $0.kind == .download || $0.kind == .urlDownload }
+    }
+    @State private var loaded = false
     @State private var activeTracks: [String: Track] = [:]
     @State private var kept: [Track] = []
     @State private var history: [Kopuz_V1_DownloadHistoryEntry] = []
@@ -51,10 +173,19 @@ struct DownloadsPage: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 28)
                     }
-                    fetch
                 }
-                if let candidates { results(candidates) }
-                if !active.isEmpty { activeList }
+                if let activeJob { JobProgressView(job: activeJob).padding(.horizontal, 28) }
+                if !batch.items.isEmpty { activeList }
+                else if loaded, activeJob == nil, kept.isEmpty, history.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Downloads", systemImage: "arrow.down.circle")
+                    } description: {
+                        Text("Add a link or download songs from your library.")
+                    } actions: {
+                        Button("Add URL") { addingURL = true }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
                 if !kept.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         SectionHeading(title: "On This Mac")
@@ -69,14 +200,48 @@ struct DownloadsPage: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
-            ToolbarItem {
+            ToolbarItemGroup {
+                Button("Add URL", systemImage: "plus") { addingURL = true }
+                    .help("Add URL")
+                if let job = activeJob {
+                    Button("Stop", systemImage: "stop.circle") { daemon.cancelJob(job.id) }
+                        .disabled(daemon.stoppingJobs.contains(job.id))
+                } else if !batch.items.isEmpty {
+                    Button("Clear", systemImage: "xmark.circle") { Downloads.shared.clear() }.help("Clear Queue")
+                }
                 Button("Options", systemImage: "slider.horizontal.3") { options = true }
                     .help("Downloader options")
             }
         }
         .sheet(isPresented: $options) { ServiceOptionsSheet(kind: .downloader) }
+        .sheet(isPresented: $addingURL) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Download from URL").font(.title2.bold())
+                fetch
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red).textSelection(.enabled)
+                }
+                if let candidates { ScrollView { results(candidates) }.frame(height: 240) }
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { addingURL = false }
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(22).frame(width: 580)
+            .onAppear { linkFocused = true }
+            .onChange(of: url) { failure = nil }
+            .onChange(of: query) { failure = nil }
+        }
+        .task(id: Shell.shared.focusDownloadURL) {
+            if Shell.shared.focusDownloadURL {
+                addingURL = true
+                Shell.shared.focusDownloadURL = false
+            }
+        }
         .task(id: daemon.connected) { await loadFormats() }
-        .task(id: "\(daemon.jobs.count)-\(daemon.generation(.tracks))") { await load() }
+        .task(id: "\(daemon.jobs.count)-\(daemon.generation(.tracks))-\(batch.items.count)") { await load() }
     }
 
     private var fetch: some View {
@@ -86,12 +251,6 @@ struct DownloadsPage: View {
                     TextField("Link", text: $url, prompt: Text("Paste a link to a song, video or playlist"))
                         .textFieldStyle(.roundedBorder)
                         .focused($linkFocused)
-                        .task(id: Shell.shared.focusDownloadURL) {
-                            if Shell.shared.focusDownloadURL {
-                                linkFocused = true
-                                Shell.shared.focusDownloadURL = false
-                            }
-                        }
                         .onSubmit { start(url) }
                     if !formats.isEmpty {
                         Picker("Format", selection: $format) {
@@ -103,7 +262,7 @@ struct DownloadsPage: View {
                         .fixedSize()
                     }
                     Button("Download") { start(url) }
-                        .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(starting || url.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 HStack {
                     TextField("Search", text: $query, prompt: Text("Or search for something to download"))
@@ -111,13 +270,12 @@ struct DownloadsPage: View {
                         .onSubmit(search)
                     if searching { ProgressView().controlSize(.small) }
                     Button("Search", action: search)
-                        .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(searching || query.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .padding(14)
         }
         .glassPanel(radius: 14)
-        .padding(.horizontal, 28)
     }
 
     private func results(_ candidates: [Kopuz_V1_DownloadCandidate]) -> some View {
@@ -155,10 +313,12 @@ struct DownloadsPage: View {
                             .font(.callout.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    Button("Download", systemImage: "arrow.down.circle") { start(candidate.url) }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Download")
+                    if requested.contains(candidate.url) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Added")
+                    } else {
+                        Button("Download", systemImage: "arrow.down.circle") { start(candidate.url) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless).help("Download").disabled(starting)
+                    }
                 }
                 .padding(.vertical, 6)
                 .padding(.horizontal, 28)
@@ -167,19 +327,29 @@ struct DownloadsPage: View {
     }
 
     private var activeList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title: "In Progress")
-                .padding(.horizontal, 28)
-            ForEach(active, id: \.key) { item in
+        LazyVStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionHeading(title: "Queue")
+                Spacer()
+                if activeJob == nil {
+                    Text(batch.summary).foregroundStyle(.secondary)
+                    if !batch.failed.isEmpty {
+                        Button("Retry Failed") { daemon.download(batch.failed) }
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            ForEach(batch.items) { item in
                 HStack(spacing: 12) {
                     switch item.state {
-                    case .downloadItemDownloading: ProgressView().controlSize(.small)
-                    case .downloadItemFailed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    case .downloading: ProgressView().controlSize(.small)
+                    case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     default: Image(systemName: "clock").foregroundStyle(.secondary)
                     }
-                    let track = activeTracks[item.key]
+                    let track = activeTracks[item.id]
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track?.title ?? item.key).lineLimit(1)
+                        Text(track?.title ?? item.id).lineLimit(1)
                         if let track {
                             Text(track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -230,26 +400,34 @@ struct DownloadsPage: View {
 
     private func start(_ link: String, format: String? = nil) {
         let link = link.trimmingCharacters(in: .whitespaces)
-        guard !link.isEmpty else { return }
+        guard !link.isEmpty, !starting, let api = daemon.api else { return }
         let format = format ?? self.format
+        starting = true
+        failure = nil
         Task {
-            if await daemon.perform({ try await $0.downloadUrl(.with {
-                $0.url = link
-                $0.format = format
-            }) }) != nil {
-                if link == url { url = "" }
+            defer { starting = false }
+            do {
+                _ = try await api.downloadUrl(.with { $0.url = link; $0.format = format })
+                requested.insert(link)
+                if link == url.trimmingCharacters(in: .whitespaces) { url = ""; addingURL = false }
                 daemon.raise(Notice(level: .info, text: String(localized: "Download started")))
+            } catch {
+                if addingURL { failure = Daemon.describe(error) }
+                else { daemon.raise(Notice(level: .error, text: Daemon.describe(error))) }
             }
         }
     }
 
     private func search() {
         let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return }
+        guard !query.isEmpty, !searching, let api = daemon.api else { return }
         searching = true
+        failure = nil
+        candidates = nil
         Task {
-            candidates = await daemon.perform { try await $0.searchDownloads(.with { $0.query = query }) }?.candidates
-            searching = false
+            defer { searching = false }
+            do { candidates = try await api.searchDownloads(.with { $0.query = query }).candidates }
+            catch { failure = Daemon.describe(error) }
         }
     }
 
@@ -263,15 +441,16 @@ struct DownloadsPage: View {
 
     private func load() async {
         guard let api = daemon.api else { return }
-        async let statuses = api.getDownloadStatuses(.init())
         async let downloads = api.getDownloads(.init())
         async let past = api.getDownloaderHistory(.init())
-        active = (try? await statuses.items) ?? []
-        history = (try? await past.entries)?.reversed() ?? []
+        let entries = (try? await past.entries) ?? []
         let keys = (try? await downloads.keys) ?? []
-        let wanted = keys + active.map(\.key)
+        let wanted = Array(Set(keys + batch.items.map(\.id)))
         let found = wanted.isEmpty ? [] : ((try? await api.getTracksByKeys(.with { $0.keys = wanted }))?.items ?? [])
         let byKey = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        guard !Task.isCancelled else { return }
+        history = entries.reversed()
+        loaded = true
         activeTracks = byKey
         kept = keys.compactMap { byKey[$0] }
     }
