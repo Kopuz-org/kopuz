@@ -2550,3 +2550,4 @@ mac_use_playing_cover = Aktuális borító használata
 mac_use_the_playing_cover_in_now = Az aktuális borító használata a Most játszott nézetben vagy mindenhol. Környezeti fény.
 mac_use_the_playing_cover_darken_it_or_blur_it = Aktuális borító használata, sötétítése vagy elmosása.
 mac_window_background = Ablakháttér
+mac_reserved_shortcut = A(z) { $v1 } a macOS vagy a Kopuz számára van fenntartva. Válassz másik billentyűparancsot.

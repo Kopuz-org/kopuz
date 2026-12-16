@@ -2522,3 +2522,4 @@ mac_use_playing_cover = Dùng ảnh bìa đang phát
 mac_use_the_playing_cover_in_now = Dùng ảnh bìa trong Đang phát hoặc ở mọi nơi. Ánh sáng xung quanh.
 mac_use_the_playing_cover_darken_it_or_blur_it = Dùng, làm tối hoặc làm mờ ảnh bìa đang phát.
 mac_window_background = Nền cửa sổ
+mac_reserved_shortcut = { $v1 } đã được dành riêng cho macOS hoặc Kopuz. Hãy chọn phím tắt khác.

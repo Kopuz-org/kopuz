@@ -2659,3 +2659,4 @@ mac_use_playing_cover = Використовувати поточну обкла
 mac_use_the_playing_cover_in_now = Використовуйте обкладинку в розділі «Зараз грає» або всюди. Фонове світло.
 mac_use_the_playing_cover_darken_it_or_blur_it = Використовуйте поточну обкладинку, затемніть або розмийте її.
 mac_window_background = Тло вікна
+mac_reserved_shortcut = Комбінацію { $v1 } зарезервовано для macOS або Kopuz. Виберіть іншу.

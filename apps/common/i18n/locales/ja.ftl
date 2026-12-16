@@ -2549,3 +2549,4 @@ mac_use_playing_cover = 再生中のカバーを使用
 mac_use_the_playing_cover_in_now = 再生中のカバーを「再生中」またはすべての画面で使用します。環境光。
 mac_use_the_playing_cover_darken_it_or_blur_it = 再生中のカバーを使用し、暗くしたりぼかしたりします。
 mac_window_background = ウインドウの背景
+mac_reserved_shortcut = { $v1 } はmacOSまたはKopuzが使用します。別のショートカットを選んでください。

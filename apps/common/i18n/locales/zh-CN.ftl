@@ -2551,3 +2551,4 @@ mac_use_playing_cover = 使用当前歌曲封面
 mac_use_the_playing_cover_in_now = 在“正在播放”或所有位置使用当前封面。环境光。
 mac_use_the_playing_cover_darken_it_or_blur_it = 使用当前歌曲封面，调暗或模糊处理。
 mac_window_background = 窗口背景
+mac_reserved_shortcut = { $v1 } 是 macOS 或 Kopuz 的保留快捷键。请选择其他快捷键。

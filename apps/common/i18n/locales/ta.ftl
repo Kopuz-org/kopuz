@@ -2580,3 +2580,4 @@ mac_use_playing_cover = தற்போதைய பாடலின் அட்
 mac_use_the_playing_cover_in_now = இப்போது இயங்குவதில் அல்லது எல்லா இடங்களிலும் அட்டையைப் பயன்படுத்து. சூழல் ஒளி.
 mac_use_the_playing_cover_darken_it_or_blur_it = தற்போதைய அட்டையைப் பயன்படுத்தி இருளாக்கவும் அல்லது மங்கலாக்கவும்.
 mac_window_background = சாளரப் பின்னணி
+mac_reserved_shortcut = { $v1 } என்பது macOS அல்லது Kopuz பயன்பாட்டுக்காக ஒதுக்கப்பட்டுள்ளது. வேறொரு குறுக்குவழியைத் தேர்ந்தெடுக்கவும்.

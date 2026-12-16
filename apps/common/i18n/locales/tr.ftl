@@ -2537,3 +2537,4 @@ mac_use_playing_cover = Çalan şarkının kapağını kullan
 mac_use_the_playing_cover_in_now = Kapağı Şimdi çalanda veya her yerde kullanın. Ortam ışığı.
 mac_use_the_playing_cover_darken_it_or_blur_it = Geçerli kapağı kullanın, karartın veya bulanıklaştırın.
 mac_window_background = Pencere arka planı
+mac_reserved_shortcut = { $v1 }, macOS veya Kopuz için ayrılmıştır. Başka bir kısayol seçin.

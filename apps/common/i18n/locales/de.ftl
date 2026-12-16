@@ -2594,3 +2594,4 @@ mac_use_playing_cover = Aktuelles Cover verwenden
 mac_use_the_playing_cover_in_now = Aktuelles Cover unter „Jetzt läuft“ oder überall verwenden. Umgebungslicht.
 mac_use_the_playing_cover_darken_it_or_blur_it = Aktuelles Cover verwenden, abdunkeln oder weichzeichnen.
 mac_window_background = Fensterhintergrund
+mac_reserved_shortcut = { $v1 } ist für macOS oder Kopuz reserviert. Wähle ein anderes Tastenkürzel.

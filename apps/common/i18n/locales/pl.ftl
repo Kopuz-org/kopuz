@@ -2642,3 +2642,4 @@ mac_use_playing_cover = Użyj bieżącej okładki
 mac_use_the_playing_cover_in_now = Użyj okładki w widoku Teraz odtwarzane lub wszędzie. Światło otoczenia.
 mac_use_the_playing_cover_darken_it_or_blur_it = Użyj bieżącej okładki, przyciemnij ją lub rozmyj.
 mac_window_background = Tło okna
+mac_reserved_shortcut = Skrót { $v1 } jest zarezerwowany dla macOS lub Kopuz. Wybierz inny skrót.

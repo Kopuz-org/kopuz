@@ -2578,3 +2578,4 @@ mac_use_playing_cover = Χρήση τρέχοντος εξωφύλλου
 mac_use_the_playing_cover_in_now = Χρήση του εξωφύλλου στο «Παίζει τώρα» ή παντού. Φωτισμός περιβάλλοντος.
 mac_use_the_playing_cover_darken_it_or_blur_it = Χρήση, σκοτείνιασμα ή θόλωση του τρέχοντος εξωφύλλου.
 mac_window_background = Φόντο παραθύρου
+mac_reserved_shortcut = Το { $v1 } είναι δεσμευμένο από το macOS ή το Kopuz. Επιλέξτε άλλη συντόμευση.

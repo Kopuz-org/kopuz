@@ -2551,3 +2551,4 @@ mac_use_playing_cover = Gunakan sampul lagu saat ini
 mac_use_the_playing_cover_in_now = Gunakan sampul di Sedang diputar atau di seluruh aplikasi. Cahaya sekitar.
 mac_use_the_playing_cover_darken_it_or_blur_it = Gunakan, gelapkan, atau buramkan sampul lagu saat ini.
 mac_window_background = Latar jendela
+mac_reserved_shortcut = { $v1 } dicadangkan untuk macOS atau Kopuz. Pilih pintasan lain.

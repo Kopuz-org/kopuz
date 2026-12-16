@@ -2583,3 +2583,4 @@ mac_use_playing_cover = Utiliser la pochette en cours
 mac_use_the_playing_cover_in_now = Utilisez la pochette actuelle dans En lecture ou partout. Lumière ambiante.
 mac_use_the_playing_cover_darken_it_or_blur_it = Utilisez la pochette actuelle, assombrissez-la ou floutez-la.
 mac_window_background = Arrière-plan de fenêtre
+mac_reserved_shortcut = { $v1 } est réservé à macOS ou à Kopuz. Choisissez un autre raccourci.

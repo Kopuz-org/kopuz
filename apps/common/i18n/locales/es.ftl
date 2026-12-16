@@ -2587,3 +2587,4 @@ mac_use_playing_cover = Usar la portada en reproducción
 mac_use_the_playing_cover_in_now = Usa la portada actual en En reproducción o en toda la app. Luz ambiental.
 mac_use_the_playing_cover_darken_it_or_blur_it = Usa la portada actual, oscurece la imagen o desenfócala.
 mac_window_background = Fondo de la ventana
+mac_reserved_shortcut = macOS o Kopuz reservan { $v1 }. Elige otro atajo.

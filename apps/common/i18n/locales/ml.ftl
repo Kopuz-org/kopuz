@@ -2584,3 +2584,4 @@ mac_use_playing_cover = നിലവിലെ പാട്ടിന്റെ ക
 mac_use_the_playing_cover_in_now = നിലവിലെ കവർ ഇപ്പോൾ പ്ലേ ചെയ്യുന്നതിലോ എല്ലായിടത്തോ ഉപയോഗിക്കുക. ചുറ്റുമുള്ള വെളിച്ചം.
 mac_use_the_playing_cover_darken_it_or_blur_it = നിലവിലെ കവർ ഉപയോഗിക്കുക, ഇരുണ്ടതാക്കുക അല്ലെങ്കിൽ മങ്ങിക്കുക.
 mac_window_background = വിൻഡോയുടെ പശ്ചാത്തലം
+mac_reserved_shortcut = { $v1 } എന്നത് macOS അല്ലെങ്കിൽ Kopuz ഉപയോഗിക്കുന്നു. മറ്റൊരു കുറുക്കുവഴി തിരഞ്ഞെടുക്കുക.

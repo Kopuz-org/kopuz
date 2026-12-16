@@ -2584,3 +2584,4 @@ mac_use_playing_cover = Usar capa da faixa atual
 mac_use_the_playing_cover_in_now = Use a capa em A reproduzir ou em toda a aplicação. Luz ambiente.
 mac_use_the_playing_cover_darken_it_or_blur_it = Use, escureça ou desfoque a capa atual.
 mac_window_background = Fundo da janela
+mac_reserved_shortcut = { $v1 } está reservado para o macOS ou o Kopuz. Escolha outro atalho.

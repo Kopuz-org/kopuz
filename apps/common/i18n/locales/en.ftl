@@ -2594,3 +2594,4 @@ mac_use_playing_cover = Use Playing Cover
 mac_use_the_playing_cover_in_now = Use the playing cover in Now Playing or everywhere. Ambient light.
 mac_use_the_playing_cover_darken_it_or_blur_it = Use the playing cover, darken it or blur it.
 mac_window_background = Window Background
+mac_reserved_shortcut = { $v1 } is reserved by macOS or Kopuz. Choose another shortcut.

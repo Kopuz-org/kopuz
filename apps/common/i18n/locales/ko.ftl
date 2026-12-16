@@ -2528,3 +2528,4 @@ mac_use_playing_cover = 재생 중인 표지 사용
 mac_use_the_playing_cover_in_now = 현재 표지를 ‘지금 재생 중’ 또는 모든 화면에 적용합니다. 주변광.
 mac_use_the_playing_cover_darken_it_or_blur_it = 현재 표지를 사용하고 어둡게 하거나 흐리게 합니다.
 mac_window_background = 윈도우 배경
+mac_reserved_shortcut = { $v1 }은(는) macOS 또는 Kopuz에서 사용하는 단축키입니다. 다른 단축키를 선택하세요.

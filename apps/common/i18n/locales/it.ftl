@@ -2571,3 +2571,4 @@ mac_use_playing_cover = Usa la copertina del brano attuale
 mac_use_the_playing_cover_in_now = Usa la copertina in In riproduzione o ovunque. Luce ambientale.
 mac_use_the_playing_cover_darken_it_or_blur_it = Usa la copertina attuale, scuriscila o sfocala.
 mac_window_background = Sfondo della finestra
+mac_reserved_shortcut = { $v1 } è riservato a macOS o Kopuz. Scegli un’altra scorciatoia.

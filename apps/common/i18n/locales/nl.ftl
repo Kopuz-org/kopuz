@@ -2576,3 +2576,4 @@ mac_use_playing_cover = Huidige hoes gebruiken
 mac_use_the_playing_cover_in_now = Gebruik de hoes in ‘Nu aan het spelen’ of overal. Omgevingslicht.
 mac_use_the_playing_cover_darken_it_or_blur_it = Gebruik de huidige hoes, maak deze donkerder of vervaag deze.
 mac_window_background = Vensterachtergrond
+mac_reserved_shortcut = { $v1 } is gereserveerd voor macOS of Kopuz. Kies een andere sneltoets.

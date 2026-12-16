@@ -2642,3 +2642,4 @@ mac_use_playing_cover = استخدام غلاف المقطع الحالي
 mac_use_the_playing_cover_in_now = استخدم غلاف المقطع الحالي في «قيد التشغيل» أو في كل مكان. إضاءة محيطة.
 mac_use_the_playing_cover_darken_it_or_blur_it = استخدم غلاف المقطع الحالي أو عتّمه أو موّهه.
 mac_window_background = خلفية النافذة
+mac_reserved_shortcut = الاختصار { $v1 } محجوز لنظام macOS أو لتطبيق Kopuz. اختر اختصارًا آخر.

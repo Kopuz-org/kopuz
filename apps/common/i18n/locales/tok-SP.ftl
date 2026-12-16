@@ -2553,3 +2553,4 @@ mac_use_playing_cover = 󱥄󱤙󱥠󱥍󱤕󱤬
 mac_use_the_playing_cover_in_now = 󱥄󱤙󱥠󱤬󱤕󱤬󱤇󱤬󱤄. 󱥤󱥒
 mac_use_the_playing_cover_darken_it_or_blur_it = 󱥄󱤙󱥠󱥍󱤕󱤬. 󱥄󱥏󱤇󱤾󱤉󱥆
 mac_window_background = 󱤸󱥍󱤯󱤎
+mac_reserved_shortcut = 󱤎 macOS 󱤇󱤎 Kopuz 󱤧󱤙 { $v1 }. 󱥄󱤇󱤉󱤿󱤨󱤆.

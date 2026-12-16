@@ -2588,3 +2588,4 @@ mac_use_playing_cover = שימוש בעטיפת השיר המתנגן
 mac_use_the_playing_cover_in_now = שימוש בעטיפה ב״מתנגן עכשיו״ או בכל מקום. תאורת סביבה.
 mac_use_the_playing_cover_darken_it_or_blur_it = שימוש בעטיפה הנוכחית, הכהייתה או טשטושה.
 mac_window_background = רקע החלון
+mac_reserved_shortcut = הקיצור { $v1 } שמור ל־macOS או ל־Kopuz. יש לבחור קיצור אחר.

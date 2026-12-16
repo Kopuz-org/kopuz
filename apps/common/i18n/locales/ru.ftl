@@ -2666,3 +2666,4 @@ mac_use_playing_cover = Использовать текущую обложку
 mac_use_the_playing_cover_in_now = Использовать обложку в разделе «Сейчас играет» или везде. Фоновая подсветка.
 mac_use_the_playing_cover_darken_it_or_blur_it = Используйте текущую обложку, затемните или размойте её.
 mac_window_background = Фон окна
+mac_reserved_shortcut = Сочетание { $v1 } зарезервировано для macOS или Kopuz. Выберите другое.

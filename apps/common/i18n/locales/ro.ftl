@@ -2609,3 +2609,4 @@ mac_use_playing_cover = Folosește coperta melodiei curente
 mac_use_the_playing_cover_in_now = Folosește coperta în Se redă acum sau peste tot. Lumină ambientală.
 mac_use_the_playing_cover_darken_it_or_blur_it = Folosește coperta curentă, întunec-o sau estompeaz-o.
 mac_window_background = Fundalul ferestrei
+mac_reserved_shortcut = { $v1 } este rezervată pentru macOS sau Kopuz. Alege altă scurtătură.

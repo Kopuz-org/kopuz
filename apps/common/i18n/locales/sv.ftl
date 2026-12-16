@@ -2572,3 +2572,4 @@ mac_use_playing_cover = Använd aktuellt omslag
 mac_use_the_playing_cover_in_now = Använd omslaget i Spelas nu eller överallt. Omgivningsljus.
 mac_use_the_playing_cover_darken_it_or_blur_it = Använd aktuellt omslag, gör det mörkare eller lägg till oskärpa.
 mac_window_background = Fönsterbakgrund
+mac_reserved_shortcut = { $v1 } är reserverat för macOS eller Kopuz. Välj ett annat kortkommando.

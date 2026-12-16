@@ -2553,3 +2553,4 @@ mac_use_playing_cover = o kepeken sitelen pi kalama lon
 mac_use_the_playing_cover_in_now = o kepeken sitelen lon kalama lon anu lon ale. suno poka
 mac_use_the_playing_cover_darken_it_or_blur_it = o kepeken sitelen pi kalama lon. o pimeja anu nasa e ona
 mac_window_background = monsi pi lupa ilo
+mac_reserved_shortcut = ilo macOS anu ilo Kopuz li kepeken { $v1 }. o anu e nasin lili ante.

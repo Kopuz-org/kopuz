@@ -2542,3 +2542,4 @@ mac_use_playing_cover = Gamitin ang pabalat ng tumutugtog
 mac_use_the_playing_cover_in_now = Gamitin ang pabalat sa Tumutugtog ngayon o sa buong app. Ilaw sa paligid.
 mac_use_the_playing_cover_darken_it_or_blur_it = Gamitin, padilimin o palabuin ang pabalat ng tumutugtog.
 mac_window_background = Background ng window
+mac_reserved_shortcut = Nakalaan ang { $v1 } para sa macOS o Kopuz. Pumili ng ibang shortcut.
