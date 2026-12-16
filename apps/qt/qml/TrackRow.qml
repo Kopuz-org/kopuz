@@ -19,7 +19,8 @@ Item {
     signal play
     signal menu(real x, real y)
 
-    readonly property bool current: Store.track !== null && Store.track.key === track.key
+    property bool markCurrent: true
+    readonly property bool current: markCurrent && Store.track !== null && Store.track.key === track.key
     readonly property color ink: Theme.material && selected ? Theme.m3onPrimaryContainer
         : Theme.material && current ? (Theme.useArtworkAccent ? Theme.m3onPrimaryContainer : Theme.m3onSecondaryContainer) : Theme.m3onSurface
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant

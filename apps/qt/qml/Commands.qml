@@ -36,7 +36,7 @@ QtObject {
         { id: "view.window_fullscreen", group: Api.t("view"), label: qsTr("Full Screen"), icon: "open_full", keys: ["F11"], run: () => Nav.fullScreenRequested() },
 
         { id: "app.palette", group: qsTr("Go"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], palette: false, run: () => Nav.paletteRequested("") },
-        { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], typing: false, run: () => Nav.section === "library" && Nav.depth === 1 && !Nav.nowPlaying ? Nav.focusLibraryFilter() : Theme.material && !Store.materialTopBar ? Nav.go("search") : Nav.focusSearchRequested() },
+        { id: "nav.search", group: qsTr("Go"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], typing: false, run: () => Nav.section === "library" && Nav.depth === 1 && !Nav.nowPlaying ? Nav.focusLibraryFilter() : Nav.paletteRequested("") },
         { id: "nav.back", group: qsTr("Go"), label: Api.t("go_back"), icon: "back", keys: ["Alt+Left", "Back"], when: () => Nav.canGoBack || Nav.nowPlaying, run: () => Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() },
         { id: "nav.forward", group: qsTr("Go"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
         { id: "nav.home", group: qsTr("Go"), label: Api.t("home"), icon: "home", keys: ["Ctrl+1"], run: () => Nav.go("home") },

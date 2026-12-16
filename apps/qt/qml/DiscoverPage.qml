@@ -49,7 +49,13 @@ ScrollPage {
             font.pixelSize: Theme.font.display
             font.weight: Font.Bold
         }
+        SearchTrigger {
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
+            label: Api.t("discover_search_hint")
+        }
         IconButton {
+            disabled: page.loading
             icon: "refresh"
             tip: Api.t("refresh")
             onClicked: {

@@ -47,6 +47,10 @@ Rectangle {
             width: scroller.width - 16
             spacing: 2
 
+            SearchTrigger {
+                Layout.fillWidth: true
+                Layout.bottomMargin: Theme.spacing.small
+            }
             Repeater {
                 model: sidebar.entries
                 delegate: Place {

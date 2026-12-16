@@ -8,6 +8,9 @@ ColumnLayout {
     property bool groupDiscs: false
     readonly property bool multiDisc: groupDiscs && tracks.some(track => (track.discNumber || 1) !== (tracks[0].discNumber || 1))
     readonly property bool samePlaylist: !!context?.playlist && Store.queueContext.playlist?.id === context.playlist.id
+    property bool searchRadio: false
+    property var catalogItems: []
+    property bool selectable: true
     property bool numbered: false
     property bool showsAlbum: true
     property var extraMenu: null
@@ -25,8 +28,8 @@ ColumnLayout {
             column.move(index)
         }
     }
-    onActiveFocusChanged: if (activeFocus) Nav.listFocus = selection
-    Keys.onShortcutOverride: event => event.accepted = selection.handles(event)
+    onActiveFocusChanged: if (activeFocus && selectable) Nav.listFocus = selection
+    Keys.onShortcutOverride: event => event.accepted = selectable && selection.handles(event)
     property int current: 0
     onTracksChanged: {
         Qt.callLater(selection.retain)
@@ -41,7 +44,7 @@ ColumnLayout {
     Keys.onEnterPressed: event => Nav.activateRow(rows.itemAt(column.current)?.trackRow, event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(rows.itemAt(column.current)?.trackRow)
     Keys.onPressed: event => {
-        if (column.selection.handles(event)) {
+        if (column.selectable && column.selection.handles(event)) {
             column.selection.key(event, column.current)
             return
         }
@@ -83,7 +86,9 @@ ColumnLayout {
     spacing: 0
 
     function playAt(index) {
-        if (samePlaylist)
+        if (searchRadio && catalogItems[index]?.kind !== "CATALOG_ITEM_EPISODE")
+            Store.play({ trackRadio: { key: tracks[index].key } })
+        else if (samePlaylist)
             Api.call("EditQueue", { jumpPhysical: { index } })
         else if (column.context)
             Store.play(column.context, index)
@@ -107,6 +112,7 @@ ColumnLayout {
                 Layout.bottomMargin: Theme.spacing.small
                 Icon { name: "album"; color: Theme.primary }
                 AppText {
+                    color: Theme.m3onSurface
                     text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })
                     font.pixelSize: Theme.font.larger
                     font.weight: Font.DemiBold
@@ -120,7 +126,8 @@ ColumnLayout {
                 last: entry.index === column.tracks.length - 1
                 numbered: column.numbered
                 showsAlbum: column.showsAlbum
-                selection: column.selection
+                markCurrent: !column.context?.playlist || column.samePlaylist
+                selection: column.selectable ? column.selection : null
                 keyed: column.activeFocus && column.current === entry.index
                 onPlay: column.playAt(entry.index)
                 onMenu: (x, y) => {

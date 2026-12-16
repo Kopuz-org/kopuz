@@ -11,29 +11,67 @@ ColumnLayout {
 
     spacing: 12
 
-    ColumnLayout {
+    property var more: null
+    property real rowHeight: tileWidth + Theme.spacing.extraLarge * 2
+    function step(direction) {
+        const start = list.originX - list.leftMargin
+        const end = list.originX + list.contentWidth + list.rightMargin - list.width
+        list.contentX = Math.max(start, Math.min(end, list.contentX + direction * (list.width - list.leftMargin - list.rightMargin)))
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
-        spacing: 2
-        AppText {
-            visible: shelf.strapline.length > 0
-            text: shelf.strapline.toUpperCase()
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.smaller
-            font.weight: Font.DemiBold
-            font.letterSpacing: 0.8
+        Layout.rightMargin: Theme.spacing.extraLarge
+        visible: shelf.title.length > 0 || !!shelf.more || back.visible
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 0
+            AppText {
+                Layout.fillWidth: true
+                visible: shelf.strapline.length > 0
+                text: shelf.strapline.toUpperCase()
+                color: Theme.m3onSurfaceVariant
+                font.pixelSize: Theme.font.smaller
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            AppText {
+                Layout.fillWidth: true
+                text: shelf.title
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.title
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
         }
-        AppText {
-            text: shelf.title
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.Bold
+        TextButton {
+            visible: !!shelf.more
+            text: Api.t("discover_show_all")
+            kind: "text"
+            onClicked: shelf.more()
+        }
+        IconButton {
+            id: back
+            visible: list.contentWidth + list.leftMargin + list.rightMargin > list.width
+            disabled: list.atXBeginning
+            icon: "chevron_left"
+            tip: Api.t("discover_scroll_back")
+            onClicked: shelf.step(-1)
+        }
+        IconButton {
+            visible: back.visible
+            disabled: list.atXEnd
+            icon: "chevron_right"
+            tip: Api.t("discover_scroll_forward")
+            onClicked: shelf.step(1)
         }
     }
 
     ListView {
         id: list
         Layout.fillWidth: true
-        Layout.preferredHeight: shelf.tileWidth + 60
+        Layout.preferredHeight: shelf.rowHeight
         orientation: ListView.Horizontal
         spacing: 18
         leftMargin: Theme.spacing.extraLarge

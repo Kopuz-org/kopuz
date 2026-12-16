@@ -4,73 +4,169 @@ import QtQuick.Layouts
 ColumnLayout {
     id: shelves
     property var model: []
-
+    property bool searching: false
+    property bool filtered: false
+    signal showFilter(string value)
     Layout.fillWidth: true
-    spacing: 32
+    spacing: Theme.spacing.extraLarge
+
+    function more(shelf) {
+        if (searching && shelf.searchFilter)
+            return () => shelves.showFilter(shelf.searchFilter)
+        if (!shelf.moreRef || shelf.moreKind === "CATALOG_ITEM_PODCAST")
+            return null
+        if (shelf.moreKind === "CATALOG_ITEM_ALBUM")
+            return () => Nav.openAlbum(shelf.moreRef, shelf.title)
+        const kind = shelf.moreKind === "CATALOG_ITEM_ARTIST" ? shelf.moreKind
+            : ["CATALOG_ITEM_PAGE", "CATALOG_ITEM_MOOD"].includes(shelf.moreKind) ? "CATALOG_ITEM_PAGE" : "CATALOG_ITEM_PLAYLIST"
+        return () => Nav.open("CatalogPage", { kind, itemId: shelf.moreRef, title: shelf.title || "" })
+    }
 
     Repeater {
         model: shelves.model
-        delegate: Loader {
+        delegate: ColumnLayout {
+            id: section
             required property var modelData
             readonly property var items: modelData.items || []
+            readonly property string layout: modelData.layout || "SHELF_LAYOUT_CAROUSEL"
+            readonly property bool songs: layout === "SHELF_LAYOUT_LIST" && items.every(item => !!item.track)
+            readonly property bool picks: layout === "SHELF_LAYOUT_TRACK_GRID"
+            readonly property bool grid: layout === "SHELF_LAYOUT_GRID" || (shelves.filtered && layout === "SHELF_LAYOUT_CAROUSEL")
+            readonly property bool buttons: grid && items.every(item => !item.artwork && !item.track)
+            readonly property bool hero: layout === "SHELF_LAYOUT_HERO"
+            readonly property bool horizontal: !grid && !hero && !songs && layout !== "SHELF_LAYOUT_LIST"
+            readonly property var more: shelves.more(modelData)
             visible: items.length > 0
             Layout.fillWidth: true
-            readonly property bool songs: items.length > 0 && (
-                modelData.layout === "SHELF_LAYOUT_TRACK_GRID"
-                || (modelData.layout === "SHELF_LAYOUT_LIST" && items.some(item => !!item.track))
-                || items.every(item => item.kind === "CATALOG_ITEM_TRACK")
-            )
-            sourceComponent: !visible ? null : songs ? songShelf : tileShelf
-            property var shelf: modelData
-        }
-    }
+            spacing: Theme.spacing.normal
 
-    Component {
-        id: tileShelf
-        Shelf {
-            title: shelf.title
-            strapline: shelf.strapline || ""
-            model: shelf.items || []
-            tileWidth: 168
-            delegate: Tile {
-                id: catalogTile
-                required property var modelData
-                implicitWidth: 168
-                title: modelData.title
-                subtitle: modelData.subtitle || ""
-                artwork: modelData.artwork || null
-                round: modelData.kind === "CATALOG_ITEM_ARTIST"
-                icon: modelData.kind === "CATALOG_ITEM_ARTIST" ? "person" : modelData.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album"
-                playable: modelData.kind === "CATALOG_ITEM_ALBUM" || modelData.kind === "CATALOG_ITEM_PLAYLIST" || !!modelData.track
-                onOpen: Nav.openItem(modelData)
-                onMenu: (x, y) => Nav.menu(Nav.catalogMenu(modelData), catalogTile, x, y)
-                onPlay: {
-                    if (modelData.track)
-                        Store.playTracks([modelData.track], 0)
-                    else if (modelData.kind === "CATALOG_ITEM_ALBUM")
-                        Store.play({ album: { id: modelData.id } })
-                    else
-                        Store.play({ playlist: { id: modelData.id } })
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.spacing.extraLarge
+                Layout.rightMargin: Theme.spacing.extraLarge
+                visible: !section.horizontal && (!!section.modelData.title || !!section.more)
+                AppText {
+                    color: Theme.m3onSurface
+                    Layout.fillWidth: true
+                    text: section.modelData.title || ""
+                    font.pixelSize: Theme.font.title
+                    font.weight: Font.Bold
+                    elide: Text.ElideRight
+                }
+                TextButton {
+                    visible: !!section.more
+                    kind: "text"
+                    text: Api.t("discover_show_all")
+                    onClicked: section.more()
                 }
             }
-        }
-    }
 
-    Component {
-        id: songShelf
-        ColumnLayout {
-            spacing: 8
-            AppText {
-                Layout.leftMargin: Theme.spacing.extraLarge
-                text: shelf.title
-                color: Theme.m3onSurface
-                font.pixelSize: Theme.font.title
-                font.weight: Font.Bold
+            Shelf {
+                id: carousel
+                Layout.fillWidth: true
+                visible: section.horizontal
+                title: section.modelData.title || ""
+                strapline: section.modelData.strapline || ""
+                more: section.more
+                tileWidth: section.picks ? Math.min(width * 0.85, Theme.font.normal * 26) : UiPrefs.tileWidth
+                rowHeight: section.picks ? Theme.spacing.extraLarge * 10 : tileWidth + Theme.spacing.extraLarge * 2
+                model: visible ? (section.picks ? Math.ceil(section.items.length / 4) : section.items) : []
+                delegate: section.picks ? picksColumn : card
+                Component {
+                    id: card
+                    CatalogTile { width: UiPrefs.tileWidth; searching: shelves.searching }
+                }
+                Component {
+                    id: picksColumn
+                    Column {
+                        id: group
+                        required property int index
+                        width: carousel.tileWidth
+                        Repeater {
+                            model: section.items.slice(group.index * 4, group.index * 4 + 4)
+                            delegate: CatalogTile {
+                                width: group.width
+                                asRow: true
+                                searching: shelves.searching
+                            }
+                        }
+                    }
+                }
             }
+
             TrackColumn {
-                readonly property var songs: (shelf.items || []).filter(item => item.track).slice(0, 10)
-                tracks: songs.map(item => item.track)
-                actions: songs.map(item => item.actions || null)
+                visible: section.songs
+                selectable: false
+                catalogItems: visible ? section.items : []
+                tracks: catalogItems.map(item => item.track)
+                actions: catalogItems.map(item => item.actions || null)
+                searchRadio: shelves.searching && !!Store.capabilities.searchRadio
+            }
+
+            Flow {
+                id: grid
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.spacing.extraLarge
+                Layout.rightMargin: Theme.spacing.extraLarge
+                visible: section.grid
+                spacing: Theme.spacing.normal
+                readonly property int columns: Math.max(1, Math.floor((width + spacing) / (UiPrefs.tileWidth + spacing)))
+                Repeater {
+                    model: grid.visible ? section.items : []
+                    delegate: section.buttons ? mood : tile
+                }
+                Component {
+                    id: mood
+                    Chip {
+                        required property var modelData
+                        text: modelData.title || ""
+                        onClicked: Nav.openItem(modelData)
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: parent.height / 2
+                            width: Theme.unit
+                            radius: width / 2
+                            color: modelData.accent || Theme.primary
+                        }
+                    }
+                }
+                Component {
+                    id: tile
+                    CatalogTile {
+                        width: Math.floor((grid.width + grid.spacing) / grid.columns - grid.spacing)
+                        searching: shelves.searching
+                    }
+                }
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.spacing.extraLarge
+                Layout.rightMargin: Theme.spacing.extraLarge
+                visible: section.hero || (!section.songs && section.layout === "SHELF_LAYOUT_LIST")
+                columns: section.hero && width >= Theme.font.normal * 44 ? 2 : 1
+                columnSpacing: Theme.spacing.large
+                CatalogTile {
+                    visible: section.hero && !!section.items.length
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: UiPrefs.tileWidth * 1.3
+                    modelData: section.items[0] || ({})
+                    searching: shelves.searching
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignTop
+                    spacing: 0
+                    Repeater {
+                        model: parent.visible ? section.items.slice(section.hero ? 1 : 0) : []
+                        delegate: CatalogTile {
+                            Layout.fillWidth: true
+                            asRow: true
+                            searching: shelves.searching
+                        }
+                    }
+                }
             }
         }
     }

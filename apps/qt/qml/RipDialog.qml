@@ -54,8 +54,8 @@ Dialog {
         }
     }
 
-    AppText { Layout.fillWidth: true; text: Api.t("cd_rip_help"); wrapMode: Text.Wrap }
-    AppText { Layout.fillWidth: true; text: Api.t("cd_output_directory"); wrapMode: Text.Wrap }
+    AppText { color: Theme.m3onSurface; Layout.fillWidth: true; text: Api.t("cd_rip_help"); wrapMode: Text.Wrap }
+    AppText { color: Theme.m3onSurface; Layout.fillWidth: true; text: Api.t("cd_output_directory"); wrapMode: Text.Wrap }
     RowLayout {
         Layout.fillWidth: true
         enabled: !dialog.busy
@@ -72,6 +72,7 @@ Dialog {
         }
     }
     AppText {
+        color: Theme.m3onSurface
         Layout.fillWidth: true
         visible: text.length > 0
         text: dialog.progress?.message || ""

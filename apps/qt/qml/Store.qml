@@ -202,6 +202,8 @@ Item {
             volume = state.volume || 0
         if (!!state.muted !== muted)
             muted = !!state.muted
+        if (catalogPlaying && track && !catalogKeys.has(track.key))
+            catalogPlaying = ""
         const queue = state.queue || {}
         if (JSON.stringify(queue.context || {}) !== JSON.stringify(queueContext))
             queueContext = queue.context || {}
@@ -402,7 +404,67 @@ Item {
         Api.call("SetFavorite", { key: key, favorite: favorite }, null, () => loadFavorites())
     }
 
+    property string catalogPending: ""
+    property string catalogPlaying: ""
+    property int catalogSerial: 0
+    property var catalogKeys: new Set()
+
+    function playCatalog(item) {
+        const mine = ++catalogSerial
+        catalogPending = item.id
+        const seen = new Set()
+        const cursors = new Set()
+        function fail(error) {
+            if (mine !== catalogSerial)
+                return
+            catalogPending = ""
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+        }
+        function load(cursor) {
+            const request = { kind: item.kind, id: item.id }
+            if (cursor) {
+                cursors.add(cursor)
+                request.continuation = cursor
+            }
+            Api.call("GetCatalogDetail", request, reply => {
+                if (mine !== catalogSerial)
+                    return
+                const first = !seen.size
+                const keys = []
+                for (const track of reply.tracks || []) {
+                    if (!seen.has(track.key)) {
+                        seen.add(track.key)
+                        keys.push(track.key)
+                    }
+                }
+                const next = () => {
+                    if (mine !== catalogSerial)
+                        return
+                    if (keys.length && first) {
+                        catalogPending = ""
+                        catalogKeys = seen
+                        catalogPlaying = item.id
+                    }
+                    if (reply.continuation && !cursors.has(reply.continuation))
+                        load(reply.continuation)
+                    else if (!seen.size) {
+                        catalogPending = ""
+                        raise(Api.t("no_tracks_found"))
+                    }
+                }
+                if (!keys.length)
+                    next()
+                else
+                    Api.call("SetQueue", { mode: first ? "QUEUE_MODE_REPLACE" : "QUEUE_MODE_APPEND", context: { tracks: { keys } } }, next, fail)
+            }, fail)
+        }
+        load("")
+    }
+
     function play(context, index, shuffled) {
+        ++catalogSerial
+        catalogPending = ""
+        catalogPlaying = ""
         const request = { mode: "QUEUE_MODE_REPLACE", context: context }
         if (index !== undefined && index !== null)
             request.startIndex = index

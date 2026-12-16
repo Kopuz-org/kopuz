@@ -78,97 +78,10 @@ Rectangle {
 
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
-        Rectangle {
-            id: search
-            Layout.preferredWidth: 440
-            Layout.minimumWidth: bar.width < 920 ? 96 : 160
+        SearchTrigger {
             Layout.fillWidth: true
-            Layout.maximumWidth: 440
-            Layout.preferredHeight: 32
-            radius: Theme.rounding.small
-            color: field.activeFocus ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
-            border.width: field.activeFocus ? 2 : 1
-            border.color: field.activeFocus ? Theme.primary : Theme.outlineVariant
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 6
-                spacing: 8
-                Icon {
-                    name: "search"
-                    size: 16
-                    color: Theme.m3onSurfaceVariant
-                }
-                TextField {
-                    id: field
-                    Layout.fillWidth: true
-                    background: null
-                    color: Theme.m3onSurface
-                    placeholderText: Api.t("search_placeholder")
-                    placeholderTextColor: Theme.m3onSurfaceVariant
-                    selectionColor: Theme.alpha(Theme.primary, 0.4)
-                    selectedTextColor: Theme.m3onSurface
-                    font.pixelSize: Theme.font.normal
-                    leftPadding: 0
-                    rightPadding: 0
-                    topPadding: 0
-                    bottomPadding: 0
-                    Keys.onPressed: event => { if (event.key === Qt.Key_K && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; Nav.paletteRequested("") } }
-                    onTextEdited: {
-                        Nav.query = text
-                        if (Nav.section !== "search")
-                            Nav.go("search")
-                    }
-                    onAccepted: {
-                        Nav.query = text
-                        Nav.go("search")
-                    }
-                    Keys.onEscapePressed: {
-                        text = ""
-                        Nav.query = ""
-                        focus = false
-                    }
-                }
-                Rectangle {
-                    visible: search.width >= 160 && !field.activeFocus && field.text.length === 0
-                    implicitWidth: keys.implicitWidth + 10
-                    implicitHeight: 20
-                    radius: 4
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                    AppText {
-                        id: keys
-                        anchors.centerIn: parent
-                        text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl F"
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.small
-                    }
-                }
-                IconButton {
-                    tip: Api.t("clear")
-                    visible: field.text.length > 0
-                    icon: "close"
-                    size: 24
-                    onClicked: {
-                        field.text = ""
-                        Nav.query = ""
-                    }
-                }
-            }
-
-            Connections {
-                target: Nav
-                function onQueryChanged() {
-                    if (!field.activeFocus && field.text !== Nav.query)
-                        field.text = Nav.query
-                }
-                function onFocusSearchRequested() {
-                    field.forceActiveFocus()
-                    field.selectAll()
-                }
-            }
+            Layout.maximumWidth: implicitWidth
+            visible: !bar.sidebar || Nav.sidebarHidden
         }
 
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }

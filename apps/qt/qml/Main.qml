@@ -127,7 +127,10 @@ ApplicationWindow {
                 Nav.section = part
             else if (part === "artist" || part === "album")
                 window.opening = part
-            else if (part.startsWith("library:")) {
+            else if (part.startsWith("search:")) {
+                Nav.query = part.slice(7)
+                Nav.section = "search"
+            } else if (part.startsWith("library:")) {
                 Nav.libraryTab = part.slice(8)
                 Nav.section = "library"
             } else if (part.startsWith("shot:"))
@@ -557,6 +560,10 @@ ApplicationWindow {
             const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : frame
             target.grabToImage(result => {
                 result.saveToFile(shot.path)
+                if (!Overlay.overlay.visible) {
+                    Qt.quit()
+                    return
+                }
                 Overlay.overlay.grabToImage(top => {
                     top.saveToFile(shot.path.replace(/\.png$/, "-overlay.png"))
                     Qt.quit()

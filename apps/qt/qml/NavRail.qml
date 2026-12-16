@@ -32,6 +32,12 @@ Item {
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
         }
 
+        SearchTrigger {
+            visible: !Store.materialTopBar
+            Layout.fillWidth: rail.expanded
+            Layout.preferredWidth: rail.expanded ? implicitWidth : implicitHeight
+            Layout.alignment: Qt.AlignHCenter
+        }
         SourceButton {
             objectName: "railSource"
             visible: Store.config.showSourceToggle !== false
@@ -57,7 +63,7 @@ Item {
                 spacing: 2
 
                 Repeater {
-                    model: Nav.visibleDestinations
+                    model: Nav.visibleDestinations.filter(item => item.id !== "search")
                     delegate: DrawerItem {
                         required property var modelData
                         width: more.width
