@@ -575,7 +575,7 @@ private struct ShelfMargins: ViewModifier {
         // The column boundary has no bar to drive a system scroll edge.
         content
             .contentMargins(.horizontal, margin, for: .scrollContent)
-            .contentMargins(.horizontal, margin, for: .scrollIndicators)
+            .scrollIndicators(.hidden, axes: .horizontal)
             .mask {
                 HStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)

@@ -53,6 +53,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum KopuzLauncher {
+    @MainActor static func main() {
+        configureScrollBars()
+        KopuzApp.main()
+    }
+
+    // AppKit caches the preference before the first window. Keep this override in the
+    // process's volatile domain so Follow System leaves the user's settings intact.
+    static func configureScrollBars(in defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: "scrollBars.followSystem") else { return }
+        var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "WhenScrolling"
+        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+}
+
 struct KopuzApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
@@ -71,6 +87,13 @@ struct KopuzApp: App {
                 .frame(idealWidth: 1280, idealHeight: 800)
         }
         .defaultSize(width: 1280, height: 800)
+        .handlesExternalEvents(matching: ["file:", "kopuz:"])
+        .defaultLaunchBehavior(.presented)
+        .onChange(of: daemon.connected) { _, connected in
+            if connected, PlayerWindow.library == nil, !CommandLine.arguments.dropFirst().isEmpty {
+                openWindow(id: "main")
+            }
+        }
         .windowToolbarStyle(.unified)
         .commands {
             SidebarCommands()

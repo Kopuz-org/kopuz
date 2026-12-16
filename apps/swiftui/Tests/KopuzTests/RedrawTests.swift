@@ -38,6 +38,30 @@ struct RedrawTests {
         #expect(try !Self.source("LibraryPage.swift").contains(".scrollPosition($"))
     }
 
+    @Test func appStartsWithOverlayScrollersEvenWithAlwaysInTheArgumentDomain() async {
+        await #expect(processExitsWith: .success) {
+            let defaults = UserDefaults.standard
+            var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            arguments["AppleShowScrollBars"] = "Always"
+            arguments["scrollBars.followSystem"] = false
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            KopuzLauncher.configureScrollBars()
+            await MainActor.run {
+                guard NSScroller.preferredScrollerStyle == .overlay, NSScrollView().scrollerStyle == .overlay else {
+                    exit(1)
+                }
+            }
+        }
+    }
+
+    @Test func followingTheSystemLeavesTheScrollBarPreferenceAlone() throws {
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        defaults.setVolatileDomain(["scrollBars.followSystem": true, "AppleShowScrollBars": "Always"],
+                                   forName: UserDefaults.argumentDomain)
+        KopuzLauncher.configureScrollBars(in: defaults)
+        #expect(defaults.string(forKey: "AppleShowScrollBars") == "Always")
+    }
+
     @Test func tableDefinesOneDragExclusion() throws {
         let bar = try Self.source("PlayerBar.swift")
         #expect(!bar.contains(".toolbarBackground("))

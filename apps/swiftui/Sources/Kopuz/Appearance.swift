@@ -464,6 +464,7 @@ struct ThemeDocument: Codable, Equatable {
 }
 
 struct AppearanceSettings: View {
+    @WindowSetting("scrollBars.followSystem") private var followSystem = false
     private var prefs: Preferences { .shared }
     @State private var editing = false
     @State private var community = false
@@ -481,6 +482,11 @@ struct AppearanceSettings: View {
                         Text(Strings.languages[code] ?? code).tag(code)
                     }
                 }.setting(.language)
+                Picker("Scroll Bars", selection: $followSystem) {
+                    Text("When Scrolling").tag(false)
+                    Text("Follow System").tag(true)
+                }
+                .help("Takes effect the next time Kopuz opens.")
                 Text("This macOS preview is in English. The selected language applies to shared labels and messages.")
                     .foregroundStyle(.secondary)
             }

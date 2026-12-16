@@ -87,7 +87,6 @@ struct ContentView: View {
                 FullScreenToolbar()
             }
         }
-        .overlayScrollers()
         .allowsHitTesting(!shell.fullPlayer)
         .overlay {
             if shell.fullPlayer {
@@ -918,77 +917,6 @@ private struct FullScreenToolbar: NSViewRepresentable {
                     }
                 }
             }
-        }
-    }
-}
-
-extension View {
-    /// Keeps the window's scroll views, other than lists and tables, on overlay scrollers, also
-    /// when the system setting shows scroll bars always: a legacy scroller sits in an opaque
-    /// track that cuts the page's wash and the toolbar glass off at the window's trailing edge.
-    /// SwiftUI offers no scroller style, so a probe sets the AppKit one on each scroll view in its
-    /// window when it lands in one, when SwiftUI updates it, and when the system preference
-    /// changes. Attach it where new scroll views appear: the window's root and each page.
-    func overlayScrollers() -> some View {
-        background(OverlayScrollers())
-    }
-}
-
-private struct OverlayScrollers: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ probe: Probe, context: Context) { probe.schedule() }
-
-    final class Probe: NSView {
-        private var observer: NSObjectProtocol?
-        private var pending = false
-        private static var lastPass: TimeInterval = 0
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
-            guard window != nil else { return }
-            // AppKit resets each scroll view's style to the preferred one when the setting changes.
-            observer = NotificationCenter.default.addObserver(
-                forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.schedule() }
-            }
-            schedule()
-        }
-
-        /// Runs after the current update, once the views SwiftUI is adding are in the window.
-        /// Each pass walks every view in the window, and SwiftUI updates the probe on every frame
-        /// of a scroll through a long list, so passes come at most a few times a second.
-        func schedule() {
-            guard !pending else { return }
-            pending = true
-            let wait = max(0, Self.lastPass + 0.25 - ProcessInfo.processInfo.systemUptime)
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                guard let self else { return }
-                pending = false
-                Self.lastPass = ProcessInfo.processInfo.systemUptime
-                guard let root = window?.contentView?.superview ?? window?.contentView else { return }
-                Self.apply(in: root)
-            }
-        }
-
-        private static func apply(in view: NSView) {
-            // A List or Table puts the system style back on its next update, inside SwiftUI's
-            // graph update; with a legacy scroller showing, that resizes the table mid-update and
-            // lays out its row hosting views re-entrantly, which aborts on macOS 27.
-            if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
-                if scroll.documentView is NSTableView {
-                    if let scroller = scroll.verticalScroller, scroller.controlSize != .small {
-                        scroller.controlSize = .small
-                    }
-                } else {
-                    scroll.scrollerStyle = .overlay
-                }
-            }
-            for subview in view.subviews { apply(in: subview) }
         }
     }
 }
