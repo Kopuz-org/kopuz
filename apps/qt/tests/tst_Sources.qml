@@ -11,7 +11,7 @@ TestCase {
     when: windowShown
     Component { id: button; SourceButton { compact: true } }
     Component { id: chip; OfflineChip { y: 120 } }
-    Component { id: add; AddSourceDialog {} }
+    Component { id: add; SourceForm {} }
     Component { id: warning; HostAccessWarning { message: "Warning"; width: 380 } }
     SignalSpy { id: login; target: Store; signalName: "passwordRequested" }
     function init() {

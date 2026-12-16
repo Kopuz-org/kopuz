@@ -10,7 +10,7 @@ TestCase {
     visible: true
     when: windowShown
     Component { id: inbox; OpenRequests { connected: false } }
-    Component { id: add; AddSourceDialog {} }
+    Component { id: add; SourceForm {} }
     function init() {
         Store.capabilities = {}
         Nav.trail = []

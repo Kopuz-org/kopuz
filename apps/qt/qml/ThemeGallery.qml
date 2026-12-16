@@ -19,9 +19,11 @@ Dialog {
             return saved.name || name
         return name === "kettek16" ? name : Api.t(labels[name] || name.replace(/-/g, "_"))
     }
+    signal picked()
     function choose(index) {
         if (index >= 0 && index < names.length && !Store.lockFor("theme")) {
             Store.setConfig("theme", names[index])
+            picked()
             close()
         }
     }

@@ -398,7 +398,7 @@ ApplicationWindow {
 
     GridLayout {
         id: frame
-        enabled: Store.connected
+        enabled: Store.connected && !window.setupOpen
         parent: scene
         width: parent.width / window.uiScale
         height: parent.height / window.uiScale
@@ -732,6 +732,7 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
 
+    property bool setupUnprompted: false
     property bool setupComplete: false
     property bool setupOpen: false
     property int setupStep: 0
@@ -746,6 +747,10 @@ ApplicationWindow {
     Connections {
         target: Nav
         function onSetupRequested() {
+            if (window.setupOpen) return
+            window.setupUnprompted = false
+            Api.call("SetFrontendPrefs", {frontend:"qt", entries:[{key:"setup_complete", value:"false"}]},
+                () => window.setupComplete = false)
             window.setupStep = 0
             window.setupOpen = true
         }
@@ -826,8 +831,10 @@ ApplicationWindow {
             }
             const done = prefs.some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
             window.setupComplete = done
-            if (!done && !window.setupSkipped)
+            if (!done && !window.setupSkipped && !window.setupOpen) {
+                window.setupUnprompted = true
                 window.setupOpen = true
+            }
             window.restoreGeometry(prefs.find(pref => pref.key === "window"))
             const sort = prefs.find(pref => pref.key === "library_sort")
             if (sort) {
@@ -854,6 +861,7 @@ ApplicationWindow {
         parent: scene
         active: window.setupOpen
         sourceComponent: Setup {
+            unprompted: window.setupUnprompted
             step: window.setupStep
             onFinished: {
                 window.setupComplete = true

@@ -26,7 +26,7 @@ TestCase {
         verify(!pane.dirty)
     }
     Component { id: form; SourceLogin {} }
-    Component { id: add; AddSourceDialog {} }
+    Component { id: add; SourceForm {} }
     readonly property var styles: [{tag:"kopuz"},{tag:"material"}]
     readonly property var server: ({id:"demo", name:"Music", service:{id:"service"}})
     function init() {

@@ -1,536 +1,391 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic as Controls
 import QtQuick.Layouts
+import Kopuz
 
 Rectangle {
     id: setup
     color: Theme.surface
-
+    signal finished()
     property int step: 0
-    readonly property var steps: [qsTr("Welcome"), qsTr("Look"), Api.t("music"), qsTr("Ready")]
-    readonly property bool material: Theme.material
+    property bool unprompted: false
+    property bool visitedAppearance: false
+    property bool finishing: false
+    property string failure
+    readonly property bool locked: finishing || music.busy || form.busy
+    readonly property int stage: step < 2 ? step : step <= 3 ? 1 : step - 2
+    readonly property var steps: [Api.t("language"), Api.t("music"), Api.t("appearance"),
+        Api.t("settings_group_playback"), Api.t("settings_group_services"), Api.t("onboarding_privacy_title")]
+    readonly property bool wide: width >= Theme.wideContent + Theme.minimumPageWidth / 2
+    readonly property var draft: form
+    readonly property var connection: music
+    readonly property bool needsLogin: ["login","expired"].includes(music.blocker)
 
-    signal finished
-
-    function finish() {
-        Api.call("SetFrontendPrefs", { frontend: "qt", entries: [{ key: "setup_complete", value: "true" }] }, () => {}, () => {})
-        finished()
+    function finish(skip) {
+        if (locked) return
+        finishing = true
+        failure = ""
+        Api.call("SetFrontendPrefs", {frontend:"qt", entries:[{key:"setup_complete", value:"true"}]}, () => {
+            if (skip) Store.raise(Api.t("onboarding_skip_hint"))
+            setup.finished()
+        }, error => {
+            setup.finishing = false
+            setup.failure = error.message
+        })
     }
-
-    function pickStyle(material) {
-        const value = material ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL"
-        if (Store.config.uiStyle !== value)
-            Store.setConfig("uiStyle", value)
+    function back() {
+        if (locked || !step) return
+        if ((step === 2 || step === 3) && music.added) music.undo()
+        else if (step === 4 && !music.added) step = 1
+        else --step
     }
+    function forward() {
+        if (locked) return
+        if (step === 8) finish(false)
+        else if (step === 1) {
+            if (music.canPass) step = 4
+        } else if (step === 2) {
+            if (!music.added) form.submit()
+            else if (!music.connecting) music.activate()
+            else if (needsLogin) Store.signIn(music.added)
+            else music.validate()
+        } else ++step
+    }
+    function enter() {
+        failure = ""
+        if (step === 1) {
+            form.begin()
+            music.checkLibrary()
+        } else if (step === 4 && !visitedAppearance) {
+            visitedAppearance = true
+            const cfg = Store.config
+            if (unprompted && Theme.supportsBackdrop && !cfg.coverArtBackground && !cfg.coverArtBlur
+                    && !cfg.customBackgroundPath && (cfg.coverArtDarkening ?? 60) === 60
+                    && !Store.lockFor("coverArtBlur") && !Store.lockFor("coverArtBackground"))
+                Store.writeConfig({coverArtBackground:true, coverArtBlur:40})
+        } else if (step === 6) services.load()
+        fade.restart()
+        Qt.callLater(focusStep)
+    }
+    function focusStep() {
+        scroller.contentY = scroller.originY
+        const first = body.nextItemInFocusChain(true)
+        if (first && body.containsItem(first)) first.forceActiveFocus(Qt.TabFocusReason)
+        else next.forceActiveFocus(Qt.TabFocusReason)
+    }
+    property bool initialized: false
+    Component.onCompleted: {
+        initialized = true
+        enter()
+    }
+    onStepChanged: if (initialized) enter()
 
+    SetupMusic {
+        id: music
+        onActiveChanged: if (setup.initialized && setup.step === 1) checkLibrary()
+        onConnected: setup.step = 3
+        onRestored: setup.step = 2
+    }
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         onWheel: wheel => wheel.accepted = true
     }
+    component Note: AppText {
+        Layout.fillWidth: true
+        color: Theme.m3onSurfaceVariant
+        wrapMode: Text.Wrap
+    }
 
-    ColumnLayout {
+    RowLayout {
         anchors.fill: parent
-        anchors.margins: 32
-        spacing: 0
-
-        ScrollHeader {
-            edges: indicator.edges
+        anchors.margins: Theme.spacing.extraLarge
+        spacing: Theme.spacing.extraLarge
+        ColumnLayout {
+            visible: setup.wide
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Theme.spacing.extraLarge
+            Layout.maximumWidth: Theme.minimumPageWidth / 3
             Layout.fillWidth: true
-            horizontalPadding: Theme.spacing.small
-            spacing: Theme.spacing.small
+            spacing: Theme.spacing.large
             Repeater {
                 model: setup.steps
-                delegate: Rectangle {
+                delegate: RowLayout {
+                    id: railStep
                     required property int index
-                    implicitWidth: 28
-                    implicitHeight: 6
-                    radius: 3
-                    color: index <= setup.step ? Theme.primary : Theme.surfaceContainerHighest
-                    Behavior on color { ColorAnimation { duration: Theme.anim.small } }
-                }
-            }
-            Item { Layout.fillWidth: true }
-            TextButton {
-                visible: setup.step < setup.steps.length - 1
-                kind: "text"
-                text: qsTr("Skip setup")
-                onClicked: setup.finish()
-            }
-        }
-
-        Flickable {
-            id: scroller
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            contentWidth: width
-            contentHeight: Math.max(height, body.implicitHeight)
-            bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            property Wheel wheel: Wheel { flick: scroller }
-            Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surface }
-
-            Item {
-                width: scroller.width
-                height: Math.max(scroller.height, body.implicitHeight)
-
-                Loader {
-                    id: body
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width, 820)
-                    sourceComponent: [welcome, look, music, ready][setup.step]
-                    onLoaded: {
-                        scroller.contentY = 0
-                        enter.restart()
-                    }
-                    ParallelAnimation {
-                        id: enter
-                        NumberAnimation { target: body.item; property: "opacity"; from: 0; to: 1; duration: Theme.anim.normal }
-                        NumberAnimation { target: body; property: "anchors.verticalCenterOffset"; from: 16; to: 0; duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel }
-                    }
-                }
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 10
-            TextButton {
-                visible: setup.step > 0
-                kind: "text"
-                icon: "back"
-                text: Api.t("go_back")
-                onClicked: setup.step -= 1
-            }
-            Item { Layout.fillWidth: true }
-            TextButton {
-                text: setup.step === setup.steps.length - 1 ? Api.t("start_listening") : Api.t("continue")
-                icon: setup.step === setup.steps.length - 1 ? "play" : ""
-                onClicked: {
-                    if (setup.step === setup.steps.length - 1)
-                        setup.finish()
-                    else
-                        setup.step += 1
-                }
-            }
-        }
-    }
-
-    component Heading: ColumnLayout {
-        property string title
-        property string blurb
-        Layout.fillWidth: true
-        spacing: 10
-        AppText {
-            Layout.fillWidth: true
-            text: parent.title
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.display
-            font.weight: Font.Bold
-            wrapMode: Text.Wrap
-        }
-        AppText {
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: parent.blurb
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.large
-            wrapMode: Text.Wrap
-        }
-    }
-
-    Component {
-        id: welcome
-        ColumnLayout {
-            spacing: 28
-            Rectangle {
-                implicitWidth: 72
-                implicitHeight: 72
-                radius: Theme.rounding.large
-                color: Theme.primary
-                Icon {
-                    anchors.centerIn: parent
-                    name: "note"
-                    size: 38
-                    color: Theme.m3onPrimary
-                }
-            }
-            Heading {
-                title: Api.t("first_run_title")
-                blurb: qsTr("A music player for the library on your computer and the services you listen on. A few choices and you're listening.")
-            }
-        }
-    }
-
-    Component {
-        id: look
-        ColumnLayout {
-            spacing: 24
-            Heading {
-                title: qsTr("Pick a look")
-                blurb: qsTr("You can change it any time in Settings, General.")
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 16
-                StyleCard {
-                    title: qsTr("Kopuz")
-                    note: qsTr("The original look: a top bar, flat panes and your theme's colors.")
-                    chosen: !setup.material
-                    material: false
-                    onPicked: setup.pickStyle(false)
-                }
-                StyleCard {
-                    title: qsTr("Material 3 Expressive")
-                    note: qsTr("A side rail, rounded panes and colors drawn from the cover that's playing.")
-                    chosen: setup.material
-                    material: true
-                    onPicked: setup.pickStyle(true)
-                }
-            }
-            RowLayout {
-                visible: !setup.material
-                spacing: 8
-                AppText {
-                    Layout.rightMargin: 8
-                    text: Api.t("interface_nav")
-                    color: Theme.m3onSurface
-                    font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
-                }
-                Chip {
-                    text: qsTr("Top bar")
-                    selected: Nav.position === "top"
-                    onClicked: Nav.setPosition("top")
-                }
-                Chip {
-                    text: Api.t("interface_sidebar")
-                    selected: Nav.position === "left"
-                    onClicked: Nav.setPosition("left")
-                }
-            }
-            ColumnLayout {
-                visible: !setup.material
-                Layout.fillWidth: true
-                spacing: 10
-                AppText {
-                    text: Api.t("settings_group_theme")
-                    color: Theme.m3onSurface
-                    font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
-                }
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    Repeater {
-                        model: Palettes.order
-                        delegate: Swatch {
-                            required property string modelData
-                            name: modelData
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Component {
-        id: music
-        ColumnLayout {
-            spacing: 24
-            Heading {
-                title: qsTr("Where's your music?")
-                blurb: Store.sources.length > 0
-                    ? qsTr("Kopuz plays from the source chosen here. Add more now or later in Settings, Sources.")
-                    : qsTr("Add the folder your music lives in, or sign in to a service.")
-            }
-            Repeater {
-                model: Store.sources
-                delegate: Rectangle {
-                    id: row
-                    required property var modelData
-                    Layout.fillWidth: true
-                    implicitHeight: 64
-                    radius: Theme.rounding.large
-                    color: modelData.active ? Theme.secondaryContainer : Theme.surfaceContainerLow
-                    border.width: Theme.material ? 0 : 1
-                    border.color: modelData.active ? Theme.primary : Theme.outlineVariant
-                    StateLayer {
-                        radius: row.radius
-                        label: row.modelData.name || ""
-                        onActivated: Store.selectSource(row.modelData.id)
-                    }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 18
-                        anchors.rightMargin: 18
-                        spacing: 14
-                        ServiceIcon {
-                            source: row.modelData.service ? row.modelData.service.icon : null
-                            color: row.modelData.service && row.modelData.service.accent ? row.modelData.service.accent : Theme.primary
-                            size: 24
-                        }
-                        AppText {
-                            Layout.fillWidth: true
-                            text: row.modelData.name
-                            color: Theme.m3onSurface
-                            font.pixelSize: Theme.font.larger
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Icon {
-                            visible: row.modelData.active
-                            name: "check"
-                            size: 22
-                            color: Theme.primary
-                        }
-                    }
-                }
-            }
-            TextButton {
-                kind: Store.sources.length > 0 ? "tonal" : "filled"
-                icon: "add"
-                text: qsTr("Add a source")
-                onClicked: adder.open()
-            }
-            AddSourceDialog {
-                id: adder
-                onAdded: id => Store.selectSource(id)
-            }
-        }
-    }
-
-    Component {
-        id: ready
-        ColumnLayout {
-            spacing: 24
-            Heading {
-                title: qsTr("You're all set")
-                blurb: Store.sources.length > 0
-                    ? qsTr("Your music is on its way in. Settings holds the rest: playback, sound, lyrics, integrations and plugins.")
-                    : qsTr("Add a source from Settings, Sources whenever you're ready.")
-            }
-        }
-    }
-
-    component StyleCard: Rectangle {
-        id: card
-        property string title
-        property string note
-        property bool chosen: false
-        property bool material: false
-        signal picked
-
-        Layout.fillWidth: true
-        Layout.preferredWidth: 1
-        implicitHeight: 300
-        radius: Theme.rounding.extraLarge
-        color: Theme.surfaceContainerLow
-        border.width: chosen ? 2 : 1
-        border.color: chosen ? Theme.primary : Theme.outlineVariant
-
-        StateLayer {
-            radius: card.radius
-            label: card.title
-            onActivated: card.picked()
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 16
-            spacing: 12
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                radius: Theme.rounding.normal
-                clip: true
-                color: card.material ? "#211f26" : "#000000"
-
-                Rectangle {
-                    visible: !card.material
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 18
-                    color: "#000000"
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 10
-                        spacing: 6
-                        Repeater {
-                            model: 4
-                            Rectangle {
-                                required property int index
-                                width: 22
-                                height: 6
-                                radius: 2
-                                color: index === 0 ? "#ffffff" : "#3a3a3a"
-                            }
-                        }
-                    }
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: parent.width * 0.32
-                        height: 9
-                        radius: 3
-                        color: "#171717"
-                        border.width: 1
-                        border.color: "#262626"
-                    }
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        width: parent.width
-                        height: 1
-                        color: "#1f1f1f"
-                    }
-                }
-                Column {
-                    visible: card.material
-                    x: 10
-                    y: 14
-                    spacing: 6
-                    Repeater {
-                        model: 5
-                        Rectangle {
-                            required property int index
-                            width: 46
-                            height: 12
-                            radius: 6
-                            color: index === 0 ? "#4a4458" : "#2b2930"
-                        }
-                    }
-                }
-                Rectangle {
-                    id: pagePane
-                    x: card.material ? 64 : 0
-                    y: card.material ? 8 : 19
-                    width: parent.width - x - (card.material ? 8 : 0)
-                    height: parent.height - y - 34
-                    radius: card.material ? 12 : 0
-                    color: card.material ? "#141218" : "#000000"
-                    Grid {
-                        x: 12
-                        y: 12
-                        columns: 3
-                        spacing: 8
-                        Repeater {
-                            model: 6
-                            Rectangle {
-                                required property int index
-                                width: (pagePane.width - 40) / 3
-                                height: 22
-                                radius: card.material ? 10 : 4
-                                color: card.material ? "#2b2930" : "#171717"
-                                border.width: card.material ? 0 : 1
-                                border.color: "#262626"
-                            }
-                        }
-                    }
-                }
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: 30
-                    color: card.material ? "#211f26" : "#000000"
-                    Rectangle {
-                        visible: !card.material
-                        width: parent.width
-                        height: 1
-                        color: "#1f1f1f"
-                    }
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: card.material ? 26 : 18
-                        height: 18
-                        radius: card.material ? 6 : 9
-                        color: card.material ? "#d0bcff" : "#ffffff"
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 10
-                        width: 18
-                        height: 18
-                        radius: card.material ? 5 : 3
-                        color: card.material ? "#4f378b" : "#d9842f"
-                    }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Rectangle {
-                    implicitWidth: 20
-                    implicitHeight: 20
-                    radius: 10
-                    color: card.chosen ? Theme.primary : "transparent"
-                    border.width: card.chosen ? 0 : 2
-                    border.color: Theme.outline
-                    Icon {
-                        anchors.centerIn: parent
-                        visible: card.chosen
-                        name: "check"
-                        size: 14
-                        color: Theme.m3onPrimary
-                    }
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
+                    required property string modelData
+                    readonly property bool current: index === setup.stage
+                    spacing: Theme.spacing.larger
                     AppText {
-                        Layout.fillWidth: true
-                        text: card.title
-                        color: Theme.m3onSurface
-                        font.pixelSize: Theme.font.large
-                        font.weight: Font.Bold
+                        text: railStep.index + 1
+                        color: parent.current ? Theme.primaryText : Theme.m3onSurfaceVariant
+                        font.weight: Font.DemiBold
                     }
                     AppText {
                         Layout.fillWidth: true
-                        text: card.note
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.normal
+                        text: parent.modelData
+                        color: parent.current ? Theme.primaryText : Theme.m3onSurfaceVariant
+                        font.weight: parent.current ? Font.Bold : Font.Normal
                         wrapMode: Text.Wrap
                     }
                 }
             }
         }
-    }
-
-    component Swatch: Rectangle {
-        id: swatch
-        property string name
-        readonly property var colors: Palettes.named[name]
-        readonly property bool chosen: (Store.config.theme || "default") === name
-
-        implicitWidth: label.implicitWidth + 44
-        implicitHeight: 34
-        radius: Theme.rounding.small
-        color: colors.bg
-        border.width: chosen ? 2 : 1
-        border.color: chosen ? Theme.primary : Theme.outlineVariant
-
-        StateLayer {
-            radius: swatch.radius
-            color: swatch.colors.text
-            label: swatch.name
-            onActivated: Store.setConfig("theme", swatch.name)
-        }
-        Row {
-            anchors.centerIn: parent
-            spacing: 8
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 12
-                height: 12
-                radius: 6
-                color: swatch.colors.accent
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Theme.spacing.large
+            ScrollHeader {
+                Layout.fillWidth: true
+                edges: scroller.scrollEdges
+                horizontalPadding: Theme.spacing.larger
+                AppText {
+                    Layout.fillWidth: true
+                    color: Theme.primaryText
+                    font.weight: Font.DemiBold
+                    text: setup.step === 8 ? "" : Api.t("onboarding_step", {current:setup.stage+1,total:setup.steps.length})
+                        + " · " + setup.steps[setup.stage]
+                }
+                TextButton {
+                    text: Api.t("first_run_skip")
+                    kind: "text"
+                    visible: setup.step < 8
+                    disabled: setup.locked
+                    onClicked: setup.finish(true)
+                }
             }
-            AppText {
-                id: label
-                text: swatch.name
-                color: swatch.colors.text
-                font.pixelSize: Theme.font.smaller
+            ScrollPage {
+                id: scroller
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                topPadding: Theme.spacing.larger
+                scrollEdges.surface: Theme.surface
+                ColumnLayout {
+                    id: body
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.min(Theme.wideContent, scroller.width - Theme.spacing.extraLarge * 2)
+                    spacing: Theme.spacing.large
+                    function containsItem(item) {
+                        for (let node = item; node; node = node.parent)
+                            if (node === body) return true
+                        return false
+                    }
+                    Connections {
+                        target: setup.Window.window
+                        function onActiveFocusItemChanged() {
+                            const item = setup.Window.window?.activeFocusItem
+                            if (!item || !body.containsItem(item)) return
+                            const y = item.mapToItem(scroller,0,0).y
+                            const margin = Theme.spacing.large
+                            if (y < margin || y + item.height > scroller.height - margin) {
+                                scroller.contentY += y < margin ? y - margin : y + item.height - scroller.height + margin
+                                scroller.returnToBounds()
+                            }
+                        }
+                    }
+                    NumberAnimation {
+                        id: fade
+                        target: body
+                        property: "opacity"
+                        from: 0
+                        to: 1
+                        duration: Theme.anim.normal
+                    }
+                    Icon {
+                        visible: !setup.step || setup.step === 8
+                        name: !setup.step ? "note" : music.outcome?.ok === false ? "error" : "check"
+                        color: music.outcome?.ok === false ? Theme.error : Theme.primaryText
+                        size: Theme.font.display
+                    }
+                    Note {
+                        text: setup.step === 0 ? Api.t("first_run_title")
+                            : setup.step === 2 ? Api.text(form.service?.name)
+                            : setup.step === 3 ? Api.t("first_run_sync_title")
+                            : setup.step === 8 ? Api.t("onboarding_ready_title") : setup.steps[setup.stage]
+                        color: Theme.m3onSurface
+                        font.pixelSize: Theme.font.headline
+                        font.weight: Font.Bold
+                    }
+                    Note { visible: !setup.step; text: Api.t("onboarding_welcome_blurb"); font.pixelSize: Theme.font.large }
+                    SettingsCard {
+                        visible: !setup.step
+                        SettingChoice {
+                            title: Api.t("language")
+                            setting: "language"
+                            value: Store.config.language || "auto"
+                            options: [{value:"auto", label:Api.t("language_auto")}].concat(
+                                JSON.parse(Daemon.languages()).map(pair => ({value:pair[0],label:pair[1]})))
+                        }
+                    }
+                    Note { visible: !setup.step; text: Api.t("onboarding_desktop_library_note") }
+                    SourceForm {
+                        id: form
+                        visible: setup.step === 1 || (setup.step === 2 && !music.added)
+                        enabled: !music.busy
+                        guided: true
+                        onPicked: service => {
+                            music.choose(service)
+                            form.choose(service, music.permanent)
+                            setup.step = 2
+                        }
+                        onAcceptedDraft: request => music.save(request)
+                    }
+                    Note {
+                        visible: setup.step === 2 && (!!music.added || !!music.error)
+                        text: music.status
+                        color: music.error || music.slow || music.blocker === "offline" ? Theme.error : Theme.m3onSurfaceVariant
+                    }
+                    TextButton {
+                        visible: setup.step === 2 && music.blocker === "offline" && !!music.added?.detail
+                        text: Api.t("edit_url")
+                        kind: "tonal"
+                        disabled: setup.locked
+                        onClicked: music.undo()
+                    }
+                    LinearProgress {
+                        Layout.fillWidth: true
+                        visible: setup.step === 3 && !music.outcome
+                        value: music.progress
+                    }
+                    Repeater {
+                        model: setup.step === 3 ? music.running : []
+                        delegate: Note {
+                            required property var modelData
+                            text: Store.jobName(modelData.kind) + (Number(modelData.total)
+                                ? " · " + Api.t("first_run_progress", {current:Number(modelData.current || 0),total:Number(modelData.total)}) : "")
+                        }
+                    }
+                    Note { visible: setup.step === 3 || setup.step === 8; text: music.summary }
+                    Note {
+                        visible: (setup.step === 3 || setup.step === 8) && music.outcome?.ok === false
+                        text: Api.t("onboarding_fill_failed")
+                        color: Theme.error
+                    }
+                    TextButton {
+                        visible: setup.step === 3 && music.outcome?.ok === false
+                        text: Api.t("update_retry")
+                        onClicked: music.beginFill(true)
+                    }
+                    Note {
+                        id: empty
+                        visible: setup.step === 3 && !!music.outcome?.ok && !music.outcome.tracks && !!music.added?.capabilities?.scanFolders
+                        text: Api.t("onboarding_probe_empty")
+                    }
+                    TextButton { visible: empty.visible; text: Api.t("add_folder"); onClicked: music.undo() }
+                    SetupAppearance { visible: setup.step === 4 }
+                    SettingsCard {
+                        visible: setup.step === 5
+                        SettingChoice {
+                            title: Api.t("back_behavior")
+                            setting: "backBehavior"
+                            options: [
+                                {value:"BACK_BEHAVIOR_REWIND_THEN_PREV",label:Api.t("back_behavior_rewind")},
+                                {value:"BACK_BEHAVIOR_ALWAYS_PREV",label:Api.t("back_behavior_always_prev")}
+                            ]
+                        }
+                        SettingSwitch {
+                            id: cache
+                            title: Api.t("offline_cache_enabled")
+                            subtitle: Api.t("offline_cache_description")
+                            setting: "offlineCacheEnabled"
+                            fallback: true
+                        }
+                        SettingChoice {
+                            visible: cache.on
+                            title: Api.t("offline_cache_max_size")
+                            setting: "offlineCacheMaxBytes"
+                            options: {
+                                const sizes = [1,2,5,10,20,50].map(n => n * 1073741824)
+                                if (value && !sizes.includes(value)) sizes.push(value)
+                                return sizes.map(n => ({value:n,label:Api.bytes(n)}))
+                            }
+                        }
+                    }
+                    ColumnLayout {
+                        id: services
+                        Layout.fillWidth: true
+                        visible: setup.step === 6
+                        property var items: []
+                        property bool busy: false
+                        property string error
+                        function load() {
+                            if (busy) return
+                            busy = true
+                            error = ""
+                            Api.call("GetIntegrations", {}, reply => {
+                                if (!services) return
+                                services.busy = false
+                                services.items = reply.integrations || []
+                            }, failure => {
+                                if (!services) return
+                                services.busy = false
+                                services.error = failure.message
+                            })
+                        }
+                        Loading { visible: services.busy }
+                        EmptyState {
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !services.busy && (!!services.error || !services.items.length)
+                            error: !!services.error
+                            title: Api.t(error ? "first_run_services_failed" : "first_run_no_services")
+                            detail: services.error
+                            onAction: services.load()
+                        }
+                        Repeater {
+                            model: services.items
+                            delegate: IntegrationCard {
+                                required property var modelData
+                                title: Api.text(modelData.name)
+                                collapsed: true
+                                integration: modelData
+                                onChanged: services.load()
+                            }
+                        }
+                    }
+                    SettingsCard {
+                        visible: setup.step === 7
+                        SettingSwitch {
+                            title: Api.t("auto_check_updates")
+                            subtitle: Api.t("onboarding_privacy_updates")
+                            setting: "autoCheckUpdates"
+                        }
+                        SettingSwitch {
+                            visible: !!music.added?.capabilities?.watchHistory
+                            title: Api.t("pause_watch_history")
+                            subtitle: Api.t("onboarding_privacy_watch_history")
+                            setting: "pauseWatchHistory"
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.spacing.larger
+                Layout.rightMargin: Theme.spacing.larger
+                TextButton {
+                    visible: setup.step > 0
+                    text: Api.t("first_run_back")
+                    kind: "text"
+                    disabled: setup.locked
+                    onClicked: setup.back()
+                }
+                Note {
+                    text: setup.failure || (setup.step === 3 ? music.error : "")
+                    color: Theme.error
+                }
+                Loading { visible: setup.locked || form.probing || (setup.step === 2 && music.connecting && !music.blocker && !music.slow) }
+                TextButton {
+                    id: next
+                    objectName: "guideNext"
+                    visible: setup.step !== 1 || music.canPass
+                    text: setup.step === 8 ? Api.t("onboarding_start_listening")
+                        : setup.step !== 2 || !music.added ? Api.t("continue")
+                        : setup.needsLogin && music.connecting ? Api.t("library_sign_in") : Api.t("update_retry")
+                    disabled: setup.locked || (setup.step === 2 && (music.added
+                        ? music.connecting && !music.slow && !music.blocker && !music.error : !form.canSubmit))
+                    onClicked: setup.forward()
+                }
             }
         }
     }
