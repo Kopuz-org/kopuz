@@ -2561,3 +2561,23 @@ mac_play_count =
         [one] { $count } reprodução
        *[other] { $count } reproduções
     }
+
+mac_blur = Desfoque
+mac_choose_an_installed_family_by_name = Escolha pelo nome uma família de fontes instalada.
+mac_choose_or_remove_a_background_picture = Escolha ou remova uma imagem de fundo.
+mac_choose_or_remove_a_font_file = Escolha ou remova um arquivo de fonte.
+mac_could_not_load_the_selected_font_file = Não foi possível carregar o arquivo de fonte selecionado.
+mac_custom_image = Imagem personalizada
+mac_darkening = Escurecimento
+mac_effects = Efeitos
+mac_font_family = Família de fontes
+mac_font_file = Arquivo de fonte
+mac_font_not_found_using_the_fallback_font = Fonte não encontrada. Será usada a fonte alternativa.
+mac_full_reduced_or_off = Completo, reduzido ou desativado.
+mac_reduce_animations_in_general_overrides_this = Reduzir animações em Geral tem prioridade sobre este ajuste.
+mac_reduce_motion_is_on_in_system_settings = Reduzir Movimento está ativado nos Ajustes do Sistema.
+mac_the_installed_family_takes_precedence_over = A família instalada tem prioridade sobre este arquivo.
+mac_use_playing_cover = Usar capa da música atual
+mac_use_the_playing_cover_in_now = Use a capa em Reproduzindo Agora ou em todo o app. Luz ambiente.
+mac_use_the_playing_cover_darken_it_or_blur_it = Use, escureça ou desfoque a capa atual.
+mac_window_background = Fundo da janela

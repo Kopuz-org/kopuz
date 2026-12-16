@@ -2547,3 +2547,23 @@ mac_play_count =
         [one] { $count } ascolto
        *[other] { $count } ascolti
     }
+
+mac_blur = Sfocatura
+mac_choose_an_installed_family_by_name = Scegli una famiglia di font installata per nome.
+mac_choose_or_remove_a_background_picture = Scegli o rimuovi un’immagine di sfondo.
+mac_choose_or_remove_a_font_file = Scegli o rimuovi un file di font.
+mac_could_not_load_the_selected_font_file = Impossibile caricare il file di font selezionato.
+mac_custom_image = Immagine personalizzata
+mac_darkening = Oscuramento
+mac_effects = Effetti
+mac_font_family = Famiglia di font
+mac_font_file = File di font
+mac_font_not_found_using_the_fallback_font = Font non trovato. Verrà usato il font alternativo.
+mac_full_reduced_or_off = Completo, ridotto o disattivato.
+mac_reduce_animations_in_general_overrides_this = Riduci animazioni in Generali ha la precedenza su questa impostazione.
+mac_reduce_motion_is_on_in_system_settings = Riduci movimento è attivo in Impostazioni di Sistema.
+mac_the_installed_family_takes_precedence_over = La famiglia installata ha la precedenza su questo file.
+mac_use_playing_cover = Usa la copertina del brano attuale
+mac_use_the_playing_cover_in_now = Usa la copertina in In riproduzione o ovunque. Luce ambientale.
+mac_use_the_playing_cover_darken_it_or_blur_it = Usa la copertina attuale, scuriscila o sfocala.
+mac_window_background = Sfondo della finestra

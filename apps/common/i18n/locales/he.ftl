@@ -2568,3 +2568,23 @@ mac_play_count =
         [two] שתי השמעות
        *[other] { $count } השמעות
     }
+
+mac_blur = טשטוש
+mac_choose_an_installed_family_by_name = בחירת משפחת גופנים מותקנת לפי שם.
+mac_choose_or_remove_a_background_picture = בחירה או הסרה של תמונת רקע.
+mac_choose_or_remove_a_font_file = בחירה או הסרה של קובץ גופן.
+mac_could_not_load_the_selected_font_file = לא ניתן לטעון את קובץ הגופן שנבחר.
+mac_custom_image = תמונה מותאמת אישית
+mac_darkening = הכהיה
+mac_effects = אפקטים
+mac_font_family = משפחת גופנים
+mac_font_file = קובץ גופן
+mac_font_not_found_using_the_fallback_font = הגופן לא נמצא. נעשה שימוש בגופן החלופי.
+mac_full_reduced_or_off = מלאה, מופחתת או כבויה.
+mac_reduce_animations_in_general_overrides_this = הפחתת הנפשות בהגדרות הכלליות גוברת על הגדרה זו.
+mac_reduce_motion_is_on_in_system_settings = הפחתת תנועה פעילה בהגדרות המערכת.
+mac_the_installed_family_takes_precedence_over = משפחת הגופנים המותקנת קודמת לקובץ הזה.
+mac_use_playing_cover = שימוש בעטיפת השיר המתנגן
+mac_use_the_playing_cover_in_now = שימוש בעטיפה ב״מתנגן עכשיו״ או בכל מקום. תאורת סביבה.
+mac_use_the_playing_cover_darken_it_or_blur_it = שימוש בעטיפה הנוכחית, הכהייתה או טשטושה.
+mac_window_background = רקע החלון

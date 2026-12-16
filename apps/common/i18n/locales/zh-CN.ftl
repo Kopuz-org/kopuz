@@ -2531,3 +2531,23 @@ mac_play_count =
     { $count ->
        *[other] 播放 { $count } 次
     }
+
+mac_blur = 模糊
+mac_choose_an_installed_family_by_name = 按名称选取已安装的字体系列。
+mac_choose_or_remove_a_background_picture = 选取或移除背景图片。
+mac_choose_or_remove_a_font_file = 选取或移除字体文件。
+mac_could_not_load_the_selected_font_file = 无法载入所选字体文件。
+mac_custom_image = 自定图像
+mac_darkening = 调暗
+mac_effects = 效果
+mac_font_family = 字体系列
+mac_font_file = 字体文件
+mac_font_not_found_using_the_fallback_font = 未找到字体。正在使用备用字体。
+mac_full_reduced_or_off = 完整、减少或关闭。
+mac_reduce_animations_in_general_overrides_this = “通用”中的“减少动画”优先于此设置。
+mac_reduce_motion_is_on_in_system_settings = 系统设置已开启“减弱动态效果”。
+mac_the_installed_family_takes_precedence_over = 已安装的字体系列优先于此文件。
+mac_use_playing_cover = 使用当前歌曲封面
+mac_use_the_playing_cover_in_now = 在“正在播放”或所有位置使用当前封面。环境光。
+mac_use_the_playing_cover_darken_it_or_blur_it = 使用当前歌曲封面，调暗或模糊处理。
+mac_window_background = 窗口背景

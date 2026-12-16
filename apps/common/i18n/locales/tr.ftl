@@ -2509,3 +2509,23 @@ mac_play_count =
     { $count ->
        *[other] { $count } oynatma
     }
+
+mac_blur = Bulanıklık
+mac_choose_an_installed_family_by_name = Yüklü bir yazı tipi ailesini adına göre seçin.
+mac_choose_or_remove_a_background_picture = Arka plan resmi seçin veya kaldırın.
+mac_choose_or_remove_a_font_file = Yazı tipi dosyası seçin veya kaldırın.
+mac_could_not_load_the_selected_font_file = Seçilen yazı tipi dosyası yüklenemedi.
+mac_custom_image = Özel görsel
+mac_darkening = Karartma
+mac_effects = Efektler
+mac_font_family = Yazı tipi ailesi
+mac_font_file = Yazı tipi dosyası
+mac_font_not_found_using_the_fallback_font = Yazı tipi bulunamadı. Yedek yazı tipi kullanılıyor.
+mac_full_reduced_or_off = Tam, azaltılmış veya kapalı.
+mac_reduce_animations_in_general_overrides_this = Genel bölümündeki Animasyonları azalt seçeneği bu ayarı geçersiz kılar.
+mac_reduce_motion_is_on_in_system_settings = Sistem Ayarları'nda Hareketi azalt açık.
+mac_the_installed_family_takes_precedence_over = Yüklü aile bu dosyadan önceliklidir.
+mac_use_playing_cover = Çalan şarkının kapağını kullan
+mac_use_the_playing_cover_in_now = Kapağı Şimdi çalanda veya her yerde kullanın. Ortam ışığı.
+mac_use_the_playing_cover_darken_it_or_blur_it = Geçerli kapağı kullanın, karartın veya bulanıklaştırın.
+mac_window_background = Pencere arka planı

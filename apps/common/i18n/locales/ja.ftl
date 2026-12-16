@@ -2514,3 +2514,23 @@ mac_play_count =
     { $count ->
        *[other] { $count }回再生
     }
+
+mac_blur = ぼかし
+mac_choose_an_installed_family_by_name = インストール済みのフォントファミリーを名前で選択します。
+mac_choose_or_remove_a_background_picture = 背景画像を選択または削除します。
+mac_choose_or_remove_a_font_file = フォントファイルを選択または削除します。
+mac_could_not_load_the_selected_font_file = 選択したフォントファイルを読み込めません。
+mac_custom_image = カスタム画像
+mac_darkening = 暗さ
+mac_effects = エフェクト
+mac_font_family = フォントファミリー
+mac_font_file = フォントファイル
+mac_font_not_found_using_the_fallback_font = フォントが見つかりません。代替フォントを使用します。
+mac_full_reduced_or_off = フル、軽減、またはオフ。
+mac_reduce_animations_in_general_overrides_this = 「一般」の「アニメーションを減らす」が優先されます。
+mac_reduce_motion_is_on_in_system_settings = システム設定で「視差効果を減らす」がオンになっています。
+mac_the_installed_family_takes_precedence_over = インストール済みのファミリーがこのファイルより優先されます。
+mac_use_playing_cover = 再生中のカバーを使用
+mac_use_the_playing_cover_in_now = 再生中のカバーを「再生中」またはすべての画面で使用します。環境光。
+mac_use_the_playing_cover_darken_it_or_blur_it = 再生中のカバーを使用し、暗くしたりぼかしたりします。
+mac_window_background = ウインドウの背景

@@ -2522,3 +2522,23 @@ mac_play_count =
         [one] { $count } lejátszás
        *[other] { $count } lejátszás
     }
+
+mac_blur = Elmosás
+mac_choose_an_installed_family_by_name = Válasszon telepített betűcsaládot név alapján.
+mac_choose_or_remove_a_background_picture = Háttérkép kiválasztása vagy eltávolítása.
+mac_choose_or_remove_a_font_file = Betűkészletfájl kiválasztása vagy eltávolítása.
+mac_could_not_load_the_selected_font_file = A kiválasztott betűkészletfájl nem tölthető be.
+mac_custom_image = Egyéni kép
+mac_darkening = Sötétítés
+mac_effects = Effektek
+mac_font_family = Betűcsalád
+mac_font_file = Betűkészletfájl
+mac_font_not_found_using_the_fallback_font = A betűkészlet nem található. A helyettesítő betűkészlet lesz használatban.
+mac_full_reduced_or_off = Teljes, csökkentett vagy kikapcsolt.
+mac_reduce_animations_in_general_overrides_this = Az Általános lapon az Animációk csökkentése felülírja ezt a beállítást.
+mac_reduce_motion_is_on_in_system_settings = A Mozgás csökkentése be van kapcsolva a Rendszerbeállításokban.
+mac_the_installed_family_takes_precedence_over = A telepített betűcsalád elsőbbséget élvez ezzel a fájllal szemben.
+mac_use_playing_cover = Aktuális borító használata
+mac_use_the_playing_cover_in_now = Az aktuális borító használata a Most játszott nézetben vagy mindenhol. Környezeti fény.
+mac_use_the_playing_cover_darken_it_or_blur_it = Aktuális borító használata, sötétítése vagy elmosása.
+mac_window_background = Ablakháttér

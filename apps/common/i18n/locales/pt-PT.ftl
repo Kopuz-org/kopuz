@@ -2560,3 +2560,23 @@ mac_play_count =
         [one] { $count } reprodução
        *[other] { $count } reproduções
     }
+
+mac_blur = Desfocagem
+mac_choose_an_installed_family_by_name = Escolha pelo nome uma família de tipos de letra instalada.
+mac_choose_or_remove_a_background_picture = Escolha ou remova uma imagem de fundo.
+mac_choose_or_remove_a_font_file = Escolha ou remova um ficheiro de tipo de letra.
+mac_could_not_load_the_selected_font_file = Não foi possível carregar o ficheiro de tipo de letra selecionado.
+mac_custom_image = Imagem personalizada
+mac_darkening = Escurecimento
+mac_effects = Efeitos
+mac_font_family = Família de tipos de letra
+mac_font_file = Ficheiro de tipo de letra
+mac_font_not_found_using_the_fallback_font = Tipo de letra não encontrado. Será usado o alternativo.
+mac_full_reduced_or_off = Completo, reduzido ou desativado.
+mac_reduce_animations_in_general_overrides_this = Reduzir animações em Geral tem prioridade sobre esta definição.
+mac_reduce_motion_is_on_in_system_settings = Reduzir movimento está ativo nas Definições do Sistema.
+mac_the_installed_family_takes_precedence_over = A família instalada tem prioridade sobre este ficheiro.
+mac_use_playing_cover = Usar capa da faixa atual
+mac_use_the_playing_cover_in_now = Use a capa em A reproduzir ou em toda a aplicação. Luz ambiente.
+mac_use_the_playing_cover_darken_it_or_blur_it = Use, escureça ou desfoque a capa atual.
+mac_window_background = Fundo da janela

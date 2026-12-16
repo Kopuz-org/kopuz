@@ -2502,3 +2502,23 @@ mac_play_count =
     { $count ->
        *[other] { $count } lượt phát
     }
+
+mac_blur = Làm mờ
+mac_choose_an_installed_family_by_name = Chọn họ phông chữ đã cài theo tên.
+mac_choose_or_remove_a_background_picture = Chọn hoặc xóa ảnh nền.
+mac_choose_or_remove_a_font_file = Chọn hoặc xóa tệp phông chữ.
+mac_could_not_load_the_selected_font_file = Không thể tải tệp phông chữ đã chọn.
+mac_custom_image = Ảnh tùy chỉnh
+mac_darkening = Làm tối
+mac_effects = Hiệu ứng
+mac_font_family = Họ phông chữ
+mac_font_file = Tệp phông chữ
+mac_font_not_found_using_the_fallback_font = Không tìm thấy phông chữ. Dùng phông chữ dự phòng.
+mac_full_reduced_or_off = Đầy đủ, giảm hoặc tắt.
+mac_reduce_animations_in_general_overrides_this = Giảm hoạt ảnh trong Cài đặt chung được ưu tiên hơn cài đặt này.
+mac_reduce_motion_is_on_in_system_settings = Giảm chuyển động đang bật trong Cài đặt hệ thống.
+mac_the_installed_family_takes_precedence_over = Họ phông chữ đã cài được ưu tiên hơn tệp này.
+mac_use_playing_cover = Dùng ảnh bìa đang phát
+mac_use_the_playing_cover_in_now = Dùng ảnh bìa trong Đang phát hoặc ở mọi nơi. Ánh sáng xung quanh.
+mac_use_the_playing_cover_darken_it_or_blur_it = Dùng, làm tối hoặc làm mờ ảnh bìa đang phát.
+mac_window_background = Nền cửa sổ

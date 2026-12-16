@@ -2622,3 +2622,23 @@ mac_play_count =
         [many] { $count } مرة تشغيل
        *[other] { $count } مرة تشغيل
     }
+
+mac_blur = تمويه
+mac_choose_an_installed_family_by_name = اختر عائلة خطوط مثبتة بالاسم.
+mac_choose_or_remove_a_background_picture = اختر صورة خلفية أو أزلها.
+mac_choose_or_remove_a_font_file = اختر ملف خط أو أزله.
+mac_could_not_load_the_selected_font_file = تعذر تحميل ملف الخط المحدد.
+mac_custom_image = صورة مخصصة
+mac_darkening = تعتيم
+mac_effects = التأثيرات
+mac_font_family = عائلة الخط
+mac_font_file = ملف الخط
+mac_font_not_found_using_the_fallback_font = لم يُعثر على الخط. سيُستخدم الخط البديل.
+mac_full_reduced_or_off = كاملة أو مخفّضة أو متوقفة.
+mac_reduce_animations_in_general_overrides_this = لخيار تقليل الحركات في الإعدادات العامة الأولوية على هذا الإعداد.
+mac_reduce_motion_is_on_in_system_settings = تقليل الحركة مفعّل في إعدادات النظام.
+mac_the_installed_family_takes_precedence_over = لعائلة الخطوط المثبتة الأولوية على هذا الملف.
+mac_use_playing_cover = استخدام غلاف المقطع الحالي
+mac_use_the_playing_cover_in_now = استخدم غلاف المقطع الحالي في «قيد التشغيل» أو في كل مكان. إضاءة محيطة.
+mac_use_the_playing_cover_darken_it_or_blur_it = استخدم غلاف المقطع الحالي أو عتّمه أو موّهه.
+mac_window_background = خلفية النافذة

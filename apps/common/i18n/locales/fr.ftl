@@ -2563,3 +2563,23 @@ mac_play_count =
         [one] { $count } lecture
        *[other] { $count } lectures
     }
+
+mac_blur = Flou
+mac_choose_an_installed_family_by_name = Choisissez une famille installée par son nom.
+mac_choose_or_remove_a_background_picture = Choisissez ou retirez une image de fond.
+mac_choose_or_remove_a_font_file = Choisissez ou retirez un fichier de police.
+mac_could_not_load_the_selected_font_file = Impossible de charger le fichier de police sélectionné.
+mac_custom_image = Image personnalisée
+mac_darkening = Assombrissement
+mac_effects = Effets
+mac_font_family = Famille de polices
+mac_font_file = Fichier de police
+mac_font_not_found_using_the_fallback_font = Police introuvable. La police de remplacement sera utilisée.
+mac_full_reduced_or_off = Complet, réduit ou désactivé.
+mac_reduce_animations_in_general_overrides_this = Réduire les animations dans Général a priorité sur ce réglage.
+mac_reduce_motion_is_on_in_system_settings = Réduire les animations est activé dans Réglages Système.
+mac_the_installed_family_takes_precedence_over = La famille installée a priorité sur ce fichier.
+mac_use_playing_cover = Utiliser la pochette en cours
+mac_use_the_playing_cover_in_now = Utilisez la pochette actuelle dans En lecture ou partout. Lumière ambiante.
+mac_use_the_playing_cover_darken_it_or_blur_it = Utilisez la pochette actuelle, assombrissez-la ou floutez-la.
+mac_window_background = Arrière-plan de fenêtre

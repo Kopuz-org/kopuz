@@ -2558,3 +2558,23 @@ mac_play_count =
         [one] { $count } αναπαραγωγή
        *[other] { $count } αναπαραγωγές
     }
+
+mac_blur = Θόλωση
+mac_choose_an_installed_family_by_name = Επιλέξτε εγκατεστημένη οικογένεια γραμματοσειρών με το όνομά της.
+mac_choose_or_remove_a_background_picture = Επιλέξτε ή αφαιρέστε εικόνα φόντου.
+mac_choose_or_remove_a_font_file = Επιλέξτε ή αφαιρέστε αρχείο γραμματοσειράς.
+mac_could_not_load_the_selected_font_file = Αδυναμία φόρτωσης του επιλεγμένου αρχείου γραμματοσειράς.
+mac_custom_image = Προσαρμοσμένη εικόνα
+mac_darkening = Σκοτείνιασμα
+mac_effects = Εφέ
+mac_font_family = Οικογένεια γραμματοσειρών
+mac_font_file = Αρχείο γραμματοσειράς
+mac_font_not_found_using_the_fallback_font = Η γραμματοσειρά δεν βρέθηκε. Χρησιμοποιείται η εναλλακτική.
+mac_full_reduced_or_off = Πλήρης, μειωμένη ή ανενεργή.
+mac_reduce_animations_in_general_overrides_this = Η μείωση κινούμενων εικόνων στα Γενικά υπερισχύει αυτής της ρύθμισης.
+mac_reduce_motion_is_on_in_system_settings = Η μείωση κίνησης είναι ενεργή στις Ρυθμίσεις συστήματος.
+mac_the_installed_family_takes_precedence_over = Η εγκατεστημένη οικογένεια υπερισχύει αυτού του αρχείου.
+mac_use_playing_cover = Χρήση τρέχοντος εξωφύλλου
+mac_use_the_playing_cover_in_now = Χρήση του εξωφύλλου στο «Παίζει τώρα» ή παντού. Φωτισμός περιβάλλοντος.
+mac_use_the_playing_cover_darken_it_or_blur_it = Χρήση, σκοτείνιασμα ή θόλωση του τρέχοντος εξωφύλλου.
+mac_window_background = Φόντο παραθύρου

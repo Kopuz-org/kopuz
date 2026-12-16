@@ -2527,3 +2527,23 @@ mac_play_count =
         [one] { $count } Wiedergabe
        *[other] { $count } Wiedergaben
     }
+
+mac_blur = Weichzeichnung
+mac_choose_an_installed_family_by_name = Installierte Schriftfamilie nach Namen auswählen.
+mac_choose_or_remove_a_background_picture = Hintergrundbild auswählen oder entfernen.
+mac_choose_or_remove_a_font_file = Schriftdatei auswählen oder entfernen.
+mac_could_not_load_the_selected_font_file = Die ausgewählte Schriftdatei konnte nicht geladen werden.
+mac_custom_image = Eigenes Bild
+mac_darkening = Abdunklung
+mac_effects = Effekte
+mac_font_family = Schriftfamilie
+mac_font_file = Schriftdatei
+mac_font_not_found_using_the_fallback_font = Schrift nicht gefunden. Die Ersatzschrift wird verwendet.
+mac_full_reduced_or_off = Voll, reduziert oder aus.
+mac_reduce_animations_in_general_overrides_this = „Animationen reduzieren“ unter „Allgemein“ hat Vorrang.
+mac_reduce_motion_is_on_in_system_settings = „Bewegung reduzieren“ ist in den Systemeinstellungen aktiviert.
+mac_the_installed_family_takes_precedence_over = Die installierte Schriftfamilie hat Vorrang vor dieser Datei.
+mac_use_playing_cover = Aktuelles Cover verwenden
+mac_use_the_playing_cover_in_now = Aktuelles Cover unter „Jetzt läuft“ oder überall verwenden. Umgebungslicht.
+mac_use_the_playing_cover_darken_it_or_blur_it = Aktuelles Cover verwenden, abdunkeln oder weichzeichnen.
+mac_window_background = Fensterhintergrund

@@ -2556,3 +2556,23 @@ mac_play_count =
         [one] { $count } keer afgespeeld
        *[other] { $count } keer afgespeeld
     }
+
+mac_blur = Vervaging
+mac_choose_an_installed_family_by_name = Kies een geïnstalleerde lettertypefamilie op naam.
+mac_choose_or_remove_a_background_picture = Kies of verwijder een achtergrondafbeelding.
+mac_choose_or_remove_a_font_file = Kies of verwijder een lettertypebestand.
+mac_could_not_load_the_selected_font_file = Het geselecteerde lettertypebestand kan niet worden geladen.
+mac_custom_image = Eigen afbeelding
+mac_darkening = Verduistering
+mac_effects = Effecten
+mac_font_family = Lettertypefamilie
+mac_font_file = Lettertypebestand
+mac_font_not_found_using_the_fallback_font = Lettertype niet gevonden. Het vervangende lettertype wordt gebruikt.
+mac_full_reduced_or_off = Volledig, verminderd of uit.
+mac_reduce_animations_in_general_overrides_this = ‘Verminder animaties’ in Algemeen heeft voorrang op deze instelling.
+mac_reduce_motion_is_on_in_system_settings = ‘Verminder beweging’ is ingeschakeld in Systeeminstellingen.
+mac_the_installed_family_takes_precedence_over = De geïnstalleerde familie heeft voorrang op dit bestand.
+mac_use_playing_cover = Huidige hoes gebruiken
+mac_use_the_playing_cover_in_now = Gebruik de hoes in ‘Nu aan het spelen’ of overal. Omgevingslicht.
+mac_use_the_playing_cover_darken_it_or_blur_it = Gebruik de huidige hoes, maak deze donkerder of vervaag deze.
+mac_window_background = Vensterachtergrond

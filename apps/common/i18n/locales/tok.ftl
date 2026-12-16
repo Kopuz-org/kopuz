@@ -2518,3 +2518,23 @@ mac_play_count =
     { $count ->
        *[other] kute { $count }
     }
+
+mac_blur = sitelen pi lukin ike
+mac_choose_an_installed_family_by_name = o alasa e kulupu sitelen lon kepeken nimi
+mac_choose_or_remove_a_background_picture = o pana anu weka e sitelen monsi
+mac_choose_or_remove_a_font_file = o pana anu weka e lipu pi nasin sitelen
+mac_could_not_load_the_selected_font_file = mi ken ala open e lipu sitelen ni
+mac_custom_image = sitelen sina
+mac_darkening = pimeja
+mac_effects = ante lukin
+mac_font_family = kulupu pi nasin sitelen
+mac_font_file = lipu pi nasin sitelen
+mac_font_not_found_using_the_fallback_font = nasin sitelen li lon ala. mi kepeken nasin ante
+mac_full_reduced_or_off = ale anu lili anu ala
+mac_reduce_animations_in_general_overrides_this = lili tawa lon nasin ale li suli mute
+mac_reduce_motion_is_on_in_system_settings = ilo suli li lili e tawa
+mac_the_installed_family_takes_precedence_over = kulupu sitelen lon li suli tawa lipu ni
+mac_use_playing_cover = o kepeken sitelen pi kalama lon
+mac_use_the_playing_cover_in_now = o kepeken sitelen lon kalama lon anu lon ale. suno poka
+mac_use_the_playing_cover_darken_it_or_blur_it = o kepeken sitelen pi kalama lon. o pimeja anu nasa e ona
+mac_window_background = monsi pi lupa ilo

@@ -2513,3 +2513,23 @@ mac_play_count =
     { $count ->
        *[other] { $count } kali diputar
     }
+
+mac_blur = Keburaman
+mac_choose_an_installed_family_by_name = Pilih keluarga fon terpasang berdasarkan nama.
+mac_choose_or_remove_a_background_picture = Pilih atau hapus gambar latar.
+mac_choose_or_remove_a_font_file = Pilih atau hapus berkas fon.
+mac_could_not_load_the_selected_font_file = Gagal memuat berkas fon yang dipilih.
+mac_custom_image = Gambar khusus
+mac_darkening = Penggelapan
+mac_effects = Efek
+mac_font_family = Keluarga fon
+mac_font_file = Berkas fon
+mac_font_not_found_using_the_fallback_font = Fon tidak ditemukan. Fon cadangan digunakan.
+mac_full_reduced_or_off = Penuh, dikurangi, atau mati.
+mac_reduce_animations_in_general_overrides_this = Kurangi animasi di Umum mengesampingkan pengaturan ini.
+mac_reduce_motion_is_on_in_system_settings = Kurangi Gerakan aktif di Pengaturan Sistem.
+mac_the_installed_family_takes_precedence_over = Keluarga fon terpasang diutamakan daripada berkas ini.
+mac_use_playing_cover = Gunakan sampul lagu saat ini
+mac_use_the_playing_cover_in_now = Gunakan sampul di Sedang diputar atau di seluruh aplikasi. Cahaya sekitar.
+mac_use_the_playing_cover_darken_it_or_blur_it = Gunakan, gelapkan, atau buramkan sampul lagu saat ini.
+mac_window_background = Latar jendela

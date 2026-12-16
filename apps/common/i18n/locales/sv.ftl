@@ -2552,3 +2552,23 @@ mac_play_count =
         [one] { $count } spelning
        *[other] { $count } spelningar
     }
+
+mac_blur = Oskärpa
+mac_choose_an_installed_family_by_name = Välj en installerad typsnittsfamilj efter namn.
+mac_choose_or_remove_a_background_picture = Välj eller ta bort en bakgrundsbild.
+mac_choose_or_remove_a_font_file = Välj eller ta bort en typsnittsfil.
+mac_could_not_load_the_selected_font_file = Den valda typsnittsfilen kunde inte läsas in.
+mac_custom_image = Egen bild
+mac_darkening = Nedtoning
+mac_effects = Effekter
+mac_font_family = Typsnittsfamilj
+mac_font_file = Typsnittsfil
+mac_font_not_found_using_the_fallback_font = Typsnittet hittades inte. Reservtypsnittet används.
+mac_full_reduced_or_off = Full, minskad eller av.
+mac_reduce_animations_in_general_overrides_this = Minska animeringar under Allmänt går före den här inställningen.
+mac_reduce_motion_is_on_in_system_settings = Minska rörelse är aktiverat i Systeminställningar.
+mac_the_installed_family_takes_precedence_over = Den installerade familjen har företräde framför filen.
+mac_use_playing_cover = Använd aktuellt omslag
+mac_use_the_playing_cover_in_now = Använd omslaget i Spelas nu eller överallt. Omgivningsljus.
+mac_use_the_playing_cover_darken_it_or_blur_it = Använd aktuellt omslag, gör det mörkare eller lägg till oskärpa.
+mac_window_background = Fönsterbakgrund

@@ -2589,3 +2589,23 @@ mac_play_count =
         [few] { $count } redări
        *[other] { $count } de redări
     }
+
+mac_blur = Estompare
+mac_choose_an_installed_family_by_name = Alege după nume o familie de fonturi instalată.
+mac_choose_or_remove_a_background_picture = Alege sau elimină o imagine de fundal.
+mac_choose_or_remove_a_font_file = Alege sau elimină un fișier de font.
+mac_could_not_load_the_selected_font_file = Nu s-a putut încărca fișierul de font selectat.
+mac_custom_image = Imagine personalizată
+mac_darkening = Întunecare
+mac_effects = Efecte
+mac_font_family = Familie de fonturi
+mac_font_file = Fișier de font
+mac_font_not_found_using_the_fallback_font = Fontul nu a fost găsit. Se folosește fontul de rezervă.
+mac_full_reduced_or_off = Completă, redusă sau dezactivată.
+mac_reduce_animations_in_general_overrides_this = Reducerea animațiilor din General are prioritate față de această setare.
+mac_reduce_motion_is_on_in_system_settings = Reducerea mișcării este activată în Configurări sistem.
+mac_the_installed_family_takes_precedence_over = Familia instalată are prioritate față de acest fișier.
+mac_use_playing_cover = Folosește coperta melodiei curente
+mac_use_the_playing_cover_in_now = Folosește coperta în Se redă acum sau peste tot. Lumină ambientală.
+mac_use_the_playing_cover_darken_it_or_blur_it = Folosește coperta curentă, întunec-o sau estompeaz-o.
+mac_window_background = Fundalul ferestrei

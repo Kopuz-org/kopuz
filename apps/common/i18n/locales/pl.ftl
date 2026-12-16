@@ -2622,3 +2622,23 @@ mac_play_count =
         [many] { $count } odtworzeń
        *[other] { $count } odtworzenia
     }
+
+mac_blur = Rozmycie
+mac_choose_an_installed_family_by_name = Wybierz zainstalowaną rodzinę czcionek według nazwy.
+mac_choose_or_remove_a_background_picture = Wybierz lub usuń obraz tła.
+mac_choose_or_remove_a_font_file = Wybierz lub usuń plik czcionki.
+mac_could_not_load_the_selected_font_file = Nie udało się wczytać wybranego pliku czcionki.
+mac_custom_image = Własny obraz
+mac_darkening = Przyciemnienie
+mac_effects = Efekty
+mac_font_family = Rodzina czcionek
+mac_font_file = Plik czcionki
+mac_font_not_found_using_the_fallback_font = Nie znaleziono czcionki. Używana jest czcionka zastępcza.
+mac_full_reduced_or_off = Pełny, ograniczony lub wyłączony.
+mac_reduce_animations_in_general_overrides_this = Opcja Ogranicz animacje w ustawieniach ogólnych ma pierwszeństwo.
+mac_reduce_motion_is_on_in_system_settings = W Ustawieniach systemowych włączono Ogranicz ruch.
+mac_the_installed_family_takes_precedence_over = Zainstalowana rodzina ma pierwszeństwo przed tym plikiem.
+mac_use_playing_cover = Użyj bieżącej okładki
+mac_use_the_playing_cover_in_now = Użyj okładki w widoku Teraz odtwarzane lub wszędzie. Światło otoczenia.
+mac_use_the_playing_cover_darken_it_or_blur_it = Użyj bieżącej okładki, przyciemnij ją lub rozmyj.
+mac_window_background = Tło okna

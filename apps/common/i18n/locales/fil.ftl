@@ -2514,3 +2514,23 @@ mac_play_count =
     { $count ->
        *[other] { $count } beses na pinatugtog
     }
+
+mac_blur = Paglabo
+mac_choose_an_installed_family_by_name = Pumili ng naka-install na pamilya ng font ayon sa pangalan.
+mac_choose_or_remove_a_background_picture = Pumili o mag-alis ng larawan sa background.
+mac_choose_or_remove_a_font_file = Pumili o mag-alis ng file ng font.
+mac_could_not_load_the_selected_font_file = Hindi ma-load ang napiling file ng font.
+mac_custom_image = Pasadyang larawan
+mac_darkening = Pagdidilim
+mac_effects = Mga epekto
+mac_font_family = Pamilya ng font
+mac_font_file = File ng font
+mac_font_not_found_using_the_fallback_font = Hindi nakita ang font. Gagamitin ang pamalit na font.
+mac_full_reduced_or_off = Buo, binawasan o naka-off.
+mac_reduce_animations_in_general_overrides_this = Masusunod ang Bawasan ang mga animation sa Pangkalahatan kaysa rito.
+mac_reduce_motion_is_on_in_system_settings = Naka-on ang Bawasan ang galaw sa Mga Setting ng System.
+mac_the_installed_family_takes_precedence_over = Mas uunahin ang naka-install na pamilya kaysa sa file na ito.
+mac_use_playing_cover = Gamitin ang pabalat ng tumutugtog
+mac_use_the_playing_cover_in_now = Gamitin ang pabalat sa Tumutugtog ngayon o sa buong app. Ilaw sa paligid.
+mac_use_the_playing_cover_darken_it_or_blur_it = Gamitin, padilimin o palabuin ang pabalat ng tumutugtog.
+mac_window_background = Background ng window

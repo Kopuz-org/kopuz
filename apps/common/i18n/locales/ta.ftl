@@ -2560,3 +2560,23 @@ mac_play_count =
         [one] { $count } முறை இயக்கப்பட்டது
        *[other] { $count } முறை இயக்கப்பட்டது
     }
+
+mac_blur = மங்கல்
+mac_choose_an_installed_family_by_name = நிறுவிய எழுத்துருக் குடும்பத்தைப் பெயரால் தேர்ந்தெடுக்கவும்.
+mac_choose_or_remove_a_background_picture = பின்னணிப் படத்தைத் தேர்ந்தெடுக்கவும் அல்லது அகற்றவும்.
+mac_choose_or_remove_a_font_file = எழுத்துருக் கோப்பைத் தேர்ந்தெடுக்கவும் அல்லது அகற்றவும்.
+mac_could_not_load_the_selected_font_file = தேர்ந்தெடுத்த எழுத்துருக் கோப்பை ஏற்ற முடியவில்லை.
+mac_custom_image = தனிப்பயன் படம்
+mac_darkening = இருளாக்கம்
+mac_effects = விளைவுகள்
+mac_font_family = எழுத்துருக் குடும்பம்
+mac_font_file = எழுத்துருக் கோப்பு
+mac_font_not_found_using_the_fallback_font = எழுத்துரு கிடைக்கவில்லை. மாற்று எழுத்துரு பயன்படுகிறது.
+mac_full_reduced_or_off = முழுமை, குறைவு அல்லது முடக்கம்.
+mac_reduce_animations_in_general_overrides_this = பொது அமைப்பிலுள்ள அசைவூட்டங்களைக் குறைக்கும் விருப்பத்திற்கு முன்னுரிமை உண்டு.
+mac_reduce_motion_is_on_in_system_settings = கணினி அமைப்புகளில் அசைவைக் குறைத்தல் இயக்கப்பட்டுள்ளது.
+mac_the_installed_family_takes_precedence_over = நிறுவிய குடும்பம் இந்தக் கோப்பைவிட முன்னுரிமை பெறும்.
+mac_use_playing_cover = தற்போதைய பாடலின் அட்டையைப் பயன்படுத்து
+mac_use_the_playing_cover_in_now = இப்போது இயங்குவதில் அல்லது எல்லா இடங்களிலும் அட்டையைப் பயன்படுத்து. சூழல் ஒளி.
+mac_use_the_playing_cover_darken_it_or_blur_it = தற்போதைய அட்டையைப் பயன்படுத்தி இருளாக்கவும் அல்லது மங்கலாக்கவும்.
+mac_window_background = சாளரப் பின்னணி

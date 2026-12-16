@@ -2646,3 +2646,23 @@ mac_play_count =
         [many] { $count } прослушиваний
        *[other] { $count } прослушивания
     }
+
+mac_blur = Размытие
+mac_choose_an_installed_family_by_name = Выберите установленное семейство шрифтов по названию.
+mac_choose_or_remove_a_background_picture = Выберите или уберите фоновое изображение.
+mac_choose_or_remove_a_font_file = Выберите или уберите файл шрифта.
+mac_could_not_load_the_selected_font_file = Не удалось загрузить выбранный файл шрифта.
+mac_custom_image = Своё изображение
+mac_darkening = Затемнение
+mac_effects = Эффекты
+mac_font_family = Семейство шрифтов
+mac_font_file = Файл шрифта
+mac_font_not_found_using_the_fallback_font = Шрифт не найден. Используется запасной шрифт.
+mac_full_reduced_or_off = Полное, уменьшенное или выключено.
+mac_reduce_animations_in_general_overrides_this = Параметр «Уменьшить анимации» в основных настройках имеет приоритет.
+mac_reduce_motion_is_on_in_system_settings = В Системных настройках включено уменьшение движения.
+mac_the_installed_family_takes_precedence_over = Установленное семейство имеет приоритет над этим файлом.
+mac_use_playing_cover = Использовать текущую обложку
+mac_use_the_playing_cover_in_now = Использовать обложку в разделе «Сейчас играет» или везде. Фоновая подсветка.
+mac_use_the_playing_cover_darken_it_or_blur_it = Используйте текущую обложку, затемните или размойте её.
+mac_window_background = Фон окна

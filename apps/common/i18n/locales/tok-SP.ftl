@@ -2518,3 +2518,23 @@ mac_play_count =
     { $count ->
        *[other] 󱤠 { $count }
     }
+
+mac_blur = 󱥠󱥍󱤮󱤍
+mac_choose_an_installed_family_by_name = 󱥄󱤃󱤉󱤟󱥠󱤬󱤙󱥂
+mac_choose_or_remove_a_background_picture = 󱥄󱥌󱤇󱥶󱤉󱥠󱤸
+mac_choose_or_remove_a_font_file = 󱥄󱥌󱤇󱥶󱤉󱤪󱥍󱤿󱥠
+mac_could_not_load_the_selected_font_file = 󱤴󱤘󱤂󱥇󱤉󱤪󱥠󱥁
+mac_custom_image = 󱥠󱥞
+mac_darkening = 󱥏
+mac_effects = 󱤆󱤮
+mac_font_family = 󱤟󱥍󱤿󱥠
+mac_font_file = 󱤪󱥍󱤿󱥠
+mac_font_not_found_using_the_fallback_font = 󱤿󱥠󱤧󱤬󱤂. 󱤴󱤙󱤿󱤆
+mac_full_reduced_or_off = 󱤄󱤇󱤨󱤇󱤂
+mac_reduce_animations_in_general_overrides_this = 󱤨󱥩󱤬󱤿󱤄󱤧󱥣󱤼
+mac_reduce_motion_is_on_in_system_settings = 󱤎󱥣󱤧󱤨󱤉󱥩
+mac_the_installed_family_takes_precedence_over = 󱤟󱥠󱤬󱤧󱥣󱥩󱤪󱥁
+mac_use_playing_cover = 󱥄󱤙󱥠󱥍󱤕󱤬
+mac_use_the_playing_cover_in_now = 󱥄󱤙󱥠󱤬󱤕󱤬󱤇󱤬󱤄. 󱥤󱥒
+mac_use_the_playing_cover_darken_it_or_blur_it = 󱥄󱤙󱥠󱥍󱤕󱤬. 󱥄󱥏󱤇󱤾󱤉󱥆
+mac_window_background = 󱤸󱥍󱤯󱤎

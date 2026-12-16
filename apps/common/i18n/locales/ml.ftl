@@ -2564,3 +2564,23 @@ mac_play_count =
         [one] { $count } തവണ പ്ലേ ചെയ്തു
        *[other] { $count } തവണ പ്ലേ ചെയ്തു
     }
+
+mac_blur = മങ്ങൽ
+mac_choose_an_installed_family_by_name = ഇൻസ്റ്റാൾ ചെയ്ത ഫോണ്ട് കുടുംബം പേരനുസരിച്ച് തിരഞ്ഞെടുക്കുക.
+mac_choose_or_remove_a_background_picture = പശ്ചാത്തല ചിത്രം തിരഞ്ഞെടുക്കുക അല്ലെങ്കിൽ നീക്കുക.
+mac_choose_or_remove_a_font_file = ഫോണ്ട് ഫയൽ തിരഞ്ഞെടുക്കുക അല്ലെങ്കിൽ നീക്കുക.
+mac_could_not_load_the_selected_font_file = തിരഞ്ഞെടുത്ത ഫോണ്ട് ഫയൽ ലോഡ് ചെയ്യാനായില്ല.
+mac_custom_image = ഇഷ്ടാനുസൃത ചിത്രം
+mac_darkening = ഇരുണ്ടതാക്കൽ
+mac_effects = ഇഫക്റ്റുകൾ
+mac_font_family = ഫോണ്ട് കുടുംബം
+mac_font_file = ഫോണ്ട് ഫയൽ
+mac_font_not_found_using_the_fallback_font = ഫോണ്ട് കണ്ടെത്തിയില്ല. പകരമുള്ള ഫോണ്ട് ഉപയോഗിക്കുന്നു.
+mac_full_reduced_or_off = പൂർണം, കുറവ് അല്ലെങ്കിൽ ഓഫ്.
+mac_reduce_animations_in_general_overrides_this = പൊതുവായവയിലെ ആനിമേഷൻ കുറയ്ക്കൽ ഇതിന് മുൻഗണന നേടും.
+mac_reduce_motion_is_on_in_system_settings = സിസ്റ്റം ക്രമീകരണങ്ങളിൽ ചലനം കുറയ്ക്കൽ ഓണാണ്.
+mac_the_installed_family_takes_precedence_over = ഇൻസ്റ്റാൾ ചെയ്ത കുടുംബത്തിന് ഈ ഫയലിനേക്കാൾ മുൻഗണനയുണ്ട്.
+mac_use_playing_cover = നിലവിലെ പാട്ടിന്റെ കവർ ഉപയോഗിക്കുക
+mac_use_the_playing_cover_in_now = നിലവിലെ കവർ ഇപ്പോൾ പ്ലേ ചെയ്യുന്നതിലോ എല്ലായിടത്തോ ഉപയോഗിക്കുക. ചുറ്റുമുള്ള വെളിച്ചം.
+mac_use_the_playing_cover_darken_it_or_blur_it = നിലവിലെ കവർ ഉപയോഗിക്കുക, ഇരുണ്ടതാക്കുക അല്ലെങ്കിൽ മങ്ങിക്കുക.
+mac_window_background = വിൻഡോയുടെ പശ്ചാത്തലം

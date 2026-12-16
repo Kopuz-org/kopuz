@@ -2508,3 +2508,23 @@ mac_play_count =
     { $count ->
        *[other] { $count }회 재생
     }
+
+mac_blur = 흐림
+mac_choose_an_installed_family_by_name = 설치된 서체 모음을 이름으로 선택합니다.
+mac_choose_or_remove_a_background_picture = 배경 이미지를 선택하거나 제거합니다.
+mac_choose_or_remove_a_font_file = 서체 파일을 선택하거나 제거합니다.
+mac_could_not_load_the_selected_font_file = 선택한 서체 파일을 불러올 수 없습니다.
+mac_custom_image = 사용자 설정 이미지
+mac_darkening = 어둡게
+mac_effects = 효과
+mac_font_family = 서체 모음
+mac_font_file = 서체 파일
+mac_font_not_found_using_the_fallback_font = 서체를 찾을 수 없어 대체 서체를 사용합니다.
+mac_full_reduced_or_off = 전체, 줄임 또는 끔.
+mac_reduce_animations_in_general_overrides_this = 일반의 애니메이션 줄이기가 이 설정보다 우선합니다.
+mac_reduce_motion_is_on_in_system_settings = 시스템 설정에서 동작 줄이기가 켜져 있습니다.
+mac_the_installed_family_takes_precedence_over = 설치된 서체 모음이 이 파일보다 우선합니다.
+mac_use_playing_cover = 재생 중인 표지 사용
+mac_use_the_playing_cover_in_now = 현재 표지를 ‘지금 재생 중’ 또는 모든 화면에 적용합니다. 주변광.
+mac_use_the_playing_cover_darken_it_or_blur_it = 현재 표지를 사용하고 어둡게 하거나 흐리게 합니다.
+mac_window_background = 윈도우 배경

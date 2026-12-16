@@ -2574,3 +2574,23 @@ mac_play_count =
         [one] { $count } play
        *[other] { $count } plays
     }
+
+mac_blur = Blur
+mac_choose_an_installed_family_by_name = Choose an installed family by name.
+mac_choose_or_remove_a_background_picture = Choose or remove a background picture.
+mac_choose_or_remove_a_font_file = Choose or remove a font file.
+mac_could_not_load_the_selected_font_file = Could not load the selected font file.
+mac_custom_image = Custom Image
+mac_darkening = Darkening
+mac_effects = Effects
+mac_font_family = Font Family
+mac_font_file = Font File
+mac_font_not_found_using_the_fallback_font = Font not found. Using the fallback font.
+mac_full_reduced_or_off = Full, reduced or off.
+mac_reduce_animations_in_general_overrides_this = Reduce Animations in General overrides this setting.
+mac_reduce_motion_is_on_in_system_settings = Reduce Motion is on in System Settings.
+mac_the_installed_family_takes_precedence_over = The installed family takes precedence over this file.
+mac_use_playing_cover = Use Playing Cover
+mac_use_the_playing_cover_in_now = Use the playing cover in Now Playing or everywhere. Ambient light.
+mac_use_the_playing_cover_darken_it_or_blur_it = Use the playing cover, darken it or blur it.
+mac_window_background = Window Background
