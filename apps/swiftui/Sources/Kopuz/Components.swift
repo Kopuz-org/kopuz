@@ -1133,3 +1133,14 @@ extension View {
         }
     }
 }
+
+extension NSAlert {
+    /// Ask as a sheet on the window in front, so a question blocks only that window.
+    @MainActor
+    func confirmed() async -> Bool {
+        guard let window = NSApp.keyWindow ?? PlayerWindow.library else {
+            return runModal() == .alertFirstButtonReturn
+        }
+        return await beginSheetModal(for: window) == .alertFirstButtonReturn
+    }
+}

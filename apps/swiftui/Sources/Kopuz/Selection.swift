@@ -316,8 +316,10 @@ private struct TrackSelection: ViewModifier {
                 alert.addButton(withTitle: fluent("remove"))
                 alert.addButton(withTitle: fluent("cancel"))
                 alert.buttons.first?.hasDestructiveAction = true
-                guard alert.runModal() == .alertFirstButtonReturn else { return .handled }
-                remove(indexes)
+                Task {
+                    guard await alert.confirmed() else { return }
+                    remove(indexes)
+                }
             } else if deletable && daemon.capabilities.deleteFromDisk {
                 daemon.confirmDelete(songs(indexes))
             } else { return .ignored }

@@ -15,8 +15,10 @@ struct ArtworkActions: View {
                 alert.addButton(withTitle: fluent("remove"))
                 alert.addButton(withTitle: fluent("cancel"))
                 alert.buttons.first?.hasDestructiveAction = true
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                Task { _ = await Daemon.shared.perform { [target] in try await $0.removeArtwork(target) } }
+                Task {
+                    guard await alert.confirmed() else { return }
+                    _ = await Daemon.shared.perform { [target] in try await $0.removeArtwork(target) }
+                }
             }
         }
     }

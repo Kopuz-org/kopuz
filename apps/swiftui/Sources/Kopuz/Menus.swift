@@ -417,11 +417,11 @@ struct FolderMenu: View {
         alert.addButton(withTitle: fluent("mac_rename"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, name != folder.name else { return }
-        let id = folder.id
+        let id = folder.id, current = folder.name
         Task {
+            guard await alert.confirmed() else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, name != current else { return }
             _ = await daemon.perform { try await $0.renamePlaylistFolder(.with {
                 $0.id = id
                 $0.name = name
@@ -437,9 +437,9 @@ struct FolderMenu: View {
         alert.addButton(withTitle: fluent("delete"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
         let id = folder.id
         Task {
+            guard await alert.confirmed() else { return }
             _ = await daemon.perform { try await $0.deletePlaylistFolder(.with { $0.id = id }) }
             await daemon.loadPlaylists()
         }
@@ -500,9 +500,9 @@ extension Daemon {
         alert.addButton(withTitle: fluent("delete"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
         let keys = tracks.map(\.key)
         Task {
+            guard await alert.confirmed() else { return }
             _ = await perform { try await $0.deleteTracks(.with {
                 $0.keys = keys
                 $0.fromDisk = true
@@ -524,8 +524,8 @@ extension Daemon {
         alert.addButton(withTitle: fromDisk ? fluent("delete") : fluent("remove"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
+            guard await alert.confirmed() else { return }
             let done = await perform { try await $0.deleteAlbum(.with {
                 $0.id = id
                 $0.fromDisk = fromDisk

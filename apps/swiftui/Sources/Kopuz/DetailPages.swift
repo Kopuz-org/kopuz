@@ -708,9 +708,11 @@ struct PlaylistActions: View {
         alert.addButton(withTitle: fluent("delete"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if shell.section == .playlist(playlist.id) { shell.section = .playlists }
-        daemon.delete(playlist)
+        Task {
+            guard await alert.confirmed() else { return }
+            if shell.section == .playlist(playlist.id) { shell.section = .playlists }
+            daemon.delete(playlist)
+        }
     }
 
     func songs() async -> [Track] {
@@ -777,10 +779,10 @@ extension Daemon {
         alert.addButton(withTitle: fluent("create"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
         Task {
+            guard await alert.confirmed() else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return }
             guard let folder = await perform({ try await $0.createPlaylistFolder(.with { $0.name = name }) }) else { return }
             if let playlist {
                 _ = await perform { try await $0.movePlaylist(.with {

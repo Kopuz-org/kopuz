@@ -648,13 +648,13 @@ struct CatalogDetailPage: View {
         }
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard owned else {
-            CatalogMarks.shared.set(.save, detail.actions, on: false)
-            return
-        }
         let playlist = detail.id
         Task {
+            guard await alert.confirmed() else { return }
+            guard owned else {
+                CatalogMarks.shared.set(.save, detail.actions, on: false)
+                return
+            }
             guard await daemon.perform({ try await $0.deletePlaylist(.with { $0.id = playlist }) }) != nil else { return }
             await daemon.loadPlaylists()
             if shell.path.last == .catalog(kind: kind, id: id, title: title) { shell.path.removeLast() }
