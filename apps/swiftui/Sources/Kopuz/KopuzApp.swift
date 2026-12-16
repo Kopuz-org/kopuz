@@ -58,14 +58,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// equivalent it would also take the spaces typed into search.
     @MainActor
     private static func playPause(on event: NSEvent) -> Bool {
+        guard takesSpace(event), Daemon.shared.track != nil else { return false }
+        Daemon.shared.toggle()
+        return true
+    }
+
+    @MainActor static func takesSpace(_ event: NSEvent) -> Bool {
         guard event.keyCode == 49,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock).isEmpty,
               let window = event.window, window.attachedSheet == nil,
-              window.sheetParent == nil, !event.isARepeat,
-              !reservesSpace(window.firstResponder),
-              Daemon.shared.track != nil else { return false }
-        Daemon.shared.toggle()
-        return true
+              window.sheetParent == nil, !event.isARepeat else { return false }
+        return !reservesSpace(window.firstResponder)
     }
 }
 

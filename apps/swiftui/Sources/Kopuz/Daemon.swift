@@ -411,6 +411,9 @@ final class Daemon {
 
     private(set) var refreshing = false
     private(set) var switching = false
+    /// The window holds the old page behind the switch only this long; a slow source's page then
+    /// comes up and fills in as its reads land.
+    private(set) var handingOver = false
 
     func refresh() {
         guard !refreshing else { return }
@@ -737,8 +740,17 @@ final class Daemon {
         guard !switching else { return false }
         if activeSource?.id == id { return true }
         switching = true
+        handingOver = true
         CatalogCache.shared.clear()
-        defer { switching = false }
+        let patience = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { handingOver = false }
+        }
+        defer {
+            patience.cancel()
+            switching = false
+            handingOver = false
+        }
         guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return false }
         Shell.shared.sourceChanged()
         await reloadEverything()

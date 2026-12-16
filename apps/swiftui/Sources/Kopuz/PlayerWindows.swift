@@ -56,6 +56,8 @@ enum PlayerWindow {
     static weak var mini: NSWindow?
     static weak var presentation: NSWindow?
     private static weak var minimized: NSWindow?
+    /// The mini player's, so Escape there can bring back a library window that was closed.
+    static var opener: OpenWindowAction?
 
     static func toggleMini(_ open: OpenWindowAction) {
         if let mini { mini.close() }
@@ -98,8 +100,10 @@ enum PlayerWindow {
               window === library || window === mini || window === presentation else { return false }
         if window === presentation { window.performClose(nil); return true }
         if Palette.shared.isOpen { return false }
-        if let mini { mini.close(); return true }
-        return false
+        guard let mini else { return false }
+        mini.close()
+        if let opener { showLibrary(opener) }
+        return true
     }
 }
 
@@ -401,6 +405,7 @@ private struct MiniPlayer: View {
                 if PlayerWindow.mini != nil { PlayerWindow.minimizeLibrary(hideLibrary) }
             }
         }
+        .onAppear { PlayerWindow.opener = openWindow }
         .onDisappear { PlayerWindow.minimizeLibrary(false) }
         .onChange(of: daemon.connected) { if !daemon.connected { restore() } }
     }

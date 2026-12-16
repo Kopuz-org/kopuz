@@ -310,6 +310,16 @@ final class Shell {
         restore(entry)
     }
 
+    /// Mouse buttons 4 and 5, which AppKit numbers 3 and 4, go back and forward.
+    func navigate(mouseButton: Int) -> Bool {
+        switch mouseButton {
+        case 3: goBack()
+        case 4: goForward()
+        default: return false
+        }
+        return true
+    }
+
     func sourceChanged() {
         if section != .downloads { select(.home) }
         previous.removeAll()

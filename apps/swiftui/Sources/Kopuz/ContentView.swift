@@ -14,13 +14,13 @@ struct ContentView: View {
     var body: some View {
         @Bindable var shell = shell
         PaneSplit(room: room)
-        .disabled(daemon.switching)
+        .disabled(daemon.handingOver)
         .overlay {
-            if daemon.switching {
+            if daemon.handingOver {
                 ZStack { Rectangle().fill(.regularMaterial); ProgressView(fluent("mac_switching_source") + "…") }
             }
         }
-        .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
+        .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.handingOver)
         .toolbar(removing: .title)
         .windowToolbarFullScreenVisibility(.visible)
         .modifier(PaneInspector(room: room))
@@ -202,11 +202,33 @@ private struct DetailColumn: View {
 private struct LeftInspectorSlot: View {
     let room: ColumnRoom
     @WindowSetting("queue.left") private var queueLeft = false
+    @WindowSetting("queue.leftWidth") private var width = 290.0
+    @State private var start: Double?
 
     var body: some View {
         if queueLeft && Shell.shared.inspector {
+            // The trailing inspector is the system's and resizes itself; on the left the panel
+            // sits in the detail column, so its edge takes the drag the inspector's divider would.
+            let widest = max(260, min(420, room.width * 0.4))
+            let shown = min(max(width, 260), widest)
             LeftInspectorColumn(room: room)
+                .frame(width: shown)
             Divider()
+                .overlay {
+                    Color.clear.frame(width: 9).contentShape(.rect)
+                        .pointerStyle(.columnResize)
+                        .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
+                            let initial = start ?? width
+                            start = initial
+                            width = min(max(initial + drag.translation.width, 260), widest)
+                        }.onEnded { _ in start = nil })
+                        .accessibilityElement()
+                        .accessibilityLabel(fluent("interface_panel_width"))
+                        .accessibilityValue("\(Int(shown))")
+                        .accessibilityAdjustableAction { direction in
+                            width = min(max(shown + (direction == .increment ? 20 : -20), 260), widest)
+                        }
+                }
         }
     }
 }
@@ -255,7 +277,6 @@ private struct LeftInspectorColumn: View {
     var body: some View {
         InspectorPane()
             .themedColumn()
-            .frame(width: min(320, max(260, room.width * 0.26)))
     }
 }
 
@@ -573,12 +594,7 @@ private struct Reselection: NSViewRepresentable {
                     guard let self, event.window === self.window else { return false }
                     if event.type == .leftMouseDown { self.mouseDownSeen(event); return false }
                     guard event.window?.attachedSheet == nil else { return false }
-                    switch event.buttonNumber {
-                    case 3: Shell.shared.goBack()
-                    case 4: Shell.shared.goForward()
-                    default: return false
-                    }
-                    return true
+                    return Shell.shared.navigate(mouseButton: event.buttonNumber)
                 }
                 return handled ? nil : event
             }
@@ -910,6 +926,9 @@ private struct Connecting: View {
         return daemon.attempts == 0 ? fluent("mac_connecting_to_kopuz") : fluent("mac_reconnecting_to_kopuz_attempt_arg1", ["v1": "\(daemon.attempts)"])
     }
 
+    /// A daemon that went away after the page loaded leaves the page on screen behind the status.
+    private var lost: Bool { daemon.attempts > 0 && !daemon.setupFailed && !daemon.starting }
+
     var body: some View {
         ContentUnavailableView {
             Label(title, systemImage: "music.note.house")
@@ -927,11 +946,31 @@ private struct Connecting: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial)
+        .modifier(ReconnectCard(lost: lost))
         .task {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { delayed = true }
+        }
+    }
+}
+
+private struct ReconnectCard: ViewModifier {
+    let lost: Bool
+
+    func body(content: Content) -> some View {
+        if lost {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 480)
+                .background(.regularMaterial, in: .rect(cornerRadius: 16))
+                .padding(.top, 64)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(.black.opacity(0.25))
+        } else {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial)
         }
     }
 }

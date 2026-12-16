@@ -24,7 +24,7 @@ final class SidebarLayout {
         width = defaults.object(forKey: "sidebar.width") == nil ? 260 : defaults.integer(forKey: "sidebar.width")
         playlists = defaults.object(forKey: "sidebar.showPlaylists") as? Bool ?? true
         covers = defaults.object(forKey: "sidebar.covers") as? Bool ?? true
-        pageWidth = defaults.integer(forKey: "navigation.width")
+        pageWidth = defaults.object(forKey: "navigation.width") == nil ? 1400 : defaults.integer(forKey: "navigation.width")
         panelOrder = defaults.stringArray(forKey: "sidebar.playlistOrder") ?? []
     }
 
