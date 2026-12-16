@@ -365,8 +365,6 @@ final class Shell {
     var fullPlayer = false
     var focusDownloadURL = false
     var showingShortcuts = false
-    /// A song whose tags are open for editing.
-    var editing: Track?
     /// False while no window of the app can be seen (hidden, minimized or covered), so drifting
     /// washes and playhead clocks stop redrawing.
     private(set) var onScreen = true

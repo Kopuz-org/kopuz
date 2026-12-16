@@ -96,7 +96,6 @@ enum PaletteTarget {
             }
             add("share", "Copy Link", "link") { daemon.copyTrackLink(key) }
             add("info", "Get Info", "info.circle") { TagSheets.shared.sheet = .info(track) }
-            if caps.editTags { add("edit", "Edit Info…", "pencil") { shell.editing = track } }
             if caps.deleteFromDisk { add("delete", "Delete from Disk…", "trash") { daemon.confirmDelete([track]) } }
         case .album(let id, let title):
             add("play", "Play", "play") { Playback.shared.play(.album(id)) }

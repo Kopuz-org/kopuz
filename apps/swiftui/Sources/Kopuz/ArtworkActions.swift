@@ -21,10 +21,14 @@ struct ArtworkActions: View {
         }
     }
 
-    private func choose() {
+    static func pick() -> URL? {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.jpeg, .png, .webP]
-        guard panel.runModal() == .OK, let url = panel.url,
+        panel.allowedContentTypes = [.jpeg, .png, .webP, .gif, .bmp] + [UTType(filenameExtension: "avif")].compactMap { $0 }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func choose() {
+        guard let url = Self.pick(),
               let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType else { return }
         Task {
             _ = await Daemon.shared.perform { [target] api in

@@ -113,11 +113,7 @@ struct TrackMenu: View {
                     Button("Go to Album", systemImage: "square.stack") { shell.openAlbum(of: one) }
                 }
                 Button("Copy Link", systemImage: "link") { daemon.copyTrackLink(one.key) }
-                if capabilities.editTags {
-                    Button("Edit Info…", systemImage: "info.circle") { shell.editing = one }
-                } else {
-                    Button("Get Info", systemImage: "info.circle") { TagSheets.shared.sheet = .info(one) }
-                }
+                Button("Get Info", systemImage: "info.circle") { TagSheets.shared.sheet = .info(one) }
             } else if tracks.count > 1, capabilities.editTags {
                 Divider()
                 Button("Edit Info…", systemImage: "info.circle") { TagSheets.shared.sheet = .batch(tracks) }

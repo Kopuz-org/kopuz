@@ -140,9 +140,6 @@ struct ContentView: View {
         .sheet(item: $shell.prompt) { prompt in
             PlaylistNamePrompt(prompt: prompt)
         }
-        .sheet(item: $shell.editing) { track in
-            MetadataEditor(track: track)
-        }
         .sheet(item: Bindable(TagSheets.shared).sheet) { $0 }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") {
             await Preferences.shared.load()
