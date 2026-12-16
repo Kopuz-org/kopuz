@@ -333,7 +333,7 @@ private struct ThemeSample: View {
                 .frame(width: 48, height: 48)
                 .background(colors["raised"] ?? .gray, in: .rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
-                Text(Strings.label("interface_notifications_track", "Now Playing")).font(.headline).foregroundStyle(colors["text"] ?? .primary)
+                Text(Strings.label("now_playing", "Now Playing")).font(.headline).foregroundStyle(colors["text"] ?? .primary)
                 Text(fluent("mac_artist_and_album")).foregroundStyle(colors["text-muted"] ?? .secondary)
             }
             Spacer()

@@ -57,6 +57,30 @@ struct LocalizationTests {
         }
     }
 
+    /// Other languages show the catalog value, so the Swift English may only differ from
+    /// en.ftl in letter case and typography. A different wording needs a key of its own.
+    @Test func labelEnglishMatchesTheCatalogKey() throws {
+        let english = try messages("en")
+        let call = #/Strings\.label\("([\w-]+)",\s*"((?:[^"\\]|\\.)*)"\)/#
+        func plain(_ text: String) -> String {
+            text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "…", with: "")
+        }
+        var checked = 0
+        let files = try FileManager.default.contentsOfDirectory(at: Self.sources, includingPropertiesForKeys: nil)
+        for file in files where file.pathExtension == "swift" {
+            for match in try String(contentsOf: file, encoding: .utf8).matches(of: call) {
+                let key = String(match.1), text = String(match.2)
+                checked += 1
+                guard let value = english[key] else {
+                    Issue.record("\(file.lastPathComponent): \(key) is not in en.ftl")
+                    continue
+                }
+                #expect(plain(text) == plain(value), "\(file.lastPathComponent): \(key) is \"\(value)\", not \"\(text)\"")
+            }
+        }
+        #expect(checked > 200)
+    }
+
     @Test @MainActor func spaceKeyKeepsItsKeycapAndHasALocalizedVoiceOverName() {
         let binding = KeyCombo("space", command: false, option: true)
         #expect(binding.stored == "option+space")

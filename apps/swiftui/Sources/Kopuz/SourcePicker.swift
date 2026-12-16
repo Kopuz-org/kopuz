@@ -15,7 +15,7 @@ enum MusicGroup: Int, CaseIterable {
     var name: String {
         switch self {
         case .folders: fluent("mac_local_folders")
-        case .server: Strings.label("plugin_your_server", "Your Server")
+        case .server: fluent("mac_your_server")
         case .streaming: fluent("settings_group_streaming")
         }
     }

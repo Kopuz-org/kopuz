@@ -23,7 +23,7 @@ struct NowPlayingSettings: View {
 
     var body: some View {
         @Bindable var shell = Shell.shared
-        Section(Strings.label("interface_notifications_track", "Now Playing")) {
+        Section(Strings.label("now_playing", "Now Playing")) {
             Picker(fluent("interface_nav_start"), selection: $shell.nowPlayingSide) {
                 Text(fluent("mac_artwork_only")).tag(Pane?.none)
                 ForEach(Pane.available) { pane in

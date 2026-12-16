@@ -26,7 +26,7 @@ enum InterfaceGroup: String, CaseIterable {
         case .notifications: fluent("notifications")
         case .palette: fluent("command_palette")
         case .player: fluent("settings_player")
-        case .nowPlaying: Strings.label("interface_notifications_track", "Now Playing")
+        case .nowPlaying: Strings.label("now_playing", "Now Playing")
         case .shortcuts: fluent("keyboard_shortcuts")
         case .all: fluent("settings_group_interface")
         }

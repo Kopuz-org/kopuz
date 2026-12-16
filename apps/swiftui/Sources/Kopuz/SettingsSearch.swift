@@ -95,7 +95,7 @@ struct SettingEntry: Identifiable, Sendable {
             .init("general", "playerBarPosition", fluent("mac_player_position"), fluent("mac_show_playback_controls_at_the_top_or_bottom")),
             .init("general", "fullscreenUsePlayerBar", fluent("mac_use_player_bar_in_full_screen"), fluent("mac_keep_playback_controls_visible_in_now_playing")),
             .init("general", "bar", fluent("interface_player"), fluent("mac_size_cover_shuffle_repeat_lyrics_favorite")),
-            .init("general", "sheet", Strings.label("interface_notifications_track", "Now Playing"), fluent("mac_opening_tab_panel_side_queue_style")),
+            .init("general", "sheet", Strings.label("now_playing", "Now Playing"), fluent("mac_opening_tab_panel_side_queue_style")),
             .init("general", "paletteHistory", fluent("mac_remember_history"), fluent("mac_keep_recent_commands_and_searches_in")),
             .init("general", "paletteLimit", fluent("mac_recent_items_kept"), fluent("mac_set_the_command_palette_history_length")),
             .init("general", "paletteCurrent", fluent("mac_current_track_first"), fluent("mac_show_the_playing_song_s_commands")),

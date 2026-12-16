@@ -126,7 +126,7 @@ struct PlayerWindows: Scene {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 
-        Window(Strings.label("interface_notifications_track", "Now Playing"), id: "presentation") {
+        Window(Strings.label("now_playing", "Now Playing"), id: "presentation") {
             NowPlayingView(separateWindow: true)
                 .modifier(AppAppearance())
                 .modifier(WindowLayout())
