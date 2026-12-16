@@ -620,7 +620,6 @@ struct AddSourceSheet: View {
 struct IntegrationsSettings: View {
     var collapsed = false
     private var daemon: Daemon { .shared }
-    private var preferences: Preferences { .shared }
     @State private var integrations: [Kopuz_V1_IntegrationInfo] = []
     @State private var failure: String?
     @State private var request = 0
@@ -638,7 +637,6 @@ struct IntegrationsSettings: View {
                 }
             } else {
                 SettingsForm {
-                    Section("Discord") { discord }
                     IntegrationControls().id(daemon.configRevision)
                     integrationFailure
                     ForEach(integrations, id: \.id) { integration in
@@ -667,14 +665,6 @@ struct IntegrationsSettings: View {
         }
     }
 
-    @ViewBuilder private var discord: some View {
-        let config = preferences.config
-        optionalToggle(fluent("mac_show_what_s_playing_on_discord"), config.hasDiscordPresence ? config.discordPresence : nil, key: .discordPresence) { .discordPresence($0) }
-        optionalToggle(fluent("mac_show_the_source"), config.hasDiscordPresenceSource ? config.discordPresenceSource : nil, key: .discordPresenceSource) { .discordPresenceSource($0) }
-        optionalToggle(fluent("mac_upload_local_artwork"), config.hasDiscordPresenceUploadCover ? config.discordPresenceUploadCover : nil, key: .discordPresenceUploadCover) { .discordPresenceUploadCover($0) }
-        optionalToggle(fluent("mac_add_a_listen_button"), config.hasDiscordPresenceListenButton ? config.discordPresenceListenButton : nil, key: .discordPresenceListenButton) { .discordPresenceListenButton($0) }
-    }
-
     private func load() async {
         guard let api = daemon.api else { failure = fluent("daemon_unreachable"); return }
         do {
@@ -685,20 +675,6 @@ struct IntegrationsSettings: View {
         } catch {
             if !Task.isCancelled { failure = Daemon.describe(error) }
         }
-    }
-
-    /// An optional setting the daemon leaves unset until it is chosen; unset reads as on.
-    private func optionalToggle(
-        _ title: String,
-        _ value: Bool?,
-        key: Kopuz_V1_SettingKey,
-        edit: @escaping (Kopuz_V1_OptionalBool) -> Kopuz_V1_ConfigEdit.OneOf_Edit
-    ) -> some View {
-        Toggle(title, isOn: Binding(
-            get: { value ?? true },
-            set: { on in Preferences.shared.edit(edit(.with { $0.value = on })) }
-        ))
-        .setting(key)
     }
 }
 
