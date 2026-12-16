@@ -69,6 +69,9 @@ GridView {
     property var rows: []
     property int total: 0
     property bool loading: false
+    property bool seekingEnd: false
+    onActiveFocusChanged: if (!activeFocus) seekingEnd = false
+    onMovementStarted: seekingEnd = false
     property int serial: 0
     property bool done: false
     property string failure: ""
@@ -118,11 +121,17 @@ GridView {
         else
             Nav.activateRow(currentItem, modifiers)
     }
-    Keys.onShortcutOverride: event => event.accepted = printable(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
+    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || printable(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
     Keys.onReturnPressed: event => grid.activate(event.modifiers)
     Keys.onEnterPressed: event => grid.activate(event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
+        if (Nav.boundary(event)) {
+            event.accepted = true
+            grid.pendingJump = -1
+            Nav.jumpPaged(grid, event.key === Qt.Key_End)
+            return
+        }
         if (printable(event)) {
             event.accepted = true
             typed += event.text.toLowerCase()
@@ -144,6 +153,7 @@ GridView {
     Component.onCompleted: reset()
 
     function reset(refresh = false) {
+        seekingEnd = false
         if (!refresh)
             selection.clear()
         if (!call) {
@@ -195,12 +205,15 @@ GridView {
             if (got.length === 0)
                 grid.total = grid.rows.length
             grid.selection.retain()
-            if (grid.pendingJump >= 0)
+            if (grid.seekingEnd)
+                Nav.jumpPaged(grid, true)
+            else if (grid.pendingJump >= 0)
                 grid.jump(grid.pendingJump)
         }, error => {
             if (!grid || mine !== grid.serial)
                 return
             grid.loading = false
+            grid.seekingEnd = false
             if (!grid.done)
                 grid.rows = []
             if (grid.rows.length === 0)
@@ -216,6 +229,7 @@ GridView {
     }
 
     function jump(offset) {
+        seekingEnd = false
         if (offset < rows.length || (total > 0 && rows.length >= total)) {
             pendingJump = -1
             positionViewAtIndex(Math.min(offset, rows.length - 1), GridView.Beginning)

@@ -18,12 +18,14 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
         Repeater {
+            id: segments
             model: group.options
             delegate: Item {
                 id: segment
                 required property var modelData
                 required property int index
                 readonly property bool selected: modelData.value === group.value
+                property alias target: target
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -40,7 +42,25 @@ Rectangle {
                     bottomRightRadius: topRightRadius
                     Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                     StateLayer {
+                        id: target
                         label: segment.modelData.label
+                        focusable: segment.selected || (!segment.index && !group.options.some(item => item.value === group.value))
+                        Accessible.checked: segment.selected
+                        Keys.onShortcutOverride: event => event.accepted = isPress(event) || Nav.boundary(event)
+                            || (event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right].includes(event.key))
+                        Keys.onPressed: event => {
+                            if (event.modifiers !== Qt.NoModifier) return
+                            let next = segment.index
+                            const direction = LayoutMirroring.enabled ? -1 : 1
+                            if (event.key === Qt.Key_Left) next -= direction
+                            else if (event.key === Qt.Key_Right) next += direction
+                            else if (event.key === Qt.Key_Home) next = 0
+                            else if (event.key === Qt.Key_End) next = segments.count - 1
+                            else return
+                            event.accepted = true
+                            const row = segments.itemAt(Math.max(0, Math.min(next, segments.count - 1)))
+                            if (row) row.target.forceActiveFocus(Qt.TabFocusReason)
+                        }
                         role: Accessible.RadioButton
                         onActivated: group.chosen(segment.modelData.value)
                     }

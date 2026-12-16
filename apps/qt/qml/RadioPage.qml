@@ -149,7 +149,8 @@ Item {
         Store.play({radio:{stationId:row.station.id, streamId:stream.id}},0)
     }
     function walk(direction, first = false) {
-        for (let i = first ? 0 : list.currentIndex + direction; i >= 0 && i < lines.count; i += direction) {
+        const start = direction > 0 ? 0 : lines.count - 1
+        for (let i = first ? start : list.currentIndex + direction; i >= 0 && i < lines.count; i += direction) {
             const row = entries.get(lines.get(i).lineKey)
             if (!row.station?.streams?.length || (reading && row.section === "directory")) continue
             list.currentIndex = i
@@ -225,6 +226,12 @@ Item {
             activeFocusOnTab: true
             currentIndex: -1
             onActiveFocusChanged: if (activeFocus && currentIndex < 0) page.walk(1,true)
+            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event)
+            Keys.onPressed: event => {
+                if (!Nav.boundary(event)) return
+                event.accepted = true
+                page.walk(event.key === Qt.Key_End ? -1 : 1, true)
+            }
             Keys.onDownPressed: page.walk(1)
             Keys.onUpPressed: page.walk(-1)
             Keys.onReturnPressed: page.activate()

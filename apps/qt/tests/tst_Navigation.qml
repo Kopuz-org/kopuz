@@ -45,10 +45,16 @@ TestCase {
         const discover = findChild(strip,"nav.discover")
         tryVerify(() => home.focusTarget.activeFocus)
         verify(!home.focusTarget.activeFocusOnTab)
+        keyClick(Qt.Key_End)
+        compare(strip.current, strip.count - 1)
+        keyClick(Qt.Key_Home)
+        compare(strip.current, 0)
+        verify(home.focusTarget.activeFocus)
         keyClick(strip.vertical ? Qt.Key_Down : Qt.Key_Right)
         verify(library.focusTarget.activeFocus)
         keyClick(strip.vertical ? Qt.Key_Down : Qt.Key_Right)
         verify(discover.focusTarget.activeFocus)
+        keyClick(Qt.Key_Space)
         compare(Nav.section,"home")
         keyClick(Qt.Key_Return)
         compare(Nav.section,"discover")
@@ -62,6 +68,67 @@ TestCase {
         for (const host of [toolbar, sidebar])
             for (const name of ["downloads", "stats"])
                 verify(!!findChild(host, "nav." + name))
+    }
+    Component {
+        id: list
+        PagedList {
+            width: 480
+            height: 240
+            call: "GetTracks"
+            items: reply => reply.items
+            delegate: Item { width: 450; height: 50 }
+        }
+    }
+    Component {
+        id: grid
+        PagedGrid {
+            width: 480
+            height: 240
+            call: "GetAlbums"
+            items: reply => reply.items
+            delegate: Item { width: 200; height: 200 }
+        }
+    }
+    function test_boundaries_data() {
+        return [{tag:"songs", view:list}, {tag:"albums", view:grid}]
+    }
+    function test_boundaries(data) {
+        const view = createTemporaryObject(data.view, test)
+        function deliver(offset) {
+            const call = Api.waiting.filter(c => c.name === view.call).pop()
+            compare(call.request.page.offset, offset)
+            call.done({total:120, items:Array.from({length:40}, (_, i) => ({key:String(offset + i)}))})
+        }
+        deliver(0)
+        tryCompare(view, "count", 40)
+        view.forceActiveFocus()
+        keyClick(Qt.Key_End)
+        deliver(40)
+        deliver(80)
+        tryCompare(view, "currentIndex", 119)
+        keyClick(Qt.Key_Home)
+        compare(view.currentIndex, 0)
+    }
+    Component {
+        id: segments
+        Segmented {
+            options: [{value:0,label:"A"}, {value:1,label:"B"}, {value:2,label:"C"}]
+            value: 0
+            onChosen: choice => value = choice
+        }
+    }
+    function test_radio() {
+        const view = createTemporaryObject(segments, test)
+        const first = view.nextItemInFocusChain()
+        first.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        compare(view.value, 0)
+        keyClick(Qt.Key_Space)
+        compare(view.value, 2)
+        keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Return)
+        compare(view.value, 1)
     }
     function test_selected() {
         Nav.section = "library"

@@ -37,11 +37,16 @@ GridView {
     highlightMoveDuration: Theme.anim.small
     highlight: FocusHighlight { view: grid }
     Accessible.role: Accessible.Table
-    Keys.onShortcutOverride: event => event.accepted = (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
+    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers === Qt.NoModifier
     Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
+        if (Nav.boundary(event)) {
+            event.accepted = true
+            Nav.jump(grid, event.key === Qt.Key_End)
+            return
+        }
         if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
             event.accepted = true
             Nav.rowMenu(currentItem)

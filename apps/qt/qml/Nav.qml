@@ -309,6 +309,24 @@ QtObject {
         })
     }
 
+    function boundary(event) {
+        return event.modifiers === Qt.NoModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)
+    }
+
+    function jump(view, last) {
+        if (!view.count) return
+        view.currentIndex = last ? view.count - 1 : 0
+        view.positionViewAtIndex(view.currentIndex, ListView.Contain)
+    }
+
+    function jumpPaged(view, last) {
+        view.seekingEnd = last && view.rows.length < view.total
+        if (view.seekingEnd)
+            view.more()
+        else
+            jump(view, last)
+    }
+
     function rowTarget(item) {
         if (!item)
             return null

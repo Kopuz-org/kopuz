@@ -131,6 +131,7 @@ Rectangle {
                 radius: parent.radius
                 label: tab.label
                 focusable: tab.chevron
+                role: focusable ? Accessible.Button : Accessible.PageTab
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onClicked: mouse => { if (mouse.button === Qt.RightButton) Nav.menu(Nav.customizeMenu(), tab, mouse.x, mouse.y) }
                 onMenuRequested: (x,y) => Nav.menu(Nav.customizeMenu(), tab, x, y)

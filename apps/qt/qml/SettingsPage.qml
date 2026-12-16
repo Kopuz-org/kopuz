@@ -226,15 +226,18 @@ Item {
             objectName: "settingsRail"
             model: page.entries
             activeFocusOnTab: true
-            keyNavigationWraps: true
             onActiveFocusChanged: if (activeFocus && !page.query)
                 currentIndex = page.categories.indexOf(page.current)
             Keys.onDownPressed: incrementCurrentIndex()
             Keys.onUpPressed: decrementCurrentIndex()
-            Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Space].includes(event.key)
+            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || [Qt.Key_Up, Qt.Key_Down].includes(event.key)
+            Keys.onPressed: event => {
+                if (!Nav.boundary(event)) return
+                event.accepted = true
+                Nav.jump(list, event.key === Qt.Key_End)
+            }
             Keys.onReturnPressed: if (currentItem) page.choose(currentItem.modelData)
             Keys.onEnterPressed: if (currentItem) page.choose(currentItem.modelData)
-            Keys.onSpacePressed: if (currentItem) page.choose(currentItem.modelData)
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }

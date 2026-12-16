@@ -134,7 +134,13 @@ PaneSurface {
             bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
             Controls.ScrollBar.vertical: ThemedScrollBar { id: panelBar }
             model: panel.rows
+            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event)
             Keys.onPressed: event => {
+                if (Nav.boundary(event)) {
+                    event.accepted = true
+                    Nav.jump(list, event.key === Qt.Key_End)
+                    return
+                }
                 if (!count || currentIndex < 0)
                     return
                 if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {

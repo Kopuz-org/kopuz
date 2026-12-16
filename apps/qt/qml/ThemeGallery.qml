@@ -38,7 +38,12 @@ Dialog {
         activeFocusOnTab: true
         highlightMoveDuration: 0
         Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
-        Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier &&
+        Keys.onPressed: event => {
+            if (!Nav.boundary(event)) return
+            event.accepted = true
+            Nav.jump(grid, event.key === Qt.Key_End)
+        }
+        Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || event.modifiers === Qt.NoModifier &&
             [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(event.key)
         Keys.onReturnPressed: gallery.choose(currentIndex)
         Keys.onEnterPressed: gallery.choose(currentIndex)

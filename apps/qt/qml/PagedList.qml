@@ -59,6 +59,9 @@ ListView {
     }
     property int total: 0
     property bool loading: false
+    property bool seekingEnd: false
+    onActiveFocusChanged: if (!activeFocus) seekingEnd = false
+    onMovementStarted: seekingEnd = false
     property int serial: 0
     property bool done: false
     property string failure: ""
@@ -91,11 +94,16 @@ ListView {
     highlightMoveDuration: Theme.anim.small
     highlight: FocusHighlight { view: list }
     Accessible.role: Accessible.List
-    Keys.onShortcutOverride: event => event.accepted = selection.handles(event) || (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || selection.handles(event) || (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
     Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
+        if (Nav.boundary(event)) {
+            event.accepted = true
+            Nav.jumpPaged(list, event.key === Qt.Key_End)
+            return
+        }
         if (selection.count && (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_End) {
             event.accepted = true
             list.extend(list.total - 1)
@@ -112,6 +120,7 @@ ListView {
     Component.onCompleted: reset()
 
     function reset(refresh = false) {
+        seekingEnd = false
         if (!refresh)
             selection.clear()
         serial += 1
@@ -167,10 +176,13 @@ ListView {
             if (got.length === 0)
                 list.total = list.rows.length
             list.selection.retain()
+            if (list.seekingEnd)
+                Nav.jumpPaged(list, true)
         }, error => {
             if (!list || mine !== list.serial)
                 return
             list.loading = false
+            list.seekingEnd = false
             if (!list.done)
                 list.loadedRows = []
             if (list.rows.length === 0)

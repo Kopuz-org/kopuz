@@ -155,6 +155,7 @@ Rectangle {
             StateLayer {
                 id: target
                 focusable: !row.roving
+                role: focusable ? Accessible.Button : Accessible.PageTab
                 radius: parent.radius
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 label: row.label

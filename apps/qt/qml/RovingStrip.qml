@@ -15,7 +15,7 @@ FocusScope {
     Accessible.role: Accessible.PageTabList
     function move(index) {
         if (!count) return
-        current = (index + count) % count
+        current = Math.max(0, Math.min(count - 1, index))
         const row = items.itemAt(current)
         if (!row) return
         row.focusTarget.forceActiveFocus(Qt.TabFocusReason)
@@ -34,9 +34,9 @@ FocusScope {
         const selected = model.findIndex(item => Nav.selected(item.id))
         move(current >= 0 && current < count ? current : Math.max(0, selected))
     }
-    Keys.onShortcutOverride: event => event.accepted = !!step(event)
+    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || !!step(event)
     Keys.onPressed: event => {
-        if (event.modifiers === Qt.NoModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+        if (Nav.boundary(event)) {
             event.accepted = true
             move(event.key === Qt.Key_Home ? 0 : count - 1)
             return

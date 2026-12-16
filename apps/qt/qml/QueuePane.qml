@@ -194,10 +194,16 @@ Item {
                 onPressedChanged: if (pressed) queuePane.following = false
             }
             Keys.onShortcutOverride: event => {
-                if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_Return, Qt.Key_Enter].includes(event.key))
+                if (Nav.boundary(event) || [Qt.Key_Up, Qt.Key_Down, Qt.Key_Delete, Qt.Key_Backspace, Qt.Key_Return, Qt.Key_Enter].includes(event.key))
                     event.accepted = true
             }
             Keys.onPressed: event => {
+                if (Nav.boundary(event)) {
+                    event.accepted = true
+                    queuePane.following = false
+                    Nav.jump(list, event.key === Qt.Key_End)
+                    return
+                }
                 if (currentIndex < 0)
                     return
                 const at = currentIndex + queuePane.first

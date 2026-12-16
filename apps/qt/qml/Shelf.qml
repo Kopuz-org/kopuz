@@ -129,12 +129,17 @@ ColumnLayout {
             highlight: FocusHighlight { view: list }
             Accessible.role: Accessible.List
             Accessible.name: shelf.title
-            Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier &&
+            Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event) || event.modifiers === Qt.NoModifier &&
                 [Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
             Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
             Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
             Keys.onMenuPressed: Nav.rowMenu(currentItem)
             Keys.onPressed: event => {
+                if (Nav.boundary(event)) {
+                    event.accepted = true
+                    Nav.jump(list, event.key === Qt.Key_End)
+                    return
+                }
                 if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
                     event.accepted = true
                     Nav.rowMenu(currentItem)

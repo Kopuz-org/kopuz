@@ -230,6 +230,7 @@ Rectangle {
             StateLayer {
                 id: target
                 focusable: !item.roving
+                role: focusable ? Accessible.Button : Accessible.PageTab
                 radius: parent.radius
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
