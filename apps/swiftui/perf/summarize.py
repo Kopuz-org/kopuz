@@ -48,6 +48,6 @@ for path in sys.argv[1:]:
 keys = list(rows[0][2]) if rows else []
 print("| scenario | app | " + " | ".join(keys) + " |")
 print("|" + "---|" * (len(keys) + 2))
-for scenario, app, m in sorted(rows):
+for scenario, app, m in sorted(rows, key=lambda row: row[:2]):
     cells = [f"{v:.1f}" if isinstance(v, float) else str(v) for v in m.values()]
     print(f"| {scenario} | {app} | " + " | ".join(cells) + " |")

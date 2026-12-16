@@ -52,6 +52,23 @@ enum PerfScenarios {
         }
         let albums = (try? await daemon.api?.getAlbums(.with { $0.page.limit = 6 }))?.albums ?? []
 
+        if let shots = ProcessInfo.processInfo.environment["KOPUZ_PERF_SHOTS"] {
+            for (name, destination) in [("songs", Destination.library), ("albums", .albums)] {
+                shell.select(destination)
+                await h.frames(30)
+                guard let scroll = await scroller(minHeight: 3000) else { continue }
+                h.scrollToTop(scroll)
+                await h.frames(60)
+                capture(window, to: "\(shots)/\(name)-top.png")
+                for _ in 0..<15 {
+                    h.scroll(at: h.centre(of: scroll), dy: 40)
+                    await h.frame()
+                }
+                await h.frames(60)
+                capture(window, to: "\(shots)/\(name)-scrolled.png")
+            }
+        }
+
         for _ in 0..<rounds {
             await measureScroll("songs-scroll", .library, minHeight: 3000)
             if wanted("songs-hover"), let scroll = h.pageScrollView() {
@@ -149,6 +166,14 @@ enum PerfScenarios {
         }
         h.finish()
         NSApp.terminate(nil)
+    }
+
+    private static func capture(_ window: NSWindow, to path: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l", String(window.windowNumber), path]
+        try? process.run()
+        process.waitUntilExit()
     }
 }
 #endif
