@@ -5,50 +5,15 @@ struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     @State private var room = ColumnRoom()
-    @State private var columns = NavigationSplitViewVisibility.all
-    @WindowSetting("queue.left") private var queueLeft = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
+    // Pane state is read only inside PaneSplit, DetailColumn and PaneInspector. A toggle that
+    // re-ran this body would rebuild every modifier closure below and make SwiftUI re-check the
+    // environment of all three columns before the first frame of the animation.
     var body: some View {
         @Bindable var shell = shell
-        NavigationSplitView(columnVisibility: Binding(
-            get: { shell.fullPlayer ? .detailOnly : columns },
-            set: { if !shell.fullPlayer { columns = $0 } }
-        )) {
-            SidebarColumn(room: room)
-        } detail: {
-            HStack(spacing: 0) {
-                if queueLeft && shell.inspector {
-                    LeftInspectorColumn(room: room)
-                    Divider()
-                }
-                NavigationStack(path: $shell.path) {
-                    page
-                        .withPlayerBar()
-                        .shellChrome()
-                        .navigationDestination(for: Route.self) { route in
-                            Group {
-                                switch route {
-                                case .album(let id, let title): AlbumPage(id: id, title: title)
-                                case .artist(let key, let name): ArtistPage(key: key, name: name)
-                                case .playlist(let id): PlaylistPage(id: id)
-                                case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
-                                case .genre(let name): GenrePage(genre: name)
-                                case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
-                                }
-                            }
-                            .withPlayerBar()
-                            .shellChrome()
-                            .navigationBarBackButtonHidden()
-                        }
-                }
-                // Search swaps the whole stack, results for the pages that were open; sliding those
-                // off as a pop would show the page under them for a moment.
-                .transaction(value: shell.searching) { $0.disablesAnimations = true }
-                PlaylistColumn(room: room)
-            }
-        }
+        PaneSplit(room: room)
         .disabled(daemon.switching)
         .overlay {
             if daemon.switching {
@@ -58,11 +23,7 @@ struct ContentView: View {
         .appAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
         .toolbar(removing: .title)
         .windowToolbarFullScreenVisibility(.visible)
-        .inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
-            if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
-        })) {
-            InspectorColumn(room: room)
-        }
+        .modifier(PaneInspector(room: room))
         .onKeyPress(.escape) {
             guard !Palette.shared.isOpen, !shell.fullPlayer else { return .ignored }
             if shell.searching { shell.query = "" }
@@ -146,6 +107,73 @@ struct ContentView: View {
     private var reduceMotion: Bool {
         Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
     }
+}
+
+private struct PaneSplit: View {
+    let room: ColumnRoom
+    @State private var columns = NavigationSplitViewVisibility.all
+
+    var body: some View {
+        let shell = Shell.shared
+        NavigationSplitView(columnVisibility: Binding(
+            get: { shell.fullPlayer ? .detailOnly : columns },
+            set: { if !shell.fullPlayer { columns = $0 } }
+        )) {
+            SidebarColumn(room: room)
+        } detail: {
+            DetailColumn(room: room)
+        }
+    }
+}
+
+private struct PaneInspector: ViewModifier {
+    let room: ColumnRoom
+    @WindowSetting("queue.left") private var queueLeft = false
+
+    func body(content: Content) -> some View {
+        let shell = Shell.shared
+        content.inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
+            if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
+        })) {
+            InspectorColumn(room: room)
+        }
+    }
+}
+
+private struct DetailColumn: View {
+    let room: ColumnRoom
+    private var shell: Shell { .shared }
+
+    var body: some View {
+        @Bindable var shell = shell
+        HStack(spacing: 0) {
+            LeftInspectorSlot(room: room)
+            NavigationStack(path: $shell.path) {
+                page
+                    .withPlayerBar()
+                    .shellChrome()
+                    .navigationDestination(for: Route.self) { route in
+                        Group {
+                            switch route {
+                            case .album(let id, let title): AlbumPage(id: id, title: title)
+                            case .artist(let key, let name): ArtistPage(key: key, name: name)
+                            case .playlist(let id): PlaylistPage(id: id)
+                            case .playlistFolder(let id): LibraryGridPage(.playlists, folderID: id)
+                            case .genre(let name): GenrePage(genre: name)
+                            case .catalog(let kind, let id, let title): CatalogDetailPage(kind: kind, id: id, title: title)
+                            }
+                        }
+                        .withPlayerBar()
+                        .shellChrome()
+                        .navigationBarBackButtonHidden()
+                    }
+            }
+            // Search swaps the whole stack, results for the pages that were open; sliding those
+            // off as a pop would show the page under them for a moment.
+            .transaction(value: shell.searching) { $0.disablesAnimations = true }
+            PlaylistColumn(room: room)
+        }
+    }
 
     @ViewBuilder
     private var page: some View {
@@ -167,6 +195,18 @@ struct ContentView: View {
             case .folders: FoldersPage()
             case .playlist(let id): PlaylistPage(id: id)
             }
+        }
+    }
+}
+
+private struct LeftInspectorSlot: View {
+    let room: ColumnRoom
+    @WindowSetting("queue.left") private var queueLeft = false
+
+    var body: some View {
+        if queueLeft && Shell.shared.inspector {
+            LeftInspectorColumn(room: room)
+            Divider()
         }
     }
 }

@@ -207,6 +207,15 @@ enum PerfScenarios {
             }
             return nil
         }
+        let shots = ProcessInfo.processInfo.environment["KOPUZ_PERF_SHOTS"]
+        func item(_ behavior: NSSplitViewItem.Behavior, in view: NSView) -> NSSplitViewItem? {
+            if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+               let found = controller.splitViewItems.first(where: { $0.behavior == behavior }) { return found }
+            for child in view.subviews {
+                if let result = item(behavior, in: child) { return result }
+            }
+            return nil
+        }
         func scroll(_ name: String, _ view: NSScrollView?) async {
             guard let view else { return }
             h.scrollToTop(view)
@@ -229,6 +238,7 @@ enum PerfScenarios {
                 await h.frames(32)
             }
             await h.frames(36)
+            if let shots { await requestCapture(h, to: "\(shots)/\(screen)-panes.png") }
             await scroll(screen, h.pageScrollView())
             guard let root = h.window.contentView, let controller = sidebar(in: root) else {
                 NSLog("perf: missing split controller on %@", screen)
@@ -242,8 +252,35 @@ enum PerfScenarios {
                             await h.frames(32)
                         }
                         await h.frames(9)
+                        if let shots, action == "close" {
+                            await h.frames(30)
+                            await requestCapture(h, to: "\(shots)/\(screen)-\(side)-closed.png")
+                        }
                     }
                 }
+            }
+        }
+
+        // Now Playing hides both panes through the split's bindings. Closing it has to bring
+        // back the panes and the pane selection that were there before.
+        if let root = h.window.contentView, let controller = sidebar(in: root) {
+            for sidebarOpen in [true, false] {
+                if controller.splitViewItems.first?.isCollapsed == sidebarOpen {
+                    controller.toggleSidebar(nil)
+                    await h.frames(40)
+                }
+                shell.inspector = true
+                shell.pane = .lyrics
+                await h.frames(20)
+                shell.fullPlayer = true
+                await h.frames(60)
+                shell.fullPlayer = false
+                await h.frames(60)
+                let inspector = item(.inspector, in: root)
+                let restored = controller.splitViewItems.first?.isCollapsed == !sidebarOpen
+                    && shell.inspector && inspector?.isCollapsed == false && shell.pane == .lyrics
+                NSLog("SPLIT nowplaying-restore sidebar %d restored %d", sidebarOpen ? 1 : 0, restored ? 1 : 0)
+                precondition(restored)
             }
         }
 
@@ -269,6 +306,14 @@ enum PerfScenarios {
             await h.frames(32)
         }
         settings.orderOut(nil)
+    }
+
+    /// A private bundle has no screen recording grant, so a watcher outside the app takes the
+    /// capture: it reads the window number and path from `capture.request` and writes the file.
+    private static func requestCapture(_ h: PerfHarness, to path: String) async {
+        let request = URL(fileURLWithPath: path).deletingLastPathComponent().appending(path: "capture.request")
+        try? "\(h.window.windowNumber) \(path)".write(to: request, atomically: true, encoding: .utf8)
+        await h.wait(upTo: 300) { FileManager.default.fileExists(atPath: path) && !FileManager.default.fileExists(atPath: request.path) }
     }
 
     private static func capture(_ window: NSWindow, to path: String) {
