@@ -91,7 +91,7 @@ private struct StationCard: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
     private var state: Playback.State { Playback.shared.state(of: .station(station.id)) }
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
         Button {

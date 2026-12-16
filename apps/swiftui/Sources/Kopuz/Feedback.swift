@@ -265,7 +265,7 @@ struct PlayGlyph: View {
         }
     }
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 }
 
 /// "Play", "Pause" or "Play" with a spinner, for a labelled play button.

@@ -142,10 +142,10 @@ struct NowPlayingView: View {
         .transition(reduceMotion ? .opacity : .move(edge: left ? .leading : .trailing).combined(with: .opacity))
     }
 
-    private var useBar: Bool { Preferences.shared.config.fullscreenUsePlayerBar && !separateWindow }
+    private var useBar: Bool { Preferences.shared.window.fullscreenUsePlayerBar && !separateWindow }
 
     private var reduceMotion: Bool {
-        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+        Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
     }
 
     @ViewBuilder

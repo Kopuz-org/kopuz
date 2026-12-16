@@ -153,7 +153,7 @@ struct ContentView: View {
     }
 
     private var reduceMotion: Bool {
-        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+        Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
     }
 
     @ViewBuilder
@@ -258,7 +258,7 @@ struct Sidebar: View {
         @Bindable var shell = shell
         List(selection: $shell.section) {
             Section {
-                if Preferences.shared.view == nil || Preferences.shared.config.showSourceToggle { SourceMenu() }
+                if Preferences.shared.window.showSourceToggle { SourceMenu() }
                 if layout.order.isEmpty {
                     rows(listen)
                 } else {
@@ -799,7 +799,7 @@ private struct StatusBanners: View {
     }
 
     @ViewBuilder private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {
-        if Preferences.shared.config.autoCheckUpdates && dismissed != update.version {
+        if Preferences.shared.window.autoCheckUpdates && dismissed != update.version {
             HStack {
                 Text(failed ? "Couldn’t update to \(update.version)" : "Kopuz \(update.version) is available")
                 Spacer()

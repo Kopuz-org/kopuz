@@ -138,7 +138,7 @@ struct LibraryGridPage: View {
     @WindowSetting private var descending: Bool
     @WindowSetting private var list: Bool
     @WindowSetting private var size: Int
-    private var images: Bool { Preferences.shared.config.showRowImages }
+    private var images: Bool { Preferences.shared.window.showRowImages }
     @State private var cards: [LibraryCard]?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
     @State private var downloads = Set<String>()

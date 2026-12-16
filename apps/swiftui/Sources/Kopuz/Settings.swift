@@ -9,8 +9,10 @@ import UniformTypeIdentifiers
 final class Preferences {
     static let shared = Preferences()
 
+    let window = WindowPreferences()
     private(set) var view: Kopuz_V1_ConfigView? {
         didSet {
+            window.update(config)
             if oldValue?.config.language != view?.config.language { Strings.useLanguage(config.language) }
         }
     }

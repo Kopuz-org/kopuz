@@ -44,7 +44,7 @@ struct TrackRows: View {
     var play: (Int) -> Void
 
     var body: some View {
-        let numbers = numbered || !Preferences.shared.config.showRowImages
+        let numbers = numbered || !Preferences.shared.window.showRowImages
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                 let position = positions?[index] ?? offset + index
@@ -129,7 +129,7 @@ struct TrackRow: View {
 
     @Environment(\.themeColors) private var colors
     private var current: Bool { inPlayingList && daemon.track?.key == track.key }
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
     private static let leadingWidth: CGFloat = 36
 
@@ -333,7 +333,7 @@ struct Tile: View {
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
     var body: some View {
         Group {
@@ -432,7 +432,7 @@ struct RowCard: View {
     @Environment(\.themeColors) private var colors
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
     private static let glyph: CGFloat = 30
 
     var body: some View {
@@ -653,7 +653,7 @@ struct Shelf<Content: View>: View {
         }
     }
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
     private func pageButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {

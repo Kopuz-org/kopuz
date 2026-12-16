@@ -220,7 +220,7 @@ struct QueuePane: View {
     }
 
     private func rows(_ entries: ArraySlice<Kopuz_V1_QueueItem>) -> some View {
-        let covers = Preferences.shared.config.showRowImages
+        let covers = Preferences.shared.window.showRowImages
         let now = current
         let total = items.count
         let selected = selection
@@ -812,7 +812,7 @@ private struct SyncedLyrics: View {
     }
 
     private var reduceMotion: Bool {
-        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+        Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
     }
 
     /// Opacity and blur for the line at `index`: sharp and bright when current, otherwise dimmed
@@ -1015,6 +1015,6 @@ private struct LyricLineView: View {
     }
 
     private var reduceMotion: Bool {
-        Preferences.shared.config.reduceAnimations || accessibilityReduceMotion
+        Preferences.shared.window.reduceAnimations || accessibilityReduceMotion
     }
 }

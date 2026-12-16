@@ -1,4 +1,5 @@
 import Foundation
+import KopuzProto
 import SwiftUI
 import Synchronization
 import Testing
@@ -35,6 +36,88 @@ struct RedrawTests {
         #expect(grid.contains("ScrollViewReader"))
         #expect(!grid.contains(".scrollPosition($"))
         #expect(try !Self.source("LibraryPage.swift").contains(".scrollPosition($"))
+    }
+
+    @Test func tableDefinesOneDragExclusion() throws {
+        let bar = try Self.source("PlayerBar.swift")
+        #expect(!bar.contains(".toolbarBackground("))
+        let table = try #require(bar.components(separatedBy: "private struct TableScrollReport: ViewModifier").last)
+        #expect(table.contains(".contentShape(.interaction, Rectangle())"))
+    }
+
+    @Test @MainActor func unrelatedSavesLeaveWindowAndThemeAlone() {
+        let window = WindowPreferences()
+        var config = Kopuz_V1_Config.with {
+            $0.theme = "nord"
+            $0.showRowImages = true
+            $0.language = "en"
+        }
+        window.update(config)
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = window.theme
+            _ = window.usesArtwork
+            _ = window.livePath
+            _ = window.language
+            _ = window.reduceAnimations
+            _ = window.showRowImages
+            _ = window.showSourceToggle
+            _ = window.playerBarAtTop
+            _ = window.fullscreenUsePlayerBar
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        config.preferLocalLyrics.toggle()
+        window.update(config)
+        window.update(config)
+        #expect(!changed.withLock { $0 })
+        #expect(window.theme.colors["bg"] == Color(hex: "#2e3440"))
+        config.theme = "album-art"
+        window.update(config)
+        #expect(changed.withLock { $0 })
+        #expect(window.usesArtwork)
+        #expect(window.theme.colors.isEmpty)
+    }
+
+    @Test @MainActor func artworkThemeIgnoresPositionAndMetadata() async throws {
+        let player = Daemon()
+        var state = Kopuz_V1_PlayerState.with {
+            $0.intent.committed.token = 7
+            $0.row.key = "song"
+            $0.row.artwork.version = 1
+        }
+        try await player.handle(.with { $0.playerState = state })
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = player.playingArtwork
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+        try await player.handle(.with {
+            $0.position.token = 7
+            $0.position.positionMs = 5500
+        })
+        #expect(player.position() == 5.5)
+        state.row.title = "Renamed"
+        try await player.handle(.with { $0.playerState = state })
+        #expect(!changed.withLock { $0 })
+        state.row.artwork.version = 2
+        try await player.handle(.with { $0.playerState = state })
+        #expect(changed.withLock { $0 })
+        #expect(player.playingArtwork?.version == 2)
+    }
+
+    @Test func unchangedLiveThemeIsNotReadAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "live.json")
+        try Data(##"{"bg":"#2e3440"}"##.utf8).write(to: url)
+        let first = await ThemeColors.readLive(path: url.path, since: nil)
+        let (date, vars) = try #require(first)
+        let same = await ThemeColors.readLive(path: url.path, since: date)
+        #expect(same == nil)
+        #expect(WindowTheme(vars) == WindowTheme(["bg": "#2E3440"]))
     }
 
     @Test @MainActor func settingsObserveOnlyTheirKey() {

@@ -27,6 +27,7 @@ final class Daemon {
     /// when their own value does, so a volume step does not redraw every song row.
     @ObservationIgnored private(set) var state = Kopuz_V1_PlayerState()
     private(set) var track: Track?
+    private(set) var playingArtwork: Kopuz_V1_ArtworkRef?
     private(set) var external: Kopuz_V1_ExternalPlayback?
     /// Where the daemon's own player sends audio now; nil while it plays elsewhere through `external`.
     private(set) var output: Kopuz_V1_OutputRoute?
@@ -340,6 +341,8 @@ final class Daemon {
         if track != self.track {
             let previous = self.track?.key
             self.track = track
+            let artwork = track?.hasArtwork == true ? track?.artwork : nil
+            if playingArtwork != artwork { playingArtwork = artwork }
             if connected, let track, previous != track.key { announce(track) }
         }
         sleepTimer = SleepTimer(state)

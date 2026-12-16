@@ -8,6 +8,11 @@ import KopuzProto
 enum PerfScenarios {
     static func startIfRequested() {
         let env = ProcessInfo.processInfo.environment
+        switch env["KOPUZ_PERF_APPEARANCE"] {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
         guard let output = env["KOPUZ_PERF_OUT"] else { return }
         let only = env["KOPUZ_PERF_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
         let speed = CGFloat(Double(env["KOPUZ_PERF_SPEED"] ?? "") ?? 40)

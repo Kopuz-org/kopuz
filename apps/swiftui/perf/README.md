@@ -52,7 +52,9 @@ Use four private daemon launches with the same library, queue and window size. S
 For Live set `KOPUZ_CONFIG_LIVE_THEME_PATH` to a file with the same palette as Nord.
 Queue the same track with a saturated cover and synced lyrics. The harness writes the
 theme reported by the daemon, the scenario start in host uptime and window visibility.
-Check those and scroll distances before comparing runs.
+Check those and scroll distances before comparing runs. To compare a dark preset
+against System in dark mode, set `KOPUZ_PERF_APPEARANCE=dark` on both launches.
+Use `light` for light palettes. This only changes the instrumented app's appearance.
 
 Start the sampler once per batch in the directory containing the JSONL results.
 It reads the Apple GPU's utilization counters and WindowServer CPU time without

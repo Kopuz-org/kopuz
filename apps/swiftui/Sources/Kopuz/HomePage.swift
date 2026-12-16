@@ -417,7 +417,7 @@ private struct HomeMix: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var motion: Animation? {
-        reduced || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.2)
+        reduced || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.2)
     }
 
     var body: some View {

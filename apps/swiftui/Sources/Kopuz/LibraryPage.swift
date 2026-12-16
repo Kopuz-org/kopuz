@@ -90,7 +90,7 @@ struct SongsTable: View {
     @WindowSetting private var descending: Bool
     @WindowSetting private var group: String
     @WindowSetting("library.compact") private var compact = false
-    private var images: Bool { Preferences.shared.config.showRowImages }
+    private var images: Bool { Preferences.shared.window.showRowImages }
     @State private var standaloneFilter = LibraryFilter()
     private var filterBinding: Binding<LibraryFilter> {
         scope == .songs ? Shell.shared.filter(for: .library) : $standaloneFilter

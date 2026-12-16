@@ -242,7 +242,7 @@ struct Artwork: View {
         }
     }
 
-    private var reduceMotion: Bool { Preferences.shared.config.reduceAnimations || accessibilityReduceMotion }
+    private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
 
     /// A soft grey wash with the glyph, reading as a deliberate blank cover in light and dark.
     private func placeholder(size: CGSize) -> some View {

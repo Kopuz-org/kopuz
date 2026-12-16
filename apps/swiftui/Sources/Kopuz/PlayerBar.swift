@@ -5,7 +5,7 @@ import SwiftUI
 struct PlayerBar: View {
     static let height: CGFloat = 64
     static let bottomInset: CGFloat = 12
-    static var top: Bool { Preferences.shared.config.playerBarPosition == .top }
+    static var top: Bool { Preferences.shared.window.playerBarAtTop }
     static var clearance: CGFloat { height + bottomInset + 14 }
     @WindowSetting("bar.size") private var size = BarSize.normal
     fileprivate static let leadingInset: CGFloat = 13
@@ -177,7 +177,7 @@ private struct NowPlaying: View {
             }
             Spacer(minLength: 0)
         }
-        .animation(reduceMotion || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.2), value: track?.key)
+        .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.2), value: track?.key)
         .contentShape(.rect)
         .contextMenu {
             if let track { TrackMenu(track: track, play: nil) }
@@ -224,7 +224,7 @@ private struct MovingTitle: View {
                 }
             }
             .onHover { over in
-                hovering = over && !reduceMotion && !Preferences.shared.config.reduceAnimations
+                hovering = over && !reduceMotion && !Preferences.shared.window.reduceAnimations
                 if !hovering { offset = 0 }
             }
     }
@@ -295,7 +295,7 @@ private struct SeekRow: View {
     var body: some View {
         let duration = daemon.duration
         let playing = daemon.track != nil
-        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen || (Shell.shared.fullPlayer && !Preferences.shared.config.fullscreenUsePlayerBar))) { _ in
+        TimelineView(.playhead(every: 0.5, paused: scrub != nil || !daemon.playing || !Shell.shared.onScreen || (Shell.shared.fullPlayer && !Preferences.shared.window.fullscreenUsePlayerBar))) { _ in
             let position = scrub ?? daemon.position()
             HStack(spacing: 8) {
                 if times {
@@ -709,8 +709,6 @@ extension View {
 /// visible through it and let the scroll view supply the soft edge.
 private struct PageToolbar: ViewModifier {
     @State private var scrolled = false
-    @State private var tableScrolled = false
-    @Environment(\.themeColors) private var colors
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -726,13 +724,7 @@ private struct PageToolbar: ViewModifier {
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0
                 } action: { _, value in scrolled = value }
-                // Over a scrolled table the toolbar keeps its background: while it is hidden,
-                // AppKit recomputes the window's drag region on every frame of a table scroll,
-                // walking each row's hosting views, which doubles the cost of the scroll. The
-                // table's pinned header already covers the rows under it, so nothing shows.
-                .toolbarBackground(colors["bg"] ?? Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
-                .toolbarBackgroundVisibility(tableScrolled ? .automatic : .hidden, for: .windowToolbar)
-                .onPreferenceChange(TableScrolled.self) { tableScrolled = $0 }
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
             content
         }
@@ -790,8 +782,7 @@ extension View {
         }
     }
 
-    /// Tells the page's toolbar whether this table is scrolled off its top. A Table sends SwiftUI
-    /// no scroll geometry, so a probe watches its clip view.
+    /// A Table sends SwiftUI no scroll geometry, so a probe watches its clip view.
     func reportsTableScroll() -> some View {
         modifier(TableScrollReport())
     }
@@ -810,11 +801,6 @@ private struct PinnedScrollEdge: ViewModifier {
     }
 }
 
-private struct TableScrolled: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
 private struct TableScrollReport: ViewModifier {
     @State private var scrolled = false
     @State private var header: CGFloat = 0
@@ -822,9 +808,11 @@ private struct TableScrollReport: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contentMargins(.trailing, 6, for: .scrollIndicators)
+            // With a transparent toolbar, give AppKit one drag exclusion for the entire table.
+            // Otherwise it walks every hosted cell to derive that region on each scroll frame.
+            .contentShape(.interaction, Rectangle())
             .background(TableScrollProbe(scrolled: $scrolled, header: $header))
             .pinnedScrollEdge(scrolled: scrolled, header: header)
-            .preference(key: TableScrolled.self, value: scrolled)
     }
 }
 

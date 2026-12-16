@@ -141,7 +141,7 @@ enum ThemeColors {
 
 struct AppLanguage: ViewModifier {
     func body(content: Content) -> some View {
-        let saved = Preferences.shared.config.language
+        let saved = Preferences.shared.window.language
         let code = Strings.selected == "gr" ? "el" : Strings.selected
         let locale = saved.isEmpty || saved == "auto" ? Locale.autoupdatingCurrent : Locale(identifier: code)
         content
@@ -150,62 +150,124 @@ struct AppLanguage: ViewModifier {
     }
 }
 
+/// Each property is observed independently. Saving an unrelated setting must not invalidate
+/// the window, the player bar or each visible row through the full config snapshot.
+@MainActor
+@Observable
+final class WindowPreferences {
+    private(set) var language = ""
+    private(set) var reduceAnimations = false
+    private(set) var showRowImages = false
+    private(set) var showSourceToggle = true
+    private(set) var playerBarAtTop = false
+    private(set) var fullscreenUsePlayerBar = false
+    private(set) var autoCheckUpdates = false
+    private(set) var theme = WindowTheme()
+    private(set) var usesArtwork = false
+    private(set) var livePath: String?
+    @ObservationIgnored private var variables: ThemeColors.Variables = [:]
+
+    func update(_ config: Kopuz_V1_Config) {
+        language = config.language
+        reduceAnimations = config.reduceAnimations
+        showRowImages = config.showRowImages
+        showSourceToggle = config.showSourceToggle
+        playerBarAtTop = config.playerBarPosition == .top
+        fullscreenUsePlayerBar = config.fullscreenUsePlayerBar
+        autoCheckUpdates = config.autoCheckUpdates
+        usesArtwork = config.theme == "album-art"
+        livePath = config.theme == "live" ? config.liveThemePath : nil
+        let palette = ThemeColors.background(for: config, live: [:]) == nil ? [:] : ThemeColors.vars(for: config)
+        if palette != variables {
+            variables = palette
+            theme = WindowTheme(palette)
+        }
+    }
+}
+
+struct WindowTheme: Equatable {
+    let colors: [String: Color]
+    let scheme: ColorScheme?
+    let glass: Color?
+    let column: Color?
+    let artwork: Color?
+
+    init(_ variables: ThemeColors.Variables = [:]) {
+        colors = variables.compactMapValues(Color.init(hex:))
+        let background = colors["bg"]
+        scheme = background.map(ThemeColors.scheme)
+        glass = background?.opacity(0.85)
+        column = background?.opacity(0.82)
+        artwork = nil
+    }
+
+    init(samples: [Color], scheme: ColorScheme) {
+        let accent = ThemeColors.artworkAccent(samples, scheme: scheme)
+        let surface = accent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
+        self.scheme = nil
+        colors = accent.map { ["accent": $0, "accent-soft": $0] } ?? [:]
+        glass = surface?.opacity(0.55)
+        column = surface?.opacity(0.35)
+        artwork = accent
+    }
+}
+
 extension EnvironmentValues {
-    @Entry var themeColors: [String: Color] = [:]
-    @Entry var playerAccent: Color? = nil
-    @Entry var artworkAccent: Color? = nil
-    /// What the theme lays over Liquid Glass and over the sidebar and inspector materials. Nil
-    /// leaves the system's own.
-    @Entry var glassTint: Color? = nil
-    @Entry var columnTint: Color? = nil
+    @Entry var windowTheme = WindowTheme()
+    var themeColors: [String: Color] { windowTheme.colors }
+    var artworkAccent: Color? { windowTheme.artwork }
+    var glassTint: Color? { windowTheme.glass }
+    var columnTint: Color? { windowTheme.column }
 }
 
 struct AppAppearance: ViewModifier {
-    @State private var live: ThemeColors.Variables = [:]
-    @State private var samples: [Color] = []
+    @State private var live: (path: String, theme: WindowTheme)?
+    @State private var cover = WindowTheme()
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private struct Cover: Equatable {
+        let ref: Kopuz_V1_ArtworkRef
+        let scheme: ColorScheme
+    }
+
     func body(content: Content) -> some View {
-        let config = Preferences.shared.config
-        let track = config.theme == "album-art" ? Daemon.shared.track : nil
-        let art = track?.hasArtwork == true ? track?.artwork : nil
-        let path = config.theme == "live" ? config.liveThemePath : nil
-        let bg = ThemeColors.background(for: config, live: live).flatMap(Color.init(hex:))
-        let coverAccent = art != nil && contrast != .increased ? ThemeColors.artworkAccent(samples, scheme: scheme) : nil
-        let vars = config.theme == "live" ? live : (bg == nil ? [:] : ThemeColors.vars(for: config))
-        let palette: [String: Color] = contrast == .increased ? [:] : vars.compactMapValues(Color.init(hex:))
-        // The album-art theme has no palette: the cover gives it an accent, and a deep shade of
-        // the same hue for glass and the columns, where the accent itself would wash them out.
-        let colors: [String: Color] = coverAccent.map { ["accent": $0, "accent-soft": $0] } ?? palette
-        let coverSurface: Color? = coverAccent.flatMap { ThemeColors.surface(of: $0, scheme: scheme) }
-        let surface: Color? = colors["bg"]
-        let glassTint: Color? = surface?.opacity(0.85) ?? coverSurface?.opacity(0.55)
-        let columnTint: Color? = surface?.opacity(0.82) ?? coverSurface?.opacity(0.35)
+        let window = Preferences.shared.window
+        let art = window.usesArtwork ? Daemon.shared.playingArtwork.map { Cover(ref: $0, scheme: scheme) } : nil
+        let path = window.livePath
+        let theme: WindowTheme = if let path, let live, live.path == path {
+            live.theme
+        } else if art != nil {
+            cover
+        } else {
+            window.theme
+        }
+        let foreground = contrast == .increased ? WindowTheme() : theme
         content
             .modifier(AppLanguage())
-            .preferredColorScheme(bg.map(ThemeColors.scheme))
-            .background(bg ?? Color(nsColor: .windowBackgroundColor))
-            .environment(\.glassTint, glassTint)
-            .environment(\.columnTint, columnTint)
-            .environment(\.artworkAccent, coverAccent)
-            .environment(\.themeColors, colors)
-            .environment(\.playerAccent, colors["accent"])
-            .tint(colors["accent"])
+            .preferredColorScheme(theme.scheme)
+            .background(theme.colors["bg"] ?? Color(nsColor: .windowBackgroundColor))
+            .environment(\.windowTheme, foreground)
+            .tint(foreground.colors["accent"])
             .task(id: art) {
-                guard let art else { samples = []; return }
-                let image = await ArtworkStore.shared.image(for: art, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
+                guard let art else {
+                    if cover.artwork != nil { cover = WindowTheme() }
+                    return
+                }
+                let image = await ArtworkStore.shared.image(for: art.ref, hq: false, pixels: 64, scale: 1, api: Daemon.shared.api)
                 guard !Task.isCancelled else { return }
-                samples = image.flatMap { CoverWash.sample($0) } ?? []
+                let samples = image.flatMap { CoverWash.sample($0) } ?? []
+                let next = WindowTheme(samples: samples, scheme: art.scheme)
+                if cover != next { cover = next }
             }
             .task(id: path) {
-                live = [:]
                 guard let path else { return }
                 var last: Date?
                 while !Task.isCancelled {
                     if let (date, vars) = await ThemeColors.readLive(path: path, since: last) {
                         guard !Task.isCancelled else { return }
-                        live = vars
+                        let next = WindowTheme(vars)
+                        if live?.path != path || live?.theme != next { live = (path, next) }
                         last = date
                     }
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -282,12 +344,13 @@ struct ArtworkBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let color = accent ?? .clear
-        LinearGradient(colors: [color.opacity(0.15), color.opacity(0.03)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-            .animation(reduceMotion || Preferences.shared.config.reduceAnimations ? nil : .easeInOut(duration: 0.5), value: accent)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        if let accent {
+            LinearGradient(colors: [accent.opacity(0.15), accent.opacity(0.03)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeInOut(duration: 0.5), value: accent)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
