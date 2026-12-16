@@ -36,7 +36,7 @@ add_folder = Ordner hinzufügen
 no_music_folders = Keine Musikordner konfiguriert
 remote_music_folders = Musikordner
 source_account = Konto
-source_account_help = Jedes Konto hat eine eigene Mediathek. Beim Wechsel wird sie neu synchronisiert.
+source_account_help = Jedes Konto hat eine eigene Bibliothek. Beim Wechsel wird sie neu synchronisiert.
 source_accounts_failed = Konten konnten nicht geladen werden: { $error }
 parent_folder = Nach oben
 use_this_folder = Diesen Ordner hinzufügen
@@ -86,7 +86,7 @@ choose_font = Schriftart auswählen
 live_theme = Matugen / Pywal (live)
 live_theme_file = Palettendatei
 choose_palette = Palette auswählen
-jump_to_current_song = Zum aktuellen Titel springen
+jump_to_current_song = Zum aktuellen Song springen
 hide_side_panel = Seitenleiste ausblenden
 show_side_panel = Seitenleiste einblenden
 show_source_toggle = Quellenumschalter anzeigen
@@ -114,7 +114,7 @@ add_to_playlist = Zur Playlist hinzufügen
 remove_from_playlist = Aus Playlist entfernen
 start_radio = Radio starten
 radio_starting = Radio wird gestartet…
-radio_empty = Keine ähnlichen Titel gefunden
+radio_empty = Keine ähnlichen Songs gefunden
 radio_failed = Radio konnte nicht gestartet werden
 remove_from_queue = Aus Warteschlange entfernen
 downloading = Wird heruntergeladen…
@@ -133,18 +133,18 @@ rename_folder = Ordner umbenennen
 add_all_to_queue = Alle zur Warteschlange hinzufügen
 add_all_to_playlist = Alle zur Playlist hinzufügen
 select_all = Alle auswählen
-select_all_tracks = Alle Tracks auswählen
-deselect_all_tracks = Auswahl aller Tracks aufheben
+select_all_tracks = Alle Songs auswählen
+deselect_all_tracks = Auswahl aller Songs aufheben
 remove_from_cache = Aus Cache entfernen
 create = Erstellen
 save = Speichern
-enabled = AKTIVIERT
-disabled = DEAKTIVIERT
+enabled = Aktiviert
+disabled = Deaktiviert
 play = Abspielen
 shuffle = Zufall
 
 # Navigation & Headers
-tracks = Titel
+tracks = Songs
 albums = Alben
 artists = Künstler
 all_albums = Alle Alben
@@ -155,7 +155,7 @@ top_artists = Top-Künstler
 new_releases = Neuerscheinungen
 
 # Navigation Buttons
-up_next = ALS NÄCHSTES
+up_next = Als Nächstes
 lyrics = Songtext
 track_version = Version
 track_version_song = Song
@@ -166,14 +166,18 @@ music_video = Musikvideo
 loading_lyrics = Songtext wird geladen...
 lyrics_not_found = Songtext nicht gefunden
 instrumental_break = Instrumental
-no_previous_songs = Keine vorherigen Titel
+no_previous_songs = Keine vorherigen Songs
 playlist_tracks_added =
     { $count ->
-        [one] { $count } Titel zu { $playlist } hinzugefügt
-       *[other] { $count } Titel zu { $playlist } hinzugefügt
+        [one] { $count } Song zu { $playlist } hinzugefügt
+       *[other] { $count } Songs zu { $playlist } hinzugefügt
     }
-playlist_already_holds = { $playlist } enthält diese Titel bereits
-playlist_track_count = { $count } Titel
+playlist_already_holds = { $playlist } enthält diese Songs bereits
+playlist_track_count =
+    { $count ->
+        [one] { $count } Song
+       *[other] { $count } Songs
+    }
 playlist_folder_count =
     { $count ->
         [one] { $count } Playlist
@@ -184,9 +188,21 @@ playlists_synced_count =
         [one] { $count } Playlist synchronisiert
        *[other] { $count } Playlists synchronisiert
     }
-playlists_loading_tracks = Titel werden geladen — Playlists { $done } / { $count } (noch { $remaining })
-music_playlist_count = Musik • { $count } Titel
-showcase_song_count = { $count } Titel
+playlists_loading_tracks =
+    { $count ->
+        [one] Songs werden geladen: Playlist { $done } / { $count } (noch { $remaining })
+       *[other] Songs werden geladen: Playlists { $done } / { $count } (noch { $remaining })
+    }
+music_playlist_count =
+    { $count ->
+        [one] Musik • { $count } Song
+       *[other] Musik • { $count } Songs
+    }
+showcase_song_count =
+    { $count ->
+        [one] { $count } Song
+       *[other] { $count } Songs
+    }
 
 # Modal Titles
 add_playlist = Playlist hinzufügen
@@ -218,11 +234,11 @@ apple_music_token = Media-User-Token
 spotify_client_id = Client-ID
 spotify_client_id_help = Erstelle eine Spotify-App mit der Redirect-URI http://127.0.0.1:8898/callback und füge ihre Client-ID hier ein. Für die Wiedergabe ist Premium nötig. https://developer.spotify.com/dashboard
 change = Ändern
-heart_track_to_add = Markiere einen Titel mit „Gefällt mir“, um ihn hier hinzuzufügen.
-heart_track_to_add_server = Markiere einen Titel mit „Gefällt mir“, um ihn hier hinzuzufügen und mit deinem Server zu synchronisieren.
+heart_track_to_add = Markiere einen Song mit „Gefällt mir“, um ihn hier hinzuzufügen.
+heart_track_to_add_server = Markiere einen Song mit „Gefällt mir“, um ihn hier hinzuzufügen und mit deinem Server zu synchronisieren.
 
 # Search & Placeholders
-search_placeholder = Suche nach Künstlern, Alben oder Titeln...
+search_placeholder = Suche nach Künstlern, Alben oder Songs...
 quick_search_placeholder = Tippen zum Suchen, Enter zum Abspielen…
 no_results_found = Keine Ergebnisse für „{ $query }“ gefunden
 listenbrainz_token_placeholder = Gib deinen ListenBrainz-Token ein
@@ -242,7 +258,11 @@ title = Titel
 time = Zeit
 genre = Genre
 plays = Wiedergaben
-track_count = { $count } Titel
+track_count =
+    { $count ->
+        [one] { $count } Song
+       *[other] { $count } Songs
+    }
 album_count =
     { $count ->
         [one] { $count } Album
@@ -275,19 +295,27 @@ start_listening = Fang an zu hören
 listen_now = Jetzt anhören
 no_albums_found = Keine Alben in deiner Bibliothek gefunden
 no_favorites = Noch keine Favoriten
-no_tracks_found = Keine Titel gefunden
+no_tracks_found = Keine Songs gefunden
 unknown_artist = Unbekannter Künstler
 unknown_album = Unbekanntes Album
 unknown_title = Unbekannter Titel
 unknown_genre = Unbekannt
-no_tracks_in_library = Keine Titel in deiner Bibliothek gefunden
+no_tracks_in_library = Keine Songs in deiner Bibliothek gefunden
 no_songs_here = Hier sind keine Songs
 syncing_with_server = Synchronisiere mit dem Server...
-yt_syncing_progress = Synchronisiere — { $count } Titel geladen
-yt_synced_total = { $count } Lieblingstitel synchronisiert
+yt_syncing_progress =
+    { $count ->
+        [one] Synchronisiere: { $count } Song geladen
+       *[other] Synchronisiere: { $count } Songs geladen
+    }
+yt_synced_total =
+    { $count ->
+        [one] { $count } Favorit synchronisiert
+       *[other] { $count } Favoriten synchronisiert
+    }
 refreshing_everything = Alles wird neu eingelesen
 refresh = Aktualisieren
-most_played_tracks = Deine meistgehörten Titel
+most_played_tracks = Deine meistgehörten Songs
 no_more_songs = Keine weiteren Songs in der Warteschlange
 server_playlist = Server-Playlist
 folder_playlists = Ordner-Playlists
@@ -303,7 +331,7 @@ shuffle_on = Zufall: An
 shuffle_off = Zufall: Aus
 repeat_off = Wiederholen: Aus
 repeat_queue = Wiederholen: Warteschlange
-repeat_track = Wiederholen: Titel
+repeat_track = Wiederholen: Song
 rescan_library = Bibliothek neu scannen
 refresh_music_library = Musikbibliothek aktualisieren
 listenbrainz = ListenBrainz
@@ -380,7 +408,7 @@ eq_preset_loudness = Loudness
 eq_preset_custom = Benutzerdefiniert
 replay_gain = Lautstärkeanpassung
 replay_gain_mode_off = Aus
-replay_gain_mode_track = Titel
+replay_gain_mode_track = Song
 replay_gain_mode_album = Album
 replay_gain_mode_auto = Automatisch
 replay_gain_prevent_clipping = Übersteuerung vermeiden
@@ -393,18 +421,18 @@ folder_name = Ordnername...
 new_folder = Neuer Ordner
 remove_from_folder = Aus Ordner entfernen
 back_behavior = Zurück-Button-Verhalten
-back_behavior_rewind = ZURÜCKSPULEN → VORHERIGER
-back_behavior_always_prev = IMMER VORHERIGER
+back_behavior_rewind = Zurückspulen, dann vorheriger Song
+back_behavior_always_prev = Immer vorheriger Song
 
 downloader_title = Downloads
 downloader_subtitle = YouTube · YouTube Music
 downloader_options = Optionen
-downloader_url_placeholder = Titel, Interpret oder Album, oder einen Link einfügen…
+downloader_url_placeholder = Songtitel, Künstler oder Album, oder einen Link einfügen…
 downloader_download = Herunterladen
 downloader_output_dir_placeholder = Ausgabeverzeichnis (Standard: Musikordner)
 downloader_pick_folder = Ordner auswählen
 downloader_clear_history = Verlauf löschen
-downloader_empty_state = Suche nach einem Titel oder füge einen YouTube-Link ein
+downloader_empty_state = Suche nach einem Song oder füge einen YouTube-Link ein
 downloader_section_embed = In Datei einbetten
 downloader_section_write = Separate Dateien schreiben
 downloader_section_behavior = Verhalten
@@ -436,14 +464,14 @@ device_change_resume = Weiterspielen
 device_change_pause = Pausieren
 sample_rate_mode = Ausgabe-Abtastrate
 sample_rate_mode_system = System folgen
-sample_rate_mode_source = An Titel anpassen
+sample_rate_mode_source = An Song anpassen
 settings_group_streaming = Streaming
 stream_quality = Streaming-Qualität
 stream_quality_low = Niedrig
 stream_quality_normal = Normal
 stream_quality_high = Hoch
 autoplay_radio = Radio abspielen, wenn die Warteschlange endet
-skip_explicit = Explizite Titel überspringen
+skip_explicit = Explizite Songs überspringen
 pause_watch_history = Wiedergabeverlauf pausieren
 
 crossfade = Überblendung
@@ -486,10 +514,10 @@ player_bar_position = Player-Leistenposition
 position_bottom = Unten
 position_top = Oben
 
-metadata_read_failed = Titelmetadaten konnten nicht geladen werden
+metadata_read_failed = Songmetadaten konnten nicht geladen werden
 metadata = Metadaten
 auto_fetch_covers = Albumcover automatisch abrufen
-prefer_local_lyrics = Lokale Liedtexte bevorzugen (.lrc / eingebettet, kein Online-Fallback)
+prefer_local_lyrics = Lokale Songtexte bevorzugen (.lrc / eingebettet, kein Online-Fallback)
 romanize_lyrics = Songtexte romanisieren
 prefer_word_synced_lyrics = Nach wortgenauen Songtexten suchen
 lyrics_depth_blur = Songtextzeilen je nach Abstand zur aktiven Zeile weichzeichnen
@@ -516,7 +544,7 @@ radio_station_col = Sender
 radio_description_col = Beschreibung
 radio_streams_col = Streams
 radio_listen_moe_desc = Anime und koreanische Popmusik, 24/7.
-radio_j1_desc = Aktuelle Chart-Hits und klassische Lieder aus Japan.
+radio_j1_desc = Aktuelle Chart-Hits und klassische Songs aus Japan.
 radio_doujinstyle_desc = Doujin-Musik, Videospiel-Soundtracks und mehr.
 radio_vocaloid_desc = Vocaloid-Hits aus Japan. Wir spielen alles!
 radio_asiadreamradio_desc = Das Herz der J-Pop-Musik - J-Pop, J-Rock, J-HipHop, J-Jazz, Klassiker.
@@ -582,8 +610,8 @@ catalog_like = Gefällt mir
 catalog_unlike = „Gefällt mir“ entfernen
 catalog_dislike = Gefällt mir nicht
 catalog_undislike = „Gefällt mir nicht“ entfernen
-catalog_save = In Mediathek speichern
-catalog_unsave = Aus Mediathek entfernen
+catalog_save = In Bibliothek speichern
+catalog_unsave = Aus Bibliothek entfernen
 catalog_follow = Folgen
 catalog_unfollow = Nicht mehr folgen
 catalog_following = Folge ich
@@ -596,8 +624,8 @@ playlist_privacy_unlisted = Nicht gelistet
 playlist_privacy_private = Privat
 playlist_delete_title = Diese Playlist löschen?
 playlist_delete_body = „{ $name }“ wird endgültig aus { $service } gelöscht.
-playlist_unsave_title = Aus deiner Mediathek entfernen?
-playlist_unsave_body = „{ $name }“ verschwindet aus deiner { $service }-Mediathek. Die Playlist selbst bleibt auf { $service }.
+playlist_unsave_title = Aus deiner Bibliothek entfernen?
+playlist_unsave_body = „{ $name }“ verschwindet aus deiner { $service }-Bibliothek. Die Playlist selbst bleibt auf { $service }.
 source_anon_playlists = Melde dich bei YouTube Music an, um deine Bibliotheks-Playlists zu sehen.
 source_anon_favorites = Melde dich bei YouTube Music an, um deine markierten Songs zu sehen.
 source_anon_discover = Melde dich bei YouTube Music an, um Entdecken zu durchstöbern.
@@ -621,7 +649,7 @@ duration_minutes = { $minutes } Min.
 bit_depth = Bittiefe
 musicbrainz_release = MusicBrainz-Veröffentlichung
 musicbrainz_recording = MusicBrainz-Aufnahme
-musicbrainz_track = MusicBrainz-Titel
+musicbrainz_track = MusicBrainz-Song
 path = Pfad
 add_photo = Foto hinzufügen
 change_photo = Foto ändern
@@ -644,7 +672,7 @@ sort_field_duration = Dauer
 sort_field_date_added = Hinzugefügt am
 sort_field_last_played = Zuletzt gespielt
 sort_field_name = Name
-sort_field_tracks = Titel
+sort_field_tracks = Songs
 sort_field_albums = Alben
 view_grid = Rasteransicht
 view_list = Listenansicht
@@ -656,7 +684,7 @@ spotify_player = Spotify-Player
 spotify_player_auto = Automatisch (Soloist bevorzugt)
 spotify_browser_only = Nur Browser
 spotify_pairing_title = Warte auf Spotify-Kopplung
-spotify_pairing = Öffne Spotify im selben Netzwerk und wähle Kopuz in der Geräteliste aus. Dein Titel startet automatisch.
+spotify_pairing = Öffne Spotify im selben Netzwerk und wähle Kopuz in der Geräteliste aus. Dein Song startet automatisch.
 spotify_connect_device = Spotify-Wiedergabegerät
 spotify_connect_device_other = Anderes Gerät
 spotify_connect_device_this = Diese App
@@ -705,7 +733,7 @@ settings_player = Player
 settings_tools = Werkzeuge
 share = Teilen
 share_copied = Link kopiert
-share_no_page = Für diesen Titel wurde keine Seite gefunden
+share_no_page = Für diesen Song wurde keine Seite gefunden
 share_no_album_page = Für dieses Album wurde keine Seite gefunden
 link_unknown = Dieser Link kann nicht geöffnet werden
 explicit = Explizit
@@ -727,7 +755,7 @@ first_run_streaming_hint = Die Anmeldung öffnet deinen Browser; Kopuz sieht dei
 first_run_services_failed = Dienste konnten nicht geladen werden
 first_run_no_services = Keine Dienste verfügbar
 first_run_sync_title = Deine Bibliothek wird aufgebaut
-first_run_sync_hint = Das läuft im Hintergrund. Titel erscheinen, sobald sie gefunden werden.
+first_run_sync_hint = Das läuft im Hintergrund. Songs erscheinen, sobald sie gefunden werden.
 first_run_waiting_sign_in = Warte, bis du die Anmeldung abgeschlossen hast…
 first_run_progress = { $current } von { $total }
 first_run_go_to_library = Zur Bibliothek
@@ -735,8 +763,8 @@ first_run_back = Zurück
 first_run_skip = Vorerst überspringen
 
 play_pause = Abspielen/Pause
-next_track = Nächster Titel
-previous_track = Vorheriger Titel
+next_track = Nächster Song
+previous_track = Vorheriger Song
 seek_forward = Vorspulen
 seek_backward = Zurückspulen
 volume_up = Lauter
@@ -757,11 +785,11 @@ waiting_for_browser = Warte auf deinen Browser…
 signed_in = Angemeldet
 metadata_number_invalid = Gib eine Zahl ein oder lass das Feld leer, um das Tag zu entfernen.
 metadata_batch_keep = Unverändert lassen
-metadata_batch_partial = { $saved } von { $total } Titeln gespeichert, dann: { $error }
+metadata_batch_partial = { $saved } von { $total } Songs gespeichert, dann: { $error }
 metadata_batch_count =
     { $count ->
-        [one] { $count } Titel wird bearbeitet
-       *[other] { $count } Titel werden bearbeitet
+        [one] { $count } Song wird bearbeitet
+       *[other] { $count } Songs werden bearbeitet
     }
 interface_font_load_failed = Die eigene Schriftart konnte nicht geladen werden. Prüfe, ob die Datei eine lesbare OpenType- oder TrueType-Schrift ist.
 interface_font = Oberflächenschrift
@@ -771,7 +799,7 @@ interface_font_placeholder = Theme-Standard
 theme_description = Die Farbpalette, mit der die ganze App gezeichnet wird.
 auto_check_updates_description = Beim Start nach einer neuen Kopuz-Version suchen.
 minimize_to_tray_description = Beim Schließen des Fensters läuft Kopuz im Infobereich weiter.
-back_behavior_description = Was die Zurück-Taste mitten in einem Titel macht.
+back_behavior_description = Was die Zurück-Taste mitten in einem Song macht.
 cover_art_background_description = Das aktuelle Cover als Fensterhintergrund verwenden.
 cover_art_background_off = Aus
 cover_art_background_cover = Cover
@@ -780,20 +808,20 @@ custom_background_description = Ein Bild, das statt des Cover-Hintergrunds verwe
 custom_font_description = Eine Schriftdatei, die geladen wird und mit der die Oberfläche gezeichnet wird.
 reduce_animations_description = Übergänge und Bewegung in der ganzen App reduzieren.
 show_source_toggle_description = Den Quellenumschalter in die Fensterleiste setzen.
-show_row_images_description = Cover-Vorschaubilder in Titel- und Albumlisten anzeigen.
+show_row_images_description = Cover-Vorschaubilder in Song- und Albumlisten anzeigen.
 download_quality_description = Die Bitrate, mit der Downloads gespeichert werden, wenn die Quelle eine Auswahl bietet.
 prefer_local_lyrics_description = Nur .lrc-Dateien und eingebettete Songtexte verwenden; nie einen Songtext-Dienst fragen.
 romanize_lyrics_description = Unter Songtextzeilen in anderen Schriften, etwa Koreanisch, japanischer Kana, Chinesisch oder Kyrillisch, eine lateinische Lesung anzeigen.
 prefer_word_synced_lyrics_description = Bei jedem Songtext-Anbieter wortgenaue Zeiten anfragen und Songtexte, die ohne sie gespeichert wurden, erneut prüfen. Verursacht mehr Netzwerkanfragen.
 lyrics_offset_description = Den Songtext gegenüber dem Audio verschieben, in Millisekunden.
 lyrics_offset_auto_description = Um die gemessene Ausgabelatenz der Engine verschieben, derzeit { $latency } ms.
-crossfade_description = Das Ende eines Titels mit dem Anfang des nächsten überlappen.
+crossfade_description = Das Ende eines Songs mit dem Anfang des nächsten überlappen.
 smart_crossfade = Smarte Überblendung
-smart_crossfade_description = Titel eines Albums ohne Überblendung abspielen und dort überblenden, wo die Musik endet statt nach der Stille.
+smart_crossfade_description = Songs eines Albums ohne Überblendung abspielen und dort überblenden, wo die Musik endet statt nach der Stille.
 volume_scroll_step_description = Wie weit ein Scrollschritt über dem Lautstärkeregler ihn verschiebt.
 channel_mode_description = Die Ausgabekanäle neu zuordnen, für einen einzelnen Lautsprecher oder einen defekten Kopfhörer.
 device_change_behavior_description = Was die Wiedergabe tut, wenn sich das Audioausgabegerät ändert.
-sample_rate_mode_description = Auf die Systemrate umrechnen oder der Rate jedes Titels folgen.
+sample_rate_mode_description = Auf die Systemrate umrechnen oder der Rate jedes Songs folgen.
 equalizer_description = Eine Verstärkungskurve, die auf alles Abgespielte angewendet wird.
 enable_tracing_description = Eine Leistungsablaufverfolgung schreiben, um Langsamkeit zu diagnostizieren.
 language_auto = Systemstandard
@@ -817,7 +845,7 @@ palette_mode_commands = Befehle
 palette_mode_artists = Künstler
 palette_mode_albums = Alben
 palette_mode_playlists = Playlists
-palette_current_track = Aktueller Titel · { $title }
+palette_current_track = Aktueller Song · { $title }
 palette_recent_commands = Zuletzt
 palette_recent_searches = Letzte Suchen
 palette_commands = Befehle
@@ -833,7 +861,7 @@ palette_history_description = Eine leere Palette bietet an, was zuletzt benutzt 
 palette_recents = Wie viele gemerkt werden
 palette_recents_description = Darüber hinaus wird das Älteste vergessen.
 palette_recents_count = { $count }
-palette_current_track_first = Aktionen für den aktuellen Titel zuerst
+palette_current_track_first = Aktionen für den aktuellen Song zuerst
 palette_current_track_first_description = Während etwas läuft, stehen seine eigenen Verben oben in der Liste.
 
 downloads = Downloads
@@ -875,7 +903,7 @@ job_scan = Bibliotheksscan
 job_library_sync = Bibliothekssynchronisierung
 job_favorites_sync = Favoritensynchronisierung
 job_playlist_sync = Playlist-Synchronisierung
-job_download = Titel werden heruntergeladen
+job_download = Songs werden heruntergeladen
 job_url_download = URL-Download
 job_audio_rip = Disc rippen
 job = Hintergrundaufgabe
@@ -899,12 +927,12 @@ playing_from = Wiedergabe aus
 queue_history = Verlauf
 queue_now = Läuft gerade
 queue_next_up = Als Nächstes
-clear_upcoming = Kommende Titel leeren
+clear_upcoming = Kommende Songs leeren
 cleared_upcoming = { $count } aus der Warteschlange entfernt
-shuffle_upcoming = Kommende Titel mischen
+shuffle_upcoming = Kommende Songs mischen
 save_queue_as_playlist = Warteschlange als Playlist speichern
 related = Ähnlich
-related_soon = Ähnliche Titel gibt es noch nicht
+related_soon = Ähnliche Songs gibt es noch nicht
 playback_extras = Wiedergabe
 sleep_timer = Schlaftimer
 playback_speed = Wiedergabegeschwindigkeit
@@ -924,7 +952,7 @@ interface_player_queue = Warteschlangen-Button anzeigen
 interface_player_lyrics = Songtext-Button anzeigen
 interface_player_favorite = Favoriten-Button anzeigen
 interface_player_quality = Audioqualität anzeigen
-interface_player_quality_description = Format, Bittiefe und Abtastrate des Titels neben ihm in der Leiste und seine vollständigen Werte in Now Playing.
+interface_player_quality_description = Format, Bittiefe und Abtastrate des Songs neben ihm in der Leiste und seine vollständigen Werte in Now Playing.
 interface_player_mini_frameless = Titelleiste des Mini-Players ausblenden
 interface_player_mini_frameless_description = Zieh den Mini-Player stattdessen am oberen Rand.
 interface_player_mini_hides_main = Kopuz minimieren, solange der Mini-Player offen ist
@@ -997,8 +1025,8 @@ library_default_view = Raster öffnen als
 library_default_view_description = Ob Alben, Künstler und Playlists als Kacheln oder als Zeilen beginnen.
 library_artist_tracks =
     { $count ->
-        [one] { $count } Titel
-       *[other] { $count } Titel
+        [one] { $count } Song
+       *[other] { $count } Songs
     }
 library_selected = { $count } ausgewählt
 library_whole_selection = Alles, was passt
@@ -1015,7 +1043,7 @@ library_empty_not_synced = Noch nichts hier
 library_empty_not_synced_detail = Hole die Bibliothek vom Server, um sie zu füllen.
 interface_library = Bibliothek
 playlist_empty = Diese Playlist ist leer
-playlist_empty_detail = Füge ihr Titel von überall in der Bibliothek hinzu.
+playlist_empty_detail = Füge ihr Songs von überall in der Bibliothek hinzu.
 
 home_continue = Weiter
 home_queue_left = { $count } übrig
@@ -1101,12 +1129,12 @@ browser_session_help = Kopuz übernimmt die Sitzung aus dem gewählten Browserpr
 
 playback_error_session_expired = Deine Anmeldung bei { $source } ist abgelaufen. Melde dich erneut an, um weiter abzuspielen.
 playback_error_challenged = { $source } möchte prüfen, ob du kein Bot bist. Warte ein paar Minuten und versuche es erneut.
-playback_error_refused = { $source } hat die Wiedergabe dieses Titels abgelehnt. Deine Anmeldung ist in Ordnung: Das Problem liegt bei { $source } und verschwindet meist von selbst.
+playback_error_refused = { $source } hat die Wiedergabe dieses Songs abgelehnt. Deine Anmeldung ist in Ordnung: Das Problem liegt bei { $source } und verschwindet meist von selbst.
 playback_error_unreachable = { $source } ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.
-playback_error_unavailable = { $source } kann diesen Titel nicht abspielen. Er wurde möglicherweise entfernt, auf privat gestellt oder in deiner Region gesperrt.
+playback_error_unavailable = { $source } kann diesen Song nicht abspielen. Er wurde möglicherweise entfernt, auf privat gestellt oder in deiner Region gesperrt.
 playback_sign_in_again = Erneut anmelden
 playback_try_again = Erneut versuchen
-playback_skip = Titel überspringen
+playback_skip = Song überspringen
 playback_copy_details = Details kopieren
 playback_details_copied = Details kopiert
 source_signed_out = ● Abgemeldet
@@ -1168,7 +1196,7 @@ service_summary_jellyfin = Musik von deinem eigenen Jellyfin-Server
 service_summary_subsonic = Navidrome, Airsonic oder ein eigener Subsonic-Server
 service_summary_custom = Jeder andere Server mit Subsonic-kompatibler API, unter der Adresse, die du angibst
 service_summary_ytmusic = Der Katalog von YouTube Music, mit deiner Bibliothek und deinen Likes, wenn du angemeldet bist
-service_summary_soundcloud = Tracks, Playlists und Likes aus deinem SoundCloud-Konto
+service_summary_soundcloud = Songs, Playlists und Likes aus deinem SoundCloud-Konto
 service_summary_applemusic = Der Katalog von Apple Music und deine Bibliothek; zum Abspielen brauchst du ein Abo
 service_summary_spotify = Deine Spotify-Bibliothek mit Soloist auf dem Desktop oder Spotify Connect abspielen
 service_summary_nextcloud = Musikdateien in deiner Nextcloud
@@ -1182,13 +1210,20 @@ onboarding_privacy_updates = Die Update-Suche fragt beim Start bei GitHub nach d
 onboarding_privacy_watch_history = Der YouTube-Wiedergabeverlauf nimmt die Songs auf, die du hier hörst, und prägt so deine Empfehlungen.
 onboarding_fill_failed = Die Bibliothek konnte nicht befüllt werden. Du kannst unter Einstellungen, Quellen erneut synchronisieren.
 onboarding_ready_summary =
-    { $tracks } Titel, { $albums ->
+    { $tracks ->
+        [one] { $tracks } Song
+       *[other] { $tracks } Songs
+    }, { $albums ->
         [one] { $albums } Album
        *[other] { $albums } Alben
     }
 onboarding_start_listening = Jetzt hören
 onboarding_run_again = Einrichtung erneut starten
-onboarding_probe_found = { $count } Titel gefunden
+onboarding_probe_found =
+    { $count ->
+        [one] { $count } Song gefunden
+       *[other] { $count } Songs gefunden
+    }
 onboarding_probe_empty = In diesem Ordner wurde keine Musik gefunden
 onboarding_probe_unreachable = { $url } ist nicht erreichbar
 onboarding_step = Schritt { $current } von { $total }
@@ -1252,18 +1287,18 @@ plugin_integration_hint = Fügt eine Integration statt einer Quelle hinzu. Schal
 plugin_set_up = Einrichten
 plugin_controls_playback = Kann abspielen, pausieren, überspringen und ändern, was in der Warteschlange steht. Installiere es nur, wenn du ihm vertraust.
 plugin_reads_library = Kann deine Bibliothek, Playlists und Favoriten sehen. Installiere es nur, wenn du ihm vertraust.
-plugin_reads_audio = Kann das Audio deiner Titel lesen. Installiere es nur, wenn du ihm vertraust.
+plugin_reads_audio = Kann das Audio deiner Songs lesen. Installiere es nur, wenn du ihm vertraust.
 plugin_keeps_storage = Speichert eigene Daten. Installiere es nur, wenn du ihm vertraust.
-plugin_tab_empty = Hier gibt es nichts zu diesem Titel
+plugin_tab_empty = Hier gibt es nichts zu diesem Song
 library_empty_offline = Noch nichts offline verfügbar
 library_empty_offline_detail = Lade Songs herunter oder spiel sie online ab, damit sie für das Offline-Hören bleiben.
 
 # Audio CDs
 cd_rip_flac = In FLAC rippen
-cd_rip_help = Alle Titel als verlustfreie FLAC-Dateien speichern. Die Wiedergabe stoppt während des Rippens. Vorhandene Dateien bleiben erhalten. Benötigt ffmpeg.
+cd_rip_help = Alle Songs als verlustfreie FLAC-Dateien speichern. Die Wiedergabe stoppt während des Rippens. Vorhandene Dateien bleiben erhalten. Benötigt ffmpeg.
 cd_output_directory = Ausgabeordner (absoluter Pfad auf dem Computer, auf dem Kopuz läuft)
 cd_rip_finished = Rippen abgeschlossen. Du kannst den Ausgabeordner zu einer lokalen Bibliothek hinzufügen.
-cd_rip_cancelled = Rippen abgebrochen. Fertige Titel wurden behalten.
+cd_rip_cancelled = Rippen abgebrochen. Fertige Songs wurden behalten.
 
 removable_found = Wechselmedium gefunden
 removable_listen_help = Zu dieser Disc wechseln und anfangen zu hören? Sie bleibt verfügbar, solange sie eingelegt ist. Wird sie entfernt, kehrst du zu deiner vorherigen Quelle zurück und die Wiedergabe stoppt.
@@ -1279,8 +1314,16 @@ listen_link_invalid = Dieser Kopuz-Link ist defekt oder stammt aus einer neueren
 listen_link_no_source = Dieser Link spielt aus einer Quelle ab, die du nicht hinzugefügt hast
 listen_link_failed = Der geteilte Song konnte nicht abgespielt werden
 import_playlist = M3U-Playlist importieren
-playlist_imported = { $matched } Titel importiert.
-playlist_imported_partly = { $matched } Titel importiert. Nicht in deiner Bibliothek: { $missing }.
+playlist_imported =
+    { $matched ->
+        [one] { $matched } Song importiert.
+       *[other] { $matched } Songs importiert.
+    }
+playlist_imported_partly =
+    { $matched ->
+        [one] { $matched } Song importiert.
+       *[other] { $matched } Songs importiert.
+    } Nicht in deiner Bibliothek: { $missing }.
 listen_address = Die API an einer TCP-Adresse bereitstellen
 listen_address_description = Eine <ip>:<port>, unter der kopuzctl und andere Clients Kopuz ohne den lokalen Socket erreichen. Wer sie erreicht, kann die Wiedergabe steuern; lass sie daher auf 127.0.0.1, außer du vertraust deinem Netzwerk. Wird nach einem Neustart wirksam.
 output_device = Ausgabegerät
@@ -1294,7 +1337,7 @@ output_target_lost_paused = Der Lautsprecher antwortet nicht mehr. Die Wiedergab
 output_target_lost_stopped = Der Lautsprecher antwortet nicht mehr und die Wiedergabe wurde gestoppt.
 output_target_refused = Der Lautsprecher hat das Audio nicht angenommen, daher blieb die Wiedergabe, wo sie war.
 exclusive_output = Exklusivmodus
-exclusive_output_description = Das Hardwaregerät der gewählten Karte allein belegen, ohne Mischen, mit der Abtastrate jedes Titels. Währenddessen kann nichts anderes darauf abspielen; gib unter PipeWire die Karte vorher mit pw-reserve frei.
+exclusive_output_description = Das Hardwaregerät der gewählten Karte allein belegen, ohne Mischen, mit der Abtastrate jedes Songs. Währenddessen kann nichts anderes darauf abspielen; gib unter PipeWire die Karte vorher mit pw-reserve frei.
 pin_to_sidebar = An Seitenleiste anheften
 unpin_from_sidebar = Von Seitenleiste lösen
 pinned = Angeheftet
@@ -1304,10 +1347,14 @@ interface_lyrics_size = Songtext-Größe
 interface_lyrics_size_description = Wie groß der Songtext im Player angezeigt wird.
 sleep_timer_off = Aus
 sleep_timer_minutes = { $count } Minuten
-sleep_timer_end_of_track = Ende des Titels
+sleep_timer_end_of_track = Ende des Songs
 sleep_timer_left = Stoppt in { $minutes } Min.
 export_m3u = Als M3U exportieren
-playlist_exported = { $count } Titel in der Playlist-Datei gespeichert.
+playlist_exported =
+    { $count ->
+        [one] { $count } Song in der Playlist-Datei gespeichert.
+       *[other] { $count } Songs in der Playlist-Datei gespeichert.
+    }
 interface_notifications_track = Läuft gerade
 interface_notifications_track_description = Zeigt beim Titelwechsel, welcher Song gestartet ist.
 interface_notifications_track_in_app = In der App
@@ -1396,7 +1443,7 @@ hub_jam_copy_invite = Einladungslink kopieren
 hub_jam_invite_copied = Jam-Einladungslink kopiert
 hub_jam_members = Zuhörer
 hub_jam_queue = Jam-Warteschlange
-hub_jam_add_current = Aktuellen Titel hinzufügen
+hub_jam_add_current = Aktuellen Song hinzufügen
 
 hub_sync_now = Jetzt synchronisieren
 hub_sync_status_synced = Synchronisiert
@@ -1420,11 +1467,11 @@ hub_key_needed = Braucht Verschlüsselungsschlüssel
 # Playlist & Sidebar commands
 tracks_removed_from_playlist =
     { $count ->
-        [one] { $count } Titel aus der Playlist entfernt
-       *[other] { $count } Titel aus der Playlist entfernt
+        [one] { $count } Song aus der Playlist entfernt
+       *[other] { $count } Songs aus der Playlist entfernt
     }
-playlist_track_move_up = Titel in der Playlist nach oben verschieben
-playlist_track_move_down = Titel in der Playlist nach unten verschieben
+playlist_track_move_up = Song in der Playlist nach oben verschieben
+playlist_track_move_down = Song in der Playlist nach unten verschieben
 panel_move_up = In der Seitenleiste nach oben verschieben
 panel_move_down = In der Seitenleiste nach unten verschieben
 panel_reset_order = Reihenfolge der Seitenleiste zurücksetzen
@@ -1435,16 +1482,16 @@ remove_from_library = Aus der Bibliothek entfernen
 delete_tracks_disk_body =
     { $count ->
         [one] „{ $name }“ wird von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
-       *[other] { $count } Titel werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
+       *[other] { $count } Songs werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
     }
 delete_tracks_library_body =
     { $count ->
         [one] „{ $name }“ wird aus deiner Bibliothek entfernt.
-       *[other] { $count } Titel werden aus deiner Bibliothek entfernt.
+       *[other] { $count } Songs werden aus deiner Bibliothek entfernt.
     }
-album_delete_disk_body = „{ $name }“ und seine Titel werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
+album_delete_disk_body = „{ $name }“ und seine Songs werden von der Festplatte gelöscht. Das kann nicht rückgängig gemacht werden.
 album_delete_cache_body = „{ $name }“ wird aus dem Cache entfernt.
-playlist_delete_local_body = „{ $name }“ wird gelöscht. Seine Titel bleiben in deiner Bibliothek.
+playlist_delete_local_body = „{ $name }“ wird gelöscht. Seine Songs bleiben in deiner Bibliothek.
 folder_delete_body = Der Ordner „{ $name }“ wird gelöscht. Die Playlists darin bleiben erhalten.
 shortcuts_reassign = Stattdessen hier verwenden
 
@@ -1477,7 +1524,7 @@ server_playlist_detail = Server-Playlist · { $detail }
 cd_rip_hide = Ausblenden
 cd_rip_runs_on = Das Rippen läuft im Hintergrund weiter.
 no_artists_found = Noch keine Künstler in deiner Bibliothek
-playlist_tracks_unavailable = Diese Titel sind noch nicht in deiner Bibliothek
+playlist_tracks_unavailable = Diese Songs sind noch nicht in deiner Bibliothek
 playlist_tracks_unavailable_detail = Sie erscheinen, sobald die Bibliothek synchronisiert ist.
 playlist_folder_empty = Dieser Ordner ist leer
 playlist_folder_empty_detail = Verschiebe eine Playlist über ihr Menü hierher.
@@ -1508,7 +1555,7 @@ logs_open_failed = Der Logs-Ordner konnte nicht geöffnet werden: { $error }
 logs_export_failed = Die Logs konnten nicht exportiert werden: { $error }
 logs_exported = Logs exportiert.
 plugin_remove_body = { $name } wird aus Kopuz entfernt. Die Quellen und Integrationen, die es hinzugefügt hat, funktionieren nicht mehr.
-source_delete_body = „{ $name }“ und seine Anmeldung werden entfernt, und seine Titel verschwinden aus deiner Bibliothek.
+source_delete_body = „{ $name }“ und seine Anmeldung werden entfernt, und seine Songs verschwinden aus deiner Bibliothek.
 folder_removed = { $folder } wurde aus dieser Quelle entfernt.
 radio_registry_removed = { $url } wurde entfernt.
 radio_registry_enabled = { $url } ist aktiviert.
@@ -1528,8 +1575,8 @@ downloads_status = Downloads: { $pending } in der Warteschlange, { $failed } feh
 metadata_batch_progress = { $done } von { $total } werden gespeichert…
 metadata_batch_saved =
     { $count ->
-        [one] { $count } Titel aktualisiert.
-       *[other] { $count } Titel aktualisiert.
+        [one] { $count } Song aktualisiert.
+       *[other] { $count } Songs aktualisiert.
     }
 cover_read_failed = Das Bild konnte nicht gelesen werden: { $error }
 more_options = Weitere Optionen
@@ -1561,7 +1608,7 @@ theme_from_preset = Aus Vorlage starten
 theme_seed_color = Basisfarbe
 theme_generate = Erzeugen
 theme_from_image = Aus Bild
-theme_from_cover = Aus aktuellem Titel
+theme_from_cover = Aus aktuellem Song
 theme_image_failed = Aus diesem Bild konnten keine Farben extrahiert werden.
 theme_live_preview = Live-Vorschau
 theme_reset = Zurücksetzen
@@ -1579,7 +1626,7 @@ refresh_discover = Entdecken aktualisieren
 genres = Genres
 folders = Ordner
 import_playlist_csv = CSV-Playlist importieren
-listening_top_tracks = Top-Titel
+listening_top_tracks = Top-Songs
 jam_host = Host
 jam_error = Jam ist nicht verbunden
 jam_name = Sitzungsname
@@ -1636,7 +1683,7 @@ qt_album_load = Album konnte nicht geladen werden
 qt_missing = Der Eintrag wurde möglicherweise aus der Bibliothek oder der Quelle entfernt.
 qt_days_hours = { $days } T. { $hours } Std.
 qt_error = Etwas ist schiefgegangen
-qt_artist_load = Interpret konnte nicht geladen werden
+qt_artist_load = Künstler konnte nicht geladen werden
 qt_mix = Mix
 qt_copied = Kopiert
 qt_open_link = Kopuz-Link öffnen
@@ -1651,7 +1698,7 @@ qt_created = Erstellt: { $name }
 qt_refreshing = Aktualisierung: { $name }
 qt_remove_from = Aus { $name } entfernen
 qt_sonic = Klangpfad von { $name } bis hierher
-qt_sleep = Nach diesem Titel pausieren
+qt_sleep = Nach diesem Song pausieren
 qt_from_file = Aus Datei (M3U oder CSV)
 qt_all_files = Alle Dateien
 qt_read = { $path } kann nicht gelesen werden
@@ -1672,7 +1719,7 @@ qt_themes = Kopuz-Designs
 qt_desktop = Farben und Schriften des Desktops verwenden.
 qt_setup = Ersteinrichtung überprüfen.
 qt_status = { $label }: { $value }
-qt_rescan = Nach neuen, geänderten oder entfernten Titeln suchen.
+qt_rescan = Nach neuen, geänderten oder entfernten Songs suchen.
 qt_tray = Beim Schließen des Fensters läuft die Musik im Infobereich weiter.
 qt_player_size = Größe der Wiedergabeansicht
 qt_zoom = Mit Ctrl+= und Ctrl+- die Größe von Cover, Titel und Songtext ändern.
@@ -1714,7 +1761,7 @@ qt_classic = Obere Leiste, flache Bereiche und Designfarben.
 qt_material = Material 3 Expressive
 qt_expressive = Seitenleiste, abgerundete Bereiche und Coverfarben.
 qt_lists = Listen
-qt_focus = Fokussierten Titel abspielen
+qt_focus = Fokussierten Song abspielen
 qt_menu = Menü öffnen
 qt_range = Bereich auswählen
 qt_extend = Zur Auswahl hinzufügen
@@ -1747,7 +1794,7 @@ mac_advanced = Erweitert
 mac_airplay_and_sound_settings = AirPlay- und Toneinstellungen
 mac_album_artwork = Albumcover
 mac_album_gain = Albumverstärkung
-mac_album_gain_for_albums_track_gain_otherwise = Albumverstärkung für Alben, sonst Titelverstärkung
+mac_album_gain_for_albums_track_gain_otherwise = Albumverstärkung für Alben, sonst Songverstärkung
 mac_all_folders = Alle Ordner
 mac_allow = Erlauben
 mac_allow_these_permissions_for_arg1_question = Diese Berechtigungen für { $v1 } erteilen?
@@ -1764,12 +1811,12 @@ mac_control = Steuerung
 mac_controls_playback = Steuert die Wiedergabe
 mac_copy_link = Link kopieren
 mac_delete_named_arg1_question = „{ $v1 }“ löschen?
-mac_don_t_add_what_you_play = Nimm wiedergegebene Titel nicht in den Verlauf beim Dienst auf.
+mac_don_t_add_what_you_play = Nimm wiedergegebene Songs nicht in den Verlauf beim Dienst auf.
 mac_edit_info = Informationen bearbeiten
 mac_end_of_song = Songende
 mac_everyone_controls_playback = Alle steuern die Wiedergabe
 mac_exclusive_access = Exklusiver Zugriff
-mac_fetch_missing_artwork_automatically = Fehlende Cover automatisch laden
+mac_fetch_missing_artwork_automatically = Fehlende Cover automatisch abrufen
 mac_follow_the_system = System folgen
 mac_gain_for_untagged_songs = Verstärkung für Songs ohne Tags
 mac_host_controls_playback_everyone_adds_songs = Der Gastgeber steuert die Wiedergabe, alle fügen Songs hinzu
@@ -1784,7 +1831,7 @@ mac_level_songs_from_streaming_services_by = Gleiche die Lautheit gestreamter So
 mac_listening = Höraktivität
 mac_loading = Laden
 mac_locked = Gesperrt
-mac_match_each_track = An jeden Titel anpassen
+mac_match_each_track = An jeden Song anpassen
 mac_moving_a_band_switches_the_preset_to_custom = Beim Verschieben eines Bands wechselt die Voreinstellung zu „Eigene“.
 mac_network = Netzwerk
 mac_new_playlist = Neue Playlist
@@ -1820,15 +1867,15 @@ mac_repeat = Wiederholen
 mac_rescan = Erneut einlesen
 mac_rewind_then_go_back = Zum Anfang, dann zurück
 mac_run = Ausführen
-mac_save_audio_to = Audio sichern unter
+mac_save_audio_to = Audio speichern unter
 mac_service = Dienst
 mac_session = Sitzung
 mac_setup = Einrichtung
-mac_show_lyrics = Liedtext anzeigen
+mac_show_lyrics = Songtext anzeigen
 mac_show_up_next = „Als Nächstes“ anzeigen
 mac_shuffle_up_next = Nächste Songs mischen
 mac_signed_out = Abgemeldet
-mac_skip_explicit_songs = Anstößige Songs überspringen
+mac_skip_explicit_songs = Explizite Songs überspringen
 mac_skip_the_fade_inside_an_album_and_over_silence = Verzichte innerhalb eines Albums und bei Stille auf Überblendungen.
 mac_sound = Ton
 mac_start_station = Sender starten
@@ -1840,7 +1887,7 @@ mac_sync_with_the_server = Mit dem Server synchronisieren
 mac_take_the_device_for_kopuz_alone = Reserviere das Gerät für Kopuz, damit keine anderen Töne zugemischt werden.
 mac_the_internet_is_unreachable_kopuz_plays = Kein Internetzugang. Bis die Verbindung zurück ist, spielt Kopuz offline verfügbare Musik ab.
 mac_timing = Zeitabgleich
-mac_track_gain = Titelverstärkung
+mac_track_gain = Songverstärkung
 mac_transitions = Übergänge
 mac_up_to_date = Aktuell
 mac_updates = Aktualisierungen
@@ -1968,7 +2015,7 @@ mac_control_playback = Wiedergabe steuern
 mac_control_playback_and_reopen_kopuz_after = Steuere die Wiedergabe und öffne Kopuz nach dem Schließen des Bibliotheksfensters erneut.
 mac_control_playback_from_connected_devices = Steuere die Wiedergabe über verbundene Geräte.
 mac_control_streaming_bitrate = Lege die Streaming-Bitrate fest.
-mac_control_the_depth_blur_on_inactive_lyrics = Passe die Unschärfe inaktiver Liedtextzeilen an.
+mac_control_the_depth_blur_on_inactive_lyrics = Passe die Unschärfe inaktiver Songtextzeilen an.
 mac_copy_build_information_and_check_for_updates = Kopiere die Build-Informationen und suche nach Updates.
 mac_copy_invite = Einladung kopieren
 mac_copy_of_arg1 = Kopie von { $v1 }
@@ -1980,7 +2027,7 @@ mac_couldn_t_copy_version_information = Versionsinformationen konnten nicht kopi
 mac_couldn_t_load = Laden fehlgeschlagen
 mac_couldn_t_load_integrations = Integrationen konnten nicht geladen werden
 mac_couldn_t_load_library = Bibliothek konnte nicht geladen werden
-mac_couldn_t_load_lyrics = Liedtext konnte nicht geladen werden
+mac_couldn_t_load_lyrics = Songtext konnte nicht geladen werden
 mac_couldn_t_load_music = Musik konnte nicht geladen werden
 mac_couldn_t_load_plugins = Plugins konnten nicht geladen werden
 mac_couldn_t_load_queue = Warteschlange konnte nicht geladen werden
@@ -1995,7 +2042,7 @@ mac_couldn_t_update_to_arg1 = Update auf { $v1 } fehlgeschlagen
 mac_create_key = Schlüssel erstellen
 mac_create_theme = Design erstellen
 mac_current_song = Aktueller Song
-mac_current_track_first = Aktueller Titel zuerst
+mac_current_track_first = Aktueller Song zuerst
 mac_custom_themes = Eigene Designs
 mac_customize_sidebar = Seitenleiste anpassen
 mac_customized = Angepasst
@@ -2005,7 +2052,7 @@ mac_delete_named_arg1_from_disk_question = „{ $v1 }“ vom Laufwerk löschen?
 mac_delete_this_theme_question = Dieses Design löschen?
 mac_density = Dichte
 mac_desktop = Schreibtisch
-mac_desktop_notifications_are_unavailable_song_changes = Systemmitteilungen sind nicht verfügbar. Songwechsel werden in Kopuz angezeigt.
+mac_desktop_notifications_are_unavailable_song_changes = Desktop-Benachrichtigungen sind nicht verfügbar. Songwechsel werden in Kopuz angezeigt.
 mac_destinations = Ziele
 mac_detailed_logging = Ausführliche Protokollierung
 mac_diagnostics = Diagnose
@@ -2014,19 +2061,19 @@ mac_disc_arg1 = CD { $v1 }
 mac_discard_changes = Änderungen verwerfen
 mac_discard_changes_question = Änderungen verwerfen?
 mac_discard_pending_uploads_question = Ausstehende Uploads verwerfen?
-mac_discard_unsaved_changes_question = Ungesicherte Änderungen verwerfen?
+mac_discard_unsaved_changes_question = Nicht gespeicherte Änderungen verwerfen?
 mac_dismiss = Schließen
 mac_dismiss_tips = Tipps ausblenden
 mac_display = Bildschirm
 mac_download_album_covers = Lade Albumcover herunter.
-mac_download_all = Alle laden
-mac_download_from_url = Von URL laden
-mac_download_playlist = Playlist laden
+mac_download_all = Alle herunterladen
+mac_download_from_url = Von URL herunterladen
+mac_download_playlist = Playlist herunterladen
 mac_download_started = Download gestartet
 mac_downloader_options = Downloadoptionen
-mac_downloading = Wird geladen
-mac_downloading_arg1 = { $v1 } wird geladen
-mac_downloading_kopuz_arg1 = Kopuz { $v1 } wird geladen
+mac_downloading = Wird heruntergeladen
+mac_downloading_arg1 = { $v1 } wird heruntergeladen
+mac_downloading_kopuz_arg1 = Kopuz { $v1 } wird heruntergeladen
 mac_drop_in_files_arg1 = Zusatzdateien ({ $v1 })
 mac_edit_shortcuts = Kurzbefehle bearbeiten
 mac_edit_song_info = Songinfos bearbeiten
@@ -2050,7 +2097,7 @@ mac_expand_folder = Ordner aufklappen
 mac_expanded = Aufgeklappt
 mac_favorite = Favorit
 mac_filter = Filtern
-mac_filter_explicit_tracks_from_playback = Schließe anstößige Titel von der Wiedergabe aus.
+mac_filter_explicit_tracks_from_playback = Schließe explizite Songs von der Wiedergabe aus.
 mac_filter_shortcuts = Kurzbefehle filtern
 mac_filters = Filter
 mac_finding_devices = Geräte werden gesucht
@@ -2058,7 +2105,7 @@ mac_finding_outputs = Ausgänge werden gesucht
 mac_fingerprint = Fingerabdruck
 mac_folder_name = Ordnername
 mac_folder_not_found = Ordner nicht gefunden
-mac_follow_the_system_or_match_each_track = Folge dem System oder passe die Abtastrate an jeden Titel an.
+mac_follow_the_system_or_match_each_track = Folge dem System oder passe die Abtastrate an jeden Song an.
 mac_from_cover = Vom Cover
 mac_from_file_tags = Aus Dateitags
 mac_from_preset = Aus Voreinstellung
@@ -2096,7 +2143,7 @@ mac_it_stays_at_the_source = Das Original bleibt bei der Quelle.
 mac_its_files_are_deleted_from_disk = Die Dateien werden vom Laufwerk gelöscht. Dies lässt sich nicht rückgängig machen.
 mac_jam_queue_arg1 = Jam-Warteschlange ({ $v1 })
 mac_job_failed = Aufgabe fehlgeschlagen
-mac_job_notifications = Mitteilungen zu Aufgaben
+mac_job_notifications = Benachrichtigungen zu Aufgaben
 mac_join = Beitreten
 mac_json_file = JSON-Datei
 mac_jump_to_letter = Zu Buchstaben springen
@@ -2138,7 +2185,7 @@ mac_live_theme = Live-Design
 mac_load_more = Mehr laden
 mac_loading_controls = Bedienelemente werden geladen
 mac_loading_for_you = „Für dich“ wird geladen
-mac_loading_lyrics = Liedtext wird geladen
+mac_loading_lyrics = Songtext wird geladen
 mac_loading_music = Musik wird geladen
 mac_loading_services = Dienste werden geladen
 mac_loading_song_info = Songinfos werden geladen
@@ -2148,8 +2195,8 @@ mac_local_folders = Lokale Ordner
 mac_local_outputs_apply_when_kopuz_plays = Lokale Ausgänge gelten bei direkter Audiowiedergabe durch Kopuz.
 mac_logs_exported = Protokolle exportiert
 mac_low_contrast_arg1_to_1_aim = Geringer Kontrast ({ $v1 } zu 1). Strebe mindestens 4,5 zu 1 an.
-mac_lyrics_aren_t_available_for_this_song = Für diesen Song ist kein Liedtext verfügbar.
-mac_lyrics_settings = Liedtexteinstellungen
+mac_lyrics_aren_t_available_for_this_song = Für diesen Song ist kein Songtext verfügbar.
+mac_lyrics_settings = Songtexteinstellungen
 mac_managed_file_arg1 = Verwaltete Datei ({ $v1 })
 mac_menu_bar = Menüleiste
 mac_minimize_kopuz_while_mini_player_is_open = Kopuz bei geöffnetem Mini-Player minimieren
@@ -2178,18 +2225,18 @@ mac_next_page = Nächste Seite
 mac_no_active_downloads = Keine aktiven Downloads
 mac_no_activity = Keine Aktivität
 mac_no_albums_found = Keine Alben gefunden
-mac_no_downloaded_songs = Keine geladenen Songs
+mac_no_downloaded_songs = Keine heruntergeladenen Songs
 mac_no_downloads = Keine Downloads
 mac_no_favorites = Keine Favoriten
 mac_no_folders_yet = Noch keine Ordner
 mac_no_internet = Kein Internet
 mac_no_internet_connection = Keine Internetverbindung
-mac_no_lyrics = Kein Liedtext
+mac_no_lyrics = Kein Songtext
 mac_no_matches = Keine Treffer
 mac_no_music = Keine Musik
 mac_no_music_services = Keine Musikdienste
 mac_no_music_was_found_in_these_folders = In diesen Ordnern wurde keine Musik gefunden.
-mac_no_notifications = Keine Mitteilungen
+mac_no_notifications = Keine Benachrichtigungen
 mac_no_picture = Kein Bild
 mac_no_pinned_items = Keine angehefteten Objekte
 mac_no_playlists = Keine Playlists
@@ -2200,7 +2247,7 @@ mac_no_quick_controls_available = Keine Schnellsteuerung verfügbar
 mac_no_read_access = Kein Lesezugriff
 mac_no_readable_audio_files_were_found = In den ausgewählten Ordnern wurden keine lesbaren Audiodateien gefunden.
 mac_no_results = Keine Ergebnisse
-mac_no_saved_sources = Keine gesicherten Quellen
+mac_no_saved_sources = Keine gespeicherten Quellen
 mac_no_songs = Keine Songs
 mac_no_songs_up_next = Keine weiteren Songs
 mac_no_source_added = Keine Quelle hinzugefügt.
@@ -2223,15 +2270,15 @@ mac_offset = Versatz
 mac_on = Ein
 mac_on_this_mac = Auf diesem Mac
 mac_one_song = Ein Song
-mac_only_play_local_music_or_songs = Spiele nur lokale oder auf diesem Mac gesicherte Musik ab.
+mac_only_play_local_music_or_songs = Spiele nur lokale oder auf diesem Mac gespeicherte Musik ab.
 mac_open_a_specific_library_page_when = Öffne beim Start von Kopuz eine bestimmte Bibliotheksseite.
 mac_open_album = Album öffnen
 mac_open_full_player = Vollständigen Player öffnen
 mac_open_mini_player = Mini-Player öffnen
-mac_open_the_logs_folder_or_save = Öffne den Protokollordner oder sichere einen Diagnosebericht.
-mac_opening_tab_panel_side_queue_style = Starttab, Leistenposition, Warteschlangenstil, Liedtextgröße, Hintergrund und Covergröße.
+mac_open_the_logs_folder_or_save = Öffne den Protokollordner oder speichere einen Diagnosebericht.
+mac_opening_tab_panel_side_queue_style = Starttab, Leistenposition, Warteschlangenstil, Songtextgröße, Hintergrund und Covergröße.
 mac_or_continue_with = Oder weiter mit
-mac_or_search_for_something_to_download = Oder suche nach etwas zum Laden
+mac_or_search_for_something_to_download = Oder suche nach etwas zum Herunterladen
 mac_order = Reihenfolge
 mac_order_liked = Reihenfolge der Likes
 mac_output_folder = Ausgabeordner
@@ -2243,10 +2290,10 @@ mac_paused = Pausiert
 mac_pauses_at_arg1 = Pause um { $v1 }
 mac_people_arg1 = Personen ({ $v1 })
 mac_period = Zeitraum
-mac_pinned_items_playlist_covers_side_and_width = Angeheftete Objekte, Playlistcover, Seite und Breite.
-mac_play_a_song_to_see_its_lyrics = Spiele einen Song ab, um den Liedtext zu sehen.
+mac_pinned_items_playlist_covers_side_and_width = Angeheftete Objekte, Playlist-Cover, Seite und Breite.
+mac_play_a_song_to_see_its_lyrics = Spiele einen Song ab, um den Songtext zu sehen.
 mac_play_an_album_to_feature_it_here = Spiele ein Album ab, um es hier hervorzuheben.
-mac_play_only_music_that_s_on = Spiele nur Musik von diesem Mac oder für die Offline-Wiedergabe gesicherte Musik ab.
+mac_play_only_music_that_s_on = Spiele nur Musik von diesem Mac oder für die Offline-Wiedergabe gespeicherte Musik ab.
 mac_play_this_album = Dieses Album abspielen
 mac_playback_settings = Wiedergabeeinstellungen
 mac_player_on_other_display = Player auf anderem Bildschirm
@@ -2255,11 +2302,11 @@ mac_playing = Läuft
 mac_playing_from_arg1 = Wiedergabe aus { $v1 }
 mac_playing_next = Als Nächstes
 mac_playing_on_arg1 = Wiedergabe auf { $v1 }
-mac_playlist_options = Playlistoptionen
-mac_playlist_order_reset = Playlistreihenfolge zurückgesetzt
+mac_playlist_options = Playlist-Optionen
+mac_playlist_order_reset = Playlist-Reihenfolge zurückgesetzt
 mac_podcast = Podcast
-mac_prefer_lyrics_in_the_music_files = Liedtexte aus Musikdateien bevorzugen
-mac_prefer_word_by_word_lyrics = Wortgenau synchronisierte Liedtexte bevorzugen
+mac_prefer_lyrics_in_the_music_files = Songtexte aus Musikdateien bevorzugen
+mac_prefer_word_by_word_lyrics = Wortgenau synchronisierte Songtexte bevorzugen
 mac_preparing_audio = Audio wird vorbereitet
 mac_presets_and_frequency_bands = Voreinstellungen und Frequenzbänder.
 mac_press_keys = Tasten drücken
@@ -2269,7 +2316,7 @@ mac_profile_sign_in_recovery_code_and = Profil, Anmeldung, Wiederherstellungscod
 mac_public_remote_control = Öffentliche Fernsteuerung
 mac_publish_this_theme_author_name_and_question = Dieses Design mit Namen des Autors und Beschreibung für die Community veröffentlichen?
 mac_queue_actions = Warteschlangenaktionen
-mac_queue_and_lyrics_column = Spalte für Warteschlange und Liedtext
+mac_queue_and_lyrics_column = Spalte für Warteschlange und Songtext
 mac_quit_to_update = Zum Aktualisieren beenden
 mac_rate_arg1 = Mit { $v1 } bewerten
 mac_read_audio = Audio lesen
@@ -2310,7 +2357,7 @@ mac_removed_arg1_from_arg2 = { $v1 } aus { $v2 } entfernt
 mac_removed_arg1_from_queue = { $v1 } aus Warteschlange entfernt
 mac_removed_the_source_added_during_setup = Die bei der Einrichtung hinzugefügte Quelle wurde entfernt.
 mac_reorder_destinations_and_show_or_hide = Ordne Ziele neu an und blende Bibliotheksseiten ein oder aus.
-mac_replaygain_album_gain_track_gain_and = ReplayGain, Album- und Titelverstärkung und Übersteuerungsschutz.
+mac_replaygain_album_gain_track_gain_and = ReplayGain, Album- und Songverstärkung und Übersteuerungsschutz.
 mac_rescan_folders = Ordner erneut einlesen
 mac_rescan_folders_or_sync_with_the = Lies Ordner planmäßig neu ein oder synchronisiere mit dem Server.
 mac_reset_arg1 = { $v1 } zurücksetzen
@@ -2329,17 +2376,17 @@ mac_results = Ergebnisse
 mac_results_for_named_arg1 = Ergebnisse für „{ $v1 }“
 mac_resume = Fortsetzen
 mac_return_to_arg1 = Zurück zu { $v1 }
-mac_rewind_first_or_always_go_back = Springe zuerst zum Anfang oder immer zum vorherigen Titel.
+mac_rewind_first_or_always_go_back = Springe zuerst zum Anfang oder immer zum vorherigen Song.
 mac_room_name = Raumname
 mac_run_setup_again_in_settings_general = Starte die Einrichtung unter „Einstellungen › Allgemein“ erneut.
-mac_save_audio = Audio sichern
-mac_save_image = Bild sichern
-mac_save_music_from_a_link_or = Sichere Musik aus Links oder Suchergebnissen und behalte Songs deiner Quelle auf diesem Mac.
-mac_save_your_current_recovery_code_first = Sichere zuerst deinen aktuellen Wiederherstellungscode. Importiere den Code eines erfolgreich synchronisierten Geräts, um den Schlüssel dieses Geräts zu ersetzen.
-mac_saved_arg1_of_arg2_songs_then_arg3 = { $v1 } von { $v2 } Songs gesichert. Danach: { $v3 }
-mac_saved_arg1_to_the_playlist_file = { $v1 } in der Playlistdatei gesichert
-mac_saved_themes = Gesicherte Designs
-mac_saving_arg1_of_arg2 = { $v1 } von { $v2 } werden gesichert
+mac_save_audio = Audio speichern
+mac_save_image = Bild speichern
+mac_save_music_from_a_link_or = Speichere Musik aus Links oder Suchergebnissen und behalte Songs deiner Quelle auf diesem Mac.
+mac_save_your_current_recovery_code_first = Speichere zuerst deinen aktuellen Wiederherstellungscode. Importiere den Code eines erfolgreich synchronisierten Geräts, um den Schlüssel dieses Geräts zu ersetzen.
+mac_saved_arg1_of_arg2_songs_then_arg3 = { $v1 } von { $v2 } Songs gespeichert. Danach: { $v3 }
+mac_saved_arg1_to_the_playlist_file = { $v1 } in der Playlist-Datei gespeichert
+mac_saved_themes = Gespeicherte Designs
+mac_saving_arg1_of_arg2 = { $v1 } von { $v2 } werden gespeichert
 mac_saving_changes_the_tags_in_the_audio_file = Beim Sichern werden die Tags in der Audiodatei geändert.
 mac_scrobbling_discord_and_connected_services = Scrobbling, Discord und verbundene Dienste.
 mac_scroll_bars = Scrollleisten
@@ -2379,16 +2426,16 @@ mac_show_in_player_bar = In der Playerleiste anzeigen
 mac_show_inspector = Informationen einblenden
 mac_show_kopuz_in_the_menu_bar = Kopuz in der Menüleiste anzeigen
 mac_show_library = Bibliothek anzeigen
-mac_show_lyrics_in_the_menu_bar = Liedtexte in der Menüleiste anzeigen
-mac_show_messages_in_kopuz_or_as = Zeige Nachrichten in Kopuz oder als Systemmitteilungen an.
+mac_show_lyrics_in_the_menu_bar = Songtexte in der Menüleiste anzeigen
+mac_show_messages_in_kopuz_or_as = Zeige Nachrichten in Kopuz oder als Desktop-Benachrichtigungen an.
 mac_show_now_playing = „Läuft gerade“ anzeigen
 mac_show_panel = Bereich anzeigen
 mac_show_password = Passwort anzeigen
-mac_show_playback_controls_and_lyrics_in = Zeige Wiedergabesteuerung und Liedtext in der Menüleiste.
+mac_show_playback_controls_and_lyrics_in = Zeige Wiedergabesteuerung und Songtext in der Menüleiste.
 mac_show_playback_controls_at_the_top_or_bottom = Zeige die Wiedergabesteuerung oben oder unten.
 mac_show_section = Abschnitt anzeigen
 mac_show_similar_artists = Ähnliche Künstler anzeigen
-mac_show_source_switcher = Quellenwahlschalter anzeigen
+mac_show_source_switcher = Quellenumschalter anzeigen
 mac_show_statistics = Statistiken anzeigen
 mac_show_the_playing_song_s_commands = Zeige Befehle für den aktuellen Song in der Befehlspalette zuerst an.
 mac_show_the_source = Quelle anzeigen
@@ -2401,17 +2448,17 @@ mac_sign_in_to_see_favorites = Zum Anzeigen der Favoriten anmelden
 mac_sign_in_to_see_playlists = Zum Anzeigen der Playlists anmelden
 mac_sign_in_to_test_this_source = Melde dich zum Testen dieser Quelle an.
 mac_sign_in_with_browser = Im Browser anmelden
-mac_size_cover_shuffle_repeat_lyrics_favorite = Größe, Cover, Zufall, Wiederholung, Liedtext, Favorit, Lautstärke und Audioqualität.
+mac_size_cover_shuffle_repeat_lyrics_favorite = Größe, Cover, Zufall, Wiederholung, Songtext, Favorit, Lautstärke und Audioqualität.
 mac_skip_setup = Einrichtung überspringen
 mac_socket = Verbindungssocket
-mac_soften_the_lyrics_around_the_current_line = Zeichne den Liedtext um die aktuelle Zeile weich.
+mac_soften_the_lyrics_around_the_current_line = Zeichne den Songtext um die aktuelle Zeile weich.
 mac_solid = Einfarbig
 mac_song_arg1 = Song · { $v1 }
 mac_song_changes = Songwechsel
 mac_song_count = Anzahl der Songs
 mac_song_density = Zeilendichte der Songs
 mac_songs_added_to_this_playlist_appear_here = Hinzugefügte Songs erscheinen hier.
-mac_songs_you_downloaded_will_stay_on_this_mac = Geladene Songs bleiben auf diesem Mac.
+mac_songs_you_downloaded_will_stay_on_this_mac = Heruntergeladene Songs bleiben auf diesem Mac.
 mac_songs_you_play_or_add_to_the_queue_show_up_here = Abgespielte oder zur Warteschlange hinzugefügte Songs erscheinen hier.
 mac_sonic_path_starts_here_pick_named = Der Klangpfad beginnt hier. Wähle bei einem anderen Song „Klangpfad bis hierher“.
 mac_sound_settings = Toneinstellungen
@@ -2475,11 +2522,11 @@ mac_this_song_is_no_longer_available = Dieser Song ist nicht mehr verfügbar.
 mac_this_source_needs_a_browser_for_playback = Diese Quelle benötigt zur Wiedergabe einen Browser.
 mac_top_result = Bester Treffer
 mac_top_songs = Top-Songs
-mac_track_arg1_of_arg2_in_queue = Titel { $v1 } von { $v2 } in der Warteschlange
-mac_turn_off_shuffle = Zufallsmodus ausschalten
-mac_turn_on_shuffle = Zufallsmodus einschalten
-mac_turn_shuffle_off = Zufallswiedergabe ausschalten
-mac_turn_shuffle_on = Zufallswiedergabe einschalten
+mac_track_arg1_of_arg2_in_queue = Song { $v1 } von { $v2 } in der Warteschlange
+mac_turn_off_shuffle = Zufall ausschalten
+mac_turn_on_shuffle = Zufall einschalten
+mac_turn_shuffle_off = Zufall ausschalten
+mac_turn_shuffle_on = Zufall einschalten
 mac_uninstall = Deinstallieren
 mac_uninstall_arg1_question = { $v1 } deinstallieren?
 mac_unpin = Lösen
@@ -2493,9 +2540,9 @@ mac_upload_to_arg1 = Auf { $v1 } hochladen
 mac_uploaded_arg1 = { $v1 } hochgeladen
 mac_use_an_existing_browser_profile = Vorhandenes Browserprofil verwenden
 mac_use_browser_profile = Browserprofil verwenden
-mac_use_embedded_and_lrc_lyrics_before = Vor der Onlinesuche eingebettete Liedtexte und .lrc-Dateien verwenden.
-mac_use_lyrics_timed_per_word_when = Wortgenau synchronisierte Liedtexte verwenden, wenn der Anbieter sie bereitstellt.
-mac_use_move_to_folder_in_a_playlist_s_menu = Wähle im Playlistmenü „In Ordner verschieben“.
+mac_use_embedded_and_lrc_lyrics_before = Vor der Onlinesuche eingebettete Songtexte und .lrc-Dateien verwenden.
+mac_use_lyrics_timed_per_word_when = Wortgenau synchronisierte Songtexte verwenden, wenn der Anbieter sie bereitstellt.
+mac_use_move_to_folder_in_a_playlist_s_menu = Wähle im Playlist-Menü „In Ordner verschieben“.
 mac_use_player_bar_in_full_screen = Playerleiste im Vollbild verwenden
 mac_use_up_to = Maximal verwenden
 mac_used = Belegt
