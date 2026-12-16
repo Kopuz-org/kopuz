@@ -389,6 +389,7 @@ struct PaletteView: View {
             Spacer(minLength: 8)
             if let shortcut = item.shortcut {
                 Text(shortcut)
+                    .accessibilityLabel(KeyCombo.spokenLabel(shortcut))
                     .font(.callout.monospaced())
                     .foregroundStyle(.primary.opacity(0.78))
             }
@@ -670,7 +671,7 @@ struct PaletteView: View {
         }
         let track = daemon.track
         if track != nil {
-            add("toggle", daemon.playing ? fluent("device_change_pause") : fluent("play"), daemon.playing ? "pause.fill" : "play.fill", shortcut: fluent("mac_space"), keywords: ["play", "pause", "resume", "stop"]) { daemon.toggle() }
+            add("toggle", daemon.playing ? fluent("device_change_pause") : fluent("play"), daemon.playing ? "pause.fill" : "play.fill", shortcut: KeyCombo.spaceLabel, keywords: ["play", "pause", "resume", "stop"]) { daemon.toggle() }
             add("next", fluent("mac_next_song"), "forward.fill", shortcut: Shortcuts.shared.label(.next), keywords: ["skip"]) { daemon.next() }
             add("previous", fluent("mac_previous_song"), "backward.fill", shortcut: Shortcuts.shared.label(.previous), keywords: ["back"]) { daemon.previous() }
         }

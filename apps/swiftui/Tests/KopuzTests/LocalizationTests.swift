@@ -15,7 +15,13 @@ struct LocalizationTests {
     @Test func visibleLabelsHaveEntriesInEachUnmergedCatalog() throws {
         let files = try FileManager.default.contentsOfDirectory(at: Self.sources, includingPropertiesForKeys: nil)
         let lookup = #/\b(?:fluent|Strings\.label)\("([\w-]+)"/#
-        let literal = #/\b(?:Button|Text|Label|Toggle|LabeledContent|Picker|TextField|SecureField|Section|Tab|Menu|ContentUnavailableView|ProgressView|help|accessibilityLabel|accessibilityValue|navigationTitle|confirmationDialog|alert|GroupBox|DisclosureGroup|Stepper|navigationSubtitle|ColorPicker|Link|ToolbarPopover|TableColumn)\(\s*"([A-Za-z][^"]*)"/#
+        let labels = [
+            #/\b(?:Button|Text|Label|Toggle|LabeledContent|Picker|TextField|SecureField|Section|Tab|Menu|ContentUnavailableView|ProgressView|GroupBox|DisclosureGroup|Stepper|ColorPicker|Link|ToolbarPopover|TableColumn)\(\s*"([A-Za-z][^"]*)"/#,
+            #/\.(?:help|accessibilityLabel|accessibilityValue|navigationTitle|confirmationDialog|alert|navigationSubtitle)\(\s*"([A-Za-z][^"]*)"/#,
+            #/\.(?:messageText|informativeText|title|prompt|placeholderString)\s*=\s*"([A-Za-z][^"]*)"/#,
+            #/\.(?:accessibilityAction\(named:|addButton\(withTitle:)\s*"([A-Za-z][^"]*)"/#,
+            #/\b(?:Button|Text|Label|Toggle|help|accessibilityLabel)\([^():,"\n]+\?\s*"([A-Za-z][^"]*)"/#,
+        ]
         let names = ["Kopuz", "Kopuz Hub", "Discord", "https://public-sync.kopuz.moe"]
         var keys = Set(CountNoun.allCases.map(\.rawValue))
         keys.formUnion(ThemeColors.keys)
@@ -27,7 +33,7 @@ struct LocalizationTests {
         for file in files where file.pathExtension == "swift" && !file.lastPathComponent.hasPrefix("Perf") {
             let code = try String(contentsOf: file, encoding: .utf8)
             keys.formUnion(code.matches(of: lookup).map { String($0.1) })
-            for match in code.matches(of: literal) {
+            for match in labels.flatMap({ code.matches(of: $0) }) {
                 let text = String(match.1)
                 if !names.contains(text), !text.hasPrefix("HTTP ") {
                     Issue.record("Use a catalog label in \(file.lastPathComponent) for \(text)")
@@ -49,6 +55,14 @@ struct LocalizationTests {
                 #expect(actual == expected, "\(language) changed placeholders for \(key)")
             }
         }
+    }
+
+    @Test @MainActor func spaceKeyKeepsItsKeycapAndHasALocalizedVoiceOverName() {
+        let binding = KeyCombo("space", command: false, option: true)
+        #expect(binding.stored == "option+space")
+        #expect(binding.label == "⌥Space")
+        #expect(KeyCombo.spokenLabel(binding.label) == "⌥" + fluent("mac_space"))
+        #expect(KeyCombo.spokenLabel("⌘K") == "⌘K")
     }
 
     @Test func countsUseLocalPluralFormsAndArgumentOrder() throws {

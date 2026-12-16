@@ -10,12 +10,20 @@ struct KeyCombo: Hashable {
     var option = false
     var control = false
 
+    static let spaceLabel = "Space"
+
+    /// Keep the keycap spelling in shortcuts and let VoiceOver pronounce it in the chosen language.
+    static func spokenLabel(_ label: String) -> String {
+        guard label.hasSuffix(spaceLabel) else { return label }
+        return String(label.dropLast(spaceLabel.count)) + fluent("mac_space")
+    }
+
     private static let named: [String: (KeyEquivalent, String)] = [
         "left": (.leftArrow, "\u{2190}"),
         "right": (.rightArrow, "\u{2192}"),
         "up": (.upArrow, "\u{2191}"),
         "down": (.downArrow, "\u{2193}"),
-        "space": (.space, "Space"),
+        "space": (.space, spaceLabel),
         "return": (.return, "\u{21A9}"),
         "tab": (.tab, "\u{21E5}"),
         "delete": (.delete, "\u{232B}"),
@@ -40,7 +48,7 @@ struct KeyCombo: Hashable {
     /// The combination the way a menu prints it.
     var label: String {
         (control ? "\u{2303}" : "") + (option ? "\u{2325}" : "") + (shift ? "\u{21E7}" : "") + (command ? "\u{2318}" : "")
-            + (key == "space" ? fluent("mac_space") : Self.named[key]?.1 ?? key.uppercased())
+            + (Self.named[key]?.1 ?? key.uppercased())
     }
 
     var stored: String {
@@ -270,7 +278,7 @@ extension Command {
 
         var fixed: [(String, String)] {
             switch self {
-            case .playback: [(fluent("mac_play_or_pause"), fluent("mac_space"))]
+            case .playback: [(fluent("mac_play_or_pause"), KeyCombo.spaceLabel)]
             case .queue: [(fluent("mac_move_song"), "⌥↑ / ⌥↓"), (fluent("mac_remove_song"), "⌫")]
             case .library: [(fluent("mac_filter"), "/"), (Strings.label("select_all", "Select All"), "⌘A")]
             case .navigation: [(fluent("mac_next_library_view"), "⌃⇥")]
@@ -345,6 +353,7 @@ struct ShortcutsSheet: View {
             Text(title)
             Spacer()
             Text(key).font(.system(.body, design: .rounded).weight(.medium))
+                .accessibilityLabel(KeyCombo.spokenLabel(key))
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(.quaternary, in: .rect(cornerRadius: 5))
         }.accessibilityElement(children: .combine)
@@ -426,7 +435,9 @@ private struct ShortcutRecorder: View {
             Button {
                 if monitor == nil { record() } else { stop() }
             } label: {
-                Text(monitor != nil ? fluent("mac_press_keys") + "…" : shortcuts.label(command) ?? fluent("library_group_none"))
+                let label = monitor != nil ? fluent("mac_press_keys") + "…" : shortcuts.label(command) ?? fluent("library_group_none")
+                Text(label)
+                    .accessibilityLabel(KeyCombo.spokenLabel(label))
                     .monospacedDigit()
                     .frame(minWidth: 84)
             }
