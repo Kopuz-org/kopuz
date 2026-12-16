@@ -17,13 +17,19 @@ GridView {
     model: shown
     leftMargin: Theme.spacing.large
     rightMargin: Theme.spacing.large
-    bottomMargin: 24
+    readonly property real controls: Nav.floatingInset
+    readonly property alias scrollEdges: edgeBar.edges
+    bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
     cellWidth: Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / 200)))
     cellHeight: 112
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: grid }
-    Controls.ScrollBar.vertical: ThemedScrollBar {}
+    Controls.ScrollBar.vertical: ThemedScrollBar {
+        id: edgeBar
+        controlInset: grid.controls
+        sideInset: grid.leftMargin
+    }
 
     activeFocusOnTab: true
     keyNavigationEnabled: true

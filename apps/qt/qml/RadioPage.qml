@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 Item {
     id: page
+    readonly property alias scrollEdges: edgeBar.edges
     property var stations: []
     property string search: ""
     property bool loaded: false
@@ -76,13 +77,19 @@ Item {
             model: page.shown
             leftMargin: Theme.spacing.large
             rightMargin: Theme.spacing.large
-            bottomMargin: 24
+            readonly property real controls: Nav.floatingInset
+            readonly property alias scrollEdges: edgeBar.edges
+            bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
             cellWidth: Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / 196)))
             cellHeight: cellWidth + 54
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: grid }
-            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            Controls.ScrollBar.vertical: ThemedScrollBar {
+                id: edgeBar
+                controlInset: grid.controls
+                sideInset: grid.leftMargin
+            }
             delegate: Item {
                 id: cell
                 required property var modelData

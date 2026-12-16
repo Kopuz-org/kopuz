@@ -7,6 +7,7 @@ QtObject {
     property string section: "home"
     property string query: ""
     property string pane: ""
+    property real floatingInset: 0
     property int openPopups: 0
     property bool canPair: false
     property bool paired: false

@@ -85,14 +85,20 @@ GridView {
     clip: true
     leftMargin: Theme.spacing.large
     rightMargin: Theme.spacing.large
-    bottomMargin: 24
+    readonly property real controls: Nav.floatingInset
+    readonly property alias scrollEdges: edgeBar.edges
+    bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
     cellWidth: asRow ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / grid.tileWidth)))
     cellHeight: asRow ? (UiPrefs.compact ? 48 : 64) : cellWidth + 54
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: grid }
     reuseItems: true
     cacheBuffer: 800
-    ScrollBar.vertical: ThemedScrollBar {}
+    ScrollBar.vertical: ThemedScrollBar {
+        id: edgeBar
+        controlInset: grid.controls
+        sideInset: grid.leftMargin
+    }
 
     activeFocusOnTab: true
     keyNavigationEnabled: true

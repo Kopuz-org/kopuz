@@ -4,17 +4,31 @@ import QtQuick.Controls.Basic as Controls
 Controls.ScrollBar {
     id: bar
     readonly property Flickable viewport: parent as Flickable
+    property color surface: Theme.surface
+    property real sideInset: 0
+    property real headerInset: 0
+    property real controlInset: 0
+    readonly property ScrollEdges edges: ScrollEdges {
+        viewport: bar.viewport
+        horizontal: bar.horizontal
+        surface: bar.surface
+        leadingInset: bar.headerInset
+        sideInset: bar.sideInset
+    }
+    z: 3
     readonly property bool engaged: hovered || pressed
     readonly property bool persistent: policy === Controls.ScrollBar.AlwaysOn || !!Desktop.hints.alwaysShowScrollbars
     readonly property real endInset: Math.min((horizontal ? width : height) / 4, Theme.paneRadius || Theme.unit)
     readonly property bool overflow: size > 0 && size < 1 && (!viewport || (horizontal
-        ? viewport.contentWidth > viewport.width : viewport.contentHeight > viewport.height))
+        ? viewport.contentWidth + viewport.leftMargin + viewport.rightMargin > viewport.width
+        : viewport.contentHeight + viewport.topMargin + viewport.bottomMargin > viewport.height))
     policy: Controls.ScrollBar.AsNeeded
     visible: policy !== Controls.ScrollBar.AlwaysOff && overflow
     hoverEnabled: true
     padding: 0
     horizontalPadding: horizontal ? endInset : 0
-    verticalPadding: horizontal ? 0 : endInset
+    topPadding: horizontal ? 0 : Math.min(height / 2, endInset + headerInset + edges.barInset)
+    bottomPadding: horizontal ? 0 : Math.min(height / 2, endInset + controlInset)
     minimumSize: Math.min(1, Theme.spacing.normal * 2 / Math.max(1, horizontal ? availableWidth : availableHeight))
     background: null
 

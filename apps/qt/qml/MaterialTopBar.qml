@@ -3,7 +3,9 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 Rectangle {
-    color: Theme.chrome
+    property ScrollEdges contentEdges: null
+    color: contentEdges ? contentEdges.headerTone : Theme.surface
+    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
     id: bar
     property bool dragWindow: false
     implicitHeight: 64

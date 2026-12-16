@@ -83,7 +83,7 @@ TestCase {
         read.done({ items: songs, total: songs.length })
         waitForRendering(page)
         compare(list.count, 3)
-        const button = findChild(list.headerItem, "sort_title")
+        const button = findChild(page, "sort_title")
         verify(button)
         button.forceActiveFocus()
         keyClick(Qt.Key_Return)

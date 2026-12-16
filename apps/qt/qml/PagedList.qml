@@ -70,12 +70,18 @@ ListView {
 
     model: rows
     clip: true
-    bottomMargin: 24
+    readonly property real controls: Nav.floatingInset
+    readonly property alias scrollEdges: edgeBar.edges
+    bottomMargin: (contentHeight > height ? Theme.spacing.large : 0) + controls
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: list }
     reuseItems: true
     cacheBuffer: 600
-    ScrollBar.vertical: ThemedScrollBar {}
+    ScrollBar.vertical: ThemedScrollBar {
+        id: edgeBar
+        controlInset: list.controls
+        sideInset: list.leftMargin
+    }
 
     activeFocusOnTab: true
     keyNavigationEnabled: true

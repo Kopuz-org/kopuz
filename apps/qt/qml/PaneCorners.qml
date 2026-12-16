@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
 
@@ -8,11 +9,16 @@ Item {
     anchors.fill: parent
     z: 10
     required property real radius
+    property color fill: Theme.chrome
+    property bool leading: true
+    property bool trailing: true
+    property bool horizontal: false
 
     Repeater {
         model: corners.radius > 0 ? 4 : 0
         delegate: Shape {
             required property int index
+            visible: (corners.horizontal ? index === 0 || index === 3 : index < 2) ? corners.leading : corners.trailing
             width: corners.radius
             height: width
             x: index === 1 || index === 2 ? corners.width - width : 0
@@ -21,7 +27,7 @@ Item {
             preferredRendererType: Shape.CurveRenderer
             ShapePath {
                 strokeWidth: -1
-                fillColor: Theme.surfaceContainer
+                fillColor: corners.fill
                 PathLine { x: corners.radius; y: 0 }
                 PathArc {
                     x: 0

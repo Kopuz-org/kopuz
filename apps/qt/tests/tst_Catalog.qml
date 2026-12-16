@@ -57,6 +57,17 @@ TestCase {
         verify(page.empty)
     }
 
+    function test_scrollPaging() {
+        const page = createTemporaryObject(catalog, test)
+        last().done({ title: "Recent", tracks: Array(24).fill(song), shelves: [shelf] })
+        tryVerify(() => page.contentHeight > page.height)
+        page.contentY = page.contentHeight - page.height
+        tryCompare(page, "paging", 0)
+        compare(last().request.continuation, "more")
+        last().done({ shelves: [{ items: [album] }] })
+        compare(page.shelves[0].items.length, 2)
+    }
+
     function test_paging() {
         const page = createTemporaryObject(catalog, test)
         last().done({ title: "Recent", shelves: [shelf], continuation: "next" })

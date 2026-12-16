@@ -76,10 +76,12 @@ ColumnLayout {
         if (!row || !view)
             return
         const top = row.mapToItem(view.contentItem, 0, 0).y
-        if (top < view.contentY)
-            view.contentY = Math.max(0, top - 16)
-        else if (top + row.height > view.contentY + view.height)
-            view.contentY = Math.min(view.contentHeight - view.height, top + row.height - view.height + 16)
+        const head = view.scrollEdges?.anchors.topMargin || 0
+        const foot = view.bottomMargin
+        if (top < view.contentY + head)
+            view.contentY = Math.max(0, top - head - Theme.spacing.larger)
+        else if (top + row.height > view.contentY + view.height - foot)
+            view.contentY = Math.min(view.contentHeight - view.height, top + row.height - view.height + Theme.spacing.larger) + foot
     }
 
     Layout.fillWidth: true

@@ -35,6 +35,10 @@ ApplicationWindow {
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
     readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
     readonly property real uiScale: Math.min(width / 760, height / 560, UiPrefs.values.scale / 100)
+    readonly property real floatingInset: Nav.nowPlaying ? 0 : Math.ceil(Math.max(
+        picked.visible ? picked.height + picked.anchors.bottomMargin - bottomInset : 0,
+        jobs.visible && jobs.height > 0 ? jobs.height + jobs.anchors.bottomMargin - bottomInset : 0) / uiScale)
+    Binding { target: Nav; property: "floatingInset"; value: window.floatingInset }
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
@@ -187,7 +191,9 @@ ApplicationWindow {
             } else if (part.startsWith("library:")) {
                 Nav.libraryTab = part.slice(8)
                 Nav.section = "library"
-            } else if (part.startsWith("shot:"))
+            } else if (part === "scroll-shots")
+                shot.step = 0
+            else if (part.startsWith("shot:"))
                 shot.path = part.slice(5)
             else if (part.startsWith("palette"))
                 Qt.callLater(() => Nav.paletteRequested(part.slice(8)))
@@ -327,6 +333,7 @@ ApplicationWindow {
         columns: 1
 
         RowLayout {
+            z: 1
             Layout.fillWidth: true
             Layout.row: 0
             Layout.column: 0
@@ -344,6 +351,7 @@ ApplicationWindow {
             }
             MaterialTopBar {
                 objectName: "materialToolbar"
+                contentEdges: stack.currentItem?.scrollEdges ?? null
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: Theme.material && Store.materialTopBar
@@ -488,6 +496,7 @@ ApplicationWindow {
 
                     StackView {
                         id: stack
+                        anchors.topMargin: status.shown ? status.height + status.anchors.topMargin : 0
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
@@ -526,22 +535,65 @@ ApplicationWindow {
                     }
 
                     StatusBanner {
+                        id: status
                         anchors.top: parent.top
-                        anchors.topMargin: 12
+                        anchors.topMargin: Theme.spacing.normal
                         anchors.horizontalCenter: parent.horizontalCenter
                         z: 3
                     }
 
-                    IconButton {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.margins: 14
-                        z: 2
+                    Rectangle {
+                        id: backBar
+                        anchors.top: stack.top
+                        anchors.horizontalCenter: stack.horizontalCenter
+                        width: stack.width
+                        height: backButton.size + Theme.spacing.normal * 2
                         visible: stack.depth > 1 && Theme.material && !Store.materialTopBar
-                        icon: "back"
-                        kind: "tonal"
-                        tip: Api.t("go_back")
-                        onClicked: Nav.back()
+                        readonly property var page: stack.currentItem
+                        readonly property bool raised: !!page?.scrollEdges?.before
+                        color: raised ? page.scrollEdges.headerTone : "transparent"
+                        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+                        z: 2
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacing.normal
+                            spacing: Theme.spacing.normal
+                            IconButton {
+                                id: backButton
+                                icon: "back"
+                                kind: backBar.raised ? "standard" : "tonal"
+                                tip: Api.t("go_back")
+                                onClicked: Nav.back()
+                            }
+                            Cover {
+                                visible: backBar.raised && !!backBar.page?.barPlay
+                                Layout.preferredHeight: backButton.size
+                                Layout.preferredWidth: backButton.size
+                                artwork: backBar.page?.detail?.artwork || null
+                                icon: "person"
+                                radius: width / 2
+                            }
+                            AppText {
+                                Layout.fillWidth: true
+                                text: backBar.raised ? backBar.page?.barTitle || "" : ""
+                                font.pixelSize: Theme.font.title
+                                color: Theme.m3onSurface
+                                elide: Text.ElideRight
+                            }
+                            IconButton {
+                                visible: backBar.raised && !!backBar.page?.barPlay
+                                icon: "play"
+                                tip: Api.t("play")
+                                onClicked: backBar.page.barPlay()
+                            }
+                        }
+                    }
+                    Binding {
+                        target: backBar.page?.scrollEdges ?? null
+                        property: "barInset"
+                        value: backBar.visible && backBar.raised ? backBar.height : 0
+                        when: !!backBar.page?.scrollEdges
                     }
                 }
 
@@ -572,6 +624,7 @@ ApplicationWindow {
         Loader {
             Layout.fillWidth: true
             objectName: "playerLoader"
+            z: 1
             Layout.preferredHeight: window.playerHeight
             Layout.column: 0
             Layout.row: window.topPlayer ? 1 : 2
@@ -722,21 +775,56 @@ ApplicationWindow {
     Timer {
         id: shot
         property string path: ""
-        interval: 7000
+        property int step: -1
+        property bool settled: false
+        interval: step < 0 ? 7000 : step === 0 ? 3000 : 450
         running: path.length > 0
+        function position(item, fraction) {
+            if (!item || !item.visible)
+                return
+            if (item instanceof Flickable) {
+                if (item.contentHeight + item.topMargin + item.bottomMargin > item.height)
+                    item.contentY = item.originY - item.topMargin + fraction * (item.contentHeight + item.topMargin + item.bottomMargin - item.height)
+                if (item.contentWidth + item.leftMargin + item.rightMargin > item.width)
+                    item.contentX = item.originX - item.leftMargin + fraction * (item.contentWidth + item.leftMargin + item.rightMargin - item.width)
+            }
+            for (const child of item.children)
+                position(child, fraction)
+        }
         onTriggered: {
             const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : scene
             const overlay = frame.Overlay.overlay
+            if (step >= 0 && step % 2 === 0) {
+                position(target, step / 4)
+                position(overlay, step / 4)
+                ++step
+                restart()
+                return
+            }
+            // The first jump can fetch another page or refine a delegate height estimate.
+            if (step === 5 && !settled) {
+                settled = true
+                position(target, 1)
+                position(overlay, 1)
+                restart()
+                return
+            }
+            const output = step < 0 ? path : path.replace(/\.png$/, "-" + ["start", "middle", "end"][(step - 1) / 2] + ".png")
             function saveFrame() {
                 target.grabToImage(result => {
-                    result.saveToFile(shot.path)
-                    Qt.quit()
+                    result.saveToFile(output)
+                    if (shot.step < 0 || shot.step === 5)
+                        Qt.quit()
+                    else {
+                        ++shot.step
+                        shot.restart()
+                    }
                 })
             }
             // The native overlay itself has no QML engine to handle grabToImage.
             const popup = overlay?.visible ? Array.from(overlay.children).reverse().find(item => item.visible && item.contentItem) : null
             if (!popup || !popup.contentItem.grabToImage(top => {
-                top.saveToFile(shot.path.replace(/\.png$/, "-overlay.png"))
+                top.saveToFile(output.replace(/\.png$/, "-overlay.png"))
                 saveFrame()
             }))
                 saveFrame()
@@ -812,6 +900,7 @@ ApplicationWindow {
     }
 
     JobsTray {
+        id: jobs
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.leftMargin: 16
@@ -821,6 +910,7 @@ ApplicationWindow {
     }
 
     SelectionBar {
+        id: picked
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: window.bottomInset + 16

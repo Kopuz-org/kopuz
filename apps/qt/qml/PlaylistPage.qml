@@ -108,7 +108,9 @@ ScrollPage {
 
     LoadingHero { visible: !page.loaded && !page.playlist }
 
+    readonly property string barTitle: hero.title
     Hero {
+        id: hero
         visible: page.failure === "" && !!page.playlist
         artwork: page.playlist && page.playlist.artwork ? page.playlist.artwork : page.tracks.length > 0 ? page.tracks[0].artwork || null : null
         icon: "playlist"

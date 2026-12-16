@@ -185,7 +185,9 @@ ScrollPage {
         onAction: page.failure !== "" ? page.load() : Nav.back()
     }
 
+    readonly property string barTitle: hero.title
     Hero {
+        id: hero
         visible: !page.broken && !page.loading
         artwork: page.info ? page.info.artwork || null : null
         round: true

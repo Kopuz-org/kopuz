@@ -39,10 +39,45 @@ TestCase {
         Store.playlists = []
         Api.waiting = []
         Theme.forced = ""
+        UiPrefs.values = UiPrefs.defaults
+        Nav.floatingInset = 0
         Desktop.hints = {}
     }
 
     function test_overlay_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
+    function test_edges_data() {
+        return [
+            { tag: "kopuz", policy: "kopuz" },
+            { tag: "material", policy: "material" },
+            { tag: "breeze", desktop: "KDE", policy: "breeze" },
+            { tag: "adwaita", desktop: "ubuntu:GNOME", policy: "adwaita" }
+        ]
+    }
+    function test_edges(data) {
+        Theme.forced = data.desktop ? "material" : data.tag
+        if (data.desktop) {
+            UiPrefs.values = Object.assign({}, UiPrefs.defaults, { themeSource: "desktop" })
+            Desktop.hints = { session: data.desktop }
+        }
+        const page = createTemporaryObject(sample, test)
+        const edges = page.scrollEdges
+        compare(edges.policy, data.policy)
+        tryVerify(() => !edges.before && !edges.after)
+        page.rows = 1240
+        tryVerify(() => !edges.before && edges.after)
+        compare(edges.headerTone, Theme.surface)
+        page.contentY = 250
+        tryVerify(() => edges.before && edges.after)
+        compare(edges.headerTone, data.policy === "material" ? Theme.surfaceContainer : Theme.surface)
+        const bar = page.Controls.ScrollBar.vertical
+        edges.barInset = 60
+        Nav.floatingInset = 90
+        tryCompare(page, "bottomMargin", 90)
+        verify(bar.topPadding >= 60 && bar.bottomPadding >= 90)
+        page.contentY = page.contentHeight + page.bottomMargin - page.height
+        tryVerify(() => edges.before && !edges.after)
+    }
+
     function test_overlay(data) {
         Theme.forced = data.tag
         const page = createTemporaryObject(sample, test)
@@ -99,6 +134,9 @@ TestCase {
         const thumb = findChild(bar, "scrollThumb")
         tryVerify(() => bar.visible && thumb.width > 0)
         verify(thumb.width < shelf.width && thumb.height < bar.height)
+        verify(!bar.edges.before && bar.edges.after)
+        shelf.contentX = 1000
+        tryVerify(() => bar.edges.before && !bar.edges.after)
         shelf.contentWidth = 480
         tryVerify(() => !bar.visible)
     }

@@ -117,7 +117,7 @@ ScrollPage {
 
     onContentYChanged: {
         if (contentY > 0 && contentY + height > contentHeight - UiPrefs.tileWidth * 2 && stalled === -2)
-            more(detail?.continuation ? -1 : shelves.length - 1)
+            page.more(detail?.continuation ? -1 : shelves.length - 1)
     }
 
     function play(shuffled = false) {
@@ -200,7 +200,7 @@ ScrollPage {
             onClicked: Store.followArtist(refs.followRef, !refs.followed)
         }
         IconButton {
-            id: more
+            id: options
             icon: "more"
             tip: qsTr("More")
             visible: entries.length > 0
@@ -221,7 +221,7 @@ ScrollPage {
                     list.push(...Nav.catalogPlaylistMenu(page.detail))
                 return list
             }
-            onClicked: Nav.menu(entries, more, 0, more.height + 4)
+            onClicked: Nav.menu(entries, options, 0, options.height + 4)
         }
     }
 
@@ -324,15 +324,22 @@ ScrollPage {
         }
     }
 
+    readonly property string barTitle: heading
+    readonly property var barPlay: artist && songs.length ? () => play() : null
+    headerInset: pinned.visible ? pinned.height : 0
     Rectangle {
+        id: pinned
         parent: page
+        z: 4
         width: page.width
         height: Theme.spacing.large * 3
-        color: Theme.surfaceContainer
-        visible: page.artist && page.contentY > hero.y + hero.height
+        color: page.scrollEdges.headerTone
+        visible: !page.scrollEdges.barInset && page.artist && page.contentY > hero.y + hero.height
         RowLayout {
             anchors.fill: parent
             anchors.margins: Theme.spacing.small
+            anchors.leftMargin: Theme.spacing.extraLarge
+            anchors.rightMargin: Theme.spacing.extraLarge
             spacing: Theme.spacing.normal
             Cover {
                 Layout.preferredHeight: parent.height

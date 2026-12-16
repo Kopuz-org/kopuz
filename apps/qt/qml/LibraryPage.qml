@@ -61,6 +61,7 @@ Item {
         { id: "artists", icon: "person", label: Api.t("artists") }
     ]
     readonly property var view: listing.item
+    readonly property ScrollEdges scrollEdges: view?.scrollEdges ?? null
     readonly property int total: view ? (tab === "playlists" ? view.playlistCount || 0 : view.total || 0) : 0
     readonly property bool canCycle: visible && !liked && !Nav.nowPlaying && !Nav.openPopups
     function cycle(direction) {
@@ -301,6 +302,22 @@ Item {
             Layout.rightMargin: Theme.spacing.extraLarge
             visible: page.tab !== "folders"
         }
+        Rectangle {
+            visible: filters.tracks && !table.stacked
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.large
+            Layout.rightMargin: Theme.spacing.large
+            Layout.preferredHeight: table.end
+            Layout.bottomMargin: -Theme.spacing.normal
+            color: page.scrollEdges?.headerTone ?? Theme.surface
+            radius: Theme.rounding.normal
+            Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+            TableHeader {
+                table: page.layoutTable
+                width: parent.width
+                enabled: !page.view?.stale
+            }
+        }
         Loader {
             id: listing
             Layout.fillWidth: true
@@ -336,14 +353,6 @@ Item {
     }
 
     Component {
-        id: tableHead
-        TableHeader {
-            table: layoutTable
-            width: layoutTable.available
-        }
-    }
-
-    Component {
         id: songs
         PagedList {
             id: trackList
@@ -360,7 +369,6 @@ Item {
             stamp: Store.generation("TABLE_TRACKS") + (page.songFilter.favorite ? Store.generation("TABLE_FAVORITES") : 0)
             folder: filters.filters.folder || ""
             table: page.layoutTable
-            header: tableHead
             section.property: table.group ? "groupLabel" : ""
             section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
             section.delegate: Rectangle {
@@ -369,9 +377,12 @@ Item {
                 objectName: "groupLabel"
                 width: page.layoutTable.available
                 height: Theme.spacing.extraLarge + Theme.spacing.smaller
-                color: Theme.surface
+                color: trackList.scrollEdges.headerTone
+                radius: Theme.rounding.normal
                 AppText {
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacing.small
                     text: parent.heading
                     color: Theme.primary
                     font.weight: Font.DemiBold

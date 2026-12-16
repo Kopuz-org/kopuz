@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 ScrollPage {
     id: page
+    readonly property string barTitle: genre
     property string genre
     property var raw: []
     readonly property var tracks: listing.sortedRows(raw)
