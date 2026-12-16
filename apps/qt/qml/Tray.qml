@@ -1,36 +1,72 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.platform as Platform
+import Kopuz
 
-Platform.SystemTrayIcon {
+QtObject {
     id: tray
-
-    property var window: null
+    required property var window
     readonly property bool wanted: !!Store.config.minimizeToTray
+    property bool useNative: Qt.platform.os === "linux" || Qt.platform.pluginName === "cocoa"
+    property bool nativeReady: false
+    readonly property bool installed: wanted && (useNative ? nativeReady : !!fallback?.visible)
+    readonly property string track: Store.track ? [Store.track.title, Store.track.artist].filter(Boolean).join(" · ") : ""
+    readonly property string line: lyrics.item?.lines[lyrics.item.active]?.text || ""
+    readonly property string description: [line, track].filter(Boolean).join("\n") || Application.displayName
+    readonly property var entries: {
+        const ready = !!Store.track
+        const separator = { action: "separator", label: "", enabled: false }
+        return (ready ? [{ action: "track", label: track, enabled: false }, separator] : []).concat([
+            { action: "play", label: Api.t(Store.playing ? "pause" : "play"), enabled: ready },
+            { action: "next", label: Api.t("next_track"), enabled: ready },
+            { action: "previous", label: Api.t("previous_track"), enabled: ready },
+            separator,
+            { action: "shuffle", label: Api.t("shuffle"), enabled: true, checked: Store.shuffle },
+            { action: "repeat", label: Store.repeatLabel, enabled: true },
+            separator,
+            { action: "window", label: Api.t("tray_show_hide"), enabled: true },
+            { action: "quit", label: Api.t("tray_quit"), enabled: true }
+        ])
+    }
+    readonly property string snapshot: wanted && useNative ? JSON.stringify({ title: line, tooltip: description, entries }) : ""
+    onSnapshotChanged: Qt.callLater(update)
+    Component.onCompleted: Qt.callLater(update)
+    Component.onDestruction: if (nativeReady) Daemon.updateTray("")
 
-    visible: wanted && available
-    property string lastTrack: ""
-    property Connections tracks: Connections {
-        target: Store
-        function onTrackChanged() {
-            const track = Store.track
-            if (track && tray.lastTrack && track.key !== tray.lastTrack) {
-                const mode = UiPrefs.values.trackToast
-                if (mode === "desktop" && tray.available && tray.supportsMessages)
-                    tray.showMessage(track.title, track.artist)
-                else if (mode !== "off")
-                    Store.raise(track.title + " · " + track.artist)
-            }
-            tray.lastTrack = track ? track.key : ""
+    function update() {
+        if (snapshot || nativeReady) {
+            nativeReady = Daemon.updateTray(snapshot)
+            if (wanted && !nativeReady) retry.restart()
         }
     }
-    property Loader lyrics: Loader {
-        active: tray.visible && UiPrefs.values.trayLyrics && !!Store.track
-        sourceComponent: LyricsView { trackingOnly: true }
+    property Timer retry: Timer {
+        interval: 10000
+        onTriggered: tray.update()
     }
-    readonly property string line: lyrics.item && lyrics.item.active >= 0 && lyrics.item.active < lyrics.item.lines.length ? lyrics.item.lines[lyrics.item.active].text : ""
-    icon.source: "../assets/logo.png"
-    tooltip: line || (Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz")
-
+    property Connections nativeEvents: Connections {
+        target: Daemon
+        function onTrayAction(action) { tray.trigger(action) }
+    }
+    function trigger(action) {
+        switch (action) {
+        case "lost":
+            nativeReady = false
+            if (wanted) retry.restart()
+            break
+        case "window":
+            if (window.visible && !Nav.mini) window.hide()
+            else showWindow()
+            break
+        case "play": if (Store.track) Store.toggle(); break
+        case "next": if (Store.track) Store.next(); break
+        case "previous": if (Store.track) Store.previous(); break
+        case "shuffle": Store.toggleShuffle(); break
+        case "repeat": Store.cycleLoop(); break
+        case "louder": Store.setVolume(Store.volume + 0.05); break
+        case "quieter": Store.setVolume(Store.volume - 0.05); break
+        case "quit": Qt.quit(); break
+        }
+    }
     function showWindow() {
         if (Nav.mini) {
             Nav.mini = false
@@ -41,43 +77,53 @@ Platform.SystemTrayIcon {
         window.requestActivate()
     }
 
-    onActivated: reason => {
-        if (reason === Platform.SystemTrayIcon.Trigger)
-            window.visible ? window.hide() : showWindow()
-        else if (reason === Platform.SystemTrayIcon.MiddleClick)
-            Store.toggle()
+    property string lastTrack: ""
+    property Connections tracks: Connections {
+        target: Store
+        function onTrackChanged() {
+            const track = Store.track
+            if (track && tray.lastTrack && track.key !== tray.lastTrack) {
+                const mode = UiPrefs.values.trackToast
+                if (mode === "desktop" && tray.fallback?.available && tray.fallback.supportsMessages)
+                    tray.fallback.showMessage(track.title, track.artist)
+                else if (mode !== "off")
+                    Store.raise(tray.track)
+            }
+            tray.lastTrack = track?.key || ""
+        }
     }
-
-    menu: Platform.Menu {
-        Platform.MenuItem {
-            enabled: false
-            visible: !!Store.track
-            text: Store.track ? Store.track.title + " · " + Store.track.artist : ""
-        }
-        Platform.MenuSeparator { visible: !!Store.track }
-        Platform.MenuItem {
-            enabled: !!Store.track
-            text: Store.playing ? Api.t("pause") : Api.t("play")
-            onTriggered: Store.toggle()
-        }
-        Platform.MenuItem {
-            enabled: !!Store.track
-            text: qsTr("Next")
-            onTriggered: Store.next()
-        }
-        Platform.MenuItem {
-            enabled: !!Store.track
-            text: qsTr("Previous")
-            onTriggered: Store.previous()
-        }
-        Platform.MenuSeparator {}
-        Platform.MenuItem {
-            text: tray.window && tray.window.visible ? qsTr("Hide Kopuz") : qsTr("Show Kopuz")
-            onTriggered: tray.window.visible ? tray.window.hide() : tray.showWindow()
-        }
-        Platform.MenuItem {
-            text: Api.t("quit")
-            onTriggered: Qt.quit()
+    property Loader lyrics: Loader {
+        active: tray.installed && UiPrefs.values.trayLyrics && !!Store.track
+        sourceComponent: LyricsView { trackingOnly: true }
+    }
+    readonly property var fallback: platform.item
+    property Loader platform: Loader {
+        active: (tray.wanted && !tray.useNative) || UiPrefs.values.trackToast === "desktop"
+        sourceComponent: Platform.SystemTrayIcon {
+            visible: tray.wanted && !tray.useNative && available
+            icon.source: "../assets/logo.png"
+            tooltip: tray.description
+            onActivated: reason => {
+                if (reason === Platform.SystemTrayIcon.Trigger) tray.trigger("window")
+                else if (reason === Platform.SystemTrayIcon.MiddleClick) tray.trigger("play")
+            }
+            menu: Platform.Menu {
+                id: menu
+                Instantiator {
+                    model: tray.entries
+                    delegate: Platform.MenuItem {
+                        required property var modelData
+                        text: modelData.label
+                        enabled: modelData.enabled
+                        separator: modelData.action === "separator"
+                        checkable: modelData.checked !== undefined
+                        checked: !!modelData.checked
+                        onTriggered: tray.trigger(modelData.action)
+                    }
+                    onObjectAdded: (index, item) => menu.insertItem(index, item)
+                    onObjectRemoved: (index, item) => menu.removeItem(item)
+                }
+            }
         }
     }
 }

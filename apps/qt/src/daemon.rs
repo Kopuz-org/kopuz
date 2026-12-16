@@ -28,6 +28,14 @@ pub mod qobject {
         #[qsignal]
         fn received(self: Pin<&mut Daemon>, json: QString);
 
+        #[qsignal]
+        #[cxx_name = "trayAction"]
+        fn tray_action(self: Pin<&mut Daemon>, action: QString);
+
+        #[qinvokable]
+        #[cxx_name = "updateTray"]
+        fn update_tray(self: &Daemon, menu: &QString) -> bool;
+
         #[qinvokable]
         fn t(self: &Daemon, key: &QString, args: &QString) -> QString;
 
@@ -169,6 +177,21 @@ fn report(thread: &CxxQtThread<qobject::Daemon>, connected: bool, status: &str) 
 }
 
 impl qobject::Daemon {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn update_tray(&self, menu: &QString) -> bool {
+        let thread = self.qt_thread();
+        crate::tray::update(&menu.to_string(), move |action| {
+            queue(&thread, move |mut daemon| {
+                daemon.as_mut().tray_action(QString::from(action))
+            });
+        })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn update_tray(&self, _menu: &QString) -> bool {
+        false
+    }
+
     fn set_language(&self, language: &QString) {
         i18n::set_locale(&language.to_string());
         unsafe {

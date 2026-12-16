@@ -107,11 +107,13 @@ extern "C" int kopuz_exec(const char *url, const char *open)
     static char name[] = "kopuz-qt";
     static char *argv[] = { name, nullptr };
     QApplication app(argc, argv);
-    QApplication::setApplicationName(QStringLiteral("Kopuz"));
-    QApplication::setOrganizationName(QStringLiteral("Kopuz"));
-    QApplication::setDesktopFileName(QStringLiteral("moe.kopuz.kopuz.qt"));
-    QApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Kopuz/assets/logo.png")));
     const auto message = QJsonDocument::fromJson(open).object();
+    const auto nameShown = message["name"].toString();
+    QApplication::setApplicationName(nameShown);
+    QApplication::setApplicationDisplayName(nameShown);
+    QApplication::setOrganizationName(QStringLiteral("Kopuz"));
+    QApplication::setDesktopFileName(message["desktop"].toString());
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/Kopuz/assets/logo.png")));
     OpenRequests requests(message["address"].toString(), message["tcp"].toBool());
     app.installEventFilter(&requests);
     if (requests.handedOff(message["launch"].toObject()))

@@ -26,3 +26,4 @@ mkdir -p target/wheel-test
     make -s
 )
 target/wheel-test/wheel-events -import "$work" -input tests/WheelEvents.qml
+target/wheel-test/wheel-events -import "$work" -input tests/TrayActions.qml

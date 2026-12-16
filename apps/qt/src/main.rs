@@ -5,6 +5,8 @@ mod link;
 mod palette;
 mod server;
 mod translate;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod tray;
 
 use std::ffi::{CString, c_char, c_int};
 
@@ -29,6 +31,8 @@ fn main() {
     let tcp = std::env::var("KOPUZ_DAEMON_ADDR").ok();
     let socket = link::socket();
     let message = serde_json::json!({
+        "name": config::flavor::Flavor::current().display_name(),
+        "desktop": format!("{}.qt", config::flavor::Flavor::current().app_id()),
         "tcp": tcp.is_some() || cfg!(windows),
         "address": tcp.or_else(|| socket.map(|p| p.to_string_lossy().into_owned())),
         "launch": launch::current(),

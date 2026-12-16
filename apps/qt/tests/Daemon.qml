@@ -12,6 +12,9 @@ QtObject {
     property string base: ""
     property bool connected: false
     signal received(string json)
+    signal trayAction(string action)
+    property string trayMenu: ""
+    function updateTray(json) { trayMenu = json; return !!json }
     function t(key, args) { return key }
     function exportImage(bytes, path) { return true }
     function setLanguage(language) {}

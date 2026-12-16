@@ -4,6 +4,7 @@
 #include <QtQuick/QQuickItem>
 #include <QtQuick/QQuickWindow>
 #include <QtQuickTest/quicktest.h>
+#include <QtWidgets/QApplication>
 
 // TestCase.mouseWheel only supplies angleDelta. Send pixels and gesture phases
 // through the window so Qt performs the same hit testing as a trackpad.
@@ -24,5 +25,11 @@ public slots:
     }
 };
 
-QUICK_TEST_MAIN_WITH_SETUP(WheelEvents, WheelInput)
+// Qt Labs Platform falls back to widget menus when the test platform has no native ones.
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    WheelInput setup;
+    return quick_test_main_with_setup(argc, argv, "DesktopInput", nullptr, &setup);
+}
 #include "wheel.moc"

@@ -1,0 +1,36 @@
+import QtQuick
+import Qt.labs.platform as Platform
+
+Platform.MenuBar {
+    id: bar
+
+    Platform.Menu {
+        title: Api.t("edit")
+        Platform.MenuItem {
+            text: Api.t("settings")
+            role: Platform.MenuItem.PreferencesRole
+            onTriggered: {
+                if (Nav.mini) Nav.mini = false
+                bar.window.show()
+                bar.window.raise()
+                Nav.go("settings")
+            }
+        }
+        Platform.MenuItem { text: Api.t("undo"); enabled: !!bar.window.activeFocusItem?.canUndo; onTriggered: bar.window.activeFocusItem.undo() }
+        Platform.MenuItem { text: Api.t("redo"); enabled: !!bar.window.activeFocusItem?.canRedo; onTriggered: bar.window.activeFocusItem.redo() }
+        Platform.MenuSeparator {}
+        Platform.MenuItem { text: Api.t("cut"); enabled: !!bar.window.activeFocusItem?.selectedText && !bar.window.activeFocusItem.readOnly; onTriggered: bar.window.activeFocusItem.cut() }
+        Platform.MenuItem { text: Api.t("copy"); enabled: !!bar.window.activeFocusItem?.selectedText; onTriggered: bar.window.activeFocusItem.copy() }
+        Platform.MenuItem { text: Api.t("paste"); enabled: !!bar.window.activeFocusItem?.canPaste; onTriggered: bar.window.activeFocusItem.paste() }
+        Platform.MenuItem { text: Api.t("select_all"); enabled: !!bar.window.activeFocusItem?.selectAll; onTriggered: bar.window.activeFocusItem.selectAll() }
+    }
+    Platform.Menu {
+        title: Api.t("view")
+        Platform.MenuItem { text: Api.t("menu_toggle_full_screen"); onTriggered: Nav.fullScreenRequested() }
+    }
+    Platform.Menu {
+        title: Api.t("menu_window")
+        Platform.MenuItem { text: Api.t("minimize"); onTriggered: bar.window.showMinimized() }
+        Platform.MenuItem { text: Api.t("menu_zoom"); onTriggered: bar.window.toggleMaximized() }
+    }
+}

@@ -50,3 +50,13 @@ cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts"] }
+ksni = { version = "0.3.6", features = ["blocking"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+ksni = { version = "0.3.6", features = ["blocking"] }

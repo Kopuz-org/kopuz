@@ -28,7 +28,7 @@ ApplicationWindow {
     palette.link: Theme.primary
     palette.toolTipBase: Theme.inverseSurface
     palette.toolTipText: Theme.inverseOnSurface
-    title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
+    title: Application.displayName
 
     readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
@@ -45,9 +45,14 @@ ApplicationWindow {
 
     StageWindow { id: stage; hostScreen: window.screen }
     Loader {
+        active: Qt.platform.pluginName === "cocoa"
+        sourceComponent: MacMenu { window: window }
+    }
+    Tray {
         id: tray
-        active: !!Store.config.minimizeToTray || UiPrefs.values.trackToast !== "off"
-        sourceComponent: Tray { window: window }
+        objectName: "systemTray"
+        window: window
+        onInstalledChanged: if (!installed && !window.visible && !Nav.mini) showWindow()
     }
     HyprlandIntegration { window: window }
     Loader {
@@ -62,7 +67,7 @@ ApplicationWindow {
         }
         if (stage.visible)
             stage.close()
-        if (tray.item?.visible) {
+        if (tray.installed) {
             close.accepted = false
             window.hide()
         }
