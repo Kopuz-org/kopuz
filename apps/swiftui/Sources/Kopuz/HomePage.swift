@@ -87,6 +87,7 @@ struct HomePage: View {
     }
 
     @HomeArrangement private var layout
+    @AppStorage("tips.dismissed") private var tipsDismissed = false
     @State private var editing = false
     @State private var confirmReset = false
     @State private var addingSource = false
@@ -112,6 +113,34 @@ struct HomePage: View {
                     }
                     .buttonBorderShape(.capsule)
                 }
+            }
+            if !tipsDismissed, !editing, daemon.connected, !daemon.sources.isEmpty {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Getting Started").font(.headline).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            Button("Dismiss Tips", systemImage: "xmark.circle.fill") { tipsDismissed = true }
+                                .buttonStyle(.borderless).labelStyle(.iconOnly).help("Dismiss Tips")
+                        }
+                        Button {
+                            Command.palette.run()
+                        } label: {
+                            Label {
+                                Text("Search or run a command")
+                                if let key = Shortcuts.shared.combo(.palette) { Text(key.label).foregroundStyle(.secondary) }
+                            } icon: { Image(systemName: "magnifyingglass") }
+                        }
+                        .buttonStyle(.link)
+                        Label("Click the cover to open Now Playing.", systemImage: "music.note")
+                        Label("Switch sources at the top of the sidebar.", systemImage: "sidebar.left")
+                    }
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 8)
             }
             Loadable(value: feed, error: error) { feed in
                 let visible = layout

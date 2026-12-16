@@ -8,7 +8,6 @@ struct ContentView: View {
     @State private var width: CGFloat = 1280
     @State private var columns = NavigationSplitViewVisibility.all
     @AppStorage("queue.left") private var queueLeft = false
-    @AppStorage("tips.dismissed") private var tipsDismissed = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -134,13 +133,6 @@ struct ContentView: View {
                 Connecting()
             } else if daemon.sources.isEmpty {
                 Welcome()
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if !tipsDismissed, daemon.connected, !daemon.sources.isEmpty, !shell.fullPlayer, !Palette.shared.isOpen {
-                FirstUseTips { tipsDismissed = true }
-                    .padding(.trailing)
-                    .padding(.bottom, PlayerBar.clearance + 12)
             }
         }
         .overlay(alignment: .bottom) {
@@ -783,32 +775,6 @@ struct SourceMenu: View {
         case .offline: .red
         default: .secondary
         }
-    }
-}
-
-private struct FirstUseTips: View {
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Getting Started").font(.headline)
-                Spacer()
-                Button("Dismiss Tips", systemImage: "xmark.circle.fill", action: dismiss)
-                    .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
-            }
-            Label {
-                Text("Search or run a command")
-                if let key = Shortcuts.shared.combo(.palette) { Text(key.label).foregroundStyle(.secondary) }
-            } icon: { Image(systemName: "magnifyingglass") }
-            Label("Click the cover to open Now Playing.", systemImage: "music.note")
-            Label("Switch sources at the top of the sidebar.", systemImage: "sidebar.left")
-        }
-        .font(.callout)
-        .padding()
-        .frame(width: 304, alignment: .leading)
-        .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
     }
 }
 
