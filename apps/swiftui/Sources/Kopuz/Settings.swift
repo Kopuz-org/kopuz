@@ -461,9 +461,11 @@ private struct UpdateRow: View {
         LabeledContent {
             HStack {
                 Button("Copy Version", systemImage: "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(LogReport.summary(version), forType: .string)
-                    daemon.raise(.init(level: .info, text: String(localized: "Version copied")))
+                    if LogReport.copy(version, to: .general) {
+                        daemon.raise(.init(level: .info, text: String(localized: "Version copied")))
+                    } else {
+                        daemon.raise(.init(level: .error, text: String(localized: "Couldn’t copy version information")))
+                    }
                 }
                 .labelStyle(.iconOnly)
                 .help("Copy Version Information")
@@ -1035,6 +1037,11 @@ enum LogReport {
     static var revision: String {
         guard let revision = Bundle.main.object(forInfoDictionaryKey: "KopuzRevision") as? String else { return "" }
         return " (\(revision))"
+    }
+
+    @MainActor static func copy(_ version: String, to pasteboard: NSPasteboard) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.setString(summary(version), forType: .string)
     }
 
     static func summary(_ version: String) -> String {

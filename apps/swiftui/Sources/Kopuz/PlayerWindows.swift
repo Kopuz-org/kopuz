@@ -97,6 +97,7 @@ enum PlayerWindow {
         guard event.keyCode == 53, let window = event.window, window.attachedSheet == nil,
               window === library || window === mini || window === presentation else { return false }
         if window === presentation { window.performClose(nil); return true }
+        if Palette.shared.isOpen { return false }
         if let mini { mini.close(); return true }
         return false
     }
@@ -247,24 +248,24 @@ final class PlaybackMenu: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
         let playable = daemon.connected && daemon.track != nil
-        add(daemon.playing ? String(localized: "Pause") : String(localized: "Play"), #selector(toggle), enabled: playable)
-        add(String(localized: "Next"), #selector(next), enabled: playable)
-        add(String(localized: "Previous"), #selector(previous), enabled: playable)
+        add(daemon.playing ? Strings.label("pause", "Pause") : Strings.label("play", "Play"), #selector(toggle), enabled: playable)
+        add(Strings.label("next_track", "Next"), #selector(next), enabled: playable)
+        add(Strings.label("previous_track", "Previous"), #selector(previous), enabled: playable)
         menu.addItem(.separator())
-        add(String(localized: "Shuffle"), #selector(shuffle)).state = daemon.shuffle ? .on : .off
+        add(Strings.label("shuffle", "Shuffle"), #selector(shuffle)).state = daemon.shuffle ? .on : .off
         let mode = switch daemon.loop {
-        case .queue: String(localized: "Repeat Queue")
-        case .track: String(localized: "Repeat Song")
-        default: String(localized: "Repeat Off")
+        case .queue: Strings.label("repeat_queue", "Repeat Queue")
+        case .track: Strings.label("repeat_track", "Repeat Song")
+        default: Strings.label("repeat_off", "Repeat Off")
         }
         add(mode, #selector(cycle))
         menu.addItem(.separator())
         if let window = PlayerWindow.library, window.isVisible && !window.isMiniaturized {
-            add(String(localized: "Hide Kopuz"), #selector(hide), enabled: window.attachedSheet == nil)
+            add(fluent("menu_hide", ["app": "Kopuz"]), #selector(hide), enabled: window.attachedSheet == nil)
         } else {
-            add(String(localized: "Show Kopuz"), #selector(show))
+            add(Strings.label("tray_show_hide", "Show Kopuz"), #selector(show))
         }
-        add(String(localized: "Quit Kopuz"), #selector(quit))
+        add(Strings.label("tray_quit", "Quit Kopuz"), #selector(quit))
     }
 
     @objc private func toggle() { daemon.toggle() }

@@ -67,6 +67,11 @@ enum Strings {
 
     static var selected: String { current.table.language }
 
+    /// Keep the native menu wording in English and share translations with the other clients.
+    static func label(_ key: String, _ english: String) -> String {
+        selected == "en" ? english : lookup(key, [:])
+    }
+
     @MainActor static func useLanguage(_ saved: String) {
         let code = (saved.isEmpty || saved == "auto"
             ? Locale.preferredLanguages.lazy.compactMap(language(for:)).first

@@ -100,27 +100,27 @@ enum Command: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .next: String(localized: "Next")
-        case .previous: String(localized: "Previous")
-        case .seekForward: String(localized: "Skip Forward 5 Seconds")
-        case .seekBack: String(localized: "Skip Back 5 Seconds")
-        case .shuffle: String(localized: "Shuffle")
+        case .next: Strings.label("next_track", "Next")
+        case .previous: Strings.label("previous_track", "Previous")
+        case .seekForward: Strings.label("seek_forward", "Skip Forward 5 Seconds")
+        case .seekBack: Strings.label("seek_backward", "Skip Back 5 Seconds")
+        case .shuffle: Strings.label("shuffle", "Shuffle")
         case .loop: String(localized: "Repeat")
-        case .mute: String(localized: "Mute")
-        case .volumeUp: String(localized: "Increase Volume")
-        case .volumeDown: String(localized: "Decrease Volume")
-        case .currentSong: String(localized: "Go to Current Song")
-        case .palette: String(localized: "Command Palette")
-        case .nowPlaying: String(localized: "Now Playing")
-        case .queue: String(localized: "Show Up Next")
-        case .lyrics: String(localized: "Show Lyrics")
-        case .newPlaylist: String(localized: "New Playlist")
-        case .back: String(localized: "Back")
-        case .forward: String(localized: "Forward")
-        case .home: String(localized: "Go to Home")
-        case .library: String(localized: "Go to Songs")
-        case .discover: String(localized: "Go to Discover")
-        case .radio: String(localized: "Go to Radio")
+        case .mute: Strings.label("toggle_mute", "Mute")
+        case .volumeUp: Strings.label("volume_up", "Increase Volume")
+        case .volumeDown: Strings.label("volume_down", "Decrease Volume")
+        case .currentSong: Strings.label("jump_to_current_song", "Go to Current Song")
+        case .palette: Strings.label("command_palette", "Command Palette")
+        case .nowPlaying: Strings.label("now_playing", "Now Playing")
+        case .queue: Strings.label("up_next", "Show Up Next")
+        case .lyrics: Strings.label("lyrics", "Show Lyrics")
+        case .newPlaylist: Strings.label("create_new_playlist", "New Playlist")
+        case .back: Strings.label("go_back", "Back")
+        case .forward: Strings.label("go_forward", "Forward")
+        case .home: Strings.label("home", "Go to Home")
+        case .library: Strings.label("search_filter_songs", "Go to Songs")
+        case .discover: Strings.label("discover", "Go to Discover")
+        case .radio: Strings.label("radio", "Go to Radio")
         }
     }
 
@@ -196,6 +196,17 @@ final class Shortcuts {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         custom = defaults.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:]
+    }
+
+    func reload() {
+        let saved = defaults.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:]
+        if custom != saved { custom = saved }
+    }
+
+    static func neighbor(of command: Command, down: Bool, in rows: [Command]) -> Command? {
+        guard let index = rows.firstIndex(of: command) else { return nil }
+        let target = index + (down ? 1 : -1)
+        return rows.indices.contains(target) ? rows[target] : nil
     }
 
     func combo(_ command: Command) -> KeyCombo? {
@@ -366,9 +377,10 @@ struct ShortcutsSettings: View {
             }
         }
         .onKeyPress(keys: [.upArrow, .downArrow]) { key in
-            guard let focused, let index = shown.firstIndex(of: focused) else { return .ignored }
-            let target = index + (key.key == .downArrow ? 1 : -1)
-            if shown.indices.contains(target) { self.focused = shown[target] }
+            guard recording == nil, let focused else { return .ignored }
+            if let next = Shortcuts.neighbor(of: focused, down: key.key == .downArrow, in: shown) {
+                self.focused = next
+            }
             return .handled
         }
     }

@@ -349,9 +349,19 @@ private struct PlaylistSections: View {
                 let rows = items
                 if rows.isEmpty { Text("No playlists yet").foregroundStyle(.secondary) }
                 ForEach(rows) { item in
-                    switch item {
-                    case .folder(let folder): folderRow(folder)
-                    case .playlist(let playlist): PlaylistRow(playlist: playlist, covers: layout.covers)
+                    Group {
+                        switch item {
+                        case .folder(let folder): folderRow(folder)
+                        case .playlist(let playlist): PlaylistRow(playlist: playlist, covers: layout.covers)
+                        }
+                    }
+                    .focusable()
+                    .onKeyPress(keys: [.upArrow, .downArrow]) { event in
+                        guard let delta = Pins.movement(for: event.key, modifiers: event.modifiers) else { return .ignored }
+                        if let order = Pins.reordered(rows.map(\.id), moving: item.id, by: delta) {
+                            layout.panelOrder = order
+                        }
+                        return .handled
                     }
                 }
                 .onMove { from, to in

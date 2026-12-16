@@ -9,9 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         if ProcessInfo.processInfo.environment["KOPUZ_BACKGROUND"] != "1" { NSApp.activate() }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.characters == "?", event.window === PlayerWindow.library, event.window?.attachedSheet == nil,
-               !(event.window?.firstResponder is NSText), !Palette.shared.isOpen,
-               event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            if event.window === PlayerWindow.library, event.window?.attachedSheet == nil,
+               !Palette.shared.isOpen, Self.opensGuide(event.characters, modifiers: event.modifierFlags,
+                                                     editing: event.window?.firstResponder is NSText) {
                 Shell.shared.showingShortcuts = true
                 return nil
             }
@@ -23,6 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if KOPUZ_PERF
         PerfScenarios.startIfRequested()
         #endif
+    }
+
+    static func opensGuide(_ characters: String?, modifiers: NSEvent.ModifierFlags, editing: Bool) -> Bool {
+        characters == "?" && !editing && modifiers.intersection([.command, .option, .control]).isEmpty
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Shortcuts.shared.reload()
     }
 
     /// Command and an arrow move the caret in a text field; the Controls menu uses the same keys
@@ -98,22 +106,22 @@ struct KopuzApp: App {
         .commands {
             SidebarCommands()
             InspectorCommands()
-            CommandMenu("Controls") {
-                Button(daemon.playing ? "Pause" : "Play") { daemon.toggle() }
-                Button("Stop") { daemon.stop() }.disabled(daemon.track == nil)
+            CommandMenu(Strings.label("playback_extras", "Controls")) {
+                Button(fluent(daemon.playing ? "pause" : "play")) { daemon.toggle() }
+                Button(fluent("stop")) { daemon.stop() }.disabled(daemon.track == nil)
                 item(.next)
                 item(.previous)
                 item(.seekForward)
                 item(.seekBack)
                 Divider()
-                Button(daemon.shuffle ? "Turn Off Shuffle" : "Shuffle") { daemon.toggleShuffle() }
+                Button(daemon.shuffle ? Strings.label("shuffle_off", "Turn Off Shuffle") : fluent("shuffle")) { daemon.toggleShuffle() }
                     .keyboardShortcut(.shuffle)
                 item(.loop)
                 PlaybackOptions()
                 if daemon.track != nil {
                     Divider()
                     item(.currentSong)
-                    Button("Start Station from Song") {
+                    Button(Strings.label("start_radio", "Start Station from Song")) {
                         if let track = daemon.track { daemon.play(.trackRadio(track.key)) }
                     }
                     .disabled(!daemon.capabilities.trackRadio)
@@ -121,12 +129,12 @@ struct KopuzApp: App {
                 Divider()
                 item(.volumeUp)
                 item(.volumeDown)
-                Button(daemon.muted ? "Unmute" : "Mute") { daemon.toggleMute() }
+                Button(fluent(daemon.muted ? "unmute" : "toggle_mute")) { daemon.toggleMute() }
                     .keyboardShortcut(.mute)
                 let palette = Plugins.shared.actions(for: .palette)
                 if !palette.isEmpty {
                     Divider()
-                    Menu("Plugin Actions") {
+                    Menu(Strings.label("plugins", "Plugin Actions")) {
                         ForEach(palette, id: \.self) { action in
                             Button(action.hasAsk ? "\(action.label)…" : action.label) {
                                 Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
@@ -136,27 +144,27 @@ struct KopuzApp: App {
                 }
             }
             CommandGroup(after: .help) {
-                Button("Keyboard Shortcuts…") {
+                Button(fluent("keyboard_shortcuts") + "…") {
                     PlayerWindow.showLibrary(openWindow)
                     shell.showingShortcuts = true
                 }
             }
             CommandGroup(after: .newItem) {
-                Button("New Playlist…") { Command.newPlaylist.run() }
+                Button(Command.newPlaylist.title + "…") { Command.newPlaylist.run() }
                     .keyboardShortcut(.newPlaylist)
                     .disabled(daemon.capabilities.playlists == .none)
-                Button("Import Playlist…") { shell.importingPlaylist = true }
+                Button(Strings.label("import_playlist", "Import Playlist") + "…") { shell.importingPlaylist = true }
                     .disabled(daemon.capabilities.playlists == .none)
             }
             CommandGroup(after: .sidebar) {
-                Button("Command Palette…") { Command.palette.run() }
+                Button(Command.palette.title + "…") { Command.palette.run() }
                     .keyboardShortcut(.palette)
                 Divider()
                 item(.nowPlaying)
-                Button("Mini Player") { PlayerWindow.toggleMini(openWindow) }
+                Button(Strings.label("mini_player", "Mini Player")) { PlayerWindow.toggleMini(openWindow) }
                     .keyboardShortcut("m", modifiers: [.control])
                 if NSScreen.screens.count > 1 {
-                    Button("Player on Other Display") { openWindow(id: "presentation") }
+                    Button(Strings.label("player_on_other_display", "Player on Other Display")) { openWindow(id: "presentation") }
                 }
                 Divider()
                 item(.queue)

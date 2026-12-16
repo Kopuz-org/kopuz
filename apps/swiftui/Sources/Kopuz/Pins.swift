@@ -61,6 +61,22 @@ final class Pins {
         }
     }
 
+    static func movement(for key: KeyEquivalent, modifiers: EventModifiers) -> Int? {
+        guard modifiers.intersection([.command, .option, .control, .shift]) == .option else { return nil }
+        switch key {
+        case .upArrow: return -1
+        case .downArrow: return 1
+        default: return nil
+        }
+    }
+
+    static func reordered(_ ids: [String], moving id: String, by delta: Int) -> [String]? {
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + delta) else { return nil }
+        var result = ids
+        result.swapAt(index, index + delta)
+        return result
+    }
+
     func move(_ pin: Pin, by delta: Int) {
         changePins { list in
             guard let index = list.firstIndex(where: { $0.id == pin.id }), list.indices.contains(index + delta) else { return }
@@ -159,6 +175,14 @@ struct PinnedSection: View {
                 Section("Pinned", isExpanded: $shell.pinnedExpanded) {
                     ForEach(pins.pins) { pin in
                         row(pin)
+                            .focusable()
+                            .onKeyPress(keys: [.upArrow, .downArrow]) { event in
+                                guard let delta = Pins.movement(for: event.key, modifiers: event.modifiers) else { return .ignored }
+                                pins.move(pin, by: delta)
+                                return .handled
+                            }
+                            .accessibilityAction(named: "Move Up") { pins.move(pin, by: -1) }
+                            .accessibilityAction(named: "Move Down") { pins.move(pin, by: 1) }
                     }
                     .onMove { from, to in
                         guard let start = from.first else { return }
