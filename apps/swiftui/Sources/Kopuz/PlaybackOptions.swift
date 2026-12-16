@@ -61,7 +61,7 @@ struct PlaybackOptions: View {
             Picker(Strings.label("sleep_timer", "Sleep Timer"), selection: Binding(
                 get: { timer.choice }, set: { daemon.setSleepTimer($0) }
             )) {
-                Text(fluent("crossfade_off")).tag(nil as SleepAfter?)
+                Text(fluent("sleep_timer_off")).tag(nil as SleepAfter?)
                 ForEach([5, 15, 30, 45, 60], id: \.self) { minutes in
                     Text(fluent("mac_arg1_minutes", ["v1": "\(minutes)"])).tag(SleepAfter.minutes(minutes))
                 }

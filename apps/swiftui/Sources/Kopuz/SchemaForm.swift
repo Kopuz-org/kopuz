@@ -219,7 +219,7 @@ private struct SchemaField: View {
         case .directory:
             LabeledContent(label) {
                 HStack {
-                    Text(value.isEmpty ? fluent("library_group_none") : (value as NSString).abbreviatingWithTildeInPath)
+                    Text(value.isEmpty ? fluent("mac_none") : (value as NSString).abbreviatingWithTildeInPath)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)

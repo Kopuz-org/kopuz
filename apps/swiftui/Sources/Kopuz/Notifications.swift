@@ -82,8 +82,8 @@ struct NotificationSettings: View {
             Toggle(fluent("mac_show_errors"), isOn: Binding(get: { !hideErrors }, set: { hideErrors = !$0 }))
             .settingTarget("notifications")
             Picker(fluent("mac_song_changes"), selection: $track) {
-                Text(fluent("crossfade_off")).tag(TrackNotification.off)
-                Text(fluent("plugin_native")).tag(TrackNotification.app)
+                Text(fluent("mac_off")).tag(TrackNotification.off)
+                Text(fluent("mac_in_kopuz")).tag(TrackNotification.app)
                 Text(fluent("mac_desktop")).tag(TrackNotification.desktop)
             }
             .onChange(of: track) { _, choice in

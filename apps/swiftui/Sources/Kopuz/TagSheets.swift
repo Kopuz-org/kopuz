@@ -291,8 +291,8 @@ private struct TagEditor: View {
                 TextField(fluent("artist") + ":", text: $draft.artist)
                 TextField(fluent("album") + ":", text: $draft.album)
                 HStack {
-                    TextField(fluent("track_number") + ":", text: $draft.number, prompt: Text(fluent("library_group_none")))
-                    TextField(fluent("mac_disc") + ":", text: $draft.disc, prompt: Text(fluent("library_group_none")))
+                    TextField(fluent("track_number") + ":", text: $draft.number, prompt: Text(fluent("mac_none")))
+                    TextField(fluent("mac_disc") + ":", text: $draft.disc, prompt: Text(fluent("mac_none")))
                 }
             }
             .formStyle(.columns)

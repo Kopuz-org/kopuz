@@ -125,27 +125,27 @@ enum Command: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .next: Strings.label("next_track", "Next")
-        case .previous: Strings.label("previous_track", "Previous")
-        case .seekForward: Strings.label("seek_forward", "Skip Forward 5 Seconds")
-        case .seekBack: Strings.label("seek_backward", "Skip Back 5 Seconds")
+        case .next: Strings.label("mac_next", "Next")
+        case .previous: Strings.label("mac_previous", "Previous")
+        case .seekForward: Strings.label("mac_skip_forward_5_seconds", "Skip Forward 5 Seconds")
+        case .seekBack: Strings.label("mac_skip_back_5_seconds", "Skip Back 5 Seconds")
         case .shuffle: Strings.label("shuffle", "Shuffle")
         case .loop: fluent("mac_repeat")
         case .mute: Strings.label("toggle_mute", "Mute")
-        case .volumeUp: Strings.label("volume_up", "Increase Volume")
-        case .volumeDown: Strings.label("volume_down", "Decrease Volume")
-        case .currentSong: Strings.label("jump_to_current_song", "Go to Current Song")
+        case .volumeUp: Strings.label("mac_increase_volume", "Increase Volume")
+        case .volumeDown: Strings.label("mac_decrease_volume", "Decrease Volume")
+        case .currentSong: Strings.label("mac_go_to_current_song", "Go to Current Song")
         case .palette: Strings.label("command_palette", "Command Palette")
         case .nowPlaying: Strings.label("now_playing", "Now Playing")
         case .queue: fluent("mac_show_up_next")
         case .lyrics: fluent("mac_show_lyrics")
-        case .newPlaylist: Strings.label("create_new_playlist", "New Playlist")
+        case .newPlaylist: Strings.label("mac_new_playlist", "New Playlist")
         case .back: Strings.label("go_back", "Back")
         case .forward: Strings.label("go_forward", "Forward")
-        case .home: Strings.label("home", "Go to Home")
-        case .library: Strings.label("search_filter_songs", "Go to Songs")
-        case .discover: Strings.label("discover", "Go to Discover")
-        case .radio: Strings.label("radio", "Go to Radio")
+        case .home: Strings.label("mac_go_to_home", "Go to Home")
+        case .library: Strings.label("mac_go_to_songs", "Go to Songs")
+        case .discover: Strings.label("mac_go_to_discover", "Go to Discover")
+        case .radio: Strings.label("mac_go_to_radio", "Go to Radio")
         }
     }
 
@@ -459,7 +459,7 @@ private struct ShortcutRecorder: View {
             Button {
                 if monitor == nil { record() } else { stop() }
             } label: {
-                let label = monitor != nil ? fluent("mac_press_keys") + "…" : shortcuts.label(command) ?? fluent("library_group_none")
+                let label = monitor != nil ? fluent("mac_press_keys") + "…" : shortcuts.label(command) ?? fluent("mac_none")
                 Text(label)
                     .accessibilityLabel(KeyCombo.spokenLabel(label))
                     .monospacedDigit()

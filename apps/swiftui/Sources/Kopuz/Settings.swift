@@ -546,7 +546,7 @@ private struct PlaybackSettings: View {
             Section(fluent("settings_group_output")) {
                 VolumeStep()
                 Picker(fluent("output_device"), selection: preferences.outputDeviceBinding) {
-                    Text(Strings.label("sign_in_browser_auto", "System Default")).tag("")
+                    Text(Strings.label("output_device_system_default", "System Default")).tag("")
                     Divider()
                     ForEach(devices, id: \.id) { device in
                         Text(device.name).tag(device.id)
@@ -566,7 +566,7 @@ private struct PlaybackSettings: View {
                 if config.exclusiveOutput || devices.contains(where: { $0.exclusive && $0.id == config.outputDevice }) {
                     Toggle(isOn: preferences.binding(\.exclusiveOutput) { .exclusiveOutput($0) }) {
                         Text(fluent("mac_exclusive_access"))
-                        Text(Strings.label("mac_take_the_device_for_kopuz_alone", "Take the device for Kopuz alone, so nothing else mixes into the signal."))
+                        Text(Strings.label("mac_take_the_device_for_kopuz_alone", "Take the device for Kopuz alone so nothing else mixes into the signal."))
                     }
                     .setting(.exclusiveOutput)
                 }
@@ -685,7 +685,7 @@ private struct SoundSettings: View {
         SettingsForm {
             Section {
                 Picker(fluent("browser_session_use"), selection: replayGain(\.mode)) {
-                    Text(fluent("crossfade_off")).tag(Kopuz_V1_ReplayGainMode.off)
+                    Text(fluent("replay_gain_mode_off")).tag(Kopuz_V1_ReplayGainMode.off)
                     Text(fluent("mac_track_gain")).tag(Kopuz_V1_ReplayGainMode.track)
                     Text(fluent("mac_album_gain")).tag(Kopuz_V1_ReplayGainMode.album)
                     Text(fluent("mac_album_gain_for_albums_track_gain_otherwise")).tag(Kopuz_V1_ReplayGainMode.auto)
@@ -997,7 +997,7 @@ private struct AdvancedSettings: View {
             RadioRegistries()
             Section {
                 LabeledContent(fluent("mac_address")) {
-                    TextField(fluent("mac_address"), text: $listen, prompt: Text(fluent("crossfade_off")))
+                    TextField(fluent("mac_address"), text: $listen, prompt: Text(fluent("mac_off")))
                         .labelsHidden()
                         .frame(width: 220)
                         .onSubmit { preferences.edit(.listenAddress(listen)) { $0.listenAddress = listen } }
@@ -1022,7 +1022,7 @@ private struct AdvancedSettings: View {
             Section(fluent("mac_diagnostics")) {
                 Toggle(isOn: preferences.binding(\.tracingEnabled) { .tracingEnabled($0) }) {
                     Text(fluent("mac_detailed_logging"))
-                    Text(Strings.label("mac_write_a_trace_of_what_the", "Write a trace of what the music service does, for bug reports."))
+                    Text(Strings.label("mac_write_a_trace_of_what_the", "Write a trace of what the music service does for bug reports."))
                 }
                 .setting(.tracingEnabled)
                 LogActions(version: status?.version ?? "").settingTarget("logs")

@@ -27,9 +27,9 @@ enum GridOrder: String {
 
     var displayName: String {
         switch self {
-        case .title: fluent("source_name")
+        case .title: fluent("sort_field_name")
         case .artist: fluent("artist")
-        case .year: fluent("listening_year")
+        case .year: fluent("sort_field_year")
         case .played: Strings.label("sort_field_last_played", "Last Played")
         case .added: fluent("recently_added")
         case .songs: fluent("mac_song_count")

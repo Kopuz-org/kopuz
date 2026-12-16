@@ -113,7 +113,7 @@ private struct InterfaceFontSettings: View {
             // Accessibility can replace a field's value without beginning an edit.
             if !focused { apply() }
         })
-        TextField(fluent("mac_font_family"), text: text, prompt: Text(fluent("theme_mode_system")))
+        TextField(fluent("mac_font_family"), text: text, prompt: Text(fluent("mac_system_font")))
             .focused($focused)
             .onAppear { draft = family }
             .onChange(of: family) { draft = family }

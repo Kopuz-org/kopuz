@@ -6,9 +6,9 @@ enum BarSize: String, CaseIterable {
 
     var displayName: String {
         switch self {
-        case .small: fluent("library_tile_small")
-        case .normal: fluent("stream_quality_normal")
-        case .large: fluent("library_tile_large")
+        case .small: fluent("interface_player_cover_small")
+        case .normal: fluent("ui_normal")
+        case .large: fluent("interface_player_cover_large")
         }
     }
     var scale: CGFloat {
@@ -66,9 +66,9 @@ struct PlayerBarSettings: View {
             }
             .settingTarget("bar")
             Picker(fluent("interface_player_cover"), selection: $cover) {
-                Text(fluent("library_tile_small")).tag(34)
-                Text(fluent("library_tile_medium")).tag(44)
-                Text(fluent("library_tile_large")).tag(54)
+                Text(fluent("interface_player_cover_small")).tag(34)
+                Text(fluent("interface_player_cover_medium")).tag(44)
+                Text(fluent("interface_player_cover_large")).tag(54)
             }
             DisclosureGroup(fluent("mac_show_in_player_bar")) {
                 Toggle(fluent("shuffle"), isOn: $shuffle)
@@ -99,7 +99,7 @@ struct VolumeStep: View {
             }
             .accessibilityLabel(Strings.label("volume_scroll_step", "Volume scroll step"))
             .frame(width: 170)
-            Text(value > 0 ? value.formatted(.percent.precision(.fractionLength(0))) : fluent("crossfade_off"))
+            Text(value > 0 ? value.formatted(.percent.precision(.fractionLength(0))) : fluent("mac_off"))
                 .monospacedDigit().frame(minWidth: 42, alignment: .trailing)
         }
         .setting(.volumeScrollStep)

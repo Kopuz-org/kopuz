@@ -272,7 +272,7 @@ struct PlayLabel: View {
 
     var body: some View {
         Label {
-            Text(state == .playing ? fluent("device_change_pause") : fluent("play"))
+            Text(state == .playing ? fluent("pause") : fluent("play"))
         } icon: {
             PlayGlyph(state: state)
         }
@@ -282,7 +282,7 @@ struct PlayLabel: View {
 extension Playback.State {
     var help: String {
         switch self {
-        case .playing: fluent("device_change_pause")
+        case .playing: fluent("pause")
         case .paused: fluent("mac_resume")
         case .loading: fluent("mac_loading")
         case .idle: fluent("play")

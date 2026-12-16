@@ -40,7 +40,7 @@ struct InterfaceEffects: View {
             Picker(fluent("interface_motion"), selection: $motion) {
                 Text(fluent("interface_motion_full")).tag(MotionSetting.full)
                 Text(fluent("interface_motion_reduced")).tag(MotionSetting.reduced)
-                Text(fluent("crossfade_off")).tag(MotionSetting.off)
+                Text(fluent("interface_motion_off")).tag(MotionSetting.off)
             }
             .settingTarget("motion")
             if systemReduced {
@@ -52,14 +52,14 @@ struct InterfaceEffects: View {
             Picker(Strings.label("interface_accent", "Accent from Artwork"), selection: $window.artworkAccent) {
                 Text(fluent("interface_accent_on")).tag(ArtworkAccent.on)
                 Text(Strings.label("interface_accent_sheet", "Now Playing Only")).tag(ArtworkAccent.sheet)
-                Text(fluent("crossfade_off")).tag(ArtworkAccent.off)
+                Text(fluent("interface_accent_off")).tag(ArtworkAccent.off)
             }
             .settingTarget("artworkAccent")
             if window.artworkAccent == .on {
                 Picker(Strings.label("interface_ambient", "Ambient Light"), selection: $window.ambient) {
                     Text(fluent("interface_ambient_glow")).tag(AmbientLight.glow)
                     Text(fluent("interface_ambient_full")).tag(AmbientLight.full)
-                    Text(fluent("crossfade_off")).tag(AmbientLight.off)
+                    Text(fluent("interface_ambient_off")).tag(AmbientLight.off)
                 }
             }
         }

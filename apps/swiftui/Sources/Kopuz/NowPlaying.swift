@@ -54,9 +54,9 @@ struct NowPlayingSettings: View {
             }
             Picker(fluent("interface_player_cover"), selection: $hero) {
                 Text(fluent("mac_automatic")).tag(0)
-                Text(fluent("library_tile_small")).tag(260)
-                Text(fluent("library_tile_medium")).tag(360)
-                Text(fluent("library_tile_large")).tag(480)
+                Text(fluent("interface_player_cover_small")).tag(260)
+                Text(fluent("interface_player_cover_medium")).tag(360)
+                Text(fluent("interface_player_cover_large")).tag(480)
                 Text(Strings.label("interface_player_cover_extra_large", "Extra Large")).tag(700)
             }
             InterfaceReset(.nowPlaying)
@@ -410,7 +410,7 @@ private struct LargeTransport: View {
                 .frame(width: 52, height: 52)
                 .font(.system(size: 26))
             Spacer(minLength: 4)
-            Button(daemon.playing ? fluent("device_change_pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
+            Button(daemon.playing ? fluent("pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") { daemon.toggle() }
                 .frame(width: 64, height: 64)
                 .font(.system(size: 38))
                 .contentTransition(.symbolEffect(.replace))
@@ -421,7 +421,7 @@ private struct LargeTransport: View {
             Spacer(minLength: 4)
             Button(fluent("mac_repeat"), systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
                 .foregroundStyle(daemon.loop == .queue || daemon.loop == .track ? Color.accentColor : .white)
-                .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("crossfade_off"))
+                .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("mac_off"))
                 .font(.system(size: 14, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .help(fluent("mac_repeat"))

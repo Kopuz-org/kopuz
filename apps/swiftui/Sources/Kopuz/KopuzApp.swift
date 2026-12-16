@@ -115,7 +115,7 @@ struct KopuzApp: App {
         .commands {
             SidebarCommands()
             InspectorCommands()
-            CommandMenu(Strings.label("playback_extras", "Controls")) {
+            CommandMenu(Strings.label("mac_controls", "Controls")) {
                 Button(fluent(daemon.playing ? "pause" : "play")) { daemon.toggle() }
                 Button(fluent("stop")) { daemon.stop() }.disabled(daemon.track == nil)
                 item(.next)
@@ -123,14 +123,14 @@ struct KopuzApp: App {
                 item(.seekForward)
                 item(.seekBack)
                 Divider()
-                Button(daemon.shuffle ? Strings.label("shuffle_off", "Turn Off Shuffle") : fluent("shuffle")) { daemon.toggleShuffle() }
+                Button(daemon.shuffle ? Strings.label("mac_turn_off_shuffle", "Turn Off Shuffle") : fluent("shuffle")) { daemon.toggleShuffle() }
                     .keyboardShortcut(.shuffle)
                 item(.loop)
                 PlaybackOptions()
                 if daemon.track != nil {
                     Divider()
                     item(.currentSong)
-                    Button(Strings.label("start_radio", "Start Station from Song")) {
+                    Button(Strings.label("mac_start_station_from_song", "Start Station from Song")) {
                         if let track = daemon.track { daemon.play(.trackRadio(track.key)) }
                     }
                     .disabled(!daemon.capabilities.trackRadio)
@@ -143,7 +143,7 @@ struct KopuzApp: App {
                 let palette = Plugins.shared.actions(for: .palette)
                 if !palette.isEmpty {
                     Divider()
-                    Menu(Strings.label("plugins", "Plugin Actions")) {
+                    Menu(Strings.label("mac_plugin_actions", "Plugin Actions")) {
                         ForEach(palette, id: \.self) { action in
                             Button(action.hasAsk ? "\(action.label)…" : action.label) {
                                 Plugins.shared.run(action, tracks: daemon.track.map { [$0.key] } ?? [])
@@ -162,7 +162,7 @@ struct KopuzApp: App {
                 Button(Command.newPlaylist.title + "…") { Command.newPlaylist.run() }
                     .keyboardShortcut(.newPlaylist)
                     .disabled(daemon.capabilities.playlists == .none)
-                Button(Strings.label("import_playlist", "Import Playlist") + "…") { shell.importingPlaylist = true }
+                Button(Strings.label("mac_import_playlist", "Import Playlist") + "…") { shell.importingPlaylist = true }
                     .disabled(daemon.capabilities.playlists == .none)
             }
             CommandGroup(after: .sidebar) {
@@ -173,7 +173,7 @@ struct KopuzApp: App {
                 Button(Strings.label("mini_player", "Mini Player")) { PlayerWindow.toggleMini(openWindow) }
                     .keyboardShortcut("m", modifiers: [.control])
                 if NSScreen.screens.count > 1 {
-                    Button(Strings.label("player_on_other_display", "Player on Other Display")) { openWindow(id: "presentation") }
+                    Button(Strings.label("mac_player_on_other_display", "Player on Other Display")) { openWindow(id: "presentation") }
                 }
                 Divider()
                 item(.queue)

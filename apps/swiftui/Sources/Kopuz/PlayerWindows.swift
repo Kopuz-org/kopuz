@@ -249,21 +249,21 @@ final class PlaybackMenu: NSObject, NSMenuDelegate {
         }
         let playable = daemon.connected && daemon.track != nil
         add(daemon.playing ? Strings.label("pause", "Pause") : Strings.label("play", "Play"), #selector(toggle), enabled: playable)
-        add(Strings.label("next_track", "Next"), #selector(next), enabled: playable)
-        add(Strings.label("previous_track", "Previous"), #selector(previous), enabled: playable)
+        add(Strings.label("mac_next", "Next"), #selector(next), enabled: playable)
+        add(Strings.label("mac_previous", "Previous"), #selector(previous), enabled: playable)
         menu.addItem(.separator())
         add(Strings.label("shuffle", "Shuffle"), #selector(shuffle)).state = daemon.shuffle ? .on : .off
         let mode = switch daemon.loop {
-        case .queue: Strings.label("repeat_queue", "Repeat Queue")
-        case .track: Strings.label("repeat_track", "Repeat Song")
-        default: Strings.label("repeat_off", "Repeat Off")
+        case .queue: Strings.label("mac_repeat_queue", "Repeat Queue")
+        case .track: Strings.label("mac_repeat_song", "Repeat Song")
+        default: Strings.label("mac_repeat_off", "Repeat Off")
         }
         add(mode, #selector(cycle))
         menu.addItem(.separator())
         if let window = PlayerWindow.library, window.isVisible && !window.isMiniaturized {
             add(fluent("menu_hide", ["app": "Kopuz"]), #selector(hide), enabled: window.attachedSheet == nil)
         } else {
-            add(Strings.label("tray_show_hide", "Show Kopuz"), #selector(show))
+            add(Strings.label("mac_show_kopuz", "Show Kopuz"), #selector(show))
         }
         add(Strings.label("tray_quit", "Quit Kopuz"), #selector(quit))
     }
@@ -350,7 +350,7 @@ private struct MiniPlayer: View {
                     HStack(spacing: 8) {
                         Button(fluent("shuffle"), systemImage: "shuffle") { daemon.toggleShuffle() }
                             .foregroundStyle(daemon.shuffle ? Color.accentColor : .secondary)
-                            .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("crossfade_off"))
+                            .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("mac_off"))
                         Transport(modes: false)
                         VolumeButton(showsOutput: true)
                         if let track {

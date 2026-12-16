@@ -360,7 +360,7 @@ struct Transport: View {
                 Button(fluent("shuffle"), systemImage: "shuffle") { daemon.toggleShuffle() }
                     .transportStyle(size: 28, lit: daemon.shuffle)
                     .font(.system(size: 12, weight: .semibold))
-                    .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("crossfade_off"))
+                    .accessibilityValue(daemon.shuffle ? fluent("mac_on") : fluent("mac_off"))
                     .help(Command.shuffle.tooltip)
                     .padding(.trailing, 2)
             }
@@ -368,13 +368,13 @@ struct Transport: View {
                 .transportStyle(size: 30, primary: true)
                 .font(.system(size: 14))
                 .help(Command.previous.tooltip)
-            Button(daemon.playing ? fluent("device_change_pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") {
+            Button(daemon.playing ? fluent("pause") : fluent("play"), systemImage: daemon.playing ? "pause.fill" : "play.fill") {
                 daemon.toggle()
             }
             .transportStyle(size: 32, primary: true)
             .font(.system(size: 17))
             .contentTransition(.symbolEffect(.replace))
-            .help(daemon.playing ? fluent("device_change_pause") : fluent("play"))
+            .help(daemon.playing ? fluent("pause") : fluent("play"))
             Button(fluent("mac_next"), systemImage: "forward.fill") { daemon.next() }
                 .transportStyle(size: 30, primary: true)
                 .font(.system(size: 14))
@@ -384,7 +384,7 @@ struct Transport: View {
                     .transportStyle(size: 28, lit: daemon.loop == .queue || daemon.loop == .track)
                     .font(.system(size: 12, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("crossfade_off"))
+                    .accessibilityValue(daemon.loop == .track ? fluent("mac_one_song") : daemon.loop == .queue ? fluent("mac_all_songs") : fluent("mac_off"))
                     .help(Command.loop.tooltip)
                     .padding(.leading, 2)
             }

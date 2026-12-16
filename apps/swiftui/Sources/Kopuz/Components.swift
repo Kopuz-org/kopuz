@@ -253,7 +253,7 @@ struct TrackRow: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(playingNow ? fluent("device_change_pause") : fluent("play"))
+            .help(playingNow ? fluent("pause") : fluent("play"))
         } else if current {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
@@ -267,7 +267,7 @@ struct TrackRow: View {
         if let picking, !picking.selection.picked.isEmpty {
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(.tint)
-                .accessibilityLabel(selected ? fluent("radio_selected") : fluent("mac_not_selected"))
+                .accessibilityLabel(selected ? fluent("mac_selected") : fluent("mac_not_selected"))
         } else if numbered {
             if hovering || current || loading {
                 indicator(onCover: false)

@@ -305,7 +305,7 @@ struct PluginsSettings: View {
                 }
                 HStack(spacing: 8) {
                     Text(plugin.origin == .official ? fluent("plugin_official") : fluent("plugin_community"))
-                    if plugin.system { Text(fluent("theme_mode_system")) }
+                    if plugin.system { Text(fluent("plugin_system")) }
                     if !plugin.sandboxed { Text(fluent("mac_native")) }
                     if plugin.integration { Text(fluent("plugin_integration")) }
                 }

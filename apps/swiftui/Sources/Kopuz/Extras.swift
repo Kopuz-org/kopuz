@@ -267,7 +267,7 @@ struct AudioOutputMenu: View {
                 let name = route?.name ?? current?.name
                 outputRow(
                     id: "",
-                    title: name.map { fluent("mac_system_default_arg1", ["v1": "\($0)"]) } ?? Strings.label("sign_in_browser_auto", "System Default"),
+                    title: name.map { fluent("mac_system_default_arg1", ["v1": "\($0)"]) } ?? Strings.label("output_device_system_default", "System Default"),
                     symbol: route?.kind.symbol ?? current?.kind.symbol ?? "hifispeaker"
                 )
                 ForEach(outputs, id: \.id) { output in

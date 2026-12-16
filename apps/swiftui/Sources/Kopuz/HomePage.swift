@@ -730,7 +730,7 @@ private struct NowPlayingCard: View {
                 Image(systemName: daemon.playing ? "pause.fill" : "play.fill")
                     .frame(width: Self.labelHeight, height: Self.labelHeight)
             }
-            .accessibilityLabel(daemon.playing ? fluent("device_change_pause") : fluent("play"))
+            .accessibilityLabel(daemon.playing ? fluent("pause") : fluent("play"))
             .pageAction(prominent: true, circle: true)
             if !track.albumID.isEmpty {
                 Button { shell.openAlbum(of: track) } label: {
