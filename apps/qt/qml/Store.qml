@@ -95,15 +95,25 @@ Item {
             downloadStatuses = []
             return
         }
+        let stored = false
+        let statuses = false
+        function merge() {
+            if (mine === downloadRead && stored && statuses)
+                DownloadBatch.update(downloadStatuses)
+        }
         Api.call("GetDownloads", {}, reply => {
-            if (mine === downloadRead)
-                downloads = new Set(reply.keys || [])
-        }, () => {})
+            if (mine !== downloadRead) return
+            downloads = new Set(reply.keys || [])
+            stored = true
+            merge()
+        }, () => { stored = true; merge() })
         Api.call("GetDownloadStatuses", {}, reply => {
             if (mine !== downloadRead) return
-            downloadStatuses = reply.items || []
+            downloadStatuses = DownloadBatch.announced && !DownloadBatch.batchId ? [] : reply.items || []
             downloading = new Set(downloadStatuses.filter(item => item.state !== "DOWNLOAD_ITEM_FAILED").map(item => item.key))
-        }, () => {})
+            statuses = true
+            merge()
+        }, () => { statuses = true; merge() })
     }
     onCapabilitiesChanged: refreshDownloads()
     Timer {
@@ -263,8 +273,14 @@ Item {
             loadConfig()
         } else if (event.jobProgress) {
             const next = Object.assign({}, jobs)
-            if (event.jobProgress.kind === "JOB_KIND_DOWNLOAD" && !downloadRefresh.running)
-                downloadRefresh.start()
+            if (event.jobProgress.kind === "JOB_KIND_DOWNLOAD") {
+                if (DownloadBatch.batchId !== event.jobProgress.id) {
+                    DownloadBatch.begin(event.jobProgress.id)
+                    refreshDownloads()
+                } else if (!downloadRefresh.running) {
+                    downloadRefresh.start()
+                }
+            }
             next[event.jobProgress.id] = event.jobProgress
             jobs = next
         } else if (event.jobFinished) {
@@ -275,8 +291,13 @@ Item {
             rememberJob(job)
             releaseJob(job.id)
             jobFinished(job)
-            if (job.kind === "JOB_KIND_DOWNLOAD")
+            if (job.kind === "JOB_KIND_DOWNLOAD" && capabilities.downloads) {
+                downloadRefresh.stop()
+                DownloadBatch.begin(job.id)
+                DownloadBatch.finished = job
                 refreshDownloads()
+                return
+            }
             const kind = UiPrefs.jobKinds.find(item => item.id === job.kind)
             if (kind && (!job.automatic || !job.ok))
                 raise(job.error?.message || Api.t(job.ok ? "job_finished" : "job_failed", { job: kind.label }),
@@ -375,6 +396,10 @@ Item {
                 if (job.state === "JOB_STATE_RUNNING" || !job.state)
                     next[job.id] = job
             jobs = next
+            if (DownloadBatch.job) {
+                DownloadBatch.begin(DownloadBatch.job.id)
+                refreshDownloads()
+            }
             stopping = new Set([...stopping].filter(id => !!next[id]))
         }, () => {})
         Api.call("GetNetworkStatus", {}, reply => network = reply, () => {})
@@ -861,6 +886,9 @@ Item {
     property var songActions: new Map()
     property var removedHistory: new Set()
     onSourceIdChanged: {
+        ++downloadRead
+        DownloadBatch.clear()
+        downloads = new Set()
         marks = {}
         songActions = new Map()
         removedHistory = new Set()

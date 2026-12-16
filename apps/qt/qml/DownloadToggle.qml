@@ -11,12 +11,21 @@ IconButton {
     visible: !!Store.capabilities.downloads && keys.length > 0
     toggle: true
     checked: missing.length === 0
-    disabled: sending || busy
+    disabled: sending || busy || DownloadBatch.starting
     tip: Api.t(checked ? "remove_download" : "download_offline") + " · " + (keys.length - missing.length) + "/" + keys.length
-    icon: checked ? "check" : "download"
+    icon: sending || busy ? "" : checked ? "delete" : "download"
+    Loading {
+        anchors.centerIn: parent
+        visible: button.sending || button.busy
+        size: button.iconSize
+    }
     onClicked: {
         sending = true
-        let pending = checked ? keys.length : 1
+        if (!checked) {
+            DownloadBatch.start(missing, () => { if (button) button.sending = false })
+            return
+        }
+        let pending = keys.length
         const finish = error => {
             if (error)
                 Store.raise(error.message, "NOTICE_LEVEL_ERROR")
@@ -26,11 +35,7 @@ IconButton {
                     button.sending = false
             }
         }
-        if (checked) {
-            for (const key of keys)
-                Api.call("RemoveDownload", { key }, () => finish(), finish)
-        } else {
-            Api.call("StartDownloads", { keys: missing }, () => finish(), finish)
-        }
+        for (const key of keys)
+            Api.call("RemoveDownload", { key }, () => finish(), finish)
     }
 }

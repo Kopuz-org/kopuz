@@ -233,7 +233,7 @@ QtObject {
     }
 
     function download(tracks) {
-        Api.call("StartDownloads", { keys: tracks.map(track => track.key) }, () => Store.raise(tracks.length === 1 ? qsTr("Downloading %1").arg(tracks[0].title) : qsTr("Downloading %1 songs").arg(tracks.length)))
+        DownloadBatch.start([...new Set(tracks.map(track => track.key))])
     }
 
     function ripAudio(tracks) {
@@ -423,7 +423,7 @@ QtObject {
         const more = []
         more.push({ label: Store.capabilities.editTags ? qsTr("Edit Info…") : qsTr("Song Info"), icon: Store.capabilities.editTags ? "edit" : "info", action: () => nav.editRequested(track) })
         if (Store.capabilities.downloads) {
-            if (track.offline)
+            if (track.offline || Store.downloads.has(track.key))
                 more.push({ label: Api.t("remove_download"), icon: "delete", action: () => Api.call("RemoveDownload", { key: track.key }) })
             else
                 more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.download([track]) })
@@ -458,7 +458,7 @@ QtObject {
         const more = []
         if (Store.capabilities.downloads) {
             more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.albumTracks(album, tracks => nav.download(tracks)) })
-            more.push({ label: Api.t("remove_download"), icon: "remove", action: () => nav.albumTracks(album, tracks => tracks.filter(track => track.offline).forEach(track => Api.call("RemoveDownload", { key: track.key }))) })
+            more.push({ label: Api.t("remove_download"), icon: "remove", action: () => nav.albumTracks(album, tracks => tracks.filter(track => track.offline || Store.downloads.has(track.key)).forEach(track => Api.call("RemoveDownload", { key: track.key }))) })
         }
         if (Store.capabilities.ripAudio)
             more.push({ label: qsTr("Save Audio To…"), icon: "folder", action: () => nav.albumTracks(album, tracks => nav.ripAudio(tracks)) })
@@ -746,17 +746,7 @@ QtObject {
         })
     }
 
-    function downloadUrl() {
-        prompt({
-            title: qsTr("Download from a link"), icon: "download", placeholder: "https://", confirm: Api.t("downloader_download"), input: true,
-            done: url => Api.call("GetDownloadFormats", {}, reply => {
-                const formats = reply.formats || []
-                const first = formats.find(option => !option.unavailable) || formats[0]
-                const format = first ? first.value : ""
-                Api.call("DownloadUrl", { url: url, format: format }, () => Store.raise(qsTr("Download started")))
-            })
-        })
-    }
+    signal downloadUrl()
 
     function deleteTracks(tracks) {
         const one = tracks.length === 1

@@ -182,6 +182,24 @@ Item {
                     color: row.numbered ? Theme.primary : "white"
                 }
             }
+            Rectangle {
+                objectName: "offlineMark"
+                visible: !!row.track.offline || Store.downloads.has(row.track.key)
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: Theme.font.normal
+                height: width
+                radius: width / 2
+                color: Theme.primary
+                Accessible.role: Accessible.Indicator
+                Accessible.name: Api.t("offline_mark")
+                Icon {
+                    anchors.centerIn: parent
+                    name: "check"
+                    size: Theme.font.small
+                    color: Theme.m3onPrimary
+                }
+            }
             MouseArea {
                 id: playArea
                 anchors.fill: parent

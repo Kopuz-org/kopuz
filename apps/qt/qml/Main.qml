@@ -861,6 +861,7 @@ ApplicationWindow {
     Palette { id: commandPalette }
     ShortcutsSheet { id: shortcutsSheet }
     UploadDialog { id: uploader }
+    DownloadDialog { id: urlDownload }
     PlaylistDetailsDialog { id: playlistDetails }
     Shortcut {
         sequence: StandardKey.SelectAll
@@ -872,6 +873,7 @@ ApplicationWindow {
         target: Nav
         function onPaletteRequested(query) { commandPalette.show(query) }
         function onShortcutsRequested() { shortcutsSheet.open() }
+        function onDownloadUrl() { urlDownload.show() }
         function onUploadRequested() { uploader.start() }
         function onDetailsRequested(playlist) { playlistDetails.start(playlist) }
         function onStageRequested() { stage.toggle() }

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
@@ -12,11 +13,14 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 20
 
+    // Keep editors and their focus alive while a value changes.
+    readonly property string visibleKeys: JSON.stringify(fields.filter(field => Api.formVisible(field, answers)).map(field => field.key))
     readonly property var sections: {
+        const visible = new Set(JSON.parse(visibleKeys))
         const order = []
         const grouped = {}
         for (const field of form.fields) {
-            if (!Api.formVisible(field, form.answers))
+            if (!visible.has(field.key))
                 continue
             const title = field.section ? Api.text(field.section) : ""
             if (!grouped[title]) {
