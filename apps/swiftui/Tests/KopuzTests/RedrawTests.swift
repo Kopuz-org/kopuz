@@ -334,6 +334,15 @@ struct RedrawTests {
             let updated = try #require(item.view)
             #expect(picker(in: updated) === control)
         }
+
+        for visible in [false, true] {
+            shell.inspector = visible
+            try await Task.sleep(for: .milliseconds(50))
+            root.layoutSubtreeIfNeeded()
+            #expect(toolbar.items.first === item)
+            let updated = try #require(item.view)
+            #expect(picker(in: updated) === control)
+        }
     }
 
     @Test @MainActor func sidebarDisclosurePersists() {

@@ -229,7 +229,7 @@ struct InspectorColumn: View {
             .toolbar {
                 if !shell.fullPlayer {
                     ToolbarItemGroup(placement: .primaryAction) {
-                        if shell.inspector { InspectorSwitcher() }
+                        InspectorMode()
                         InspectorToggle()
                     }
                     if #available(macOS 26, *) {
@@ -484,7 +484,20 @@ struct SearchButton: View {
     }
 }
 
-/// The inspector contributes its toolbar even when closed.
+/// The inspector contributes its toolbar even while closed. Removing a toolbar item
+/// makes AppKit retile the whole window toolbar when the split animation starts.
+private struct InspectorMode: View {
+    var body: some View {
+        let presented = Shell.shared.inspector
+        InspectorSwitcher()
+            .fixedSize()
+            .frame(width: presented ? nil : 0)
+            .opacity(presented ? 1 : 0)
+            .accessibilityHidden(!presented)
+            .allowsHitTesting(presented)
+    }
+}
+
 private struct InspectorToggle: View {
     var body: some View {
         let shell = Shell.shared
