@@ -155,6 +155,22 @@ internal sealed class SchemaForm
                 _fields.Add((spec, row, () => (choice.SelectedItem as Choice<string>)?.Value ?? spec.Value));
                 choice.SelectionChanged += (_, _) => RefreshVisibility();
                 break;
+            case FieldKindTag.Choice:
+                // A custom choice keeps its options and also takes a typed value (a storefront code, say).
+                var known = spec.Kind!.Options.Where(option => option.Unavailable is null || option.Value == spec.Value)
+                    .Select(option => new Choice<string>(WireText.Render(option.Label, option.Value), option.Value)).ToArray();
+                var editable = new ComboBox { Header = label, ItemsSource = known, IsEditable = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+                row.Children.Add(editable);
+                if (known.FirstOrDefault(item => item.Value == spec.Value) is { } current) editable.SelectedItem = current;
+                else editable.Text = spec.Value;
+                _fields.Add((spec, row, () =>
+                {
+                    var typed = editable.Text.Trim();
+                    // Picking an option shows its label in the box; send the option's value for it.
+                    return known.FirstOrDefault(item => item.ToString() == typed || item.Value == typed)?.Value ?? typed;
+                }));
+                editable.SelectionChanged += (_, _) => RefreshVisibility();
+                break;
             default:
                 var directories = kind == FieldKindTag.Directories;
                 var text = new TextBox

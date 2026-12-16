@@ -616,15 +616,16 @@ public sealed partial class MainWindow : Window
     {
         if (!Daemon.Connected)
         {
-            ActivityBadge.Visibility = Visibility.Collapsed;
+            ActivityBadge.Visibility = KopuzActivityBadge.Visibility = Visibility.Collapsed;
             return;
         }
         try
         {
             var jobs = await Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: Lifetime);
             var running = jobs.Jobs.Count(job => job.State == JobState.Running);
-            ActivityBadge.Visibility = running > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ActivityBadge.Value = running;
+            // The Kopuz look shows its own badge, so both follow the count.
+            ActivityBadge.Visibility = KopuzActivityBadge.Visibility = running > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ActivityBadge.Value = KopuzActivityBadge.Value = running;
         }
         catch (RpcException)
         {
@@ -726,6 +727,8 @@ public sealed partial class MainWindow : Window
         if (args.DidSizeChange) UpdateDragRegions();
         if (!args.DidPresenterChange) return;
         var mini = sender.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
+        // The palette sits above everything and would cover the mini player's controls.
+        if (mini) _palette?.Close();
         MiniPlayer.Visibility = mini ? Visibility.Visible : Visibility.Collapsed;
         Nav.Visibility = Player.Visibility = AppTitleBar.Visibility = mini ? Visibility.Collapsed : Visibility.Visible;
         if (mini) SetTitleBar(MiniDrag);
@@ -783,6 +786,10 @@ public sealed partial class MainWindow : Window
             if (!request.IsCancellationRequested) sender.ItemsSource = hits.Count > 0 ? hits : null;
         }
         catch (OperationCanceledException)
+        {
+        }
+        // gRPC reports a cancelled call as an RpcException, which must not escape this async void handler.
+        catch (RpcException) when (request.IsCancellationRequested)
         {
         }
         finally

@@ -114,8 +114,12 @@ public sealed partial class PlayerBar : UserControl
         ToolTipService.SetToolTip(DevicesButton, label);
     }
 
+    /// <summary>Counts menu openings; an answer for an earlier opening, maybe for another source, is dropped.</summary>
+    private int _devicesOpening;
+
     private async void OnDevicesOpening(object? sender, object args)
     {
+        var opening = ++_devicesOpening;
         DevicesMenu.Items.Clear();
         if (!Session.Daemon.Connected) return;
         var loading = new MenuFlyoutItem { Text = "Loading audio outputs…", IsEnabled = false };
@@ -136,6 +140,7 @@ public sealed partial class PlayerBar : UserControl
                 try { external = await externalTask; }
                 catch (Grpc.Core.RpcException) { }
             }
+            if (opening != _devicesOpening) return;
 
             DevicesMenu.Items.Clear();
             var activeRoute = Session.Daemon.State?.Output;
@@ -188,7 +193,7 @@ public sealed partial class PlayerBar : UserControl
         }
         catch (Grpc.Core.RpcException error)
         {
-            loading.Text = error.Status.Detail;
+            if (opening == _devicesOpening) loading.Text = error.Status.Detail;
         }
     }
 

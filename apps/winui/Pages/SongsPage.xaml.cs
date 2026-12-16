@@ -72,6 +72,7 @@ public sealed partial class SongsPage : KopuzPage
             return (items, offset + (uint)items.Count < page.Total);
         }, token);
         _feed = feed;
+        Own(feed);
         set = Track(new TrackSet(TrackColumns.Library, () => new QueueContext { Filter = filter }, feed));
         _set = set;
         feed.PageLoaded += () =>

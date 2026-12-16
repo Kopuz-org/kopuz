@@ -149,6 +149,9 @@ public sealed partial class DetailPage : KopuzPage
         _loadMore = null;
         _menu = null;
         _playlist = null;
+        // A load that ends early (a deleted playlist) must not leave the previous one's commands working.
+        _set = null;
+        _context = null;
         List.CanReorderItems = List.AllowDrop = false;
     }
 
@@ -251,6 +254,7 @@ public sealed partial class DetailPage : KopuzPage
                     Query = new AlbumQuery { ArtistKey = artistKey, Sort = { new AlbumOrder { Field = AlbumOrderField.Year, Descending = true } } },
                     Page = new Page { Limit = 24 },
                 }, cancellationToken: token);
+                if (token.IsCancellationRequested) return;
                 var others = more.Albums.Where(other => other.Id != target.Id).Select(Tiles.Album).ToList();
                 if (others.Count > 0) Shelves.Children.Add(new Shelf($"More by {artist}", others));
             }
@@ -268,6 +272,7 @@ public sealed partial class DetailPage : KopuzPage
         if (playlist is null)
         {
             var catalog = await Session.Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: token);
+            token.ThrowIfCancellationRequested();
             playlist = catalog.Playlists.FirstOrDefault(entry => entry.Id == target.Id);
         }
         if (playlist is null)
@@ -278,8 +283,7 @@ public sealed partial class DetailPage : KopuzPage
             return;
         }
         _playlist = playlist;
-        if (Session.Capabilities.Sync && Refreshed.Add(playlist.Id))
-            _ = Session.Daemon.Api.RefreshPlaylistAsync(new PlaylistId { Id = playlist.Id }, cancellationToken: token).ResponseAsync.ContinueWith(_ => { }, TaskScheduler.Default);
+        if (Session.Capabilities.Sync && !Refreshed.Contains(playlist.Id)) _ = RefreshOnceAsync(playlist.Id, token);
         var keys = playlist.TrackKeys.ToArray();
         _context = () => new QueueContext { Playlist = new QueueContext.Types.Id { Id_ = playlist.Id } };
         var editable = Session.CanEditPlaylists;
@@ -290,7 +294,7 @@ public sealed partial class DetailPage : KopuzPage
             {
                 if (item.PlaylistIndex is not uint index) return;
                 Actions.Separate(menu);
-                Actions.Add(menu, "Remove from this playlist", "", () => _ = EditPlaylistAsync(playlist, keys, index, null));
+                Actions.Add(menu, "Remove from this playlist", "", () => _ = EditPlaylistAsync(playlist, keys, [], index));
             } : null,
         };
         ShowTracks(set);
@@ -309,13 +313,15 @@ public sealed partial class DetailPage : KopuzPage
                 set.Add(track, positions.TryGetValue(track.Key, out var at) && at.TryDequeue(out var index) ? index : null);
             loaded += request.Keys.Count;
             MoreRowsButton.Visibility = loaded < keys.Length ? Visibility.Visible : Visibility.Collapsed;
+            // Rows stand for playlist positions only once every entry is loaded and resolved; an entry that no
+            // longer resolves would shift each drop onto the wrong stored position.
+            List.CanReorderItems = List.AllowDrop = reorder && loaded >= keys.Length && set.Items.Count == keys.Length;
         }
         await LoadPage();
         _loadMore = LoadPage;
         ShowHero("Playlist", playlist.Name, null, null,
             Format.Join(Format.Count(keys.Length, "song"), loaded >= keys.Length ? Length(set.Items.Select(item => item.Track)) : null),
             Art.For(playlist) ?? Art.For(set.Items.FirstOrDefault()?.Track), "");
-        List.CanReorderItems = List.AllowDrop = reorder && loaded >= keys.Length;
         _menu = menu =>
         {
             var tiles = new MenuFlyout();
@@ -325,13 +331,40 @@ public sealed partial class DetailPage : KopuzPage
                 tiles.Items.Remove(item);
                 menu.Items.Add(item);
             }
-            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray());
+            // Page-level downloads cover the whole playlist, not just the rows loaded so far.
+            AddDownloads(menu, set.Items.Select(item => item.Track).ToArray(), loaded >= keys.Length ? null : () => AllTracksAsync(keys));
             if (Session.CanEditPlaylists)
                 Actions.Add(menu, "Change cover…", "\uE91B", () => _ = Actions.UploadArtworkAsync(new ArtworkTarget { Playlist = playlist.Id }));
         };
     }
 
-    private async Task EditPlaylistAsync(PlaylistInfo playlist, string[] keys, uint index, uint? destination)
+    private static async Task RefreshOnceAsync(string id, CancellationToken token)
+    {
+        try
+        {
+            await Session.Daemon.Api.RefreshPlaylistAsync(new PlaylistId { Id = id }, cancellationToken: token);
+            // Only a refresh that worked is remembered; a failed one is tried again next visit.
+            Refreshed.Add(id);
+        }
+        catch (RpcException)
+        {
+        }
+    }
+
+    private static async Task<TrackInfo[]> AllTracksAsync(string[] keys)
+    {
+        var tracks = new List<TrackInfo>();
+        foreach (var chunk in keys.Chunk((int)PageSize))
+        {
+            var request = new TracksByKeysRequest();
+            request.Keys.AddRange(chunk);
+            tracks.AddRange((await Session.Daemon.Api.GetTracksByKeysAsync(request, cancellationToken: Session.Lifetime)).Items);
+        }
+        return tracks.ToArray();
+    }
+
+    /// <summary>Applies <paramref name="moves"/> (from, to) in order, or removes <paramref name="remove"/>, if the stored order is still <paramref name="keys"/>.</summary>
+    private async Task EditPlaylistAsync(PlaylistInfo playlist, string[] keys, IReadOnlyList<(uint From, uint To)> moves, uint? remove = null)
     {
         try
         {
@@ -343,10 +376,10 @@ public sealed partial class DetailPage : KopuzPage
                 await Session.RefreshPlaylistsAsync();
                 return;
             }
-            if (destination is uint to)
-                await Session.Daemon.Api.ReorderPlaylistAsync(new ReorderPlaylistRequest { Id = playlist.Id, From = index, To = to },
+            foreach (var (from, to) in moves)
+                await Session.Daemon.Api.ReorderPlaylistAsync(new ReorderPlaylistRequest { Id = playlist.Id, From = from, To = to },
                     cancellationToken: Session.Lifetime);
-            else
+            if (remove is uint index)
                 await Session.Daemon.Api.RemovePlaylistTrackAsync(new RemovePlaylistTrackRequest { Id = playlist.Id, Index = index },
                     cancellationToken: Session.Lifetime);
             await Session.RefreshPlaylistsAsync();
@@ -358,12 +391,24 @@ public sealed partial class DetailPage : KopuzPage
         }
     }
 
+    /// <summary>An extended selection drags several rows at once, so the whole new order is sent, one move per row out of place.</summary>
     private void OnDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
     {
-        if (_playlist is null || _set is null || args.Items.FirstOrDefault() is not TrackItem item || item.PlaylistIndex is not uint from) return;
-        var to = _set.Items.IndexOf(item);
-        if (to < 0 || to == from) return;
-        _ = EditPlaylistAsync(_playlist, _playlist.TrackKeys.ToArray(), from, (uint)to);
+        if (_playlist is null || _set is null || !List.CanReorderItems) return;
+        var wanted = _set.Items.Select(row => row.PlaylistIndex).ToList();
+        if (wanted.Any(index => index is null)) return;
+        var order = wanted.Select(index => index!.Value).Order().ToList();
+        var moves = new List<(uint, uint)>();
+        for (var slot = 0; slot < wanted.Count; slot++)
+        {
+            var at = order.IndexOf(wanted[slot]!.Value);
+            if (at == slot) continue;
+            moves.Add(((uint)at, (uint)slot));
+            var moved = order[at];
+            order.RemoveAt(at);
+            order.Insert(slot, moved);
+        }
+        if (moves.Count > 0) _ = EditPlaylistAsync(_playlist, _playlist.TrackKeys.ToArray(), moves);
     }
 
     // ---- Genre ----
@@ -424,6 +469,8 @@ public sealed partial class DetailPage : KopuzPage
             {
                 Kind = target.Kind, Id = target.Id, Continuation = _continuation,
             }, cancellationToken: token);
+            // A reload replaced this page while the request was out.
+            if (token.IsCancellationRequested) return;
             foreach (var track in next.Tracks) set.Add(track);
             AddShelves(next.Shelves);
             _continuation = next.HasContinuation && next.Continuation.Length > 0 && next.Continuation != _continuation ? next.Continuation : null;
@@ -442,14 +489,20 @@ public sealed partial class DetailPage : KopuzPage
         PlayButton.IsEnabled = set.Items.Count > 0 || target.Kind is CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist;
     }
 
-    private static void AddDownloads(MenuFlyout menu, TrackInfo[] tracks)
+    /// <summary><paramref name="all"/>, when given, fetches the rows not loaded yet, so both actions cover everything.</summary>
+    private static void AddDownloads(MenuFlyout menu, TrackInfo[] tracks, Func<Task<TrackInfo[]>>? all = null)
     {
         if (!Session.Capabilities.Downloads || tracks.Length == 0) return;
         Actions.Separate(menu);
-        if (tracks.Any(track => !track.Offline))
-            Actions.Add(menu, "Download all", "\uE896", () => _ = Actions.DownloadAsync(tracks));
-        if (tracks.Any(track => track.Offline))
-            Actions.Add(menu, "Remove downloads", "\uE74D", () => _ = Actions.RemoveDownloadsAsync(tracks));
+        async Task Run(Func<TrackInfo[], Task> action)
+        {
+            try { await action(all is null ? tracks : await all()); }
+            catch (RpcException error) { Session.Error(error); }
+        }
+        if (all is not null || tracks.Any(track => !track.Offline))
+            Actions.Add(menu, "Download all", "\uE896", () => _ = Run(Actions.DownloadAsync));
+        if (all is not null || tracks.Any(track => track.Offline))
+            Actions.Add(menu, "Remove downloads", "\uE74D", () => _ = Run(Actions.RemoveDownloadsAsync));
     }
 
     private void AddShelves(IEnumerable<CatalogShelf> shelves)
@@ -475,17 +528,41 @@ public sealed partial class DetailPage : KopuzPage
         _set?.Play(0, shuffle);
     }
 
-    private void OnQueue(object sender, RoutedEventArgs args)
+    private async void OnQueue(object sender, RoutedEventArgs args)
     {
+        if (!await LoadAllCatalogAsync()) return;
         _set?.Enqueue(QueueMode.Append);
         Session.Notify($"Added {TitleText.Text} to the queue");
+    }
+
+    /// <summary>A source's paged album or playlist is queued whole, as Play does, so its later pages are read first.</summary>
+    private async Task<bool> LoadAllCatalogAsync()
+    {
+        if (Target is not Detail.Catalog { Kind: CatalogItemKind.CatalogItemAlbum or CatalogItemKind.CatalogItemPlaylist }) return true;
+        try
+        {
+            for (var page = 0; page < 50 && _continuation is not null && _loadMore is { } more; page++) await more();
+            return true;
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private void OnMore(object sender, RoutedEventArgs args)
     {
         var menu = new MenuFlyout();
         if (_set is not null)
-            Actions.Add(menu, "Play next", "", () => _set.Enqueue(QueueMode.PlayNext));
+            Actions.Add(menu, "Play next", "", async () =>
+            {
+                if (await LoadAllCatalogAsync()) _set?.Enqueue(QueueMode.PlayNext);
+            });
         _menu?.Invoke(menu);
         Actions.Show(menu, MoreButton);
     }

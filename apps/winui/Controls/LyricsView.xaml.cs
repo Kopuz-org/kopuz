@@ -24,12 +24,14 @@ public sealed partial class LyricsView : UserControl
         Loaded += (_, _) =>
         {
             Session.Daemon.TrackChanged += OnTrackChanged;
+            Session.Daemon.PropertyChanged += OnDaemonChanged;
             _clock.Start();
             OnTrackChanged();
         };
         Unloaded += (_, _) =>
         {
             Session.Daemon.TrackChanged -= OnTrackChanged;
+            Session.Daemon.PropertyChanged -= OnDaemonChanged;
             _clock.Stop();
             _load?.Cancel();
             _key = null;
@@ -52,6 +54,12 @@ public sealed partial class LyricsView : UserControl
     }
 
     private bool _active;
+
+    // On reconnect the track can arrive before Connected does, and the same track raises no TrackChanged again.
+    private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(Daemon.Connected)) OnTrackChanged();
+    }
 
     private void OnTrackChanged()
     {
@@ -142,7 +150,8 @@ public sealed partial class LyricsView : UserControl
             if (next is not null && next.StartMs >= line.EndMs + 5000)
                 items.Add(new LyricItem(new LyricLine { StartMs = line.EndMs, Text = "" }, LineSize, false, next.StartMs));
         }
-        return items;
+        // Gaps land after background lines that start inside them; Follow needs the items in time order.
+        return items.OrderBy(item => item.Line.StartMs).ToList();
     }
 
     private void Follow()

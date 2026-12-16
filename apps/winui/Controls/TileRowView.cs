@@ -42,6 +42,8 @@ public sealed class TileRowView : Grid
         _play.GotFocus += (_, _) => { _focused = true; _play.Opacity = 1; };
         _play.LostFocus += (_, _) => { _focused = false; _play.Opacity = _hover ? 1 : 0; };
         DataContextChanged += (_, _) => Apply();
+        Loaded += (_, _) => global::Kopuz.Theme.Changed += Apply;
+        Unloaded += (_, _) => global::Kopuz.Theme.Changed -= Apply;
         ContextRequested += OnContextRequested;
     }
 

@@ -51,7 +51,7 @@ public sealed class TrackItem : Observable
     /// <summary>Where this row sits in a playlist, for remove and reorder.</summary>
     internal uint? PlaylistIndex { get; init; }
     /// <summary>Where this row sits in the queue's play order, for jump, move and remove.</summary>
-    internal uint? QueuePosition { get; init; }
+    internal uint? QueuePosition { get; set; }
     internal string? Trailing { get; init; }
 
     public string Title => Track.Title;

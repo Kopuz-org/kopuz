@@ -14,6 +14,7 @@ public class KopuzPage : Page
     private CancellationTokenSource? _visit;
     private CancellationTokenSource? _load;
     private readonly List<TrackSet> _sets = [];
+    private readonly List<IResumableFeed> _feeds = [];
     private long _loaded = -1;
     private bool _styled;
 
@@ -62,6 +63,10 @@ public class KopuzPage : Page
         Session.Daemon.PropertyChanged += OnDaemonChanged;
         if (revisit && NavigationCacheMode != NavigationCacheMode.Disabled && _loaded == Session.LibraryGeneration)
         {
+            // The kept feeds' token died with the last visit; give them this visit's so they can page on.
+            var resumed = CancellationTokenSource.CreateLinkedTokenSource(_visit.Token);
+            _load = resumed;
+            foreach (var feed in _feeds) feed.Resume(resumed.Token);
             RefreshRows();
             return;
         }
@@ -84,8 +89,13 @@ public class KopuzPage : Page
 
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(Daemon.Connected) && !Session.Daemon.Connected) ShowDisconnected();
+        if (args.PropertyName != nameof(Daemon.Connected)) return;
+        if (!Session.Daemon.Connected) ShowDisconnected();
+        else if (ReloadsOnReconnect) Reload();
     }
+
+    /// <summary>A page that ignores library refreshes still reloads when the daemon comes back.</summary>
+    protected virtual bool ReloadsOnReconnect => false;
 
     private void OnLibraryChanged()
     {
@@ -112,6 +122,8 @@ public class KopuzPage : Page
     protected void Reload()
     {
         DropLoad();
+        // What shows is being replaced; until the new load finishes, a revisit must load again rather than keep it.
+        _loaded = -1;
         if (!Session.Daemon.Connected)
         {
             ShowDisconnected();
@@ -128,6 +140,7 @@ public class KopuzPage : Page
         try
         {
             _sets.Clear();
+            _feeds.Clear();
             var generation = Session.LibraryGeneration;
             await LoadAsync(load.Token);
             if (!load.IsCancellationRequested) _loaded = generation;
@@ -156,6 +169,9 @@ public class KopuzPage : Page
     }
 
     protected virtual void ShowError(RpcException error) => Session.Error(error);
+
+    /// <summary>A paged feed this page keeps, resumed on a cached revisit.</summary>
+    internal void Own(IResumableFeed feed) => _feeds.Add(feed);
 
     /// <summary>Rows in this set get their playing and favorite marks updated while the page shows.</summary>
     protected TrackSet Track(TrackSet set)

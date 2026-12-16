@@ -62,12 +62,23 @@ VIAddVersionKey "CompanyName" "temidaradev"
 VIAddVersionKey "LegalCopyright" "temidaradev"
 
 ; A running copy holds its files open, so close this install's app and daemon first. Only processes started from
-; this folder are stopped; the main Kopuz app and its kopuzd elsewhere are left alone.
+; this folder are stopped; the main Kopuz app and its kopuzd elsewhere are left alone. The folder reaches PowerShell
+; through the environment, not its source, so a path with a quote in it cannot break the command.
 !macro StopRunning
-  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR'; Get-Process Kopuz, kopuzd -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, 'OrdinalIgnoreCase') } | Stop-Process -Force"`
+  System::Call 'Kernel32::SetEnvironmentVariable(t "KOPUZ_INSTDIR", t "$INSTDIR") i'
+  retry_stop:
+  nsExec::Exec `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$$d = [IO.Path]::GetFullPath($$env:KOPUZ_INSTDIR).TrimEnd('\') + '\'; Get-Process Kopuz, kopuzd -ErrorAction SilentlyContinue | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, 'OrdinalIgnoreCase') } | Stop-Process -Force -ErrorAction Stop"`
   Pop $0
+  ${If} $0 != 0
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still running and could not be closed. Close it, then retry." IDRETRY retry_stop
+    Abort
+  ${EndIf}
   Sleep 500
 !macroend
+
+; Uninstall removes exactly what install put down, listed from the published folder when this script compiles.
+!tempfile UNINSTALL_LIST
+!system 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\installer-files.ps1" -Publish "${PUBLISH}" -Out "${UNINSTALL_LIST}"' = 0
 
 Function .onInit
   ${IfNot} ${RunningX64}
@@ -101,6 +112,6 @@ Section "Uninstall"
   !insertmacro StopRunning
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
-  RMDir /r "$INSTDIR"
+  !include "${UNINSTALL_LIST}"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

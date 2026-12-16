@@ -174,6 +174,7 @@ public class GridPage : KopuzPage
     protected void ShowFeed(Feed<Tile> feed, string one, Func<UIElement> empty)
     {
         _state.Content = LoadingView();
+        Own(feed);
         Cards.ItemsSource = feed;
         feed.PageLoaded += () =>
         {

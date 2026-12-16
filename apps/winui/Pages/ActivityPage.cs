@@ -140,7 +140,9 @@ public sealed partial class ActivityPage : KopuzPage
             cancel.Click += async (_, _) =>
             {
                 cancel.IsEnabled = false;
-                await Session.Try(token => Session.Daemon.Api.CancelJobAsync(new JobId { Id = job.Id }, cancellationToken: token).ResponseAsync);
+                // A Stop that did not reach the daemon leaves the job running, so it stays available.
+                if (!await Session.Try(token => Session.Daemon.Api.CancelJobAsync(new JobId { Id = job.Id }, cancellationToken: token).ResponseAsync))
+                    cancel.IsEnabled = true;
             };
             Grid.SetColumn(cancel, 2);
             grid.Children.Add(cancel);
@@ -155,11 +157,16 @@ public sealed partial class ActivityPage : KopuzPage
         var downloads = await Session.Daemon.Api.GetDownloadsAsync(new GetDownloadsRequest(), cancellationToken: token);
         if (downloads.Keys.Count == 0)
             return Message("", "No downloads", "Choose Download from a song's menu to keep it for offline listening.");
-        var request = new TracksByKeysRequest();
-        request.Keys.AddRange(downloads.Keys.Take(500));
-        var tracks = await Session.Daemon.Api.GetTracksByKeysAsync(request, cancellationToken: token);
+        // Every download is listed, read a page of keys at a time.
         var set = Track(new TrackSet(TrackColumns.Library));
-        foreach (var track in tracks.Items) set.Add(track);
+        foreach (var chunk in downloads.Keys.Chunk(500))
+        {
+            var request = new TracksByKeysRequest();
+            request.Keys.AddRange(chunk);
+            var tracks = await Session.Daemon.Api.GetTracksByKeysAsync(request, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            foreach (var track in tracks.Items) set.Add(track);
+        }
         return TrackList(set, $"{Format.Count(downloads.Keys.Count, "song")} kept for offline listening");
     }
 

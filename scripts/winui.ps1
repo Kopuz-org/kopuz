@@ -12,6 +12,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 dotnet build (Join-Path $root 'apps/winui/Kopuz.WinUI.csproj') -c $Configuration "-p:Platform=$Platform"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# A debug daemon keeps its own kopuz-debug.db, so this never touches the real library.
+# A debug daemon keeps its own kopuz-debug.db and its own pipe, so this never touches the real library or daemon.
 $env:KOPUZD = Join-Path $target 'debug/kopuzd.exe'
+$env:KOPUZ_SOCKET = "kopuzd-dev-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
 & (Join-Path $root "apps/winui/bin/$Platform/$Configuration/net8.0-windows10.0.19041.0/Kopuz.exe")

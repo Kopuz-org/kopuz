@@ -20,6 +20,8 @@ public sealed partial class SettingsPage : KopuzPage
 
     protected override bool ReloadsOnLibrary => false;
 
+    protected override bool ReloadsOnReconnect => true;
+
     protected override void ShowDisconnected()
     {
         _body.Children.Clear();
@@ -102,7 +104,7 @@ public sealed partial class SettingsPage : KopuzPage
         var note = description;
         if (key is { } setting && _view?.Locks.FirstOrDefault(entry => entry.Key == setting) is { } locked)
         {
-            if (control is Control input) input.IsEnabled = false;
+            if (control is not null) Lock(control);
             var by = locked.ByCase switch
             {
                 SettingLock.ByOneofCase.ManagedFile => locked.ManagedFile,
@@ -132,32 +134,82 @@ public sealed partial class SettingsPage : KopuzPage
         return card;
     }
 
-    private void Apply(ConfigEdit edit)
+    /// <summary>A managed setting's editors are all disabled, however deep a card nests them.</summary>
+    private static void Lock(DependencyObject element)
     {
-        _ = ApplyAsync();
-        async Task ApplyAsync()
+        switch (element)
         {
+            case Control control:
+                control.IsEnabled = false;
+                break;
+            case Panel panel:
+                foreach (var child in panel.Children) Lock(child);
+                break;
+            case Border { Child: { } child }:
+                Lock(child);
+                break;
+        }
+    }
+
+    private bool Locked(SettingKey key) => _view?.Locks.Any(entry => entry.Key == key) == true;
+
+    /// <summary>Sends one edit; a null edit is one the control's own handler already sent.</summary>
+    private void Apply(ConfigEdit? edit)
+    {
+        if (edit is not null) _ = ApplyAsync(edit);
+    }
+
+    /// <summary>True only when the daemon applied the edit; a refusal (a managed setting) is a successful RPC.</summary>
+    private static async Task<bool> ApplyAsync(ConfigEdit edit)
+    {
+        try
+        {
+            var report = await Session.Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: Session.Lifetime);
+            var refused = report.Outcomes.FirstOrDefault(outcome => outcome.OutcomeCase != EditOutcome.OutcomeOneofCase.Applied);
+            if (refused is null) return true;
+            Session.Notify(refused.Invalid?.Reason ?? "That setting is managed elsewhere and can't change here.", InfoBarSeverity.Warning);
+            return false;
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+            return false;
+        }
+    }
+
+    // ReplayGain is one message behind four controls; each edit builds on the last one the daemon accepted, in turn,
+    // so changing one control never reverts another.
+    private ReplayGainSettings _gain = new();
+    private readonly SemaphoreSlim _gainSaves = new(1, 1);
+
+    private ConfigEdit? Gain(Action<ReplayGainSettings> change)
+    {
+        _ = SaveGainAsync();
+        return null;
+        async Task SaveGainAsync()
+        {
+            await _gainSaves.WaitAsync();
             try
             {
-                var report = await Session.Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: Session.Lifetime);
-                var refused = report.Outcomes.FirstOrDefault(outcome => outcome.OutcomeCase != EditOutcome.OutcomeOneofCase.Applied);
-                if (refused is not null) Session.Notify(refused.Invalid?.Reason ?? "That setting is managed elsewhere and can't change here.", InfoBarSeverity.Warning);
+                var updated = _gain.Clone();
+                change(updated);
+                if (await ApplyAsync(new ConfigEdit { ReplayGain = updated })) _gain = updated;
             }
-            catch (RpcException error)
+            finally
             {
-                Session.Error(error);
+                _gainSaves.Release();
             }
         }
     }
 
-    private ToggleSwitch Toggle(bool value, Func<bool, ConfigEdit> edit)
+    private ToggleSwitch Toggle(bool value, Func<bool, ConfigEdit?> edit)
     {
         var toggle = new ToggleSwitch { IsOn = value, OnContent = "On", OffContent = "Off", MinWidth = 0 };
         toggle.Toggled += (_, _) => Apply(edit(toggle.IsOn));
         return toggle;
     }
 
-    private ComboBox Picker<T>(T value, IEnumerable<Choice<T>> options, Func<T, ConfigEdit> edit)
+    private ComboBox Picker<T>(T value, IEnumerable<Choice<T>> options, Func<T, ConfigEdit?> edit)
     {
         var choices = options.ToArray();
         var box = new ComboBox { ItemsSource = choices, MinWidth = 220 };
@@ -283,15 +335,10 @@ public sealed partial class SettingsPage : KopuzPage
              new("Right only", ChannelMode.RightOnly), new("Swap left and right", ChannelMode.SwapLeftRight)],
             value => new ConfigEdit { ChannelMode = value }), SettingKey.ChannelMode);
 
-        var gain = config.ReplayGain ?? new ReplayGainSettings();
-        Card("", "Volume leveling (ReplayGain)", "Evens out loudness between songs.", Picker(gain.Mode,
+        _gain = config.ReplayGain?.Clone() ?? new ReplayGainSettings();
+        Card("", "Volume leveling (ReplayGain)", "Evens out loudness between songs.", Picker(_gain.Mode,
             [new("Off", ReplayGainMode.Off), new("By song", ReplayGainMode.Track), new("By album", ReplayGainMode.Album), new("Automatic", ReplayGainMode.Auto)],
-            value =>
-            {
-                var updated = gain.Clone();
-                updated.Mode = value;
-                return new ConfigEdit { ReplayGain = updated };
-            }), SettingKey.ReplayGain);
+            value => Gain(settings => settings.Mode = value)), SettingKey.ReplayGain);
 
         var crossfade = new Slider { Minimum = 0, Maximum = 12, StepFrequency = 1, Value = config.CrossfadeSeconds, Width = 200, TickFrequency = 1 };
         var crossfadeLabel = new TextBlock { Text = $"{config.CrossfadeSeconds} s", VerticalAlignment = VerticalAlignment.Center, MinWidth = 32 };
@@ -365,7 +412,7 @@ public sealed partial class SettingsPage : KopuzPage
     }
 
     /// <summary>A slider that sends its value a moment after the last move.</summary>
-    private StackPanel Slide(double min, double max, double step, double value, Func<double, string> label, Func<double, ConfigEdit> edit, double width = 200)
+    private StackPanel Slide(double min, double max, double step, double value, Func<double, string> label, Func<double, ConfigEdit?> edit, double width = 200)
     {
         var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = value, Width = width };
         var text = new TextBlock { Text = label(value), VerticalAlignment = VerticalAlignment.Center, MinWidth = 52, TextAlignment = TextAlignment.Right };
@@ -402,14 +449,14 @@ public sealed partial class SettingsPage : KopuzPage
         var choose = new Button { Content = "Choose…" };
         choose.Click += async (_, _) =>
         {
-            if (await Dialogs.PickImageAsync() is { } file) Apply(new ConfigEdit { CustomBackgroundPath = file.Path });
-            Reload();
+            // Reload once the daemon has the new path; a cancelled pick leaves the page alone.
+            if (await Dialogs.PickImageAsync() is not { } file) return;
+            if (await ApplyAsync(new ConfigEdit { CustomBackgroundPath = file.Path })) Reload();
         };
         var remove = new Button { Content = "Remove", IsEnabled = config.CustomBackgroundPath.Length > 0 };
-        remove.Click += (_, _) =>
+        remove.Click += async (_, _) =>
         {
-            Apply(new ConfigEdit { CustomBackgroundPath = "" });
-            Reload();
+            if (await ApplyAsync(new ConfigEdit { CustomBackgroundPath = "" })) Reload();
         };
         Card("", "Custom background image", "Shown behind the full-screen player instead of the cover.",
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { path, choose, remove } }, SettingKey.CustomBackgroundPath);
@@ -432,14 +479,7 @@ public sealed partial class SettingsPage : KopuzPage
         if (capabilities.WatchHistory)
             Card("", "Pause watch history", "Stop the source recording what you play.",
                 Toggle(config.PauseWatchHistory, value => new ConfigEdit { PauseWatchHistory = value }), SettingKey.PauseWatchHistory);
-        var gain = config.ReplayGain ?? new ReplayGainSettings();
-        ConfigEdit Gain(Action<ReplayGainSettings> change)
-        {
-            var updated = gain.Clone();
-            change(updated);
-            gain = updated;
-            return new ConfigEdit { ReplayGain = updated };
-        }
+        var gain = _gain;
         Card("", "Prevent clipping", "Lower the gain where leveling would push a song past full scale.",
             Toggle(gain.PreventClipping, value => Gain(settings => settings.PreventClipping = value)), SettingKey.ReplayGain);
         Card("", "Leveling pre-amp", null,
@@ -468,7 +508,12 @@ public sealed partial class SettingsPage : KopuzPage
         var preview = DispatcherQueue.CreateTimer();
         preview.Interval = TimeSpan.FromMilliseconds(80);
         preview.IsRepeating = false;
-        preview.Tick += (_, _) => _ = Session.Try(token => Session.Daemon.Api.PreviewEqualizerAsync(eq, cancellationToken: token).ResponseAsync);
+        // A managed equalizer cannot be saved, so it must not be heard either: a preview changes the live player.
+        var eqLocked = Locked(SettingKey.Equalizer);
+        preview.Tick += (_, _) =>
+        {
+            if (!eqLocked) _ = Session.Try(token => Session.Daemon.Api.PreviewEqualizerAsync(eq, cancellationToken: token).ResponseAsync);
+        };
         var commit = DispatcherQueue.CreateTimer();
         commit.Interval = TimeSpan.FromMilliseconds(600);
         commit.IsRepeating = false;
@@ -548,8 +593,7 @@ public sealed partial class SettingsPage : KopuzPage
             bands.Children.Add(column);
         }
         _body.Children.Add(new Border { Style = Res("Card"), CornerRadius = new CornerRadius(4), Child = bands });
-        // A managed equalizer stays locked even while it is on: its preset would still send a live preview.
-        var eqLocked = _view?.Locks.Any(entry => entry.Key == SettingKey.Equalizer) == true;
+        if (eqLocked) Lock(bands);
         void Gate()
         {
             var open = !eqLocked && enabled.IsOn;
@@ -576,25 +620,47 @@ public sealed partial class SettingsPage : KopuzPage
         Card("", "Prefer word-by-word lyrics", null,
             Toggle(config.PreferWordSyncedLyrics, value => new ConfigEdit { PreferWordSyncedLyrics = value }), SettingKey.PreferWordSyncedLyrics);
         var latency = Session.Daemon.State is { HasOutputLatencyMs: true } state ? $" (now {state.OutputLatencyMs} ms)" : "";
-        var autoOffset = Toggle(config.LyricsOffsetAuto, value => new ConfigEdit { LyricsOffsetAuto = value });
-        Card("", "Match the audio device's delay", $"Shift lyrics by the output latency Kopuz measures{latency}.",
-            autoOffset, SettingKey.LyricsOffsetAuto);
         var offset = Slide(-2000, 2000, 50, config.LyricsOffsetMs, value => $"{value:+0;-0;0} ms", value => new ConfigEdit { LyricsOffsetMs = (int)Math.Round(value) });
         var offsetSlider = offset.Children.OfType<Slider>().FirstOrDefault();
-        if (offsetSlider is not null)
+        var offsetLocked = Locked(SettingKey.LyricsOffsetMs);
+        void Follow(bool auto)
         {
-            offsetSlider.IsEnabled = !config.LyricsOffsetAuto;
-            autoOffset.Toggled += (_, _) => offsetSlider.IsEnabled = !autoOffset.IsOn;
+            if (offsetSlider is not null) offsetSlider.IsEnabled = !auto && !offsetLocked;
         }
+        Follow(config.LyricsOffsetAuto);
+        var auto = new ToggleSwitch { IsOn = config.LyricsOffsetAuto, OnContent = "On", OffContent = "Off", MinWidth = 0 };
+        var reverting = false;
+        auto.Toggled += async (_, _) =>
+        {
+            if (reverting) return;
+            var wanted = auto.IsOn;
+            // The slider follows the saved setting: it frees up only once the daemon took the change.
+            if (await ApplyAsync(new ConfigEdit { LyricsOffsetAuto = wanted }))
+            {
+                Follow(wanted);
+                return;
+            }
+            reverting = true;
+            auto.IsOn = !wanted;
+            reverting = false;
+        };
+        Card("", "Match the audio device's delay", $"Shift lyrics by the output latency Kopuz measures{latency}.", auto, SettingKey.LyricsOffsetAuto);
         Card("", "Lyrics offset", "Positive shows lines later.", offset, SettingKey.LyricsOffsetMs);
     }
 
     private async Task AddLibraryMoreAsync(Config config, CancellationToken token)
     {
         if (Session.Capabilities.Sync)
-            Card("", "Sync every", null, Picker(config.HasSyncIntervalMinutes ? config.SyncIntervalMinutes : 0u,
-                [new("Only when I ask", 0u), new("15 minutes", 15u), new("30 minutes", 30u), new("Hour", 60u), new("6 hours", 360u), new("Day", 1440u)],
+        {
+            var interval = config.HasSyncIntervalMinutes ? config.SyncIntervalMinutes : 0u;
+            List<Choice<uint>> intervals =
+                [new("Only when I ask", 0u), new("15 minutes", 15u), new("30 minutes", 30u), new("Hour", 60u), new("6 hours", 360u), new("Day", 1440u)];
+            // Any interval is valid; one set elsewhere shows as itself instead of as the first preset.
+            if (intervals.All(choice => choice.Value != interval))
+                intervals.Add(new(interval % 60 == 0 ? Format.Count(interval / 60, "hour") : Format.Count(interval, "minute"), interval));
+            Card("", "Sync every", null, Picker(interval, intervals.OrderBy(choice => choice.Value),
                 value => new ConfigEdit { SyncIntervalMinutes = value }), SettingKey.SyncIntervalMinutes);
+        }
 
         Header("Offline");
         Card("", "Download quality", null, Picker(config.OfflineQuality == OfflineQuality.Unspecified ? OfflineQuality.Original : config.OfflineQuality,
@@ -650,8 +716,7 @@ public sealed partial class SettingsPage : KopuzPage
                 delete.Click += async (_, _) =>
                 {
                     if (!await Dialogs.ConfirmAsync("Remove radio directory?", $"Remove \"{registry.Url}\" from your custom radio directories?", "Remove")) return;
-                    Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Remove = new RemoveRadioRegistry { Url = registry.Url } } });
-                    Reload();
+                    if (await ApplyAsync(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Remove = new RemoveRadioRegistry { Url = registry.Url } } })) Reload();
                 };
                 controls.Children.Add(delete);
             }
@@ -667,12 +732,14 @@ public sealed partial class SettingsPage : KopuzPage
                     if (value.Length == 0) return "Enter the directory's address.";
                     if (config.RadioRegistries.Any(entry => entry.Url == value)) return "That directory is already listed.";
                     var info = await Session.Daemon.Api.ValidateRadioRegistryAsync(new ValidateRadioRegistryRequest { Url = value }, cancellationToken: cancel);
-                    Apply(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Put = new RegistryEntry { Url = value, Enabled = true } } });
+                    // The dialog stays open unless the daemon saved it; a managed list refuses the edit.
+                    if (!await ApplyAsync(new ConfigEdit { RadioRegistries = new RadioRegistryOp { Put = new RegistryEntry { Url = value, Enabled = true } } }))
+                        return "Kopuz couldn't save this directory.";
                     Session.Notify($"Added a directory with {Format.Count(info.Stations, "station")}", InfoBarSeverity.Success);
                     return null;
                 }, "Add")) Reload();
         };
-        Card("", "Another directory", "Any radio directory in Kopuz's format.", add);
+        Card("", "Another directory", "Any radio directory in Kopuz's format.", add, SettingKey.RadioRegistries);
 
         Header("Covers");
         Card("", "Fetch missing covers", "Look up covers online for albums that have none.",
@@ -787,6 +854,31 @@ public sealed partial class SettingsPage : KopuzPage
         }
     }
 
+    /// <summary>What installing <paramref name="plugin"/>, or its waiting update, agrees to: its hosts plus a marker per
+    /// grant, as <c>api::PluginInfo::consent</c> builds it, and the lines that show it to the user.</summary>
+    private static (List<string> Consent, List<string> Shown) Consent(PluginInfo plugin)
+    {
+        var hosts = (plugin.Update?.Network ?? plugin.Network).ToList();
+        var consent = new List<string>(hosts);
+        var shown = new List<string>();
+        if (hosts.Count > 0) shown.Add($"reach {Hosts(hosts)}");
+        bool Adds(string grant) => plugin.Update?.AddedHosts.Contains(grant) == true;
+        foreach (var (grant, held, label) in new[]
+        {
+            ("$playback:control", plugin.ControlsPlayback, "play, pause, skip and change the queue"),
+            ("$library:read", plugin.ReadsLibrary, "read your library, playlists and favorites"),
+            ("$audio:read", plugin.ReadsAudio, "read the audio of your songs"),
+            ("$storage:own", plugin.KeepsStorage, "keep a small store of its own"),
+            ("$folders:read", plugin.ReadsFolders, "read the files in your sources' folders"),
+        })
+        {
+            if (!held && !Adds(grant)) continue;
+            consent.Add(grant);
+            shown.Add(label);
+        }
+        return (consent, shown);
+    }
+
     private static string Hosts(IEnumerable<string> hosts) => string.Join(", ", hosts.Select(host => host == "$server" ? "your server" : host));
 
     private void PluginCard(PluginInfo plugin)
@@ -803,12 +895,13 @@ public sealed partial class SettingsPage : KopuzPage
                 var install = new Button { Content = plugin.HasInstalledVersion ? "Update" : "Install", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
                 install.Click += async (_, _) =>
                 {
-                    var hosts = plugin.Network.ToList();
-                    if (hosts.Count > 0 && !await Dialogs.ConfirmAsync($"{(plugin.HasInstalledVersion ? "Update" : "Install")} {plugin.Name}?",
-                            $"It will be able to reach {Hosts(hosts)}.", "Allow")) return;
+                    // The version being installed (its update, if one waits) is what the user agrees to, hosts and grants alike.
+                    var (consent, shown) = Consent(plugin);
+                    if (!await Dialogs.ConfirmAsync($"{(plugin.HasInstalledVersion ? "Update" : "Install")} {plugin.Name}?",
+                            shown.Count > 0 ? "It will be able to:\n• " + string.Join("\n• ", shown) : "It asks for no network access or permissions.", "Allow")) return;
                     install.IsEnabled = false;
                     var request = new InstallPluginRequest { Id = plugin.Id };
-                    request.Network.AddRange(hosts);
+                    request.Network.AddRange(consent);
                     if (await Session.Try(cancel => Session.Daemon.Api.InstallPluginAsync(request, cancellationToken: cancel).ResponseAsync)) Reload();
                     install.IsEnabled = true;
                 };

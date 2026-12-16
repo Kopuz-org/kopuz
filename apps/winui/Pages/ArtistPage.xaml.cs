@@ -92,6 +92,7 @@ public sealed partial class ArtistPage : KopuzPage
             try
             {
                 var about = (await Session.Daemon.Api.GetArtistInfoAsync(new ArtistRequest { Key = key }, cancellationToken: token)).About;
+                if (token.IsCancellationRequested) return;
                 if (about is not null)
                 {
                     if (about.HasBiography && about.Biography.Trim().Length > 0)
@@ -128,10 +129,33 @@ public sealed partial class ArtistPage : KopuzPage
         if (Artist is not { Key.Length: > 0 } artist) return;
         if (_set is { Items.Count: > 0 } set && Session.CanEditPlaylists) Actions.AddPlaylistSubmenu(MoreMenu, set.Items.Select(item => item.Track).ToArray());
         if (Session.Capabilities.Downloads && _set is { Items.Count: > 0 })
-            Actions.Add(MoreMenu, "Download all", "\uE896", () => _ = Actions.DownloadAsync(_set.Items.Select(item => item.Track).ToArray()));
+            Actions.Add(MoreMenu, "Download all", "\uE896", () => _ = DownloadAllAsync(artist.Key));
         if (Session.Capabilities.EditTags)
             Actions.Add(MoreMenu, "Change photo…", "\uE91B", () => _ = Actions.UploadArtworkAsync(new ArtworkTarget { ArtistKey = artist.Key }));
         if (MoreMenu.Items.Count == 0) MoreMenu.Items.Add(new MenuFlyoutItem { Text = "Nothing else to do here", IsEnabled = false });
+    }
+
+    /// <summary>Every song by the artist, not only the pages loaded so far.</summary>
+    private static async Task DownloadAllAsync(string key)
+    {
+        try
+        {
+            var tracks = new List<TrackInfo>();
+            for (var guard = 0; guard < 1000; guard++)
+            {
+                var page = await Session.Daemon.Api.GetArtistTracksAsync(new ArtistTracksRequest
+                {
+                    Key = key, Page = new Page { Offset = (uint)tracks.Count, Limit = PageSize },
+                }, cancellationToken: Session.Lifetime);
+                tracks.AddRange(page.Items);
+                if (page.Items.Count == 0 || tracks.Count >= page.Total) break;
+            }
+            await Actions.DownloadAsync(tracks.ToArray());
+        }
+        catch (RpcException error)
+        {
+            Session.Error(error);
+        }
     }
 
     private void OnAboutMore(object sender, RoutedEventArgs args)

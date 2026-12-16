@@ -267,7 +267,7 @@ internal sealed class CommandPalette : Grid
         }
 
         var row = new Border { Child = grid, Padding = new Thickness(8, 5, 10, 5), CornerRadius = new CornerRadius(4), Background = Transparent };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, item.Title);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row, Spoken(item));
         row.PointerMoved += (_, _) => { if (_selected != index) Select(index, scroll: false); };
         row.Tapped += (_, args) =>
         {
@@ -280,6 +280,9 @@ internal sealed class CommandPalette : Grid
 
     private static readonly Brush Transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
+    private static string Spoken(PaletteItem item) =>
+        string.Join(", ", new[] { item.Title, item.Subtitle, item.Hint }.Where(part => !string.IsNullOrEmpty(part)));
+
     private void Select(int index, bool scroll = true)
     {
         if (_selected < _rows.Count) _rows[_selected].Row.Background = Transparent;
@@ -287,9 +290,19 @@ internal sealed class CommandPalette : Grid
         if (_rows.Count == 0) return;
         var row = _rows[_selected].Row;
         row.Background = global::Kopuz.Theme.Brush("SubtleFillColorSecondaryBrush");
+        // Focus stays in the search box, so a screen reader hears the highlighted row only through this.
+        if (scroll) Announce($"{Spoken(_rows[_selected].Item)}, {_selected + 1} of {_rows.Count}");
         if (!scroll) return;
         if (_selected == 0) _scroll.ChangeView(null, 0, null, true);
         else row.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = .5 });
+    }
+
+    private void Announce(string text)
+    {
+        var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.FromElement(_input)
+            ?? Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer.CreatePeerForElement(_input);
+        peer?.RaiseNotificationEvent(Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationKind.ItemAdded,
+            Microsoft.UI.Xaml.Automation.Peers.AutomationNotificationProcessing.ImportantMostRecent, text, "palette-selection");
     }
 
     private void Pick(int index)

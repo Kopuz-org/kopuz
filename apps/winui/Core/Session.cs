@@ -28,6 +28,8 @@ internal static class Session
     public static long LibraryGeneration { get; private set; }
     public static bool HasGenres { get; private set; } = true;
     public static ConfigView? ConfigView { get; private set; }
+    /// <summary>The newest config revision seen from this daemon; a restarted daemon counts from zero again.</summary>
+    private static ulong? _configRevision;
     public static Config? Config => ConfigView?.Config;
     public static event Action? ConfigChanged;
 
@@ -64,6 +66,7 @@ internal static class Session
         {
             if (args.PropertyName != nameof(Daemon.Connected) || daemon.Connected) return;
             _load?.Cancel();
+            _configRevision = null;
             Source = null;
             Sources = [];
             FavoritesKnown = false;
@@ -85,9 +88,11 @@ internal static class Session
             Sources = sources.Sources;
             Source = sources.Sources.FirstOrDefault(source => source.Active);
             SourceChanged?.Invoke();
+            // Pages read playlists and favorites as they load, so announce the library once those are in.
+            await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());
+            if (token.IsCancellationRequested) return;
             LibraryGeneration++;
             LibraryChanged?.Invoke();
-            await Task.WhenAll(RefreshFavoritesAsync(token), RefreshPlaylistsAsync(token), RefreshNetworkAsync(token), RefreshGenresAsync(token), RefreshConfigAsync());
         }
         catch (RpcException error) when (!token.IsCancellationRequested)
         {
@@ -102,12 +107,14 @@ internal static class Session
         }
     }
 
+    // Each refresh drops its result once a newer refresh has cancelled it, so a late answer never overwrites a newer one.
     public static async Task RefreshPlaylistsAsync(CancellationToken token = default)
     {
+        if (token == default) token = Lifetime;
         try
         {
-            var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(),
-                cancellationToken: token == default ? Lifetime : token);
+            var catalog = await Daemon.Api.GetPlaylistsAsync(new GetPlaylistsRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested) return;
             Playlists = catalog;
             PlaylistsChanged?.Invoke();
         }
@@ -121,11 +128,13 @@ internal static class Session
         try
         {
             var favorites = await Daemon.Api.GetFavoritesAsync(new GetFavoritesRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested) return;
             Favorites = new HashSet<string>(favorites.Refs, StringComparer.Ordinal);
             FavoritesKnown = true;
         }
         catch (RpcException)
         {
+            if (token.IsCancellationRequested) return;
             FavoritesKnown = false;
         }
         FavoritesChanged?.Invoke();
@@ -135,7 +144,11 @@ internal static class Session
     {
         try
         {
-            ConfigView = await Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: Lifetime);
+            var view = await Daemon.Api.GetConfigAsync(new GetConfigRequest(), cancellationToken: Lifetime);
+            // The config event and a catalog refresh can both be asking; keep whichever answer is newest.
+            if (_configRevision is { } seen && view.Revision < seen) return;
+            _configRevision = view.Revision;
+            ConfigView = view;
             ConfigChanged?.Invoke();
         }
         catch (RpcException)
@@ -148,10 +161,12 @@ internal static class Session
         try
         {
             var genres = await Daemon.Api.GetGenresAsync(new GetGenresRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested) return;
             HasGenres = genres.Genres.Any(genre => genre.Length > 0);
         }
         catch (RpcException)
         {
+            if (token.IsCancellationRequested) return;
             HasGenres = false;
         }
         SourceChanged?.Invoke();
@@ -161,7 +176,9 @@ internal static class Session
     {
         try
         {
-            Network = await Daemon.Api.GetNetworkStatusAsync(new GetNetworkStatusRequest(), cancellationToken: token);
+            var network = await Daemon.Api.GetNetworkStatusAsync(new GetNetworkStatusRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested) return;
+            Network = network;
             NetworkChanged?.Invoke();
         }
         catch (RpcException)

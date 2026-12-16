@@ -20,6 +20,9 @@ public sealed class Banners : StackPanel
         Message = "Kopuz plays only what's downloaded or cached until you go back online." };
     private readonly InfoBar _update = new() { Severity = InfoBarSeverity.Success };
     private string? _dismissedError;
+    /// <summary>Jobs that ended, and whether an update event came, while a seed was in flight; a seed is older than both.</summary>
+    private readonly HashSet<string> _endedDuringSeed = new(StringComparer.Ordinal);
+    private int _updateEvents;
     private UpdateStatus? _updateStatus;
 
     public Banners()
@@ -55,7 +58,11 @@ public sealed class Banners : StackPanel
         Session.Daemon.JobProgressed += OnProgress;
         Session.Daemon.JobEnded += OnEnded;
         Session.Daemon.StateChanged += UpdateError;
-        Session.Daemon.UpdateChanged += ShowUpdate;
+        Session.Daemon.UpdateChanged += status =>
+        {
+            _updateEvents++;
+            ShowUpdate(status);
+        };
         Session.NetworkChanged += UpdateOffline;
         Session.SourceChanged += UpdateOffline;
         Session.Daemon.PropertyChanged += (_, args) =>
@@ -80,11 +87,13 @@ public sealed class Banners : StackPanel
 
     private async Task SeedAsync()
     {
+        _endedDuringSeed.Clear();
         try
         {
             var jobs = await Session.Daemon.Api.GetJobsAsync(new GetJobsRequest(), cancellationToken: Session.Lifetime);
+            var live = new Dictionary<string, JobProgress>(_jobs, StringComparer.Ordinal);
             _jobs.Clear();
-            foreach (var job in jobs.Jobs.Where(job => job.State == JobState.Running))
+            foreach (var job in jobs.Jobs.Where(job => job.State == JobState.Running && !_endedDuringSeed.Contains(job.Id)))
             {
                 var progress = new JobProgress { Id = job.Id, Kind = job.Kind, Phase = job.Phase, Automatic = job.Automatic };
                 if (job.HasCurrent) progress.Current = job.Current;
@@ -92,8 +101,12 @@ public sealed class Banners : StackPanel
                 if (job.HasMessage) progress.Message = job.Message;
                 _jobs[job.Id] = progress;
             }
+            // Progress that arrived while the snapshot was in flight is newer than it.
+            foreach (var (id, progress) in live) _jobs[id] = progress;
             UpdateJob();
-            ShowUpdate(await Session.Daemon.Api.GetUpdateStatusAsync(new GetUpdateStatusRequest(), cancellationToken: Session.Lifetime));
+            var events = _updateEvents;
+            var update = await Session.Daemon.Api.GetUpdateStatusAsync(new GetUpdateStatusRequest(), cancellationToken: Session.Lifetime);
+            if (events == _updateEvents) ShowUpdate(update);
         }
         catch (RpcException)
         {
@@ -109,6 +122,7 @@ public sealed class Banners : StackPanel
     private void OnEnded(JobFinished finished)
     {
         _jobs.Remove(finished.Id);
+        _endedDuringSeed.Add(finished.Id);
         UpdateJob();
         if (!finished.Ok && finished.Error is { } error && !error.Message.Contains("cancel", StringComparison.OrdinalIgnoreCase))
             Session.Notify($"{JobName(finished.Kind)} failed: {error.Message}", InfoBarSeverity.Error);
@@ -153,6 +167,8 @@ public sealed class Banners : StackPanel
     private void UpdateError()
     {
         var key = ErrorKey();
+        // Playback recovered: a later failure, even the same one, is a new occurrence to show.
+        if (key is null) _dismissedError = null;
         var message = Session.Daemon.State?.Error?.Message;
         var show = key is not null && key != _dismissedError && !string.IsNullOrEmpty(message);
         _error.Message = message ?? "";

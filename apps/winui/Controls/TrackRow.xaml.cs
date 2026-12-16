@@ -20,7 +20,12 @@ public sealed partial class TrackRow : UserControl
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         SizeChanged += (_, args) => ApplyWidth(args.NewSize.Width);
+        // Row images can be turned on or off while a cached page keeps these rows.
+        Loaded += (_, _) => Session.ConfigChanged += OnConfigChanged;
+        Unloaded += (_, _) => Session.ConfigChanged -= OnConfigChanged;
     }
+
+    private void OnConfigChanged() => ApplyWidth(ActualWidth);
 
     public TrackItem? Item { get; private set; }
 
@@ -31,7 +36,6 @@ public sealed partial class TrackRow : UserControl
         Item = args.NewValue as TrackItem;
         if (Item is not null) Item.PropertyChanged += OnItemChanged;
         Bindings.Update();
-        Art.SetKey(Cover, Item?.Columns.Cover == true && Session.Config?.ShowRowImages != false ? Item.ArtKey : null);
         ExplicitBadge.Visibility = Item?.Explicit == true ? Visibility.Visible : Visibility.Collapsed;
         OfflineGlyph.Visibility = Item?.Offline == true ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.IsEnabled = Item?.Track.AlbumId.Length > 0;
@@ -56,6 +60,8 @@ public sealed partial class TrackRow : UserControl
         var cover = columns.Cover && Session.Config?.ShowRowImages != false;
         CoverColumn.Width = cover ? new GridLength(40) : new GridLength(0);
         CoverFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        // Set with the visibility, so a retained row shown again after row images come back on gets its cover.
+        Art.SetKey(Cover, cover ? Item.ArtKey : null);
         Root.ColumnSpacing = width < 420 ? 8 : 12;
     }
 

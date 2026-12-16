@@ -143,11 +143,7 @@ public sealed partial class PlaylistsPage : GridPage
         ClearCommands();
         if (Session.CanEditPlaylists)
         {
-            AddCommand("New playlist", "", async () =>
-            {
-                if (await Actions.CreatePlaylistAsync(folder: folder?.Id) is { } created)
-                    Session.Navigate(typeof(DetailPage), new Detail.Playlist(created));
-            }, accent: true);
+            AddCommand("New playlist", "", () => _ = CreateHere(), accent: true);
             if (Session.Capabilities.Folders && folder is null)
                 AddCommand("New folder", "", async () =>
                 {
@@ -173,6 +169,13 @@ public sealed partial class PlaylistsPage : GridPage
         tiles.AddRange(playlists.Where(playlist => playlist.Name.Contains(Query, StringComparison.CurrentCultureIgnoreCase)).Select(Tiles.Playlist));
         ShowTiles(tiles, "playlist", () => Query.Length > 0 ? NoMatches() :
             Message("", "No playlists yet", "Make one, then add songs to it from any song's menu.",
-                Session.CanEditPlaylists ? [("New playlist", () => _ = Actions.CreatePlaylistAsync(), true)] : []));
+                Session.CanEditPlaylists ? [("New playlist", () => _ = CreateHere(), true)] : []));
+
+        // Both New playlist actions create in the folder shown and open what they made.
+        async Task CreateHere()
+        {
+            if (await Actions.CreatePlaylistAsync(folder: folder?.Id) is { } created)
+                Session.Navigate(typeof(DetailPage), new Detail.Playlist(created));
+        }
     }
 }

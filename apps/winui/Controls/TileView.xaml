@@ -8,7 +8,7 @@
     <StackPanel x:Name="Root" Spacing="8" Padding="6" Background="Transparent"
                 PointerEntered="OnPointerEntered" PointerExited="OnPointerExited" ContextRequested="OnContextRequested">
         <Grid x:Name="CoverHost">
-            <!-- The fill is a style setter, not a local value, so ClearValue after a wash tile brings it back. -->
+            <!-- The fill is a style setter, not a local value, so ClearValue after a wash tile brings back the current theme's. -->
             <Border x:Name="CoverFrame" CornerRadius="{StaticResource CoverRadius}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                 <Border.Style>

@@ -91,7 +91,9 @@ public sealed partial class DownloaderPage : KopuzPage
     protected override async Task LoadAsync(CancellationToken token)
     {
         var formats = await Session.Daemon.Api.GetDownloadFormatsAsync(new GetDownloadFormatsRequest(), cancellationToken: token);
-        var choices = formats.Formats.Select(option => new Choice<string>(WireText.Render(option.Label, option.Value), option.Value)).ToArray();
+        // A format the daemon cannot make now (an encoder without ffmpeg) is left out rather than refused on download.
+        var choices = formats.Formats.Where(option => option.Unavailable is null)
+            .Select(option => new Choice<string>(WireText.Render(option.Label, option.Value), option.Value)).ToArray();
         var previous = (_format.SelectedItem as Choice<string>)?.Value;
         _format.ItemsSource = choices;
         _format.SelectedItem = choices.FirstOrDefault(choice => choice.Value == previous) ?? choices.FirstOrDefault();
@@ -142,9 +144,10 @@ public sealed partial class DownloaderPage : KopuzPage
         return new Border { Style = (Style)Application.Current.Resources["Card"], Padding = new Thickness(16, 10, 16, 10), CornerRadius = new CornerRadius(4), Child = grid };
     }
 
-    private async Task StartAsync(string url)
+    /// <summary>True when the daemon took the download.</summary>
+    private async Task<bool> StartAsync(string url)
     {
-        if (url.Length == 0) return;
+        if (url.Length == 0) return false;
         _refusal.IsOpen = false;
         _download.IsEnabled = false;
         try
@@ -155,12 +158,14 @@ public sealed partial class DownloaderPage : KopuzPage
             _active.IsOpen = true;
             _active.Message = "Starting…";
             _progress.IsIndeterminate = true;
+            return true;
         }
         catch (RpcException error)
         {
             _refusal.Title = "Couldn't download that";
             _refusal.Message = error.Status.Detail;
             _refusal.IsOpen = true;
+            return false;
         }
         finally
         {
@@ -193,15 +198,21 @@ public sealed partial class DownloaderPage : KopuzPage
         var status = new TextBlock { Style = (Style)Application.Current.Resources["Secondary"] };
         var body = new StackPanel { Spacing = 12, Children = { query, status, new ScrollViewer { Content = results, MaxHeight = 380 } } };
         var dialog = Dialogs.Create("Find music to download", body, "", "Close");
+        CancellationTokenSource? searching = null;
         query.QuerySubmitted += async (_, args) =>
         {
             var text = args.QueryText.Trim();
             if (text.Length == 0) return;
+            // A newer query owns the results; the older one is cancelled and its answer dropped.
+            searching?.Cancel();
+            using var mine = CancellationTokenSource.CreateLinkedTokenSource(Session.Lifetime);
+            searching = mine;
             status.Text = "Searching…";
             results.Children.Clear();
             try
             {
-                var found = await Session.Daemon.Api.SearchDownloadsAsync(new SearchDownloadsRequest { Query = text }, cancellationToken: Session.Lifetime);
+                var found = await Session.Daemon.Api.SearchDownloadsAsync(new SearchDownloadsRequest { Query = text }, cancellationToken: mine.Token);
+                if (mine.IsCancellationRequested) return;
                 status.Text = found.Candidates.Count == 0 ? "Nothing found." : "";
                 foreach (var candidate in found.Candidates)
                 {
@@ -223,7 +234,7 @@ public sealed partial class DownloaderPage : KopuzPage
                     get.Click += async (_, _) =>
                     {
                         get.IsEnabled = false;
-                        await StartAsync(candidate.Url);
+                        if (!await StartAsync(candidate.Url)) get.IsEnabled = true;
                     };
                     Grid.SetColumn(get, 1);
                     grid.Children.Add(get);
@@ -232,7 +243,11 @@ public sealed partial class DownloaderPage : KopuzPage
             }
             catch (RpcException error)
             {
-                status.Text = error.Status.Detail;
+                if (!mine.IsCancellationRequested) status.Text = error.Status.Detail;
+            }
+            finally
+            {
+                if (ReferenceEquals(searching, mine)) searching = null;
             }
         };
         await dialog.ShowAsync();
