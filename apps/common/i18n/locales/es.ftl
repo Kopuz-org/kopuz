@@ -30,9 +30,9 @@ connected = ● Conectado
 disconnected = ● Desconectado
 connecting = ● Conectando…
 reconnect = Reconectar
-remove = Eliminar
-add = Agregar
-add_folder = Agregar carpeta
+remove = Quitar
+add = Añadir
+add_folder = Añadir carpeta
 no_music_folders = No hay carpetas de música configuradas
 remote_music_folders = Carpetas de música
 source_account = Cuenta
@@ -43,7 +43,7 @@ use_this_folder = Añadir esta carpeta
 no_subfolders = Sin subcarpetas
 loading_folders = Cargando carpetas…
 folder_browse_failed = No se pudieron listar las carpetas: { $error }
-add_source = Agregar fuente
+add_source = Añadir fuente
 connect_to_librefm = Conectar con Libre.fm
 librefm_connected = Conectado a Libre.fm
 server_details = Detalles del servidor
@@ -63,7 +63,7 @@ sign_in_browser = Navegador
 sign_in_browser_auto = Predeterminado del sistema
 yt_anonymous_help = El modo anónimo permite explorar y reproducir música pública, pero no ofrece biblioteca, canciones favoritas ni Descubrir.
 soundcloud_sign_in_help = Se abre una ventana del navegador para iniciar sesión. Kopuz solo conserva la sesión resultante.
-player_settings = Configuración del reproductor
+player_settings = Ajustes del reproductor
 discord_presence = Presencia de Discord
 connectivity = Conectividad
 integration_connect = Conectar con { $name }
@@ -105,13 +105,13 @@ server = Servidor
 downloader = Descargas
 
 # UI Actions & Buttons
-add_to_favorites = Agregar a Favoritos
-remove_from_favorites = Eliminar de Favoritos
+add_to_favorites = Añadir a Favoritos
+remove_from_favorites = Quitar de Favoritos
 dont_recommend = No recomendar
-add_to_queue = Agregar a la Cola
+add_to_queue = Añadir a la Cola
 play_next = Reproducir a continuación
-add_to_playlist = Agregar a Playlist
-remove_from_playlist = Eliminar de Playlist
+add_to_playlist = Añadir a la lista de reproducción
+remove_from_playlist = Quitar de la lista de reproducción
 start_radio = Iniciar Radio
 radio_starting = Iniciando radio…
 radio_empty = No se encontraron canciones similares
@@ -130,12 +130,12 @@ delete_playlist = Eliminar lista de reproducción
 delete_folder = Eliminar carpeta
 rename_playlist = Renombrar lista de reproducción
 rename_folder = Renombrar carpeta
-add_all_to_queue = Agregar todo a la Cola
-add_all_to_playlist = Agregar todo a la playlist
+add_all_to_queue = Añadir todo a la Cola
+add_all_to_playlist = Añadir todo a la lista de reproducción
 select_all = Seleccionar todo
-select_all_tracks = Seleccionar todas las pistas
-deselect_all_tracks = Deseleccionar todas las pistas
-remove_from_cache = Eliminar de caché
+select_all_tracks = Seleccionar todas las canciones
+deselect_all_tracks = Deseleccionar todas las canciones
+remove_from_cache = Quitar de la caché
 create = Crear
 save = Guardar
 enabled = Habilitado
@@ -144,7 +144,7 @@ play = Reproducir
 shuffle = Aleatorio
 
 # Navigation & Headers
-tracks = Pistas
+tracks = Canciones
 albums = Álbumes
 artists = Artistas
 all_albums = Todos los álbumes
@@ -170,14 +170,14 @@ instrumental_break = Instrumental
 no_previous_songs = No hay canciones anteriores
 playlist_tracks_added =
     { $count ->
-        [one] Se añadió { $count } pista a { $playlist }
-       *[other] Se añadieron { $count } pistas a { $playlist }
+        [one] Se añadió { $count } canción a { $playlist }
+       *[other] Se añadieron { $count } canciones a { $playlist }
     }
-playlist_already_holds = { $playlist } ya contiene estas pistas
+playlist_already_holds = { $playlist } ya contiene estas canciones
 playlist_track_count =
     { $count ->
-        [one] { $count } pista
-       *[other] { $count } pistas
+        [one] { $count } canción
+       *[other] { $count } canciones
     }
 playlist_folder_count =
     { $count ->
@@ -186,14 +186,18 @@ playlist_folder_count =
     }
 playlists_synced_count =
     { $count ->
-        [one] { $count } playlist sincronizada
-       *[other] { $count } playlists sincronizadas
+        [one] { $count } lista de reproducción sincronizada
+       *[other] { $count } listas de reproducción sincronizadas
     }
-playlists_loading_tracks = Cargando pistas — playlists { $done } / { $count } (quedan { $remaining })
+playlists_loading_tracks =
+    { $count ->
+        [one] Cargando canciones: { $done } / { $count } lista de reproducción (quedan { $remaining })
+       *[other] Cargando canciones: { $done } / { $count } listas de reproducción (quedan { $remaining })
+    }
 music_playlist_count =
     { $count ->
-        [one] Música • { $count } pista
-       *[other] Música • { $count } pistas
+        [one] Música • { $count } canción
+       *[other] Música • { $count } canciones
     }
 showcase_song_count =
     { $count ->
@@ -202,10 +206,10 @@ showcase_song_count =
     }
 
 # Modal Titles
-add_playlist = Agregar playlist
-create_new_playlist = Crear nueva playlist
-playlist_name_placeholder = Nombre de la playlist
-playlist_name_input = Nombre de la Playlist
+add_playlist = Añadir lista de reproducción
+create_new_playlist = Crear nueva lista de reproducción
+playlist_name_placeholder = Nombre de la lista de reproducción
+playlist_name_input = Nombre de la lista de reproducción
 browser_sign_in_needs_host = El inicio de sesión en el navegador necesita acceso al sistema anfitrión. Ejecuta el comando de abajo y reinicia kopuz.
 browser_playback_needs_host = La reproducción se ejecuta en un navegador del sistema anfitrión, al que este Flatpak aún no puede acceder. Ejecuta el comando de abajo y reinicia kopuz.
 experimental = experimental
@@ -231,11 +235,11 @@ apple_music_token = Token de usuario multimedia
 spotify_client_id = ID de cliente
 spotify_client_id_help = Crea una aplicación de Spotify con el URI de redirección http://127.0.0.1:8898/callback y pega aquí su ID de cliente. La reproducción requiere Premium. https://developer.spotify.com/dashboard
 change = Cambiar
-heart_track_to_add = Dale corazón a una pista mientras se reproduce para agregarla aquí.
-heart_track_to_add_server = Dale corazón a una pista mientras se reproduce para agregarla aquí y sincronizarla con tu servidor.
+heart_track_to_add = Dale corazón a una canción mientras se reproduce para añadirla aquí.
+heart_track_to_add_server = Dale corazón a una canción mientras se reproduce para añadirla aquí y sincronizarla con tu servidor.
 
 # Search & Placeholders
-search_placeholder = Buscar artistas, álbumes o pistas...
+search_placeholder = Buscar artistas, álbumes o canciones...
 quick_search_placeholder = Escribe para buscar, Enter para reproducir…
 no_results_found = No se encontraron resultados para "{ $query }"
 listenbrainz_token_placeholder = Introduce tu token de ListenBrainz
@@ -244,11 +248,11 @@ listenbrainz_token_placeholder = Introduce tu token de ListenBrainz
 album_not_found = Álbum no encontrado
 artist_not_found = Artista no encontrado
 artist_load_failed = No se pudo cargar este artista: { $error }
-playlist_not_found = Playlist no encontrada
-no_playlists_found = No hay playlists encontradas
+playlist_not_found = Lista de reproducción no encontrada
+no_playlists_found = No se encontraron listas de reproducción
 playlist_folder_missing = Esta carpeta ya no existe.
-no_playlists_yet = Todavía no hay playlists. ¡Agrega canciones de tu biblioteca!
-add_music_to_get_started = Agrega música para empezar
+no_playlists_yet = Todavía no hay listas de reproducción. ¡Añade canciones de tu biblioteca!
+add_music_to_get_started = Añade música para empezar
 
 # Data Labels
 title = Título
@@ -257,8 +261,8 @@ genre = Género
 plays = Reproducciones
 track_count =
     { $count ->
-        [one] { $count } pista
-       *[other] { $count } pistas
+        [one] { $count } canción
+       *[other] { $count } canciones
     }
 album_count =
     { $count ->
@@ -285,7 +289,7 @@ signin_failed = Error al iniciar sesión: { $error }
 error_server_not_configured = Servidor no configurado o credenciales faltantes
 error_fetch_songs = Fallo al obtener canciones para el álbum '{ $album_id }': { $error }
 unsupported_provider = { $service } está configurado, pero esta página aún no está disponible para ese proveedor
-unsupported_provider_desc = La navegación específica del proveedor para { $service } se agregará a través de la nueva abstracción de servidor
+unsupported_provider_desc = La navegación específica del proveedor para { $service } se añadirá a través de la nueva abstracción de servidor
 
 # Additional Keys
 no_genres_found = No hay géneros encontrados en tu biblioteca.
@@ -296,30 +300,30 @@ start_listening = Empezar a escuchar
 listen_now = Escuchar ahora
 no_albums_found = No hay álbumes encontrados en tu biblioteca.
 no_favorites = Todavía no hay favoritos.
-no_tracks_found = No se encontraron pistas.
+no_tracks_found = No se encontraron canciones.
 unknown_artist = Artista desconocido
 unknown_album = Álbum desconocido
 unknown_title = Título desconocido
 unknown_genre = Desconocido
-no_tracks_in_library = No hay pistas encontradas en tu biblioteca.
+no_tracks_in_library = No hay canciones encontradas en tu biblioteca.
 no_songs_here = No hay canciones aquí.
 syncing_with_server = Sincronizando con el servidor...
 yt_syncing_progress =
     { $count ->
-        [one] Sincronizando — { $count } pista cargada
-       *[other] Sincronizando — { $count } pistas cargadas
+        [one] Sincronizando: { $count } canción cargada
+       *[other] Sincronizando: { $count } canciones cargadas
     }
 yt_synced_total =
     { $count ->
-        [one] { $count } pista favorita sincronizada
-       *[other] { $count } pistas favoritas sincronizadas
+        [one] { $count } canción favorita sincronizada
+       *[other] { $count } canciones favoritas sincronizadas
     }
 refreshing_everything = Leyendo todo de nuevo
 refresh = Actualizar
-most_played_tracks = Tus pistas más reproducidas.
+most_played_tracks = Tus canciones más reproducidas.
 no_more_songs = No hay más canciones en cola
-server_playlist = Playlist del servidor
-folder_playlists = Playlists de carpetas
+server_playlist = Lista de reproducción del servidor
+folder_playlists = Listas de reproducción de carpetas
 folder_playlist = Carpeta
 featured_album = Álbum destacado
 minimize = Minimizar
@@ -332,7 +336,7 @@ shuffle_on = Aleatorio: Sí
 shuffle_off = Aleatorio: No
 repeat_off = Repetición: No
 repeat_queue = Repetición: Cola
-repeat_track = Repetición: Pista
+repeat_track = Repetición: Canción
 rescan_library = Re-escanear biblioteca
 refresh_music_library = Refrescar biblioteca de música
 listenbrainz = ListenBrainz
@@ -422,8 +426,8 @@ folder_name = Nombre de la carpeta...
 new_folder = Nueva carpeta
 remove_from_folder = Quitar de la carpeta
 back_behavior = Comportamiento del botón atrás
-back_behavior_rewind = REBOBINAR → ANTERIOR
-back_behavior_always_prev = SIEMPRE ANTERIOR
+back_behavior_rewind = Rebobinar, luego anterior
+back_behavior_always_prev = Siempre anterior
 
 downloader_title = Descargas
 downloader_subtitle = YouTube · YouTube Music
@@ -465,14 +469,14 @@ device_change_resume = Seguir reproduciendo
 device_change_pause = Pausar
 sample_rate_mode = Frecuencia de muestreo de salida
 sample_rate_mode_system = Seguir al sistema
-sample_rate_mode_source = Igualar a la pista
+sample_rate_mode_source = Igualar a la canción
 settings_group_streaming = Transmisión
 stream_quality = Calidad de streaming
 stream_quality_low = Baja
 stream_quality_normal = Normal
 stream_quality_high = Alta
 autoplay_radio = Reproducir una radio cuando termine la cola
-skip_explicit = Omitir pistas explícitas
+skip_explicit = Omitir canciones explícitas
 pause_watch_history = Pausar el historial de reproducciones
 
 crossfade = Fundido cruzado
@@ -502,7 +506,7 @@ home_section_top_artists = Artistas destacados
 home_section_new_releases = Lanzamientos nuevos
 home_section_made_for_you = Hecho para ti
 home_section_recently_added = Añadido recientemente
-home_section_playlists = Listas
+home_section_playlists = Listas de reproducción
 layout_cards = Tarjetas
 layout_list = Lista
 listen_now_layout = Diseño
@@ -515,7 +519,7 @@ player_bar_position = Posición de la barra del reproductor
 position_bottom = Abajo
 position_top = Arriba
 
-metadata_read_failed = No se pudieron cargar los metadatos de la pista
+metadata_read_failed = No se pudieron cargar los metadatos de la canción
 metadata = Metadatos
 auto_fetch_covers = Obtener portadas automáticamente
 prefer_local_lyrics = Preferir letras locales (.lrc / incrustadas, sin recurso en línea)
@@ -528,7 +532,7 @@ lyrics_offset_auto = Determinar el desfase de la letra automáticamente
 cover_fetch_strategy = Estrategia de obtención de portadas
 musicbrainz_first = MusicBrainz primero
 musicbrainz_only = Solo MusicBrainz
-remove_cover = Eliminar portada
+remove_cover = Quitar portada
 
 # Radio Page
 radio_filter_stations = Filtrar estaciones…
@@ -597,8 +601,8 @@ catalog_page_history = Historial
 search_filter_all = Todo
 search_filter_songs = Canciones
 search_filter_videos = Vídeos
-search_filter_community_playlists = Listas de la comunidad
-search_filter_featured_playlists = Listas destacadas
+search_filter_community_playlists = Listas de reproducción de la comunidad
+search_filter_featured_playlists = Listas de reproducción destacadas
 search_filter_episodes = Episodios
 search_filter_profiles = Perfiles
 discover_show_more = Mostrar más
@@ -661,7 +665,7 @@ sort_by = Ordenar por
 sort_then = luego
 sort_none = Sin ordenar
 sort_add_criterion = Añadir criterio
-sort_remove = Eliminar
+sort_remove = Quitar
 sort_ascending = Ascendente
 sort_descending = Descendente
 sort_field_title = Título
@@ -673,7 +677,7 @@ sort_field_duration = Duración
 sort_field_date_added = Fecha de adición
 sort_field_last_played = Última reproducción
 sort_field_name = Nombre
-sort_field_tracks = Pistas
+sort_field_tracks = Canciones
 sort_field_albums = Álbumes
 view_grid = Vista de cuadrícula
 view_list = Vista de lista
@@ -721,8 +725,8 @@ daemon_unreachable = No se pudo conectar con el servicio de Kopuz
 download_offline = Descargar sin Conexión
 go_to_album = Ir al Álbum
 go_to_artist = Ir al Artista
-new_playlist_name = Nombre de la nueva playlist
-playlist_name_required = El nombre de la playlist es obligatorio
+new_playlist_name = Nombre de la nueva lista de reproducción
+playlist_name_required = El nombre de la lista de reproducción es obligatorio
 remove_download = Quitar Descarga
 settings_connectivity = Conectividad
 settings_customization = Apariencia
@@ -734,7 +738,7 @@ settings_player = Reproductor
 settings_tools = Herramientas
 share = Compartir
 share_copied = Enlace copiado
-share_no_page = No se encontró una página para esta pista
+share_no_page = No se encontró una página para esta canción
 share_no_album_page = No se encontró una página para este álbum
 link_unknown = No se puede abrir este enlace
 explicit = Explícito
@@ -756,7 +760,7 @@ first_run_streaming_hint = Al iniciar sesión se abre tu navegador; Kopuz nunca 
 first_run_services_failed = No se pudieron cargar los servicios
 first_run_no_services = No hay servicios disponibles
 first_run_sync_title = Creando tu biblioteca
-first_run_sync_hint = Esto se ejecuta en segundo plano. Las pistas aparecen a medida que se encuentran.
+first_run_sync_hint = Esto se ejecuta en segundo plano. Las canciones aparecen a medida que se encuentran.
 first_run_waiting_sign_in = Esperando a que termines de iniciar sesión…
 first_run_progress = { $current } de { $total }
 first_run_go_to_library = Ir a la biblioteca
@@ -764,8 +768,8 @@ first_run_back = Atrás
 first_run_skip = Omitir por ahora
 
 play_pause = Reproducir/Pausar
-next_track = Pista siguiente
-previous_track = Pista anterior
+next_track = Canción siguiente
+previous_track = Canción anterior
 seek_forward = Avanzar
 seek_backward = Retroceder
 volume_up = Subir volumen
@@ -786,11 +790,11 @@ waiting_for_browser = Esperando a tu navegador…
 signed_in = Sesión iniciada
 metadata_number_invalid = Introduce un número, o déjalo vacío para borrar la etiqueta.
 metadata_batch_keep = Sin cambios
-metadata_batch_partial = Se guardaron { $saved } de { $total } pistas y después: { $error }
+metadata_batch_partial = Se guardaron { $saved } de { $total } canciones y después: { $error }
 metadata_batch_count =
     { $count ->
-        [one] Editando { $count } pista
-       *[other] Editando { $count } pistas
+        [one] Editando { $count } canción
+       *[other] Editando { $count } canciones
     }
 interface_font_load_failed = No se pudo cargar la fuente personalizada. Comprueba que el archivo sea una fuente OpenType o TrueType legible.
 interface_font = Fuente de la interfaz
@@ -800,7 +804,7 @@ interface_font_placeholder = Predeterminada del tema
 theme_description = La paleta de colores con la que se dibuja toda la app.
 auto_check_updates_description = Busca una nueva versión de Kopuz al iniciar.
 minimize_to_tray_description = Al cerrar la ventana, Kopuz sigue ejecutándose en la bandeja.
-back_behavior_description = Qué hace el botón atrás a mitad de una pista.
+back_behavior_description = Qué hace el botón atrás a mitad de una canción.
 cover_art_background_description = Usa la portada actual como fondo de la ventana.
 cover_art_background_off = Desactivado
 cover_art_background_cover = Portada
@@ -809,20 +813,20 @@ custom_background_description = Una imagen para usar en lugar del fondo de porta
 custom_font_description = Un archivo de fuente con el que cargar y dibujar la interfaz.
 reduce_animations_description = Reduce las transiciones y el movimiento en toda la app.
 show_source_toggle_description = Coloca el selector de fuente en el marco de la ventana.
-show_row_images_description = Dibuja miniaturas de portada en las listas de pistas y álbumes.
+show_row_images_description = Dibuja miniaturas de portada en las listas de canciones y álbumes.
 download_quality_description = La tasa de bits con la que se guardan las descargas, cuando la fuente ofrece opciones.
 prefer_local_lyrics_description = Usa solo archivos .lrc y letras incrustadas; nunca consulta un servicio de letras.
 romanize_lyrics_description = Muestra una transcripción en alfabeto latino bajo las líneas de letra en otras escrituras, como coreano, kana japonés, chino o cirílico.
 prefer_word_synced_lyrics_description = Pide a cada proveedor de letras la sincronización palabra por palabra y vuelve a comprobar las letras guardadas sin ella. Usa más solicitudes de red.
 lyrics_offset_description = Desplaza la letra respecto al audio, en milisegundos.
 lyrics_offset_auto_description = Desplaza según la latencia de salida medida del motor, actualmente { $latency } ms.
-crossfade_description = Superpone el final de una pista con el inicio de la siguiente.
+crossfade_description = Superpone el final de una canción con el inicio de la siguiente.
 smart_crossfade = Fundido inteligente
-smart_crossfade_description = Reproduce las pistas de un álbum sin fundido y empieza a fundir donde termina la música y no tras su silencio.
+smart_crossfade_description = Reproduce las canciones de un álbum sin fundido y empieza a fundir donde termina la música y no tras su silencio.
 volume_scroll_step_description = Cuánto se mueve el volumen con un desplazamiento sobre su control.
 channel_mode_description = Reasigna los canales de salida, para un solo altavoz o unos auriculares averiados.
 device_change_behavior_description = Qué hace la reproducción cuando cambia el dispositivo de salida de audio.
-sample_rate_mode_description = Remuestrea a la frecuencia del sistema, o sigue la de cada pista.
+sample_rate_mode_description = Remuestrea a la frecuencia del sistema, o sigue la de cada canción.
 equalizer_description = Una curva de ganancia aplicada a todo lo que suena.
 enable_tracing_description = Escribe un rastreo de rendimiento para diagnosticar lentitud.
 language_auto = Predeterminado del sistema
@@ -846,7 +850,7 @@ palette_mode_commands = Comandos
 palette_mode_artists = Artistas
 palette_mode_albums = Álbumes
 palette_mode_playlists = Listas de reproducción
-palette_current_track = Pista actual · { $title }
+palette_current_track = Canción actual · { $title }
 palette_recent_commands = Recientes
 palette_recent_searches = Búsquedas recientes
 palette_commands = Comandos
@@ -862,7 +866,7 @@ palette_history_description = Una paleta vacía ofrece lo último que se usó.
 palette_recents = Cuántos recordar
 palette_recents_description = Pasado este número, se olvida el más antiguo.
 palette_recents_count = { $count }
-palette_current_track_first = Acciones de la pista actual primero
+palette_current_track_first = Acciones de la canción actual primero
 palette_current_track_first_description = Mientras suena algo, sus propios verbos encabezan la lista.
 
 downloads = Descargas
@@ -891,8 +895,8 @@ redo = Rehacer
 cut = Cortar
 paste = Pegar
 scanning_library = Analizando la biblioteca…
-network_offline_banner = Sin conexión a internet — se cambió al modo sin conexión
-network_online_banner = De nuevo en línea — se cambió al modo servidor
+network_offline_banner = Sin conexión a internet: se cambió al modo sin conexión
+network_online_banner = De nuevo en línea: se cambió al modo servidor
 keep_server_mode = Mantener el modo servidor
 tray_show_hide = Mostrar / Ocultar Kopuz
 tray_quit = Salir de Kopuz
@@ -904,7 +908,7 @@ job_scan = Análisis de la biblioteca
 job_library_sync = Sincronización de la biblioteca
 job_favorites_sync = Sincronización de favoritos
 job_playlist_sync = Sincronización de listas de reproducción
-job_download = Descargando pistas
+job_download = Descargando canciones
 job_url_download = Descarga por URL
 job_audio_rip = Extracción de disco
 job = Tarea en segundo plano
@@ -930,10 +934,10 @@ queue_now = En reproducción
 queue_next_up = A continuación
 clear_upcoming = Borrar lo que sigue
 cleared_upcoming = Se quitaron { $count } de la cola
-shuffle_upcoming = Mezclar lo que sigue
+shuffle_upcoming = Ordenar al azar lo que sigue
 save_queue_as_playlist = Guardar cola como lista de reproducción
 related = Relacionado
-related_soon = Las pistas relacionadas aún no están aquí
+related_soon = Las canciones relacionadas aún no están aquí
 playback_extras = Reproducción
 sleep_timer = Temporizador de apagado
 playback_speed = Velocidad de reproducción
@@ -953,7 +957,7 @@ interface_player_queue = Mostrar el botón de cola
 interface_player_lyrics = Mostrar el botón de letra
 interface_player_favorite = Mostrar el botón de favoritos
 interface_player_quality = Mostrar calidad de audio
-interface_player_quality_description = El formato de la pista, la profundidad de bits y la frecuencia de muestreo junto a ella en la barra, y sus estadísticas completas en En reproducción.
+interface_player_quality_description = El formato de la canción, la profundidad de bits y la frecuencia de muestreo junto a ella en la barra, y sus estadísticas completas en En reproducción.
 interface_player_mini_frameless = Ocultar la barra de título del mini reproductor
 interface_player_mini_frameless_description = Arrastra el mini reproductor por su borde superior en su lugar.
 interface_player_mini_hides_main = Minimizar Kopuz mientras el mini reproductor está abierto
@@ -1026,8 +1030,8 @@ library_default_view = Las cuadrículas se abren como
 library_default_view_description = Si los álbumes, artistas y listas empiezan como mosaicos o como filas.
 library_artist_tracks =
     { $count ->
-        [one] { $count } pista
-       *[other] { $count } pistas
+        [one] { $count } canción
+       *[other] { $count } canciones
     }
 library_selected = { $count } seleccionados
 library_whole_selection = Todo lo que coincide
@@ -1039,12 +1043,12 @@ library_empty_signed_out = Inicia sesión para ver esta biblioteca
 library_sign_in = Iniciar sesión
 library_empty_no_folder = Aún no hay carpeta de música
 library_empty_no_folder_detail = Indica a Kopuz una carpeta y analizará lo que contiene.
-library_add_folder = Agregar una carpeta de música
+library_add_folder = Añadir una carpeta de música
 library_empty_not_synced = Aún no hay nada aquí
 library_empty_not_synced_detail = Trae la biblioteca del servidor para llenarla.
 interface_library = Biblioteca
 playlist_empty = Esta lista de reproducción está vacía
-playlist_empty_detail = Agrega pistas desde cualquier parte de la biblioteca.
+playlist_empty_detail = Añade canciones desde cualquier parte de la biblioteca.
 
 home_continue = Continuar
 home_queue_left = Quedan { $count }
@@ -1130,12 +1134,12 @@ browser_session_help = Kopuz copia la sesión del perfil de navegador que elijas
 
 playback_error_session_expired = Tu sesión de { $source } ha caducado. Inicia sesión de nuevo para seguir reproduciendo.
 playback_error_challenged = { $source } quiere comprobar que no eres un bot. Espera unos minutos e inténtalo de nuevo.
-playback_error_refused = { $source } se negó a reproducir esta pista. Tu sesión está bien: el problema está en { $source } y suele resolverse solo.
+playback_error_refused = { $source } se negó a reproducir esta canción. Tu sesión está bien: el problema está en { $source } y suele resolverse solo.
 playback_error_unreachable = No se pudo conectar con { $source }. Revisa tu conexión e inténtalo de nuevo.
-playback_error_unavailable = { $source } no puede reproducir esta pista. Puede que se haya eliminado, hecho privada o bloqueado en tu región.
+playback_error_unavailable = { $source } no puede reproducir esta canción. Puede que se haya eliminado, hecho privada o bloqueado en tu región.
 playback_sign_in_again = Iniciar sesión de nuevo
 playback_try_again = Reintentar
-playback_skip = Saltar pista
+playback_skip = Saltar canción
 playback_copy_details = Copiar detalles
 playback_details_copied = Detalles copiados
 source_signed_out = ● Sesión cerrada
@@ -1174,7 +1178,7 @@ error_browser_profile_no_token = El servicio no mostró ningún token para ese p
 error_integration_unreachable = No se pudo contactar con el servicio. Comprueba tu conexión.
 error_credential_rejected = El servicio no acepta ese token. Pega el tuyo.
 error_default_source_undeletable = No se puede eliminar la fuente de carpetas predeterminada.
-error_empty_source_folder = La carpeta de origen no puede estar vacía.
+error_empty_source_folder = La carpeta de una fuente no puede estar vacía.
 error_code_invalid_input = No se acepta: { $detail }
 error_code_not_found = Ya no está disponible.
 error_code_conflict = Ya está en uso o en curso: { $detail }
@@ -1197,7 +1201,7 @@ service_summary_jellyfin = Música de tu servidor Jellyfin
 service_summary_subsonic = Navidrome, Airsonic o tu propio servidor Subsonic
 service_summary_custom = Cualquier otro servidor con API compatible con Subsonic en la dirección indicada
 service_summary_ytmusic = YouTube Music con cuenta gratuita o Premium, o sin iniciar sesión
-service_summary_soundcloud = Pistas, listas de reproducción y Me gusta de tu cuenta de SoundCloud
+service_summary_soundcloud = Canciones, listas de reproducción y Me gusta de tu cuenta de SoundCloud
 service_summary_applemusic = Catálogo de Apple Music y tu biblioteca. La reproducción requiere suscripción
 service_summary_spotify = Tu biblioteca de Spotify con reproducción mediante Soloist en el escritorio o Spotify Connect
 service_summary_nextcloud = Archivos de música de tu Nextcloud
@@ -1212,8 +1216,8 @@ onboarding_privacy_watch_history = El historial de reproducciones de YouTube añ
 onboarding_fill_failed = No se pudo llenar la biblioteca. Puedes sincronizar de nuevo desde Ajustes, Fuentes.
 onboarding_ready_summary =
     { $tracks ->
-        [one] { $tracks } pista
-       *[other] { $tracks } pistas
+        [one] { $tracks } canción
+       *[other] { $tracks } canciones
     }, { $albums ->
         [one] { $albums } álbum
        *[other] { $albums } álbumes
@@ -1222,8 +1226,8 @@ onboarding_start_listening = Empezar a escuchar
 onboarding_run_again = Volver a configurar
 onboarding_probe_found =
     { $count ->
-        [one] Se encontró { $count } pista
-       *[other] Se encontraron { $count } pistas
+        [one] Se encontró { $count } canción
+       *[other] Se encontraron { $count } canciones
     }
 onboarding_probe_empty = No se encontró música en esta carpeta
 onboarding_probe_unreachable = No se puede acceder a { $url }
@@ -1288,9 +1292,9 @@ plugin_integration_hint = Añade una integración en lugar de una fuente. Actív
 plugin_set_up = Configurar
 plugin_controls_playback = Puede reproducir, pausar, saltar y cambiar lo que hay en cola. Instálalo solo si confías en él.
 plugin_reads_library = Puede ver tu biblioteca, listas de reproducción y favoritos. Instálalo solo si confías en él.
-plugin_reads_audio = Puede leer el audio de tus pistas. Instálalo solo si confías en él.
+plugin_reads_audio = Puede leer el audio de tus canciones. Instálalo solo si confías en él.
 plugin_keeps_storage = Guarda datos propios. Instálalo solo si confías en él.
-plugin_tab_empty = Aquí no hay nada para esta pista
+plugin_tab_empty = Aquí no hay nada para esta canción
 library_empty_offline = Aún no hay nada disponible sin conexión
 library_empty_offline_detail = Descarga canciones, o reprodúcelas mientras estás en línea, para conservarlas y escucharlas sin conexión.
 
@@ -1330,7 +1334,7 @@ output_target_lost_paused = El altavoz dejó de responder. La reproducción volv
 output_target_lost_stopped = El altavoz dejó de responder y la reproducción se detuvo.
 output_target_refused = El altavoz no aceptó el audio, así que la reproducción se quedó donde estaba.
 exclusive_output = Modo exclusivo
-exclusive_output_description = Reserva en exclusiva el dispositivo de hardware de la tarjeta elegida, sin mezcla, a la frecuencia de muestreo de cada pista. Mientras tanto nada más puede reproducir en ella; con PipeWire, libera antes la tarjeta con pw-reserve.
+exclusive_output_description = Reserva en exclusiva el dispositivo de hardware de la tarjeta elegida, sin mezcla, a la frecuencia de muestreo de cada canción. Mientras tanto nada más puede reproducir en ella; con PipeWire, libera antes la tarjeta con pw-reserve.
 pin_to_sidebar = Fijar en la barra lateral
 unpin_from_sidebar = Quitar de la barra lateral
 pinned = Fijados
@@ -1345,7 +1349,7 @@ sleep_timer_left = Se detiene en { $minutes } min
 export_m3u = Exportar como M3U
 playlist_exported = Canciones guardadas en el archivo de la lista: { $count }.
 interface_notifications_track = Reproduciendo ahora
-interface_notifications_track_description = Avisa qué canción empezó al cambiar de pista.
+interface_notifications_track_description = Avisa qué canción empezó al cambiar de canción.
 interface_notifications_track_in_app = En la app
 interface_notifications_track_desktop = Notificación del escritorio
 player_on_other_display = Reproductor en la otra pantalla
@@ -1432,7 +1436,7 @@ hub_jam_copy_invite = Copiar enlace de invitación
 hub_jam_invite_copied = Enlace de invitación a Jam copiado
 hub_jam_members = Oyentes
 hub_jam_queue = Cola de Jam
-hub_jam_add_current = Añadir la pista actual
+hub_jam_add_current = Añadir la canción actual
 
 hub_sync_now = Sincronizar ahora
 hub_sync_status_synced = Sincronizado
@@ -1570,7 +1574,7 @@ metadata_batch_saved =
 cover_read_failed = No se pudo leer la imagen: { $error }
 more_options = Más opciones
 folder_name_required = El nombre de la carpeta es obligatorio
-playlist_link_required = Pega un enlace de playlist
+playlist_link_required = Pega un enlace de lista de reproducción
 prompt_answer_required = Introduce una respuesta
 onboarding_connect_slow_no_address = Esto tarda más de lo habitual. Inténtalo de nuevo en un momento.
 listening_show_stats = Mostrar estadísticas de escucha
@@ -1597,7 +1601,7 @@ theme_from_preset = Empezar desde plantilla
 theme_seed_color = Color base
 theme_generate = Generar
 theme_from_image = Desde imagen
-theme_from_cover = Desde pista actual
+theme_from_cover = Desde canción actual
 theme_image_failed = No se pudieron extraer colores de esa imagen.
 theme_live_preview = Vista previa en vivo
 theme_reset = Restablecer
@@ -1615,7 +1619,7 @@ refresh_discover = Actualizar Descubrir
 genres = Géneros
 folders = Carpetas
 import_playlist_csv = Importar lista de reproducción CSV
-listening_top_tracks = Pistas más escuchadas
+listening_top_tracks = Canciones más escuchadas
 jam_host = Anfitrión
 jam_error = Jam no está conectado
 jam_name = Nombre de la sesión
@@ -1667,7 +1671,7 @@ canvas_add = Elegir vídeo de portada
 canvas_remove = Quitar vídeo de portada
 
 # Qt desktop
-qt_add = Agregar { $name }
+qt_add = Añadir { $name }
 qt_album_load = No se pudo cargar el álbum
 qt_missing = Puede que se haya eliminado de la biblioteca o de la fuente.
 qt_days_hours = { $days } d { $hours } h
@@ -1691,7 +1695,7 @@ qt_sleep = Pausar después de esta canción
 qt_from_file = Desde archivo (M3U o CSV)
 qt_all_files = Todos los archivos
 qt_read = No se puede leer { $path }
-qt_imported = Playlist importada
+qt_imported = Lista de reproducción importada
 qt_deleted = Se eliminó { $name }
 qt_following = Ahora sigues a { $name }
 qt_unfollowed = Ya no sigues a { $name }
@@ -1700,10 +1704,10 @@ qt_changed = Imagen cambiada
 qt_removed = Imagen eliminada
 qt_collapse = Contraer navegación
 qt_expand = Expandir navegación
-qt_playlist_load = No se pudo cargar la playlist
+qt_playlist_load = No se pudo cargar la lista de reproducción
 qt_dial = Acceso rápido
 qt_local = Solo local
-qt_theme_source = Origen del tema
+qt_theme_source = Fuente del tema
 qt_themes = Temas de Kopuz
 qt_desktop = Usar colores y fuentes del escritorio.
 qt_setup = Revisa las opciones iniciales.
@@ -1753,7 +1757,7 @@ qt_lists = Listas
 qt_focus = Reproducir la canción enfocada
 qt_menu = Abrir menú
 qt_range = Seleccionar un intervalo
-qt_extend = Agregar a la selección
+qt_extend = Añadir a la selección
 qt_reset = Restablecer todo
 qt_no_colors = No se encontraron colores en { $path }
 qt_json = JSON no válido en { $path }
@@ -1820,7 +1824,7 @@ mac_level_songs_from_streaming_services_by = Iguala el volumen percibido de las 
 mac_listening = Escucha
 mac_loading = Cargando
 mac_locked = Bloqueado
-mac_match_each_track = Ajustar a cada pista
+mac_match_each_track = Ajustar a cada canción
 mac_moving_a_band_switches_the_preset_to_custom = Al mover una banda, el preajuste cambia a Personalizado.
 mac_network = Red
 mac_new_playlist = Nueva lista de reproducción
@@ -1852,7 +1856,7 @@ mac_remote_access = Acceso remoto
 mac_remove_current_song_from_favorites = Quitar canción actual de favoritos
 mac_remove_the_selected_source = Quitar fuente seleccionada
 mac_rename = Renombrar
-mac_repeat = Repetir
+mac_repeat = Repetición
 mac_rescan = Volver a analizar
 mac_rewind_then_go_back = Volver al principio y luego retroceder
 mac_run = Ejecutar
@@ -1862,7 +1866,7 @@ mac_session = Sesión
 mac_setup = Configuración
 mac_show_lyrics = Mostrar letra
 mac_show_up_next = Mostrar A continuación
-mac_shuffle_up_next = Ordenar al azar las canciones siguientes
+mac_shuffle_up_next = Ordenar al azar A continuación
 mac_signed_out = Sesión cerrada
 mac_skip_explicit_songs = Omitir canciones explícitas
 mac_skip_the_fade_inside_an_album_and_over_silence = Evita el fundido dentro de un álbum y en los silencios.
@@ -2086,7 +2090,7 @@ mac_expand_folder = Expandir carpeta
 mac_expanded = Expandida
 mac_favorite = Favorito
 mac_filter = Filtrar
-mac_filter_explicit_tracks_from_playback = Excluye las pistas explícitas de la reproducción.
+mac_filter_explicit_tracks_from_playback = Excluye las canciones explícitas de la reproducción.
 mac_filter_shortcuts = Filtrar atajos
 mac_filters = Filtros
 mac_finding_devices = Buscando dispositivos
@@ -2094,7 +2098,7 @@ mac_finding_outputs = Buscando salidas
 mac_fingerprint = Huella digital
 mac_folder_name = Nombre de carpeta
 mac_folder_not_found = No se encontró la carpeta
-mac_follow_the_system_or_match_each_track = Usa el ajuste del sistema o el de cada pista.
+mac_follow_the_system_or_match_each_track = Usa el ajuste del sistema o el de cada canción.
 mac_from_cover = De la portada
 mac_from_file_tags = De las etiquetas del archivo
 mac_from_preset = Del preajuste
@@ -2332,14 +2336,14 @@ mac_remove_album_from_favorites = Quitar álbum de favoritos
 mac_remove_arg1 = Quitar { $v1 }
 mac_remove_arg1_from_the_playlist_question = ¿Quitar { $v1 } de la lista de reproducción?
 mac_remove_artwork = Quitar portada
-mac_remove_downloads = Eliminar descargas
+mac_remove_downloads = Quitar descargas
 mac_remove_folder = Quitar carpeta
-mac_remove_named_arg1_from_the_cache_question = ¿Eliminar «{ $v1 }» de la caché?
+mac_remove_named_arg1_from_the_cache_question = ¿Quitar «{ $v1 }» de la caché?
 mac_remove_named_arg1_question = ¿Quitar «{ $v1 }»?
 mac_remove_registry = Quitar registro
 mac_remove_song = Quitar canción
 mac_remove_this_artwork_question = ¿Quitar esta portada?
-mac_remove_this_passkey_question = ¿Eliminar esta llave de acceso?
+mac_remove_this_passkey_question = ¿Quitar esta llave de acceso?
 mac_remove_this_theme_question = ¿Quitar este tema?
 mac_removed_arg1 = Se quitó { $v1 }
 mac_removed_arg1_from_arg2 = Se quitó { $v1 } de { $v2 }
@@ -2388,7 +2392,7 @@ mac_searching = Buscando
 mac_see_all = Ver todo
 mac_seed = Color de base
 mac_select_a_source_to_see_its_settings = Elige una fuente para ver sus ajustes.
-mac_server_playlist_arg1 = lista de reproducción del servidor · { $v1 }
+mac_server_playlist_arg1 = Lista de reproducción del servidor · { $v1 }
 mac_server_unavailable = Servidor no disponible
 mac_set_a_storage_limit_or_clear_the_cache = Fija un límite de almacenamiento o borra la caché.
 mac_set_by_the_arg1_environment_variable = Fijado por la variable de entorno { $v1 }
@@ -2512,8 +2516,8 @@ mac_this_source_needs_a_browser_for_playback = Esta fuente necesita un navegador
 mac_top_result = Mejor resultado
 mac_top_songs = Canciones principales
 mac_track_arg1_of_arg2_in_queue = Pista { $v1 } de { $v2 } en la cola
-mac_turn_off_shuffle = Desactivar modo aleatorio
-mac_turn_on_shuffle = Activar modo aleatorio
+mac_turn_off_shuffle = Desactivar reproducción aleatoria
+mac_turn_on_shuffle = Activar reproducción aleatoria
 mac_turn_shuffle_off = Desactivar reproducción aleatoria
 mac_turn_shuffle_on = Activar reproducción aleatoria
 mac_uninstall = Desinstalar
