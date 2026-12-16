@@ -269,6 +269,7 @@ final class Shell {
     var section: Destination? = .home {
         didSet {
             guard section != oldValue, !restoring else { return }
+            pinCursor = nil
             if let oldValue, section != nil { remember(oldValue) }
             toRoot()
         }
@@ -333,16 +334,25 @@ final class Shell {
     var focusFilter = false
     @ObservationIgnored var sidebarFocused = false
 
-    /// Option-Up and Option-Down on the playlist selected in a focused sidebar list move it, the
-    /// way GPUI's panel moves its cursor row.
-    func sidebarShortcut(_ event: NSEvent) -> Bool {
-        guard sidebarFocused, case .playlist(let id)? = section, let window = event.window,
+    /// The album, artist or folder pin last opened from the sidebar. Those pins open a page
+    /// rather than becoming the list's selection, so the selection cannot say which one it was.
+    @ObservationIgnored var pinCursor: String?
+
+    /// Option-Up and Option-Down on the pin or playlist last picked in a focused sidebar list
+    /// move it, the way GPUI's panel moves its cursor row.
+    func sidebarShortcut(_ event: NSEvent, pins: Pins = .shared) -> Bool {
+        guard sidebarFocused, let window = event.window,
               window === PlayerWindow.library, window.attachedSheet == nil,
               let delta = Pins.movement(event) else { return false }
+        if let cursor = pinCursor, let pin = pins.pins.first(where: { $0.id == cursor }) {
+            pins.move(pin, by: delta)
+            return true
+        }
+        guard case .playlist(let id)? = section else { return false }
         let daemon = Daemon.shared
         let layout = SidebarLayout.shared
         return layout.move(playlist: id, by: delta,
-                           panel: layout.panelIDs(playlists: daemon.playlists, folders: daemon.folders), pins: .shared)
+                           panel: layout.panelIDs(playlists: daemon.playlists, folders: daemon.folders), pins: pins)
     }
 
     func libraryShortcut(_ event: NSEvent) -> Bool {

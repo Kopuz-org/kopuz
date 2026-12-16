@@ -53,7 +53,14 @@ final class Pins {
     private(set) var pins: [Pin] = []
     /// The GPUI app's "show pinned" switch, honoured here too.
     private(set) var shown = true
-    private var daemon: Daemon { .shared }
+    private let daemon: Daemon
+
+    init(daemon: Daemon = .shared) {
+        self.daemon = daemon
+    }
+
+    /// The write queued by the last change, for callers that need it to have landed.
+    var saved: Task<Void, Never>? { saving }
 
     func isPinned(_ kind: Pin.Kind, _ id: String) -> Bool {
         pins.contains { $0.kind == kind && $0.rawID == id }
@@ -229,15 +236,15 @@ struct PinnedSection: View {
                 }
         case .album:
             label
-                .onTapGesture { shell.open(.album(id: pin.rawID, title: pin.name)) }
+                .onTapGesture { open(pin) { shell.open(.album(id: pin.rawID, title: pin.name)) } }
                 .contextMenu { AlbumMenu(id: pin.rawID, title: pin.name) }
         case .artist:
             label
-                .onTapGesture { shell.open(.artist(key: pin.rawID, name: pin.name)) }
+                .onTapGesture { open(pin) { shell.open(.artist(key: pin.rawID, name: pin.name)) } }
                 .contextMenu { ArtistMenu(key: pin.rawID, name: pin.name) }
         case .folder:
             label
-                .onTapGesture { shell.open(.playlistFolder(pin.rawID)) }
+                .onTapGesture { open(pin) { shell.open(.playlistFolder(pin.rawID)) } }
                 .contextMenu {
                     if let folder = daemon.folders.first(where: { $0.id == pin.rawID }) {
                         FolderMenu(folder: folder)
@@ -246,6 +253,11 @@ struct PinnedSection: View {
                     }
                 }
         }
+    }
+
+    private func open(_ pin: Pins.Pin, _ route: () -> Void) {
+        route()
+        shell.pinCursor = pin.id
     }
 
     private func artwork(_ pin: Pins.Pin) -> Kopuz_V1_ArtworkRef? {

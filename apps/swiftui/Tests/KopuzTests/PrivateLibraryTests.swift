@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GRPCCore
 import KopuzProto
@@ -210,6 +211,51 @@ struct PrivateLibraryTests {
             let state = try await api.getPlayerState(.init())
             return state.row.key == key && state.queue.length == 1
         }
+    }
+
+    @Test func optionArrowsMoveAlbumArtistAndFolderPins() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        _ = try await library.start()
+        let pins = Pins(daemon: library.player)
+        await pins.load()
+        for pin in [Pins.Pin(kind: .album, id: "a", name: "A"), Pins.Pin(kind: .artist, id: "b", name: "B"),
+                    Pins.Pin(kind: .folder, id: "c", name: "C")] {
+            pins.toggle(pin)
+        }
+        await pins.saved?.value
+        #expect(pins.pins.map(\.id) == ["album|a", "artist|b", "folder|c"])
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 300),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let previous = PlayerWindow.library
+        PlayerWindow.library = window
+        defer { PlayerWindow.library = previous }
+        func option(_ code: UInt16) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option, timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, characters: "",
+                                          charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        }
+        let shell = Shell()
+        shell.sidebarFocused = true
+        shell.pinCursor = "folder|c"
+        #expect(shell.sidebarShortcut(try option(126), pins: pins))
+        await pins.saved?.value
+        #expect(pins.pins.map(\.id) == ["album|a", "folder|c", "artist|b"])
+        shell.pinCursor = "album|a"
+        #expect(shell.sidebarShortcut(try option(125), pins: pins))
+        await pins.saved?.value
+        #expect(pins.pins.map(\.id) == ["folder|c", "album|a", "artist|b"])
+        let reloaded = Pins(daemon: library.player)
+        await reloaded.load()
+        #expect(reloaded.pins.map(\.id) == ["folder|c", "album|a", "artist|b"])
+        // Picking another page in the sidebar ends the cursor on the pin.
+        shell.select(.albums)
+        #expect(shell.pinCursor == nil)
+        #expect(!shell.sidebarShortcut(try option(126), pins: pins))
     }
 
     @Test func radioPinSurvivesGoingOffline() async throws {
