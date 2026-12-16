@@ -28,8 +28,8 @@ struct SearchPage: View {
                     .padding(.top, 16)
                     let filters = daemon.capabilities.searchFilters
                     if !filters.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: 8) {
                                 ForEach(Array(filters.enumerated()), id: \.element.id) { index, option in
                                     chip(LocalizedStringKey(option.label.string), selected: filter == option.id || (filter == nil && index == 0)) {
                                         filter = index == 0 ? nil : option.id

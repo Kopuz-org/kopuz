@@ -47,7 +47,6 @@ struct CatalogShelfView: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .scrollIndicators(.never)
                 .shelfOverflow()
             }
         } else {
@@ -103,7 +102,6 @@ struct CatalogShelfView: View {
                     }
                     .padding(.bottom, 6)
                 }
-                .scrollIndicators(.never)
                 .shelfOverflow()
             }
         }
@@ -507,7 +505,7 @@ struct CatalogDetailPage: View {
 
     private func chips(_ chips: [Kopuz_V1_CatalogChip]) -> some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 ForEach(chips, id: \.id) { item in
                     let selected = chip == item.id || (chip == nil && item.selected)
                     Button(item.label) { chip = item.id }
@@ -516,7 +514,6 @@ struct CatalogDetailPage: View {
                 }
             }
         }
-        .scrollIndicators(.never)
         .shelfOverflow()
     }
 
@@ -835,7 +832,7 @@ struct SourcePageChips: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 ForEach(pages, id: \.id) { page in
                     Button {
                         shell.open(.catalog(kind: .page, id: page.id, title: page.label.string))
@@ -848,7 +845,6 @@ struct SourcePageChips: View {
             }
             .padding(.vertical, 2)
         }
-        .scrollIndicators(.never)
         .shelfOverflow()
     }
 }

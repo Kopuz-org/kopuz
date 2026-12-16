@@ -597,8 +597,8 @@ private struct FlowChips: View {
     let open: (Int) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
                 ForEach(Array(names.prefix(20).enumerated()), id: \.offset) { index, name in
                     Button(name) { open(index) }
                         .glassButton()
@@ -606,7 +606,6 @@ private struct FlowChips: View {
                 }
             }
         }
-        .scrollIndicators(.never)
         .shelfOverflow()
     }
 }

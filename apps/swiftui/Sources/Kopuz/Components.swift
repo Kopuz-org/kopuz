@@ -615,32 +615,28 @@ private struct TileMenu: ViewModifier {
 }
 
 extension View {
-    /// Let a horizontal scroll view run on under the floating sidebar and inspector, the way
-    /// Music's shelves slide beneath the glass, while at rest its content starts `margin` inside
-    /// the column. Apply it to the ScrollView itself; it sets the horizontal content margins.
-    /// The scroll view stays inside the column and only stops clipping: extending it into the
-    /// side safe areas makes the page as wide as the window, and opening the inspector then
-    /// pushes the split view past the window's edges.
     func shelfOverflow(margin: CGFloat = 28) -> some View {
         modifier(ShelfMargins(margin: margin))
     }
 }
 
 private struct ShelfMargins: ViewModifier {
-    @Environment(\.windowIsFullScreen) private var fullScreen
     let margin: CGFloat
 
     func body(content: Content) -> some View {
-        // In full screen the gutter belongs outside the scroll view, even halfway through a row.
-        content.contentMargins(.horizontal, fullScreen ? 0 : margin, for: .scrollContent)
-            .scrollClipDisabled(overflow)
-            .padding(.horizontal, fullScreen ? margin : 0)
-            .onAppear { ShelfSwipes.start() }
-    }
-
-    private var overflow: Bool {
-        if #available(macOS 26.0, *) { return !fullScreen }
-        return false
+        // The column boundary has no bar to drive a system scroll edge.
+        content
+            .contentMargins(.horizontal, margin, for: .scrollContent)
+            .contentMargins(.horizontal, margin, for: .scrollIndicators)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: margin)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: margin)
+                }
+            }
     }
 }
 
@@ -679,12 +675,9 @@ struct Shelf<Content: View>: View {
                 LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: metrics.visible, tile: tileWidth) : 18) {
                     content
                 }
-                .scrollTargetLayout()
                 .padding(.bottom, 6)
             }
-            .scrollIndicators(.never)
             .scrollPosition($position)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
             .onScrollGeometryChange(for: Metrics.self) { geometry in
                 Metrics(
                     offset: geometry.contentOffset.x + geometry.contentInsets.leading,
@@ -1204,67 +1197,6 @@ enum ScrollActivity {
     }
 
     static var active: Bool { ProcessInfo.processInfo.systemUptime - last < 0.12 }
-}
-
-/// AppKit picks a nested scroll view's axis from the first event of a trackpad swipe, which
-/// carries almost no movement and can be level or lean vertical: over a shelf that hands a
-/// sideways swipe to the page, which then scrolls vertically. A swipe that starts over a
-/// sideways-only scroll view inside another one holds its first event back until the fingers
-/// have moved a few points, then sends it on carrying that movement, so the axis follows it.
-@MainActor
-enum ShelfSwipes {
-    private static var monitor: Any?
-    private static var held: CGEvent?
-    private static var moved = CGVector.zero
-    private static let decisive: CGFloat = 4
-
-    static func start() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            filter(event)
-        }
-    }
-
-    private static func filter(_ event: NSEvent) -> NSEvent? {
-        if event.phase == .began {
-            held = nil
-            guard event.hasPreciseScrollingDeltas, !isDecisive(event.scrollingDeltaX, event.scrollingDeltaY),
-                  overSideways(event), let copy = event.cgEvent?.copy() else { return event }
-            held = copy
-            moved = CGVector(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY)
-            return nil
-        }
-        guard let began = held else { return event }
-        guard event.phase == .changed else {
-            held = nil
-            return event
-        }
-        moved.dx += event.scrollingDeltaX
-        moved.dy += event.scrollingDeltaY
-        guard isDecisive(moved.dx, moved.dy) else { return nil }
-        held = nil
-        began.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: moved.dy)
-        began.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: moved.dx)
-        began.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(moved.dy.rounded()))
-        began.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(moved.dx.rounded()))
-        return NSEvent(cgEvent: began) ?? event
-    }
-
-    /// Far enough, and leaning one way; a swipe that stays diagonal goes on once it is far enough
-    /// that holding it back would show.
-    private static func isDecisive(_ dx: CGFloat, _ dy: CGFloat) -> Bool {
-        let far = max(abs(dx), abs(dy))
-        return far >= decisive * 3 || (far >= decisive && abs(abs(dx) - abs(dy)) >= decisive / 2)
-    }
-
-    private static func overSideways(_ event: NSEvent) -> Bool {
-        var hit = event.window?.contentView?.superview?.hitTest(event.locationInWindow)
-        while let view = hit, !(view is NSScrollView) { hit = view.superview }
-        guard let scroll = hit as? NSScrollView, scroll.enclosingScrollView != nil,
-              let document = scroll.documentView else { return false }
-        let visible = scroll.contentView.bounds.size
-        return document.frame.width > visible.width && document.frame.height <= visible.height + 1
-    }
 }
 
 extension View {
