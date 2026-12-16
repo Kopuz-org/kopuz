@@ -21,7 +21,7 @@ Rectangle {
     implicitHeight: body.implicitHeight + Theme.spacing.larger * 2
     color: live ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
     radius: Theme.rounding.large
-    border.width: ring ? Theme.unit / 2 : 0
+    border.width: Desktop.keyboardNavigation && ring ? Theme.unit / 2 : 0
     border.color: Theme.primaryText
     StateLayer {
         label: title.text

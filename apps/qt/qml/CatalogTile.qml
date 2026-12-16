@@ -30,7 +30,8 @@ Tile {
         else
             Nav.openItem(modelData)
     }
-    onMenu: (x, y) => Nav.menu(Nav.catalogMenu(modelData), tile, x, y)
+    hasMenu: !!modelData.track || !!modelData.webUrl || Nav.catalogEntries(modelData.actions).length > 0
+    onMenu: (x, y) => Nav.menu(Nav.catalogMenu(modelData, false), tile, x, y)
     onPlay: {
         if (pending)
             return

@@ -11,6 +11,7 @@ MouseArea {
     property string label
     property int role: Accessible.Button
     property bool focusable: true
+    readonly property bool focusVisible: activeFocus && Desktop.keyboardNavigation
     signal activated
     signal menuRequested(real x, real y)
 
@@ -57,7 +58,8 @@ MouseArea {
         border.width: 2
         border.color: visible && stateLayer.surface && stateLayer.surface.color.a > 0.8
             ? Theme.readable(Theme.primary, stateLayer.surface.color, 3) : Theme.primaryIndicator
-        visible: stateLayer.activeFocus
+        objectName: "focusRing"
+        visible: stateLayer.focusVisible
         z: 1
     }
 
@@ -69,7 +71,7 @@ MouseArea {
         bottomLeftRadius: stateLayer.surface ? stateLayer.surface.bottomLeftRadius : stateLayer.radius
         bottomRightRadius: stateLayer.surface ? stateLayer.surface.bottomRightRadius : stateLayer.radius
         color: stateLayer.color
-        opacity: stateLayer.pressed ? 0.12 : stateLayer.containsMouse || stateLayer.activeFocus ? 0.08 : 0
+        opacity: stateLayer.pressed ? 0.12 : stateLayer.containsMouse || stateLayer.focusVisible ? 0.08 : 0
 
         Behavior on opacity {
             NumberAnimation {

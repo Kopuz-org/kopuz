@@ -27,6 +27,17 @@ SettingsPane {
         return (value > 0 ? "+" : "") + value.toLocaleString(Api.locale, "f", 1) + " dB"
     }
 
+    readonly property var previews: new Map()
+    function preview(method, settings) {
+        previews.set(method, settings)
+        const current = () => pane && pane.previews.get(method) === settings
+        Api.call(method, settings, null, error => {
+            if (current()) Store.retryError(error, () => {
+                if (current()) pane.preview(method, settings)
+            })
+        })
+    }
+
     function setGain(field, value) {
         const next = Object.assign({}, pane.gain)
         next[field] = value
@@ -72,7 +83,7 @@ SettingsPane {
             step: 0.5
             value: pane.gain.preampDb || 0
             format: pane.decibels
-            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { preampDb: value }), null, Api.diagnostic("PreviewReplayGain"))
+            onHeld_: value => pane.preview("PreviewReplayGain", Object.assign({}, pane.gain, { preampDb: value }))
             onCommitted: value => pane.setGain("preampDb", value)
         }
         SettingSlider {
@@ -83,7 +94,7 @@ SettingsPane {
             step: 0.5
             value: pane.gain.fallbackGainDb || 0
             format: pane.decibels
-            onHeld_: value => Api.call("PreviewReplayGain", Object.assign({}, pane.gain, { fallbackGainDb: value }), null, Api.diagnostic("PreviewReplayGain"))
+            onHeld_: value => pane.preview("PreviewReplayGain", Object.assign({}, pane.gain, { fallbackGainDb: value }))
             onCommitted: value => pane.setGain("fallbackGainDb", value)
         }
     }
@@ -123,7 +134,7 @@ SettingsPane {
             enabled: !!pane.equalizer.enabled
             opacity: enabled ? 1 : 0.5
             gains: pane.bands(pane.equalizer)
-            onPreview: gains => Api.call("PreviewEqualizer", Object.assign({}, pane.equalizer, { preset: "EQ_PRESET_CUSTOM", bands: gains }), null, Api.diagnostic("PreviewEqualizer"))
+            onPreview: gains => pane.preview("PreviewEqualizer", Object.assign({}, pane.equalizer, { preset: "EQ_PRESET_CUSTOM", bands: gains }))
             onCommitted: gains => pane.setEqualizer({ preset: "EQ_PRESET_CUSTOM", bands: gains })
         }
     }

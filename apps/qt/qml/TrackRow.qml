@@ -76,7 +76,7 @@ Item {
         color: "transparent"
         border.width: 2
         border.color: Theme.primaryIndicator
-        visible: row.keyed
+        visible: Desktop.keyboardNavigation && row.keyed
     }
 
     Rectangle {

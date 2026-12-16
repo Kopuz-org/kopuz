@@ -72,7 +72,8 @@ SettingsPane {
             title: Api.t("smart_crossfade")
             subtitle: Api.t("mac_skip_the_fade_inside_an_album_and_over_silence")
             setting: "smartCrossfade"
-            disabled: !Store.config.crossfadeSeconds
+            objectName: "smartCrossfade"
+            visible: Store.config.crossfadeSeconds > 0
         }
         SettingChoice {
             title: Api.t("mac_previous_button")
@@ -83,6 +84,7 @@ SettingsPane {
             ]
         }
         SettingSlider {
+            visible: !Desktop.touchNavigation
             title: Api.t("volume_scroll_step")
             subtitle: Api.t("volume_scroll_step_description")
             setting: "volumeScrollStep"

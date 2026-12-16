@@ -44,6 +44,30 @@ QtObject {
             if (callback) callback()
         })
     }
+    function remove(keys, callback) {
+        if (!keys.length) return
+        const source = Store.sourceId
+        const failed = []
+        let problem
+        let pending = keys.length
+        function complete(key, error) {
+            if (error) {
+                problem = error
+                failed.push(key)
+            }
+            if (--pending) return
+            if (source === Store.sourceId) {
+                Store.refreshDownloads()
+                if (failed.length)
+                    Store.retryError(problem, () => {
+                        if (source === Store.sourceId) remove(failed)
+                    })
+            }
+            if (callback) callback()
+        }
+        for (const key of keys)
+            Api.call("RemoveDownload", { key }, () => complete(key), error => complete(key, error))
+    }
     function retry() {
         start(failed.map(item => item.key))
     }

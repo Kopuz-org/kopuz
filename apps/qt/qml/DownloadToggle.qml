@@ -25,17 +25,6 @@ IconButton {
             DownloadBatch.start(missing, () => { if (button) button.sending = false })
             return
         }
-        let pending = keys.length
-        const finish = error => {
-            if (error)
-                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
-            if (--pending === 0) {
-                Store.refreshDownloads()
-                if (button)
-                    button.sending = false
-            }
-        }
-        for (const key of keys)
-            Api.call("RemoveDownload", { key }, () => finish(), finish)
+        DownloadBatch.remove(keys, () => { if (button) button.sending = false })
     }
 }

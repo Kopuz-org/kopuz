@@ -68,7 +68,7 @@ Item {
         color: "transparent"
         border.width: 2
         border.color: Theme.primaryIndicator
-        visible: slider.activeFocus
+        visible: Desktop.keyboardNavigation && slider.activeFocus
     }
 
     readonly property real s: hit / 24
@@ -209,7 +209,7 @@ Item {
     }
 
     Rectangle {
-        visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed || slider.activeFocus)
+        visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed || (Desktop.keyboardNavigation && slider.activeFocus))
         width: 12
         height: 12
         radius: 6

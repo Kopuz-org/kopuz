@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 
 Dialog {
     id: dialog
@@ -24,8 +25,16 @@ Dialog {
 
     function save() {
         const title = name.text.trim()
-        if (!playlist || !title)
+        if (!playlist || sending) return
+        if (!title) {
+            error = Api.t("playlist_name_required")
+            name.focusInput()
             return
+        }
+        if (title === playlist.name && description.text.trim() === (playlist.description || "") && privacy === playlist.privacy) {
+            close()
+            return
+        }
         sending = true
         const edit = { id: playlist.id, name: title, description: description.text.trim(), privacy }
         const source = Store.sourceId
@@ -41,8 +50,28 @@ Dialog {
         })
     }
 
-    TextInputField { id: name; Layout.fillWidth: true; placeholder: Api.t("source_name") }
-    TextInputField { id: description; Layout.fillWidth: true; placeholder: Api.t("playlist_description") }
+    TextInputField { id: name; Layout.fillWidth: true; placeholder: Api.t("source_name"); onAccepted: dialog.save() }
+    Controls.TextArea {
+        id: description
+        objectName: "playlistDescription"
+        Layout.fillWidth: true
+        Layout.minimumHeight: Theme.font.normal * 5
+        wrapMode: TextEdit.Wrap
+        placeholderText: Api.t("playlist_description")
+        font.pixelSize: Theme.font.normal
+        font.family: Theme.interfaceFont
+        color: Theme.m3onSurface
+        placeholderTextColor: Theme.m3onSurfaceVariant
+        selectionColor: Theme.primary
+        selectedTextColor: Theme.m3onPrimary
+        padding: Theme.spacing.normal
+        background: Rectangle {
+            radius: Theme.rounding.small
+            color: Theme.surfaceContainerHighest
+            border.width: description.activeFocus ? 2 : 1
+            border.color: description.activeFocus ? Theme.primaryIndicator : Theme.outline
+        }
+    }
 
     Segmented {
         Layout.fillWidth: true
@@ -68,7 +97,7 @@ Dialog {
         TextButton { kind: "text"; text: Api.t("cancel"); onClicked: dialog.close() },
         TextButton {
             text: Api.t("save")
-            disabled: dialog.sending || !name.text.trim()
+            disabled: dialog.sending
             onClicked: dialog.save()
         }
     ]

@@ -59,7 +59,7 @@ Item {
         if (entry) choose(entry)
     }
 
-    readonly property bool compact: width < 820 || (!Theme.material && Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR")
+    readonly property bool compact: width < 800 || Theme.material || Store.config.settingsLayout === "SETTINGS_LAYOUT_TOP_BAR"
     readonly property var current: categories.find(item => item.id === category) || categories[0]
     readonly property string query: search.text.trim().toLowerCase()
     readonly property var entries: {
@@ -68,7 +68,7 @@ Item {
             const section = categories[i]
             if (!query || section.label.toLowerCase().includes(query))
                 list.push({ section, label: section.label })
-            if (query && section.id === "interface" && Commands.list.some(cmd => cmd.label.toLowerCase().includes(query)))
+            if (query && !Desktop.touchNavigation && section.id === "interface" && Commands.list.some(cmd => cmd.label.toLowerCase().includes(query)))
                 list.push({ section, label: Api.t("keyboard_shortcuts"), shortcutQuery: query })
             const loader = pages.itemAt(i)
             if (query && loader && loader.item)
@@ -83,7 +83,7 @@ Item {
         search.text = ""
         if (entry.shortcutQuery) {
             Nav.shortcutQuery = entry.shortcutQuery
-            Nav.shortcutsRequested()
+            Nav.shortcutEditorRequested()
         } else if (entry.target)
             pages.itemAt(categories.indexOf(entry.section)).item.reveal(entry.target)
     }
@@ -272,7 +272,7 @@ Item {
                     topRightRadius: topLeftRadius
                     bottomLeftRadius: entry.tail || entry.selected ? outer : 5
                     bottomRightRadius: bottomLeftRadius
-                    border.width: entry.cursor ? Theme.unit / 2 : 0
+                    border.width: Desktop.keyboardNavigation && entry.cursor ? Theme.unit / 2 : 0
                     border.color: Theme.primaryIndicator
                     color: entry.selected ? Theme.secondaryContainer : entry.hovered || entry.cursor
                         ? Theme.surfaceContainerHighest : Theme.surfaceContainerLow

@@ -9,6 +9,7 @@ Item {
     property string icon: "album"
     property bool round: false
     property bool playable: true
+    property bool hasMenu: true
     property bool asRow: false
     property var selection: null
     property int position: -1
@@ -160,6 +161,7 @@ Item {
 
     IconButton {
         id: moreButton
+        objectName: "tileMenu"
         anchors.top: tile.asRow ? undefined : cover.top
         anchors.verticalCenter: tile.asRow ? parent.verticalCenter : undefined
         anchors.right: tile.asRow ? (rowPlay.visible ? rowPlay.left : parent.right) : cover.right
@@ -170,7 +172,7 @@ Item {
         tip: Api.t("more_options")
         focusable: false
         opacity: tile.hovered || tile.focusedCard ? 1 : 0
-        visible: opacity > 0
+        visible: tile.hasMenu && opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
         onClicked: {
             const at = moreButton.mapToItem(tile, 0, moreButton.height + 4)

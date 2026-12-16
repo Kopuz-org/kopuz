@@ -14,7 +14,7 @@ PaneSlot {
     readonly property bool standalone: !!floatingLayer
     readonly property real gutter: standalone ? 0 : Theme.paneGap
     readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + Theme.minimumPageWidth : 400
-    readonly property real limit: Math.max(300, Math.min(lyrics ? 800 : 600, available - reserve - gutter))
+    readonly property real limit: Math.max(280, Math.min(600, available - reserve - gutter))
     readonly property real desired: drag.pressed ? drag.preview : UiPrefs.values[preference]
     readonly property real paneWidth: standalone ? Math.min(desired, available - Theme.spacing.extraLarge) : Math.min(limit, desired)
     open: Nav.paneOpen(kind)
@@ -65,7 +65,7 @@ PaneSlot {
         }
         onPositionChanged: mouse => {
             if (pressed)
-                preview = Math.max(300, Math.min(side.limit, start + mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)))
+                preview = Math.max(280, Math.min(side.limit, start + mapToItem(side.parent, mouse.x, 0).x * (side.onLeft ? 1 : -1)))
         }
         onReleased: UiPrefs.set(side.preference, Math.round(preview))
         onDoubleClicked: UiPrefs.set(side.preference, UiPrefs.defaults[side.preference])

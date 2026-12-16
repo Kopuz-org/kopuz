@@ -44,12 +44,14 @@ TestCase {
         first.fail({message:"Rejected"})
         compare(input.text, "A")
         compare(Store.notice, "Rejected")
+        const stale = Store.noticeAction
         input.focusInput()
         keyClick(Qt.Key_End)
         keyClick(Qt.Key_C)
         pane.forceActiveFocus()
         const second = last("SetArtworkSettings")
         compare(second.request.values[0].value, "Ac")
+        stale.run()
         ArtworkSettings.save("provider","next")
         verify(last("SetArtworkSettings") === second)
         second.done({fields:[spec("Ac")]})
@@ -57,6 +59,11 @@ TestCase {
         last("SetArtworkSettings").fail({message:"Refused"})
         compare(findChild(pane, "field.provider"), input)
         compare(input.text, "Ac")
+        Store.noticeAction.run()
+        compare(input.text, "next")
+        const retry = last("SetArtworkSettings")
+        compare(retry.request.values, [{key:"provider", value:"next"}])
+        retry.done({fields:[spec("next")]})
     }
     function test_plugins_data() { return pairs }
     function test_plugins(data) {

@@ -7,6 +7,12 @@ QtObject {
     property var target: null
     property bool themes: false
 
+    function categoryFor(slug) {
+        const name = ({ appearance: "general", audio: "sound", library: "interface", marketplace: "plugins",
+            connectivity: "integrations", offline: "general", metadata: "playback", player: "playback", tools: "advanced" })[slug] || slug
+        return categories.some(category => category.id === name) ? name : "general"
+    }
+
     function open(category, title) {
         target = title ? { category, title } : null
         Nav.settings = category
@@ -49,10 +55,11 @@ QtObject {
             (Theme.accentMode === "on") && Api.t("interface_ambient"), Api.t("interface_scale"),
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
             Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),
-            !Desktop.mac && Api.t("titlebar_mode"), Api.t("keyboard_shortcuts"), Api.t("shortcuts_editor_hint"),
+            !Desktop.mac && Api.t("titlebar_mode"), !Desktop.touchNavigation && Api.t("keyboard_shortcuts"),
+            !Desktop.touchNavigation && Api.t("shortcuts_editor_hint"),
             Api.t("interface_nav"), !Theme.sectioned && Api.t("interface_nav_position"),
             (Nav.effectivePosition === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
-            Api.t("interface_panel"), Api.t("interface_panel_shown"), Api.t("interface_panel_side"),
+            Api.t("interface_sidebar"), Api.t("interface_panel"), Api.t("interface_panel_shown"), Api.t("interface_panel_side"),
             Api.t("interface_panel_width"), (!Store.pins.length) && Api.t("interface_panel_no_pins"),
             Api.t("interface_panel_show_pins"), Api.t("interface_panel_show_playlists"),
             Api.t("interface_panel_playlist_covers"), Api.t("interface_player"), Api.t("player_bar_position"),
@@ -76,7 +83,8 @@ QtObject {
             Api.t("settings_group_output"), Api.t("output_device"),
             (Store.config.outputDevice || Store.config.exclusiveOutput) && Api.t("mac_exclusive_access"),
             Api.t("sample_rate"), Api.t("mac_when_the_output_device_changes"), Api.t("mac_channels"), Api.t("mac_transitions"),
-            Api.t("crossfade"), Api.t("smart_crossfade"), Api.t("mac_previous_button"), Api.t("volume_scroll_step"),
+            Api.t("crossfade"), Store.config.crossfadeSeconds > 0 && Api.t("smart_crossfade"), Api.t("mac_previous_button"),
+            !Desktop.touchNavigation && Api.t("volume_scroll_step"),
             Api.t("settings_group_streaming"),
             (Store.capabilities.streamQuality) && Api.t("library_column_quality"), Api.t("mac_autoplay"),
             Api.t("skip_sponsors"), (Store.capabilities.explicitFlags) && Api.t("mac_skip_explicit_songs"),

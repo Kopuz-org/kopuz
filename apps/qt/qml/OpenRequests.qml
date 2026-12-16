@@ -70,13 +70,14 @@ QtObject {
         }
         if (value.startsWith("settings/")) {
             const category = value.slice(9)
-            Nav.settings = ({ appearance: "general", audio: "sound", library: "interface" })[category] || category
+            Nav.settings = SettingsIndex.categoryFor(category)
             Nav.go("settings")
             return true
         }
         const section = ({ activity: "stats", downloader: "downloads" })[value] || value
         if (!["home", "search", "discover", "library", "stats", "radio", "downloads", "settings"].includes(section))
             return false
+        if (section === "settings") Nav.settings = "general"
         Nav.go(section)
         return true
     }

@@ -60,7 +60,7 @@ ScrollPage {
         id: column
         readonly property bool searching: pane.searching
         Layout.fillWidth: true
-        Layout.maximumWidth: 760
+        Layout.maximumWidth: Theme.material ? 1280 : 760
         Layout.leftMargin: Theme.spacing.normal
         Layout.rightMargin: Theme.spacing.normal
         Layout.preferredWidth: 760

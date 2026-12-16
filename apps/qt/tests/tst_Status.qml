@@ -108,7 +108,7 @@ TestCase {
     function test_tips() {
         UiPrefs.set("shortcuts", { "app.palette": ["Ctrl+G"] })
         const card = createTemporaryObject(tips, test)
-        compare(card.shortcut, Commands.keyLabel("Ctrl+G"))
+        compare(card.shortcut, Commands.keyLabel("Ctrl+K"))
         mouseClick(findChild(card, "closeTips"))
         verify(UiPrefs.values.tipsClosed)
         compare(Api.waiting.pop().request.entries[0].key, "ui.tipsClosed")

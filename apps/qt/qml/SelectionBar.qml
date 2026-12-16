@@ -11,7 +11,7 @@ Rectangle {
         + play.implicitWidth + next.labelWidth + queue.labelWidth + more.implicitWidth
         + (Store.canEditPlaylists ? add.labelWidth + row.spacing : 0)
         + (remove.visible ? remove.implicitWidth + row.spacing : 0) + 5 * row.spacing
-    readonly property bool compact: !parent || expandedWidth > parent.width - 32
+    readonly property bool compact: Desktop.touchNavigation || !parent || expandedWidth > parent.width - 32
 
     component Verb: Item {
         id: verb

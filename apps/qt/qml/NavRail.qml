@@ -79,7 +79,7 @@ Rectangle {
                     width: more.width
                     vertical: true
                     viewport: scroller
-                    model: Nav.visibleDestinations.filter(item => item.id !== "search" && item.id !== "downloads")
+                    model: Nav.visibleDestinations.filter(item => item.id !== "search")
                     delegate: DrawerItem {
                         required property var modelData
                         objectName: "nav." + modelData.id

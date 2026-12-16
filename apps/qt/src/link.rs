@@ -158,7 +158,7 @@ impl Link {
         let reply = self
             .call_message(&method, Self::request(&method, json)?)
             .await?;
-        Ok(to_json(&reply))
+        to_json(&reply)
     }
 
     pub async fn call_message(
@@ -203,17 +203,23 @@ impl Link {
     }
 }
 
-pub fn to_json(message: &DynamicMessage) -> String {
+pub fn to_json(message: &DynamicMessage) -> Result<String, Failure> {
     let options = SerializeOptions::new()
         .stringify_64_bit_integers(false)
         .skip_default_fields(false);
     let mut out = Vec::new();
     let mut serializer = serde_json::Serializer::new(&mut out);
-    if let Err(error) = message.serialize_with_options(&mut serializer, &options) {
+    let malformed = |error: &dyn std::fmt::Display| {
         tracing::warn!(%error, "a reply did not serialize");
-        return "{}".to_owned();
-    }
-    String::from_utf8(out).unwrap_or_else(|_| "{}".to_owned())
+        Failure {
+            code: tonic::Code::DataLoss as i32,
+            message: i18n::t("settings_read_failed"),
+        }
+    };
+    message
+        .serialize_with_options(&mut serializer, &options)
+        .map_err(|error| malformed(&error))?;
+    String::from_utf8(out).map_err(|error| malformed(&error))
 }
 
 #[derive(Clone)]

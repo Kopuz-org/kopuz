@@ -127,6 +127,46 @@ TestCase {
         compare(latest().request.keys, ["b"])
     }
 
+    function test_batch_menu_data() { return [{tag:"kopuz"}, {tag:"material"}] }
+    function test_batch_menu(data) {
+        Theme.forced = data.tag
+        Store.capabilities = { downloads: true }
+        Store.favorites = {a:true}
+        Store.downloads = new Set(["a"])
+        let cleared = 0
+        const options = () => Nav.tracksMenu([songs[0], songs[1], songs[0]], () => ++cleared)
+        const action = label => options().find(item => item.label === label)
+        verify(action("add_to_favorites") && !action("remove_from_favorites"))
+        verify(!options().some(item => item.icon === "play"))
+        verify(!action("remove_download"))
+        action("download_offline").action()
+        const download = Api.waiting.pop()
+        compare(download.name, "StartDownloads")
+        compare(download.request.keys, ["b"])
+        download.done({})
+        Store.favorites = {a:true,b:true}
+        Store.downloads = new Set(["a","b"])
+        verify(!action("add_to_favorites") && action("remove_from_favorites"))
+        verify(!action("download_offline"))
+        action("remove_download").action()
+        compare(cleared, 2)
+        const calls = Api.waiting.filter(item => item.name === "RemoveDownload")
+        compare(calls.map(item => item.request.key), ["a","b"])
+        Api.waiting = []
+        calls[1].fail({message:"Busy"})
+        calls[0].done({})
+        compare(Api.waiting.filter(item => item.name === "GetDownloads").length, 1)
+        compare(Store.notice, "Busy")
+        Store.noticeAction.run()
+        const retry = Api.waiting.pop()
+        compare(retry.name, "RemoveDownload")
+        compare(retry.request.key, "b")
+        retry.done({})
+        Store.capabilities = {}
+        verify(!action("download_offline") && !action("remove_download"))
+        Store.favorites = {}
+    }
+
     function test_download() {
         Store.capabilities = { downloads: true }
         Store.downloads = new Set(["a"])

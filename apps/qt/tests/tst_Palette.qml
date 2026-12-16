@@ -168,6 +168,37 @@ TestCase {
         verify(box.rows.some(row => row.inert))
         verify(!box.picks.some(item => item.key.startsWith("t:")))
     }
+    function test_targets_data() { return test_modes_data() }
+    function test_targets(data) {
+        Theme.forced = data.tag
+        Store.sources = [{id:"here", active:true}, {id:"local2", name:"Local", worksOffline:true},
+            {id:"web", name:"Server"}]
+        Store.network = {internetDown:true}
+        const box = createTemporaryObject(palette, test)
+        box.show("")
+        tryCompare(box, "opened", true)
+        compare(box.width, 620)
+        for (const id of ["nav.library", "app.settings"]) {
+            const cmd = Commands.get(id)
+            const item = box.picks.find(row => row.key === "p:" + cmd.label)
+            compare(item.hint, Commands.keyLabel(cmd.keys[0]))
+        }
+        box.query = ">" + Api.t("command_palette")
+        verify(box.picks.some(item => item.key === "c:app.palette"))
+        box.query = ">switch"
+        const targets = () => box.picks.filter(item => item.key.startsWith("c:source.switch:"))
+        compare(targets().length, 1)
+        compare(targets()[0].key, "c:source.switch:local2")
+        Store.network = {}
+        compare(targets().length, 2)
+        targets().find(row => row.key.endsWith(":web")).run()
+        const call = Api.waiting.pop()
+        compare(call.name, "SelectSource")
+        compare(call.request.id, "web")
+        Store.switchingTo = ""
+        Store.sources = []
+        box.close()
+    }
     function test_pins() {
         Store.pins = []
         Nav.folderMenu(Store.playlistFolders[0])[0].action()

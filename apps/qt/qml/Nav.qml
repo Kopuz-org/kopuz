@@ -143,7 +143,9 @@ QtObject {
     }
 
 
+    property int positionRevision: 0
     function setPosition(value) {
+        ++positionRevision
         position = value
         UiPrefs.write([{ key: "nav_position", value: value }])
     }
@@ -184,6 +186,7 @@ QtObject {
             placeholder: Api.t("source_name"),
             confirm: Api.t("create"),
             input: true,
+            requiredMessage: Api.t("playlist_name_required"),
             folder: Store.capabilities.folders && !tracks?.length ? nav.playlistFromFolder : null,
             done: name => nav.createPlaylist(name, tracks || [])
         })
@@ -272,9 +275,21 @@ QtObject {
         const entries = []
         for (let stars = 0; stars <= 5; stars++) {
             const count = stars
-            entries.push({ label: count === 0 ? Api.t("library_group_none") : "★".repeat(count) + "☆".repeat(5 - count), action: () => Api.call("SetStarRating", { key: track.key, stars: count }) })
+            entries.push({ label: count === 0 ? Api.t("clear_rating") : "★".repeat(count) + "☆".repeat(5 - count), action: () => Api.call("SetStarRating", { key: track.key, stars: count }) })
         }
         submenu(entries)
+    }
+
+    function downloadAction(tracks, done) {
+        const keys = [...new Set(tracks.map(track => track.key))]
+        const missing = keys.filter(key => !Store.downloads.has(key))
+        const stored = keys.length > 0 && !missing.length
+        return { label: Api.t(stored ? "remove_download" : "download_offline"), icon: stored ? "delete" : "download",
+            action: () => {
+                if (stored) DownloadBatch.remove(keys)
+                else DownloadBatch.start(missing)
+                if (done) done()
+            } }
     }
 
     function download(tracks) {
@@ -392,7 +407,8 @@ QtObject {
                 placeholder: Api.t("source_name"),
                 confirm: Api.t("mac_rename"),
                 input: true,
-                done: name => Api.call("RenamePlaylist", { id: playlist.id, name: name })
+                requiredMessage: Api.t("playlist_name_required"),
+                done: name => { if (name !== playlist.name) Api.call("RenamePlaylist", { id: playlist.id, name }) }
             }) })
             entries.push({ label: Api.t("delete_playlist"), icon: "delete", destructive: true, action: () => nav.confirmPlaylistRemoval(playlist) })
         }
@@ -437,15 +453,14 @@ QtObject {
         return entries
     }
 
-    function catalogMenu(item) {
+    function catalogMenu(item, includeOpen = true) {
         if (item.track && (item.kind === "CATALOG_ITEM_TRACK" || item.kind === "CATALOG_ITEM_EPISODE" || item.kind === "CATALOG_ITEM_VIDEO"))
             return trackMenu(item.track, { actions: item.actions })
-        const entries = [{ label: Api.t("palette_hint_open"), icon: "open_full", action: () => nav.openItem(item) }]
-        const own = catalogEntries(item.actions)
-        if (own.length > 0)
-            entries.push({ divider: true }, ...own)
+        const entries = catalogEntries(item.actions)
+        if (includeOpen)
+            entries.unshift({ label: Api.t("palette_hint_open"), icon: "open_full", action: () => nav.openItem(item) })
         if (item.webUrl)
-            entries.push({ divider: true }, { label: Api.t("mac_copy_link"), icon: "link", action: () => nav.copy(item.webUrl, Api.t("qt_copied")) })
+            entries.push({ label: Api.t("mac_copy_link"), icon: "link", action: () => nav.copy(item.webUrl, Api.t("qt_copied")) })
         return entries
     }
 
@@ -477,7 +492,7 @@ QtObject {
             entries.push({ label: Api.t("library_column_rating"), icon: "star", submenu: true, action: () => nav.rate(track) })
         if (Store.canEditPlaylists)
             entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist([track]) })
-        if (Store.capabilities.dontRecommend)
+        if (!options.bar && Store.capabilities.dontRecommend)
             entries.push({ label: Api.t("dont_recommend"), icon: "remove", disabled: favorite, action: () => nav.dontRecommend(track) })
         entries.push({ divider: true })
         if (track.albumId)
@@ -486,12 +501,8 @@ QtObject {
             entries.push({ label: Api.t("go_to_artist"), icon: "person", action: () => nav.openArtistOf(track) })
         const more = []
         more.push({ label: Api.t("view_metadata"), icon: "info", action: () => nav.editRequested(track) })
-        if (Store.capabilities.downloads) {
-            if (track.offline || Store.downloads.has(track.key))
-                more.push({ label: Api.t("remove_download"), icon: "delete", action: () => Api.call("RemoveDownload", { key: track.key }) })
-            else
-                more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.download([track]) })
-        }
+        if (Store.capabilities.downloads)
+            more.push(downloadAction([track]))
         if (Store.capabilities.ripAudio)
             more.push({ label: Api.t("mac_save_audio_to") + "…", icon: "folder", action: () => nav.ripAudio([track]) })
         if (Hub.room)
@@ -500,7 +511,8 @@ QtObject {
             more.push({ label: Api.t(Store.capabilities.deleteFromDisk ? "delete_from_disk" : "remove_from_library"),
                 icon: "delete", destructive: true, action: () => nav.deleteTracks([track]) })
         entries.push({ divider: true }, ...more)
-        entries.push({ divider: true }, { label: Api.t("mac_copy_link"), icon: "link", action: () => nav.copyLink(track) })
+        if (!options.bar)
+            entries.push({ divider: true }, { label: Api.t("mac_copy_link"), icon: "link", action: () => nav.copyLink(track) })
         if (!options.jump)
             entries.push(...Plugins.menuEntries("ACTION_PLACE_TRACK", { tracks: [track.key] }))
         return entries
@@ -524,7 +536,7 @@ QtObject {
         const more = []
         if (Store.capabilities.downloads) {
             more.push({ label: Api.t("downloader_download"), icon: "download", action: () => nav.albumTracks(album, tracks => nav.download(tracks)) })
-            more.push({ label: Api.t("remove_download"), icon: "remove", action: () => nav.albumTracks(album, tracks => tracks.filter(track => track.offline || Store.downloads.has(track.key)).forEach(track => Api.call("RemoveDownload", { key: track.key }))) })
+            more.push({ label: Api.t("remove_download"), icon: "remove", action: () => nav.albumTracks(album, tracks => DownloadBatch.remove(tracks.filter(track => Store.downloads.has(track.key)).map(track => track.key))) })
         }
         if (Store.capabilities.ripAudio)
             more.push({ label: Api.t("mac_save_audio_to") + "…", icon: "folder", action: () => nav.albumTracks(album, tracks => nav.ripAudio(tracks)) })
@@ -572,6 +584,8 @@ QtObject {
     signal paletteRequested(string query)
     property string shortcutQuery: ""
     signal shortcutsRequested
+    signal shortcutEditorRequested
+    property bool setupDecided: false
     signal fullScreenRequested
     signal fileRequested(var spec)
     signal batchEditRequested(var tracks)
@@ -674,7 +688,7 @@ QtObject {
     function playbackMenu(includeMini = true) {
         const left = Store.sleepArmed && !Store.sleepEndOfTrack ? Math.max(1, Math.ceil((Store.sleepAt - Date.now()) / 60000)) : 0
         return [
-            { label: Api.t("playback_speed") + " · " + Store.speed + "×", icon: "timer", submenu: true, action: () => nav.submenu(nav.speedMenu()) },
+            { label: Api.t("playback_speed") + (Store.speed === 1 ? "" : " · " + Store.speed + "×"), icon: "timer", submenu: true, action: () => nav.submenu(nav.speedMenu()) },
             { label: Store.sleepEndOfTrack ? Api.t("qt_sleep") : left > 0 ? Api.t("sleep_timer_left", { minutes: left }) : Api.t("sleep_timer"), icon: "timer", submenu: true, action: () => nav.submenu(nav.sleepMenu()) }
         ].concat(includeMini ? [miniAction()] : [], Application.screens.length > 1 ? [
             { label: Api.t("player_on_other_display"), icon: "open_full", action: () => nav.stageRequested() }
@@ -701,6 +715,7 @@ QtObject {
             placeholder: Api.t("source_name"),
             confirm: Api.t("create"),
             input: true,
+            requiredMessage: Api.t("folder_name_required"),
             done: name => Api.call("CreatePlaylistFolder", { name: name }, reply => {
                 if (playlist && reply.id)
                     Api.call("MovePlaylist", { playlistId: playlist.id, folderId: reply.id })
@@ -770,7 +785,8 @@ QtObject {
                 icon: "star", action: () => Store.togglePin({ kind: "folder", id: folder.id, title: folder.name }) },
             { label: Api.t("mac_rename") + "…", icon: "edit", action: () => nav.prompt({
                 title: Api.t("rename_folder"), icon: "edit", value: folder.name, placeholder: Api.t("source_name"), confirm: Api.t("mac_rename"), input: true,
-                done: name => Api.call("RenamePlaylistFolder", { id: folder.id, name: name })
+                requiredMessage: Api.t("folder_name_required"),
+                done: name => { if (name !== folder.name) Api.call("RenamePlaylistFolder", { id: folder.id, name }) }
             }) },
             { label: Api.t("delete_folder"), icon: "delete", destructive: true, action: () => nav.confirmPlaylistRemoval(folder, true) }
         ]
@@ -803,6 +819,7 @@ QtObject {
             }
         }) }, { label: Api.t("mac_import_link") + "…", icon: "link", action: () => nav.prompt({
             title: Api.t("import_playlist_link"), icon: "link", text: Api.t("mac_public_spotify_playlist_or_album_link"), placeholder: "https://", confirm: Api.t("import"), input: true,
+            requiredMessage: Api.t("playlist_link_required"),
             done: link => Api.call("ImportExternalPlaylist", { link: link }, nav.announceImport)
         }) }]
         if (kind)
@@ -866,16 +883,15 @@ QtObject {
 
     function tracksMenu(tracks, clear, canDelete = false) {
         const keys = tracks.map(track => track.key)
+        const favorite = keys.every(key => Store.isFavorite(key))
         const done = () => { if (clear) clear() }
         const entries = [
             { label: tracks[0].title + " +" + (tracks.length - 1), disabled: true },
-            { label: Api.t("play") + " · " + Api.t("showcase_song_count", { count: tracks.length }), icon: "play", action: () => { Store.playTracks(tracks, 0); done() } },
-            { label: Api.t("shuffle"), icon: "shuffle", action: () => { Store.playTracks(tracks, Math.floor(Math.random() * tracks.length), true); done() } },
             { label: Api.t("play_next"), icon: "queue", action: () => { Store.enqueue(tracks, true); done() } },
             { label: Api.t("add_to_queue"), icon: "playlist", action: () => { Store.enqueue(tracks, false); done() } },
             { divider: true },
-            { label: Api.t("add_to_favorites"), icon: "favorite", action: () => { Store.setFavorites(keys, true); done() } },
-            { label: Api.t("remove_from_favorites"), icon: "favorite_border", action: () => { Store.setFavorites(keys, false); done() } }
+            { label: Api.t(favorite ? "remove_from_favorites" : "add_to_favorites"), icon: favorite ? "favorite" : "favorite_border",
+                action: () => { Store.setFavorites(keys, !favorite); done() } }
         ]
         if (Store.canEditPlaylists)
             entries.push({ label: Api.t("add_to_playlist"), icon: "playlist_add", submenu: true, action: () => nav.addToPlaylist(tracks) })
@@ -885,7 +901,7 @@ QtObject {
         if (Store.capabilities.editTags)
             more.push({ label: Api.t("mac_edit_info") + "…", icon: "edit", action: () => nav.batchEditRequested(tracks) })
         if (Store.capabilities.downloads)
-            more.push({ label: Api.t("downloader_download"), icon: "download", action: () => { nav.download(tracks); done() } })
+            more.push(downloadAction(tracks, done))
         if (Store.capabilities.ripAudio)
             more.push({ label: Api.t("mac_save_audio_to") + "…", icon: "folder", action: () => nav.ripAudio(tracks) })
         if (Hub.room)
@@ -903,7 +919,7 @@ QtObject {
         const entries = []
         for (let stars = 0; stars <= 5; stars++) {
             const count = stars
-            entries.push({ label: count === 0 ? Api.t("library_group_none") : "★".repeat(count) + "☆".repeat(5 - count), action: () => tracks.forEach(track => Api.call("SetStarRating", { key: track.key, stars: count })) })
+            entries.push({ label: count === 0 ? Api.t("clear_rating") : "★".repeat(count) + "☆".repeat(5 - count), action: () => tracks.forEach(track => Api.call("SetStarRating", { key: track.key, stars: count })) })
         }
         submenu(entries)
     }

@@ -25,6 +25,12 @@ TestCase {
             const minimize = findChild(root, "window.minimize")
             const maximize = findChild(root, "window.maximize")
             verify(!!close && !!minimize && !!maximize)
+            verify(!close.closeHover)
+            close.down = true
+            verify(close.closeHover)
+            compare(close.background.children[0].color, Theme.errorFill)
+            close.down = false
+            verify(!close.closeHover)
             compare(close.parent, minimize.parent)
             verify(close.parent !== maximize.parent)
             compare(close.symbol, "window-close-symbolic")

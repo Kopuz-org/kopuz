@@ -44,7 +44,7 @@ Dialog {
         reveal(row)
     }
     function record(index) {
-        if (recording === commands[index].id) {
+        if (commands[index].fixed || recording === commands[index].id) {
             focusRow(index)
             return
         }
@@ -82,6 +82,7 @@ Dialog {
                 return
             }
             if (sheet.conflict && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+                if (sheet.conflict.owner.fixed) return
                 Commands.bindShortcut(sheet.current, sheet.conflict.sequence)
                 sheet.focusRow(sheet.cursor)
                 return
@@ -110,6 +111,7 @@ Dialog {
                 required property var modelData
                 property alias target: target
                 readonly property bool active: sheet.recording === modelData.id
+                readonly property bool changed: !modelData.fixed && UiPrefs.values.shortcuts[modelData.id] !== undefined
                 readonly property bool selected: sheet.cursor === index
                 readonly property var keys: Commands.get(modelData.id).keys.filter(key =>
                     !key.startsWith("Media") && key !== "Back" && key !== "Forward")
@@ -152,6 +154,14 @@ Dialog {
                                 color: line.active ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                                 elide: Text.ElideRight
                             }
+                            Rectangle {
+                                objectName: "dirty." + line.modelData.id
+                                visible: line.changed
+                                implicitWidth: Theme.unit
+                                implicitHeight: implicitWidth
+                                radius: width / 2
+                                color: Theme.primaryIndicator
+                            }
                             AppText {
                                 text: line.active ? Api.t("shortcuts_recording")
                                     : line.keys.length ? line.keys.map(Commands.keyLabel).join("   ") : Api.t("shortcuts_unbound")
@@ -162,13 +172,14 @@ Dialog {
                     }
                     TextButton {
                         objectName: "clear." + line.modelData.id
-                        visible: line.selected && line.keys.length > 0
+                        visible: line.selected && !line.modelData.fixed && line.keys.length > 0
                         kind: "text"
                         text: Api.t("clear")
                         onClicked: sheet.clearBinding()
                     }
                     IconButton {
-                        visible: UiPrefs.values.shortcuts[line.modelData.id] !== undefined
+                        objectName: "reset." + line.modelData.id
+                        visible: line.changed
                         icon: "refresh"
                         size: Theme.toolbarButton
                         tip: Api.t("theme_reset")
@@ -191,6 +202,7 @@ Dialog {
                     }
                     TextButton {
                         objectName: line.active ? "reassign" : ""
+                        visible: !sheet.conflict?.owner.fixed
                         text: Api.t("shortcuts_reassign")
                         onClicked: {
                             Commands.bindShortcut(sheet.current, sheet.conflict.sequence)

@@ -288,7 +288,13 @@ async fn follow(link: &'static Link, thread: Thread) {
                     let prost_reflect::Value::Message(event) = event.as_ref() else {
                         continue;
                     };
-                    let json = QString::from(to_json(event));
+                    let json = match to_json(event) {
+                        Ok(json) => QString::from(json),
+                        Err(error) => {
+                            reason = error.message;
+                            break;
+                        }
+                    };
                     queue(&thread, move |mut daemon| daemon.as_mut().received(json));
                 }
                 OWNED.store(false, Ordering::Release);

@@ -5,12 +5,14 @@ import Kopuz
 QtObject {
     id: commands
 
+    readonly property var fixedKeys: defaults.filter(command => command.fixed).reduce((keys, command) => keys.concat(command.keys), [])
     readonly property var list: defaults.map(command => {
         const keys = UiPrefs.values.shortcuts[command.id]
-        return Array.isArray(keys) ? Object.assign({}, command, { keys: keys }) : command
+        return Array.isArray(keys) && !command.fixed
+            ? Object.assign({}, command, { keys: keys.filter(key => !fixedKeys.includes(key)) }) : command
     })
     readonly property var defaults: [
-        { id: "player.toggle", group: Api.t("playback_extras"), label: Api.t("mac_play_or_pause"), icon: "play", keys: ["Space"], typing: false, when: () => !!Store.track, run: () => Store.toggle() },
+        { id: "player.toggle", fixed: true, group: Api.t("playback_extras"), label: Api.t("mac_play_or_pause"), icon: "play", keys: ["Space"], typing: false, when: () => !!Store.track, run: () => Store.toggle() },
         { id: "player.next", group: Api.t("playback_extras"), label: Api.t("mac_next_song"), icon: "next", keys: ["Ctrl+Right", "Media Next"], run: () => Store.next() },
         { id: "player.previous", group: Api.t("playback_extras"), label: Api.t("mac_previous_song"), icon: "previous", keys: ["Ctrl+Left", "Media Previous"], run: () => Store.previous() },
         { id: "player.seek_forward", group: Api.t("playback_extras"), label: Api.t("seek_forward"), icon: "chevron_right", keys: ["Right"], typing: false, when: () => Store.canSeek, run: () => Store.seek(Store.positionMs() + 5000) },
@@ -35,13 +37,13 @@ QtObject {
         { id: "view.fullscreen", group: Api.t("view"), label: Api.t("now_playing"), icon: "open_full", keys: ["F", "Ctrl+Shift+F"], typing: false, run: () => Nav.nowPlaying = !Nav.nowPlaying },
         { id: "view.player_on_other_display", group: Api.t("view"), label: Api.t("player_on_other_display"), icon: "open_full", keys: [], when: () => Application.screens.length > 1, run: () => Nav.stageRequested() },
         { id: "panel.reset_order", group: Api.t("view"), label: Api.t("panel_reset_order"), icon: "history", keys: [], when: () => UiPrefs.values.panelOrder.length > 0, run: () => Store.resetPanelOrder() },
-        { id: "view.mini_player", group: Api.t("view"), label: Api.t("mini_player"), icon: "unfold", keys: [Qt.platform.os === "osx" ? "Ctrl+Shift+M" : "Ctrl+M"], run: () => Nav.mini = !Nav.mini },
+        { id: "view.mini_player", group: Api.t("view"), label: Api.t("mini_player"), icon: "unfold", keys: Qt.platform.os === "osx" ? ["Ctrl+Shift+M", "Meta+M"] : ["Ctrl+M"], run: () => Nav.mini = !Nav.mini },
         { id: "view.window_fullscreen", group: Api.t("view"), label: Api.t("menu_toggle_full_screen"), icon: "open_full", keys: Qt.platform.os === "osx" ? ["Ctrl+Meta+F", "F11"] : ["F11"], run: () => Nav.fullScreenRequested() },
 
-        { id: "app.palette", group: Api.t("interface_nav"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], palette: false, run: () => Nav.paletteRequested("") },
+        { id: "app.palette", fixed: true, group: Api.t("interface_nav"), label: Api.t("command_palette"), icon: "search", keys: ["Ctrl+K", "Ctrl+P"], run: () => Nav.paletteRequested("") },
         { id: "nav.search", group: Api.t("interface_nav"), label: Api.t("search"), icon: "search", keys: ["Ctrl+F", "/"], typing: false, run: () => Nav.section === "library" && Nav.depth === 1 && !Nav.nowPlaying ? Nav.focusLibraryFilter() : Nav.paletteRequested("") },
-        { id: "nav.back", group: Api.t("interface_nav"), label: Api.t("go_back"), icon: "back", keys: ["Alt+Left", "Back"], when: () => Nav.canGoBack || Nav.nowPlaying, run: () => Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() },
-        { id: "nav.forward", group: Api.t("interface_nav"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
+        { id: "nav.back", fixed: true, group: Api.t("interface_nav"), label: Api.t("go_back"), icon: "back", keys: ["Alt+Left", "Back"], when: () => Nav.canGoBack || Nav.nowPlaying, run: () => Nav.nowPlaying ? Nav.nowPlaying = false : Nav.back() },
+        { id: "nav.forward", fixed: true, group: Api.t("interface_nav"), label: Api.t("go_forward"), icon: "chevron_right", keys: ["Alt+Right", "Forward"], when: () => Nav.canGoForward, run: () => Nav.forward() },
         { id: "nav.home", group: Api.t("interface_nav"), label: Api.t("home"), icon: "home", keys: ["Ctrl+1"], run: () => Nav.go("home") },
         { id: "nav.library", group: Api.t("interface_nav"), label: Api.t("library"), icon: "library", keys: ["Ctrl+2"], run: () => Nav.go("library") },
         { id: "nav.discover", group: Api.t("interface_nav"), label: Api.t("discover"), icon: "explore", keys: ["Ctrl+3"], when: () => Store.canDiscover, run: () => Nav.go("discover") },
@@ -61,11 +63,25 @@ QtObject {
         { id: "go.open_link", group: Api.t("interface_nav"), label: Api.t("qt_open_link") + "…", icon: "link", keys: [], run: () => Nav.prompt({ title: Api.t("qt_open_link"), icon: "link", placeholder: "kopuz://", confirm: Api.t("palette_hint_open"), input: true, done: text => { if (text.trim()) Api.call("OpenListenLink", { link: text.trim() }) } }) },
         { id: "downloads.add_url", group: Api.t("library"), label: Api.t("downloader_add_url"), icon: "download", keys: [], run: () => Nav.downloadUrl() },
         { id: "network.offline", group: Api.t("library"), label: Api.t("offline_mode"), icon: "wifi_off", keys: [], run: () => Store.toggleOffline() },
-        { id: "source.switch", group: Api.t("library"), label: Api.t("qt_switch_source") + "…", icon: "cloud", keys: [], when: () => Store.sources.length > 1, run: () => Nav.submenu(Store.sources.map(source => ({ label: source.name || source.id, icon: "cloud", checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
-        { id: "app.setup", group: Api.t("library"), label: Api.t("onboarding_run_again"), icon: "build", keys: [], run: () => Nav.setupRequested() }
+        { id: "source.switch", group: Api.t("library"), label: Api.t("qt_switch_source") + "…", icon: "cloud", keys: [], palette: false, when: () => switchable.length > 0, run: () => Nav.submenu(switchable.map(source => ({ label: source.name || source.id, icon: "cloud", checked: !!source.active, action: () => Store.selectSource(source.id) }))) },
+        { id: "app.setup", group: Api.t("library"), label: Api.t("add_source"), icon: "build", keys: [], when: () => Nav.setupDecided, run: () => Nav.setupRequested() }
     ]
 
+    readonly property var switchable: Store.sources.filter(source =>
+        !source.active && source.id !== Store.activeSource?.id && (!Store.network.internetDown || source.worksOffline))
+
+    function groupIndex(command) {
+        const area = command.id.split(".")[0]
+        if (area === "player") return 0
+        if (area === "queue") return 1
+        if (["library", "playlist", "downloads", "network"].includes(area)) return 2
+        if (["nav", "go"].includes(area)) return 3
+        if (["view", "panel"].includes(area)) return 4
+        return 5
+    }
+
     function bindShortcut(id, sequence) {
+        if (get(id)?.fixed || fixedKeys.includes(sequence)) return
         const next = Object.assign({}, UiPrefs.values.shortcuts)
         for (const command of list) {
             if (command.keys.includes(sequence))

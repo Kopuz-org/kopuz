@@ -8,6 +8,10 @@ import Kopuz
 
 ApplicationWindow {
     id: window
+    property bool keyboardNavigation: false
+    property bool touchNavigation: false
+    Binding { target: Desktop; property: "keyboardNavigation"; value: window.keyboardNavigation }
+    Binding { target: Desktop; property: "touchNavigation"; value: window.touchNavigation }
     property var desktopHints: ({})
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
     readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
@@ -144,7 +148,7 @@ ApplicationWindow {
             const popup = host === stage ? stage.popup : menu
             popup.entries = entries
             popup.x = Math.max(8, Math.min(point.x, host.width - popup.width - 8))
-            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : 42), 16), host.height - 16)
+            const tall = Math.min(entries.reduce((sum, entry) => sum + (entry.divider ? 9 : popup.rowHeight), 16), host.height - 16)
             const below = host.height - point.y - 8
             popup.y = below >= tall ? Math.max(8, point.y) : Math.max(8, Math.min(point.y - tall, host.height - tall - 8))
             popup.open()
@@ -255,7 +259,7 @@ ApplicationWindow {
             else if (part.startsWith("settings:")) {
                 const category = part.slice(9)
                 SettingsIndex.themes = category === "themes"
-                Nav.settings = SettingsIndex.themes ? "plugins" : category
+                Nav.settings = SettingsIndex.themes ? "plugins" : SettingsIndex.categoryFor(category)
                 Nav.section = "settings"
             }
         }
@@ -276,7 +280,7 @@ ApplicationWindow {
             onActivated: Commands.run(modelData.id)
         }
     }
-    readonly property bool popupOpen: Nav.openPopups > 0 || menu.opened || prompt.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
+    readonly property bool popupOpen: Nav.openPopups > 0 || menu.opened || editor.opened || ask.opened || shortcutsSheet.opened || uploader.opened || playlistDetails.opened
 
     Shortcut {
         sequence: "Ctrl+B"
@@ -750,6 +754,7 @@ ApplicationWindow {
 
         Loader {
             Layout.fillWidth: true
+            id: barLoader
             objectName: "playerLoader"
             z: 1
             Layout.preferredHeight: window.playerHeight
@@ -767,14 +772,23 @@ ApplicationWindow {
         anchors.topMargin: Store.config.fullscreenUsePlayerBar && window.topPlayer ? (frame.height - contentArea.height) * window.uiScale : 0
         anchors.bottomMargin: Store.config.fullscreenUsePlayerBar ? window.bottomInset : 0
         z: 10
+        objectName: "nowPlayingLoader"
         active: Nav.nowPlaying || opacity > 0
         opacity: Nav.nowPlaying ? 1 : 0
-        transform: Translate {
-            y: Nav.nowPlaying ? 0 : 60
-            Behavior on y { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.emphasizedDecel } }
+        sourceComponent: NowPlaying {
+            leadingInset: window.trafficLights
+            flightLayer: scene
+            barCover: barLoader.item?.coverSlot ?? null
+            progress: full.opacity
         }
-        sourceComponent: NowPlaying { leadingInset: window.trafficLights }
-        Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
+        Behavior on opacity {
+            NumberAnimation {
+                objectName: "sheetTransition"
+                duration: Theme.spatial && Nav.nowPlaying ? Theme.anim.large : Theme.anim.normal
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.curve.standard
+            }
+        }
     }
 
     property bool setupUnprompted: false
@@ -784,9 +798,18 @@ ApplicationWindow {
     property bool setupSkipped: false
     property bool navPinned: false
     property bool setupChecked: false
+    property int setupEpoch: 0
     Connections {
         target: Store
-        function onConnectedChanged() { window.checkSetup() }
+        function onConnectedChanged() {
+            if (Store.connected) {
+                window.checkSetup()
+            } else {
+                window.setupChecked = false
+                Nav.setupDecided = false
+                window.setupEpoch++
+            }
+        }
         function onRestartRequested() { Qt.quit() }
     }
     Connections {
@@ -800,8 +823,10 @@ ApplicationWindow {
             window.setupOpen = true
         }
     }
-    function adoptGpuiNav() {
+    function adoptGpuiNav(revision = Nav.positionRevision) {
+        if (navPinned || revision !== Nav.positionRevision) return
         Api.call("GetFrontendPrefs", { frontend: "gpui" }, reply => {
+            if (window.navPinned || revision !== Nav.positionRevision) return
             const nav = (reply.prefs || []).find(pref => pref.key === "nav")
             if (!nav)
                 return
@@ -809,16 +834,26 @@ ApplicationWindow {
                 if (JSON.parse(nav.value).position === "left")
                     Nav.position = "left"
             } catch (ignored) {
+                Store.retryError({}, () => window.adoptGpuiNav(revision))
             }
-        }, Api.diagnostic("GetFrontendPrefs"))
+        }, error => {
+            if (window && !window.navPinned && revision === Nav.positionRevision)
+                Store.retryError(error, () => window.adoptGpuiNav(revision))
+        })
     }
 
     property bool geometryRestored: false
     property var normalGeometry: null
     function restoreGeometry(pref) {
         geometryRestored = true
-        if (!pref || shot.path || compactWindow.saved)
+        if (shot.path || compactWindow.saved) return
+        if (!pref) {
+            if (!wayland && screen) {
+                x = screen.virtualX + Math.max(0, Math.round((screen.width - width) / 2))
+                y = screen.virtualY + Math.max(0, Math.round((screen.height - height) / 2))
+            }
             return
+        }
         let saved
         try {
             saved = JSON.parse(pref.value)
@@ -868,7 +903,10 @@ ApplicationWindow {
         if (setupChecked || !Store.connected)
             return
         setupChecked = true
+        const epoch = setupEpoch
+        const revision = Nav.positionRevision
         Api.call("GetFrontendPrefs", { frontend: "qt" }, reply => {
+            if (epoch !== window.setupEpoch) return
             const prefs = reply.prefs || []
             const start = prefs.find(pref => pref.key === "ui.start")
             if (!Daemon.page && !openRequests.pending.length && start && Nav.section === "home") {
@@ -879,6 +917,7 @@ ApplicationWindow {
                 } catch (ignored) {}
             }
             const done = prefs.some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
+            Nav.setupDecided = true
             window.setupComplete = done
             if (!done && !window.setupSkipped && !window.setupOpen) {
                 window.setupUnprompted = true
@@ -893,13 +932,14 @@ ApplicationWindow {
             }
             const position = prefs.find(pref => pref.key === "nav_position")
             openRequests.ready = true
-            if (window.navPinned)
+            if (window.navPinned || revision !== Nav.positionRevision)
                 return
             if (position)
                 Nav.position = position.value === "left" ? "left" : "top"
             else
                 window.adoptGpuiNav()
         }, error => {
+            if (epoch !== window.setupEpoch) return
             Store.retryError(error, window.checkSetup)
             window.setupChecked = false
             openRequests.ready = true
@@ -980,6 +1020,7 @@ ApplicationWindow {
     }
 
     Palette { id: commandPalette }
+    ShortcutReference { id: shortcutReference }
     ShortcutsSheet { id: shortcutsSheet }
     SourceLogin {}
     UploadDialog { id: uploader }
@@ -994,7 +1035,11 @@ ApplicationWindow {
     Connections {
         target: Nav
         function onPaletteRequested(query) { commandPalette.show(query) }
-        function onShortcutsRequested() { shortcutsSheet.open() }
+        function onShortcutsRequested() { shortcutReference.open() }
+        function onShortcutEditorRequested() {
+            if (Desktop.touchNavigation) shortcutReference.open()
+            else shortcutsSheet.open()
+        }
         function onDownloadUrl() { urlDownload.show() }
         function onUploadRequested(source) { uploader.start(source) }
         function onDetailsRequested(playlist) { playlistDetails.start(playlist) }
@@ -1137,11 +1182,8 @@ ApplicationWindow {
     Connections {
         target: Nav
         function onPromptRequested(spec) {
-            prompt.spec = spec
-            promptField.text = spec.value || ""
-            prompt.open()
-            if (spec.input)
-                promptField.focusInput()
+            const prompt = promptComponent.createObject(window.contentItem, {spec})
+            prompt.show()
         }
         function onEditRequested(track) { editor.edit(track) }
         function onFolderRequested(done) {
@@ -1150,54 +1192,9 @@ ApplicationWindow {
         }
     }
 
-    Dialog {
-        id: prompt
-        property var spec: ({})
-        icon: spec.icon || ""
-        title: spec.title || ""
-        function accept() {
-            if (spec.input && promptField.text.trim().length === 0)
-                return
-            const done = spec.done
-            const answer = promptField.text.trim()
-            prompt.close()
-            if (done)
-                done(answer)
-        }
-        AppText {
-            Layout.fillWidth: true
-            visible: !!prompt.spec.text
-            text: prompt.spec.text || ""
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.larger
-            wrapMode: Text.Wrap
-        }
-        TextInputField {
-            id: promptField
-            Layout.fillWidth: true
-            visible: !!prompt.spec.input
-            placeholder: prompt.spec.placeholder || ""
-            onAccepted: prompt.accept()
-        }
-        actions: [
-            TextButton {
-                visible: !!prompt.spec.folder
-                icon: "folder"
-                kind: "text"
-                text: Api.t("add_folder")
-                onClicked: Nav.folderRequested(path => {
-                    const load = prompt.spec.folder
-                    prompt.close()
-                    load(path)
-                })
-            },
-            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
-            TextButton {
-                text: prompt.spec.confirm || Api.t("qt_ok")
-                disabled: !!prompt.spec.input && promptField.text.trim().length === 0
-                onClicked: prompt.accept()
-            }
-        ]
+    Component {
+        id: promptComponent
+        PromptDialog { onClosed: destroy() }
     }
 
     EditInfoDialog {

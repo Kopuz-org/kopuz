@@ -203,7 +203,7 @@ PaneSurface {
                     readonly property color ink: row.selected && Theme.material ? Theme.m3onSecondaryContainer : Theme.m3onSurface
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
                     color: row.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : Theme.alpha(Theme.surface, 0)
-                    border.width: list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
+                    border.width: Desktop.keyboardNavigation && list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
                     border.color: Theme.primaryIndicator
                     RowLayout {
                         anchors.fill: parent

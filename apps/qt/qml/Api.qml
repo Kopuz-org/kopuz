@@ -72,29 +72,42 @@ QtObject {
             if (xhr.readyState !== XMLHttpRequest.DONE)
                 return
             if (batch === api.readGeneration) --api.initialReads
-            if (xhr.status === 200) {
-                let reply = {}
-                try {
-                    reply = JSON.parse(xhr.responseText)
-                } catch (error) {
-                    reply = {}
-                }
-                api.settle(done, reply)
-                return
-            }
-            let error = { code: 14, message: t("daemon_unreachable") }
-            try {
-                error = JSON.parse(xhr.responseText)
-            } catch (ignored) {
-            }
-            if (fail)
-                api.settle(fail, error)
-            else
-                api.failed(error.message, error.code || 0)
+            api.complete(name, xhr.status, xhr.responseText, done, fail, () => {
+                api.post(name, request, done, fail, local)
+            })
         }
         xhr.open("POST", Daemon.base + (local ? "/" : "/call/") + name)
         xhr.setRequestHeader("Content-Type", "application/json")
         xhr.send(JSON.stringify(request || {}))
+    }
+
+    function decode(text) {
+        try {
+            const reply = JSON.parse(text)
+            return reply && typeof reply === "object" && !Array.isArray(reply) ? reply : null
+        } catch (error) {
+            return null
+        }
+    }
+
+    function complete(name, status, text, done, fail, retry) {
+        const reply = decode(text)
+        if (status === 200 && reply) {
+            settle(done, reply)
+            return
+        }
+        let error = reply?.message ? reply : { code: 14, message: t("daemon_unreachable") }
+        if (status === 200) {
+            Daemon.reportFailure(name, 15)
+            error = { code: 15, message: t("settings_read_failed") }
+        }
+        if (fail)
+            settle(fail, error)
+        else if (error.code === 15)
+            // A write might already have succeeded even though its response was lost.
+            Store.retryError(error, /^(Get|Search)/.test(name) ? retry : Store.refreshPages)
+        else
+            failed(error.message, error.code || 0)
     }
 
     function upload(body, done, fail, inspect = false) {

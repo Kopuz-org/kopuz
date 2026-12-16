@@ -36,6 +36,11 @@ FocusScope {
     }
     Keys.onShortcutOverride: event => event.accepted = !!step(event)
     Keys.onPressed: event => {
+        if (event.modifiers === Qt.NoModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+            event.accepted = true
+            move(event.key === Qt.Key_Home ? 0 : count - 1)
+            return
+        }
         if (!step(event)) return
         event.accepted = true
         move(current + step(event))

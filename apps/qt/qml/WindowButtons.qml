@@ -46,7 +46,7 @@ RowLayout {
                     radius: width / 2
                     color: control.closeHover ? Theme.errorFill
                         : Theme.alpha(Theme.m3onSurface, control.down ? 0.21 : control.hovered ? 0.15 : Desktop.plasma ? 0 : 0.09)
-                    border.width: control.visualFocus ? 2 : 0
+                    border.width: Desktop.keyboardNavigation && control.visualFocus ? 2 : 0
                     border.color: Theme.primaryIndicator
                 }
             }

@@ -21,6 +21,20 @@ TestCase {
         Api.waiting = []
     }
     function last(method) { return Api.waiting.filter(call => call.name === method).pop() }
+    function test_overflow() {
+        Store.capabilities = {dontRecommend:true}
+        const player = createTemporaryObject(bar, test)
+        const entries = player.menu().filter(item => !["lyrics", "up_next"].includes(item.label))
+        compare(entries.slice(0, 3).map(item => item.label), ["dont_recommend", "share", "mini_player"])
+        verify(!entries.some(item => item.icon === "timer"))
+        Store.speed = 1
+        compare(Nav.playbackMenu(false)[0].label, "playback_speed")
+        Store.speed = 1.5
+        verify(Nav.playbackMenu(false)[0].label.includes("1.5"))
+        UiPrefs.load([{key:"ui.queueWidth", value:"100"}, {key:"ui.lyricsWidth", value:"700"}])
+        compare(UiPrefs.values.queueWidth, 280)
+        compare(UiPrefs.values.lyricsWidth, 600)
+    }
     function test_optimistic() {
         Store.toggle()
         verify(Store.playing)

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Popup {
     id: menu
-    readonly property int rowHeight: Math.max(42, Theme.font.normal + 22)
+    readonly property int rowHeight: Math.max(Desktop.touchNavigation ? 52 : 42, Theme.font.normal + 22)
     property var entries: []
     property int current: -1
     property bool counted: false
@@ -69,7 +69,7 @@ Popup {
         font.family: Theme.interfaceFont
         font.pixelSize: Theme.font.normal
     }
-    width: Math.min(Overlay.overlay ? Overlay.overlay.width - 2 * margins : 440, 440,
+    width: Math.min(Overlay.overlay ? Overlay.overlay.width - 2 * margins : 440, Desktop.touchNavigation ? 240 : 440,
         Math.max(248, ...entries.map(item => Math.ceil(metrics.advanceWidth(item.label || "")) + 48
             + (item.icon ? 32 : 0) + (item.checked ? 30 : 0) + (item.submenu ? 30 : 0))))
     padding: 8
@@ -172,7 +172,7 @@ Popup {
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.rounding.small
-                border.width: menu.current === position ? 2 : 0
+                border.width: Desktop.keyboardNavigation && menu.current === position ? 2 : 0
                 border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
                 StateLayer {

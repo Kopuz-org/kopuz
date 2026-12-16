@@ -36,7 +36,7 @@ SettingsPane {
         }
         onReset: {
             UiPrefs.save(defaults())
-            if (extraKeys.includes("navOrder")) {
+            if (group === navigation) {
                 Nav.setPosition(Theme.material ? "left" : "top")
                 Store.setMaterialTopBar(false)
             }
@@ -163,21 +163,8 @@ SettingsPane {
     }
 
     Group {
-        title: Api.t("keyboard_shortcuts")
-        extraKeys: ["shortcuts"]
-        SettingRow {
-            title: Api.t("shortcuts_editor_hint")
-            TextButton {
-                text: Api.t("edit")
-                kind: "tonal"
-                onClicked: Nav.shortcutsRequested()
-            }
-        }
-    }
-
-    Group {
+        id: navigation
         title: Api.t("interface_nav")
-        extraKeys: ["navOrder", "hiddenNav"]
         SettingChoice {
             visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
@@ -201,7 +188,15 @@ SettingsPane {
             preference: "start"
             options: Nav.destinations.map(item => ({ value: item.id, label: item.label }))
         }
+    }
+
+    Group {
+        title: Api.t("interface_sidebar")
+        extraKeys: ["navOrder", "hiddenNav"]
         OrderRows { model: Theme.sectioned ? [] : Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
+        SettingSwitch { title: Api.t("interface_panel_show_pins"); preference: "pins" }
+        SettingSwitch { title: Api.t("interface_panel_show_playlists"); preference: "playlists" }
+        SettingSwitch { title: Api.t("interface_panel_playlist_covers"); preference: "playlistCovers" }
     }
 
     Group {
@@ -241,9 +236,78 @@ SettingsPane {
                 }
             }
         }
-        SettingSwitch { title: Api.t("interface_panel_show_pins"); preference: "pins" }
-        SettingSwitch { title: Api.t("interface_panel_show_playlists"); preference: "playlists" }
-        SettingSwitch { title: Api.t("interface_panel_playlist_covers"); preference: "playlistCovers" }
+    }
+
+    Group {
+        title: Api.t("home")
+        extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
+        OrderRows { model: UiPrefs.home; orderKey: UiPrefs.homeOrderKey; hiddenKey: UiPrefs.homeHiddenKey }
+    }
+
+    Group {
+        title: Api.t("interface_library")
+        SettingChoice {
+            title: Api.t("library_density")
+            preference: "density"
+            options: [
+                { value: "system", label: Api.t("mac_follow_the_system") },
+                { value: "comfortable", label: Api.t("library_density_comfortable") },
+                { value: "compact", label: Api.t("library_density_compact") }
+            ]
+        }
+        SettingChoice {
+            title: Api.t("library_default_view")
+            preference: "view"
+            options: [{ value: "grid", label: Api.t("view_grid") }, { value: "table", label: Api.t("view_list") }]
+        }
+        SettingChoice { title: Api.t("library_tile_size"); preference: "tileSize"; options: pane.sizes }
+    }
+
+    Group {
+        title: Api.t("interface_notifications")
+        extraKeys: ["mutedJobs"]
+        SettingSwitch { title: Api.t("interface_notifications_errors"); preference: "errors" }
+        SettingChoice {
+            title: Api.t("interface_notifications_track")
+            preference: "trackToast"
+            options: [
+                { value: "off", label: Api.t("disabled") },
+                { value: "app", label: Api.t("interface_notifications_track_in_app") },
+                { value: "desktop", label: Api.t("interface_notifications_track_desktop") }
+            ]
+        }
+        SettingRow {
+            title: Api.t("notifications")
+            TextButton {
+                kind: "tonal"
+                text: Api.t("view")
+                disabled: Store.notices.length === 0
+                onClicked: Nav.prompt({ title: Api.t("notifications"),
+                    text: Store.notices.map(entry => new Date(entry.at).toLocaleTimeString() + "  " + entry.text).join("\n\n") })
+            }
+        }
+        Repeater {
+            model: UiPrefs.jobKinds
+            delegate: SettingSwitch {
+                required property var modelData
+                title: modelData.label
+                value: !UiPrefs.values.mutedJobs.includes(modelData.id)
+                onToggled: value => UiPrefs.show("mutedJobs", modelData.id, value)
+            }
+        }
+    }
+    Group {
+        title: Api.t("interface_palette")
+        extraKeys: ["recentActions"]
+        SettingSwitch { title: Api.t("palette_history"); preference: "history" }
+        SettingChoice {
+            objectName: "historyLimit"
+            title: Api.t("palette_recents")
+            disabled: !UiPrefs.values.history
+            preference: "recents"
+            options: [3, 5, 10, 20].map(count => ({ value: count, label: String(count) }))
+        }
+        SettingSwitch { title: Api.t("palette_current_track_first"); preference: "currentTrackFirst" }
     }
 
     Group {
@@ -334,74 +398,15 @@ SettingsPane {
     }
 
     Group {
-        title: Api.t("interface_library")
-        SettingChoice {
-            title: Api.t("library_density")
-            preference: "density"
-            options: [
-                { value: "system", label: Api.t("mac_follow_the_system") },
-                { value: "comfortable", label: Api.t("library_density_comfortable") },
-                { value: "compact", label: Api.t("library_density_compact") }
-            ]
-        }
-        SettingChoice {
-            title: Api.t("library_default_view")
-            preference: "view"
-            options: [{ value: "grid", label: Api.t("view_grid") }, { value: "table", label: Api.t("view_list") }]
-        }
-        SettingChoice { title: Api.t("library_tile_size"); preference: "tileSize"; options: pane.sizes }
-    }
-
-    Group {
-        title: Api.t("home")
-        extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
-        OrderRows { model: UiPrefs.home; orderKey: UiPrefs.homeOrderKey; hiddenKey: UiPrefs.homeHiddenKey }
-    }
-
-    Group {
-        title: Api.t("interface_palette")
-        extraKeys: ["recentActions"]
-        SettingSwitch { title: Api.t("palette_history"); preference: "history" }
-        SettingSlider {
-            title: Api.t("palette_recents")
-            disabled: !UiPrefs.values.history
-            preference: "recents"
-            from: 1
-            to: 20
-        }
-        SettingSwitch { title: Api.t("palette_current_track_first"); preference: "currentTrackFirst" }
-    }
-
-    Group {
-        title: Api.t("interface_notifications")
-        extraKeys: ["mutedJobs"]
-        SettingSwitch { title: Api.t("interface_notifications_errors"); preference: "errors" }
-        SettingChoice {
-            title: Api.t("interface_notifications_track")
-            preference: "trackToast"
-            options: [
-                { value: "off", label: Api.t("disabled") },
-                { value: "app", label: Api.t("interface_notifications_track_in_app") },
-                { value: "desktop", label: Api.t("interface_notifications_track_desktop") }
-            ]
-        }
+        visible: !Desktop.touchNavigation
+        title: Api.t("keyboard_shortcuts")
+        extraKeys: ["shortcuts"]
         SettingRow {
-            title: Api.t("notifications")
+            title: Api.t("shortcuts_editor_hint")
             TextButton {
+                text: Api.t("edit")
                 kind: "tonal"
-                text: Api.t("view")
-                disabled: Store.notices.length === 0
-                onClicked: Nav.prompt({ title: Api.t("notifications"),
-                    text: Store.notices.map(entry => new Date(entry.at).toLocaleTimeString() + "  " + entry.text).join("\n\n") })
-            }
-        }
-        Repeater {
-            model: UiPrefs.jobKinds
-            delegate: SettingSwitch {
-                required property var modelData
-                title: modelData.label
-                value: !UiPrefs.values.mutedJobs.includes(modelData.id)
-                onToggled: value => UiPrefs.show("mutedJobs", modelData.id, value)
+                onClicked: Nav.shortcutEditorRequested()
             }
         }
     }

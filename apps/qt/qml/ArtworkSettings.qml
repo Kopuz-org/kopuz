@@ -3,6 +3,7 @@ import QtQuick
 
 // A queued write must survive the user leaving Playback before its predecessor completes.
 QtObject {
+    readonly property var latest: new Map()
     property var fields: []
     property var edits: []
     property bool loading: false
@@ -26,7 +27,9 @@ QtObject {
     }
     function save(key, value) {
         if (answers[key] === value) return
-        edits = edits.concat([{ key, value }])
+        const edit = { key, value }
+        latest.set(key, edit)
+        edits = edits.concat([edit])
         if (edits.length === 1) send()
     }
     function send() {
@@ -37,8 +40,11 @@ QtObject {
             if (edits.length) send()
         }
         Api.call("SetArtworkSettings", { values: [edit] }, finish, error => {
-            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
             finish(null)
+            if (latest.get(edit.key) === edit)
+                Store.retryError(error, () => {
+                    if (latest.get(edit.key) === edit) save(edit.key, edit.value)
+                })
         })
     }
 }

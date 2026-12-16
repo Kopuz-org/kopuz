@@ -8,7 +8,7 @@ Popup {
     parent: Overlay.overlay
     x: Math.round((parent.width - width) / 2)
     y: Math.round(parent.height * 0.12)
-    width: Math.min(640, parent.width - 48)
+    width: Math.min(620, parent.width - 48)
     height: Math.min(implicitHeight, parent.height * 0.76)
     modal: true
     focus: true
@@ -103,8 +103,10 @@ Popup {
     }
 
     readonly property var places: [
-        { label: Api.t("home"), icon: "home", go: () => Nav.go("home") },
-        { label: Api.t("discover"), icon: "explore", go: () => Nav.go("discover"), when: () => Store.canDiscover },
+        { command: "nav.library", label: Api.t("library"), icon: "library", go: () => Nav.go("library") },
+        { command: "app.settings", label: Api.t("settings"), icon: "settings", go: () => Nav.go("settings") },
+        { command: "nav.home", label: Api.t("home"), icon: "home", go: () => Nav.go("home") },
+        { command: "nav.discover", label: Api.t("discover"), icon: "explore", go: () => Nav.go("discover"), when: () => Store.canDiscover },
         { label: Api.t("search"), icon: "search", go: () => Nav.go("search") },
         { label: Api.t("search_filter_songs"), icon: "note", go: () => box.library("songs") },
         { label: Api.t("favorites"), icon: "favorite", go: () => box.library("favorites") },
@@ -113,9 +115,9 @@ Popup {
         { label: Api.t("playlists"), icon: "playlist", go: () => box.library("playlists") },
         { label: Api.t("genres"), icon: "category", go: () => box.library("genres") },
         { label: Api.t("folders"), icon: "folder", go: () => box.library("folders"), when: () => !!Store.capabilities.scanFolders },
-        { label: Api.t("radio"), icon: "radio", go: () => Nav.go("radio") },
-        { label: Api.t("listening_show_stats"), icon: "stats", go: () => Nav.go("stats") },
-        { label: Api.t("downloads"), icon: "download", go: () => Nav.go("downloads") }
+        { command: "nav.radio", label: Api.t("radio"), icon: "radio", go: () => Nav.go("radio") },
+        { command: "nav.stats", label: Api.t("listening_show_stats"), icon: "stats", go: () => Nav.go("stats") },
+        { command: "nav.downloads", label: Api.t("downloads"), icon: "download", go: () => Nav.go("downloads") }
     ]
 
     function library(tab) {
@@ -197,10 +199,18 @@ Popup {
         }
         const all = !mode
         const commands = Commands.list.filter(command => command.palette !== false && Commands.applies(command))
+            .sort((a, b) => Commands.groupIndex(a) - Commands.groupIndex(b))
             .map(command => ({ label: command.label, detail: command.group, icon: command.icon,
                 hint: command.keys.length ? Commands.keyLabel(command.keys[0]) : "", run: command.run, key: "c:" + command.id }))
+        for (const source of Commands.switchable)
+            commands.push({ label: Api.t("switch_to_source", { source: source.name || source.id }), icon: "cloud",
+                run: () => Store.selectSource(source.id), key: "c:source.switch:" + source.id })
         const destinations = places.filter(place => !place.when || place.when())
-            .map(place => ({ label: place.label, icon: place.icon, run: place.go, key: "p:" + place.label }))
+            .map(place => {
+                const key = place.command && Commands.get(place.command)?.keys[0]
+                return { label: place.label, icon: place.icon, run: place.go, key: "p:" + place.label,
+                    hint: key ? Commands.keyLabel(key) : "" }
+            })
         if ((all || mode === "commands") && UiPrefs.values.currentTrackFirst && Store.track) {
             const actions = Nav.trackMenu(Store.track).filter(entry => !entry.divider && entry.action)
                 .map(entry => ({ label: entry.label, icon: entry.icon, run: entry.action, danger: !!entry.destructive, key: "n:" + entry.label }))
@@ -214,7 +224,7 @@ Popup {
                     label: key.slice(2), icon: "history", key, refill: true
                 })), UiPrefs.values.recents)
             }
-            add(Api.t("palette_navigate"), destinations, 13)
+            add(Api.t("palette_navigate"), destinations, destinations.length)
         }
         if (all || mode === "commands") {
             const plugins = Plugins.actionsFor("ACTION_PLACE_PALETTE").map(action => ({
@@ -486,6 +496,7 @@ Popup {
 
         RowLayout {
             Layout.fillWidth: true
+            visible: !Desktop.touchNavigation
             Layout.preferredHeight: 36
             Layout.leftMargin: 18
             Layout.rightMargin: 18

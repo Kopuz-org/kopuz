@@ -184,6 +184,36 @@ TestCase {
         compare(Nav.catalogPlaylistMenu(saved).length, 0)
     }
 
+    Component { id: details; PlaylistDetailsDialog {} }
+    function test_details_data() { return test_chips_data() }
+    function test_details(data) {
+        Theme.forced = data.tag
+        const dialog = createTemporaryObject(details, test)
+        const item = {id:"p",name:"Flowers",privacy:"PLAYLIST_PRIVACY_PRIVATE"}
+        dialog.start(item)
+        tryCompare(dialog, "opened", true)
+        const field = findChild(dialog.contentItem,"playlistDescription")
+        field.text = "First\nSecond"
+        dialog.save()
+        const call = last("RenamePlaylist")
+        compare(call.request.description, field.text)
+        call.done({})
+        tryCompare(dialog, "visible", false)
+        dialog.start(item)
+        compare(field.text, "First\nSecond")
+        dialog.save()
+        compare(Api.waiting.filter(c => c.name === "RenamePlaylist").length, 1)
+        tryCompare(dialog, "visible", false)
+    }
+    function test_tile_menu() {
+        const card = createTemporaryObject(tile, test)
+        verify(!card.hasMenu)
+        compare(Nav.catalogMenu(card.modelData, false), [])
+        Store.capabilities = {save:true}
+        card.modelData = Object.assign({}, album, {actions:{saveRef:"a"}})
+        verify(card.hasMenu)
+        compare(Nav.catalogMenu(card.modelData, false)[0].label, "catalog_save")
+    }
     function test_marks() {
         const refs = { rateRef: "t", rating: "RATING_NONE", followRef: "f", saveRef: "s" }
         Store.noteSongs([{ items: [{ track: song, actions: refs }] }])

@@ -44,7 +44,7 @@ GridLayout {
         Count { count: cluster.running }
     }
     IconButton {
-        visible: !cluster.compact
+        visible: !cluster.compact && (cluster.pending > 0 || cluster.failed > 0 || UiPrefs.values.hiddenNav.includes("downloads"))
         id: downloads
         objectName: "openDownloads"
         size: Theme.toolbarButton

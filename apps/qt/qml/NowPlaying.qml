@@ -8,6 +8,17 @@ Rectangle {
     LayoutMirroring.childrenInherit: true
     property var stageWindow: null
     property real leadingInset: 0
+    property Item flightLayer: null
+    property Item barCover: null
+    property real progress: 1
+    readonly property bool flying: Theme.spatial && progress > 0 && progress < 1 && !!song
+        && !!flightLayer && !!barCover && barCover.width > 0 && art.visible && art.width > 0
+    Binding {
+        target: player.barCover
+        property: "opacity"
+        when: player.flying
+        value: 0
+    }
     color: Theme.surface
     readonly property var song: Store.track
     readonly property bool liked: !!song && Store.isFavorite(song.key)
@@ -156,7 +167,25 @@ Rectangle {
                     }
                     Cover {
                         id: currentArt
-                        anchors.fill: parent
+                        objectName: "heroArtwork"
+                        // Keep the hero texture at one size while the bar and sheet use different UI scales.
+                        parent: player.flying ? player.flightLayer : art
+                        z: player.flying ? 11 : 0
+                        width: art.width
+                        height: width
+                        transformOrigin: Item.TopLeft
+                        readonly property rect frame: {
+                            if (!player.flying) return Qt.rect(0, 0, width, height)
+                            const start = player.barCover
+                            const a = start.mapToItem(parent, Qt.rect(0, 0, start.width, start.height))
+                            const b = art.mapToItem(parent, Qt.rect(0, 0, art.width, art.height))
+                            const mix = (from, to) => from + player.progress * (to - from)
+                            const size = mix(a.width, b.width)
+                            return Qt.rect(mix(a.x, b.x), mix(a.y, b.y), size, size)
+                        }
+                        x: frame.x
+                        y: frame.y
+                        scale: width > 0 ? frame.width / width : 1
                         opacity: player.reveal
                         artwork: player.song?.artwork || null
                         hq: true

@@ -96,7 +96,7 @@ TestCase {
         const pane = findChild(view, "settingsPane")
         const menu = findChild(view, "settingsCategories")
         tryVerify(() => pane.item && pane.item.contentHeight > 2000)
-        verify(!view.compact && !menu.visible)
+        verify(view.compact && menu.visible)
         verify(pane.width > 500 && pane.height > 400)
         view.width = 480
         tryVerify(() => view.compact && menu.visible && pane.width <= 480)

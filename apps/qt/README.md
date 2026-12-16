@@ -157,6 +157,12 @@ GPUI layout intact. Home remembers separate shelf orders for library and catalog
 Choose Customize Home to reorder or hide shelves, resize the featured album, or
 switch Listen now between cards and rows. Quick dial starts hidden.
 
+Run `just qt test` from the repository root for the offscreen suite and Rust tests,
+including the HTTP bridge against an isolated daemon. It builds a release daemon
+unless `KOPUZ_TEST_DAEMON` names an existing executable. Linux builds exercise the
+Qt 6.8 baseline. The macOS artifact and test job use Qt 6.10.3 for the extended
+titlebar flags added in 6.9.
+
 Run `./tests/run-qml.sh` from `apps/qt` with Qt Quick Test, `qmltestrunner`,
 `qmake6` (or `QMAKE`) and `make`. The wheel test builds a small Qt event sender
 in `target/wheel-test` to exercise trackpad momentum and mouse wheels. The tests use an offscreen window and a stand-in

@@ -4,6 +4,8 @@ import Kopuz
 
 QtObject {
     id: desktop
+    property bool keyboardNavigation: false
+    property bool touchNavigation: false
     property var hints: ({})
     readonly property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
     readonly property var portal: JSON.parse(Daemon.portal || "{}")

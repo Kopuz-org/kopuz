@@ -1,3 +1,4 @@
+#include "input_mode.h"
 #include "open_requests.h"
 
 #include <QtCore/QEvent>
@@ -41,6 +42,7 @@ class DesktopHints final : public QObject {
 public:
     void attach(QObject *root)
     {
+        new InputMode(root);
         root->installEventFilter(this);
 #ifdef Q_OS_MACOS
         if (QApplication::platformName() == "cocoa") {

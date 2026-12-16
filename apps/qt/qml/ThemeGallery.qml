@@ -56,7 +56,7 @@ Dialog {
                 anchors.margins: 4
                 color: tile.colors.bg
                 radius: Theme.rounding.normal
-                border.width: tile.GridView.isCurrentItem && grid.activeFocus ? 3 : 1
+                border.width: Desktop.keyboardNavigation && tile.GridView.isCurrentItem && grid.activeFocus ? 3 : 1
                 border.color: border.width > 1 ? Theme.readable(Theme.primary, tile.colors.bg, 3) : Theme.outlineVariant
                 Row {
                     x: 14

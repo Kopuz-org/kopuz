@@ -18,6 +18,7 @@ ColumnLayout {
     property bool touched: false
     property bool busy: false
     property string error
+    property string checkError
     signal added(string id)
     property var offered: null
     property int serial: 0
@@ -45,6 +46,7 @@ ColumnLayout {
         ++revision
         ++serial
         check.stop()
+        checkError = ""
         offered = null
         login.text = ""
         password.text = ""
@@ -62,6 +64,7 @@ ColumnLayout {
         probe = []
         problems = []
         probing = false
+        checkError = ""
         check.restart()
     }
     function runProbe(after) {
@@ -94,6 +97,7 @@ ColumnLayout {
     function reset() {
         ++revision
         check.stop()
+        checkError = ""
         login.text = password.text = ""
         signIn = "SIGN_IN_KIND_NONE"
         service = null
@@ -154,10 +158,14 @@ ColumnLayout {
             const mine = dialog.revision
             Api.call("CheckSourceDraft", dialog.draft(), reply => {
                 if (mine !== dialog.revision || dialog.busy) return
+                dialog.checkError = ""
                 dialog.problems = reply.problems || []
                 dialog.signIn = reply.signIn || "SIGN_IN_KIND_NONE"
                 if (!dialog.problems.length && !dialog.blocked && !dialog.offered) dialog.runProbe()
-            }, Api.diagnostic("CheckSourceDraft"))
+            }, failure => {
+                if (dialog && mine === dialog.revision && !dialog.busy)
+                    dialog.checkError = failure.message || Api.t("settings_read_failed")
+            })
         }
     }
 
@@ -175,6 +183,7 @@ ColumnLayout {
     function submit() {
         if (busy || !service || blocked) return
         check.stop()
+        checkError = ""
         const mine = ++revision
         const tried = probed === mine - 1
         probing = false
@@ -338,6 +347,21 @@ ColumnLayout {
         }
     }
 
+    RowLayout {
+        visible: !!dialog.service && !!dialog.checkError
+        AppText {
+            Layout.fillWidth: true
+            text: dialog.checkError
+            color: Theme.error
+            wrapMode: Text.Wrap
+        }
+        TextButton {
+            objectName: "retryDraft"
+            text: Api.t("retry")
+            kind: "text"
+            onClicked: dialog.changed()
+        }
+    }
     AppText {
         Layout.fillWidth: true
         visible: !!dialog.service && dialog.error.length > 0

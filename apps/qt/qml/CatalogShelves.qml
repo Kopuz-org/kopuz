@@ -161,7 +161,7 @@ ColumnLayout {
                 Layout.leftMargin: Theme.spacing.extraLarge
                 Layout.rightMargin: Theme.spacing.extraLarge
                 visible: section.hero || (!section.songs && section.layout === "SHELF_LAYOUT_LIST")
-                columns: section.hero && width >= Theme.font.normal * 44 ? 2 : 1
+                columns: section.hero && width >= 664 ? 2 : 1
                 columnSpacing: Theme.spacing.large
                 CatalogTile {
                     visible: section.hero && !!section.items.length

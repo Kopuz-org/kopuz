@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 RowLayout {
     id: info
+    readonly property Item coverSlot: artSlot
     property real factor: 1
     property real buttonSize: Theme.spacing.large * 2
     readonly property var song: Store.track
@@ -34,6 +35,7 @@ RowLayout {
     spacing: Theme.spacing.normal * factor
 
     Item {
+        id: artSlot
         Layout.preferredHeight: UiPrefs.coverSize
         Layout.preferredWidth: UiPrefs.coverSize
         Cover {
@@ -51,7 +53,7 @@ RowLayout {
             anchors.fill: parent
             radius: Theme.rounding.normal
             color: Theme.alpha(Theme.scrim, 0.55)
-            opacity: expand.containsMouse || expand.activeFocus ? 1 : 0
+            opacity: expand.containsMouse || expand.focusVisible ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
             Icon {
                 anchors.centerIn: parent

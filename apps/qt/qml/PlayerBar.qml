@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Controls
 
 Rectangle {
     id: bar
+    readonly property Item coverSlot: info.coverSlot
     LayoutMirroring.enabled: Api.rtl
     LayoutMirroring.childrenInherit: true
     color: Theme.chrome
@@ -31,12 +32,19 @@ Rectangle {
     readonly property bool showQueue: wantsQueue && spare >= stride
 
     function menu() {
-        const entries = Nav.playbackMenu()
+        const entries = []
         if (wantsQueue && !showQueue)
             entries.push({ label: Api.t("up_next"), icon: "queue", checked: Nav.playerPaneOpen("queue"), action: () => Nav.togglePane("queue") })
         if (wantsLyrics && !showLyrics)
             entries.push({ label: Api.t("lyrics"), icon: "lyrics", checked: Nav.playerPaneOpen("lyrics"), action: () => Nav.togglePane("lyrics") })
-        return Store.track ? entries.concat([{ divider: true }], Nav.trackMenu(Store.track)) : entries
+        const track = Store.track
+        if (track && Store.capabilities.dontRecommend)
+            entries.push({ label: Api.t("dont_recommend"), icon: "remove", disabled: Store.isFavorite(track.key),
+                action: () => Nav.dontRecommend(track) })
+        if (track)
+            entries.push({ label: Api.t("share"), icon: "link", action: () => Nav.copyLink(track) })
+        entries.push(Nav.miniAction())
+        return track ? entries.concat([{ divider: true }], Nav.trackMenu(track, { bar: true })) : entries
     }
 
     Rectangle {

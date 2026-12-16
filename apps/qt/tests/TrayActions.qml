@@ -88,6 +88,96 @@ TestCase {
         }
         window.hide()
     }
+    function test_validation_data() { return test_menu_data() }
+    function test_validation(data) {
+        Theme.forced = data.tag
+        Store.configView = {config:{reduceAnimations:true}}
+        const window = createTemporaryObject(main, test)
+        Store.capabilities = {playlists:"PLAYLIST_CAPABILITY_REORDER"}
+        for (const kind of ["playlist", "folder", "playlist_link"]) {
+            if (kind === "playlist") Nav.newPlaylist([])
+            else if (kind === "folder") Nav.newPlaylistFolder(null)
+            else Nav.importPlaylist("link")
+            const prompt = findChild(window, "namePrompt")
+            tryCompare(prompt, "opened", true)
+            const field = findChild(prompt.contentItem, "promptField")
+            field.text = "   "
+            prompt.accept()
+            const label = findChild(prompt.contentItem, "nameRequired")
+            verify(prompt.opened && label.visible)
+            compare(label.text, kind === "playlist_link" ? "playlist_link_required" : kind + "_name_required")
+            field.text = "Flowers"
+            verify(!label.visible)
+            prompt.accept()
+            tryVerify(() => !findChild(window, "namePrompt"))
+        }
+        window.hide()
+    }
+    Component { id: options; Menu {} }
+    function test_focus_data() { return test_menu_data() }
+    function test_focus(data) {
+        Theme.forced = data.tag
+        Daemon.connected = true
+        Store.track = {key:"a", title:"A"}
+        const window = createTemporaryObject(main, test)
+        window.showNormal()
+        const cover = findChild(window, "playerCover")
+        cover.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => cover.activeFocus)
+        const ring = findChild(cover, "focusRing")
+        wheelInput.inputMode(window, "keys")
+        verify(ring.visible)
+        wheelInput.inputMode(window, "mouse")
+        verify(cover.activeFocus && !ring.visible)
+        wheelInput.inputMode(window, "keys")
+        verify(ring.visible)
+        const menu = createTemporaryObject(options, window.contentItem)
+        const initial = menu.rowHeight
+        wheelInput.inputMode(window, "touch")
+        verify(!ring.visible && menu.rowHeight > initial)
+        menu.open()
+        tryCompare(menu, "width", 240)
+        menu.close()
+        window.hide()
+    }
+    function test_flight_data() { return test_menu_data() }
+    function test_flight(data) {
+        Theme.forced = data.tag
+        Daemon.connected = true
+        Nav.nowPlaying = false
+        Store.track = {key:"a", title:"Orchid"}
+        Store.configView = {config:{}}
+        const window = createTemporaryObject(main, test)
+        window.showNormal()
+        const loader = findChild(window, "nowPlayingLoader")
+        const bar = findChild(window, "playerInfo").coverSlot
+        tryVerify(() => bar.width > 0)
+        const inFlight = () => loader.item?.flying
+        const check = () => {
+            tryVerify(inFlight, 1000)
+            const hero = findChild(window, "heroArtwork")
+            compare(hero.parent, findChild(window, "scene"))
+            verify(hero.frame.width > bar.width && hero.frame.width < hero.width)
+            compare(bar.opacity, 0)
+        }
+        findChild(window, "playerCover").activated()
+        check()
+        tryCompare(loader, "opacity", 1)
+        compare(bar.opacity, 1)
+        compare(findChild(window, "heroArtwork").parent, findChild(window, "sheetCover"))
+        loader.item.close()
+        check()
+        tryCompare(loader, "active", false)
+        UiPrefs.set("motion", "reduced")
+        Nav.nowPlaying = true
+        tryVerify(() => !!loader.item)
+        verify(!loader.item.flying)
+        compare(bar.opacity, 1)
+        tryCompare(loader, "opacity", 1)
+        Nav.nowPlaying = false
+        tryCompare(loader, "active", false)
+        window.hide()
+    }
     function test_mac_menu() {
         const window = createTemporaryObject(main, test)
         const bar = createTemporaryObject(mac, window, {window})

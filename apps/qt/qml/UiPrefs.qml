@@ -123,8 +123,8 @@ QtObject {
         next.homeHeroHeight = heroHeight(next.homeHeroHeight)
         next.scale = Math.max(80, Math.min(140, next.scale))
         next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
-        next.queueWidth = Math.max(300, Math.min(600, next.queueWidth))
-        next.lyricsWidth = Math.max(300, Math.min(800, next.lyricsWidth))
+        next.queueWidth = Math.max(280, Math.min(600, next.queueWidth))
+        next.lyricsWidth = Math.max(280, Math.min(600, next.lyricsWidth))
         values = next
     }
 

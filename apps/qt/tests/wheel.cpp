@@ -1,3 +1,5 @@
+#include "../cpp/input_mode.h"
+#include <QtCore/QPointer>
 #include <QtGui/QWheelEvent>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
@@ -10,10 +12,18 @@
 // through the window so Qt performs the same hit testing as a trackpad.
 class WheelInput final : public QObject {
     Q_OBJECT
+    QPointer<InputMode> mode;
 public slots:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
         engine->rootContext()->setContextProperty("wheelInput", this);
+    }
+
+    void inputMode(QObject *window, QString type)
+    {
+        if (!mode || mode->parent() != window)
+            mode = new InputMode(window);
+        mode->update(type == "keys" ? QEvent::KeyPress : type == "touch" ? QEvent::TouchBegin : QEvent::MouseButtonPress);
     }
 
     void send(QQuickItem *item, QPoint pixels, QPoint angle, int phase, int modifiers)

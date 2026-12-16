@@ -251,10 +251,10 @@ Item {
     Connections {
         target: Daemon
         function onReceived(json) {
-            let event
-            try {
-                event = JSON.parse(json)
-            } catch (error) {
+            const event = Api.decode(json)
+            if (!event || !Object.keys(event).length) {
+                Daemon.reportFailure("Subscribe", 15)
+                store.retryError({}, store.refreshPages)
                 return
             }
             store.handle(event)
@@ -359,6 +359,10 @@ Item {
     }
 
     function show(state) {
+        const token = state.intent?.loading?.token ?? state.intent?.committed?.token ?? null
+        const row = state.fading?.row || state.row || null
+        if (row?.key !== track?.key || token !== playbackToken)
+            lastPlaybackError = ""
         showError(state.error)
         const offset = (state.nowMs || 0) - Date.now()
         if (!clockSet || offset > clockOffset || clockOffset - offset > 1000) {
@@ -372,9 +376,8 @@ Item {
         if ((state.external !== undefined) !== external)
             external = state.external !== undefined
         opening = !!state.intent?.loading
-        playbackToken = state.intent?.loading?.token ?? state.intent?.committed?.token ?? null
+        playbackToken = token
         buffered = state.buffered || []
-        const row = state.fading?.row || state.row || null
         if (JSON.stringify(row) !== JSON.stringify(track))
             track = row
         const now = state.phase === "PHASE_PLAYING" || opening

@@ -12,13 +12,13 @@ Rectangle {
     WindowDrag { visible: bar.dragWindow }
 
     readonly property bool sidebar: Nav.effectivePosition === "left"
-    readonly property bool labels: width >= slots.advanceWidth + sections.length * Theme.toolbarButton * 1.8 + Theme.toolbarButton * 19
+    readonly property bool labels: width >= slots.advanceWidth + sections.length * Theme.toolbarButton * 1.8 + Theme.toolbarButton * 17 + (source.visible ? source.implicitWidth : 0)
     TextMetrics {
         id: slots
         font.pixelSize: Theme.font.normal
         text: bar.sections.map(item => item.label).join(" ")
     }
-    readonly property var sections: Nav.visibleDestinations.filter(item => ["search", "stats", "downloads"].indexOf(item.id) < 0)
+    readonly property var sections: Nav.visibleDestinations.filter(item => item.id !== "search")
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
@@ -87,20 +87,12 @@ Rectangle {
 
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
-        IconButton {
-            visible: !bar.integrated && !bar.sidebar && !UiPrefs.values.hiddenNav.includes("stats")
-            icon: "stats"
-            size: 32
-            toggle: true
-            checked: Nav.section === "stats"
-            tip: Commands.tip("nav.stats", Api.t("mac_listening"))
-            onClicked: Nav.go("stats")
-        }
         PanelToggle {}
         DockToggle { visible: bar.sidebar }
-        StatusCluster { compact: bar.integrated }
+        StatusCluster { compact: bar.integrated || (bar.sections.length > 6 && bar.width < 940) }
         OfflineChip { compact: bar.width < 1160 }
         SourceButton {
+            id: source
             visible: Store.config.showSourceToggle !== false
             compact: !railOnly
             railOnly: bar.width < 900 || (Store.offline && bar.width < 1100)

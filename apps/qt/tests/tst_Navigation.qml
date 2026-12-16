@@ -54,6 +54,15 @@ TestCase {
         compare(Nav.section,"discover")
         verify(discover.selected)
     }
+    function test_destinations() {
+        UiPrefs.show("hiddenNav", "downloads", true)
+        UiPrefs.show("hiddenNav", "stats", true)
+        const toolbar = createTemporaryObject(top, test)
+        const sidebar = createTemporaryObject(rail, test)
+        for (const host of [toolbar, sidebar])
+            for (const name of ["downloads", "stats"])
+                verify(!!findChild(host, "nav." + name))
+    }
     function test_selected() {
         Nav.section = "library"
         Nav.libraryTab = "favorites"
