@@ -7,10 +7,52 @@ SettingsPane {
     property var busy: ({})
     property var pending: null
 
-    Component.onCompleted: load()
+    property string failure: ""
+    property bool loading: false
+    property int serial: 0
+    property bool themes: SettingsIndex.themes
+    Connections {
+        target: SettingsIndex
+        function onThemesChanged() { pane.themes = SettingsIndex.themes }
+    }
+    readonly property bool working: Object.keys(busy).length > 0
+    readonly property var tabs: [
+        {value:false,label:Api.t("plugins")},
+        {value:true,label:Api.t("marketplace_themes")}
+    ]
+    onThemesChanged: {
+        contentY = 0
+        SettingsIndex.themes = themes
+        if (themes && gallery) gallery.load()
+    }
+
+    Component.onCompleted: {
+        load()
+        if (themes && !gallery.loading) gallery.load()
+    }
     function load() {
-        Api.call("GetPlugins", {}, reply => pane.catalog = reply,
-            failure => pane.catalog = { plugins: [], marketplaceError: failure.message })
+        const request = ++serial
+        loading = true
+        failure = ""
+        Api.call("GetPlugins", {}, reply => {
+            if (!pane || request !== pane.serial) return
+            pane.catalog = reply
+            pane.loading = false
+        }, error => {
+            if (!pane || request !== pane.serial) return
+            pane.failure = error.message || Api.t("settings_read_failed")
+            pane.loading = false
+        })
+    }
+
+    function onDisk(plugin) { return plugin.installedVersion !== undefined || !!plugin.update }
+    function removable(plugin) { return onDisk(plugin) && !plugin.system && plugin.origin === "PLUGIN_ORIGIN_COMMUNITY" }
+    function badges(plugin) {
+        const labels = [Api.t(plugin.origin === "PLUGIN_ORIGIN_OFFICIAL" ? "plugin_official" : "plugin_community")]
+        if (plugin.system) labels.push(Api.t("plugin_system"))
+        if (!plugin.sandboxed) labels.push(Api.t("plugin_native"))
+        if (plugin.integration) labels.push(Api.t("plugin_integration"))
+        return labels
     }
 
     function mark(id, on) {
@@ -42,6 +84,7 @@ SettingsPane {
     }
 
     function install(plugin) {
+        if (working) return
         const network = consent(plugin, plugin.update)
         const added = plugin.update ? plugin.update.addedHosts || [] : network
         const request = { id: plugin.id, network: network }
@@ -54,25 +97,38 @@ SettingsPane {
     }
 
     function submit(request) {
+        if (working) return
         const id = request.id
         mark(id, true)
         Api.call("InstallPlugin", request, () => {
+            Plugins.load()
+            if (!pane) return
             pane.mark(id, false)
             pane.load()
-            Plugins.load()
         }, failure => {
-            pane.mark(id, false)
+            if (pane) pane.mark(id, false)
             Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
         })
     }
 
+    function confirmRemoval(plugin) {
+        if (working || !removable(plugin)) return
+        Nav.prompt({title:Api.t("plugin_remove"), text:Api.t("plugin_remove_body",{name:plugin.name}),
+                    icon:"delete", destructive:true, confirm:Api.t("plugin_remove"),
+                    done:() => { if (pane) pane.uninstall(plugin) }})
+    }
     function uninstall(plugin) {
+        if (working || !removable(plugin)) return
         mark(plugin.id, true)
         Api.call("UninstallPlugin", { id: plugin.id }, () => {
+            Plugins.load()
+            if (!pane) return
             pane.mark(plugin.id, false)
             pane.load()
-            Plugins.load()
-        }, () => pane.mark(plugin.id, false))
+        }, error => {
+            if (pane) pane.mark(plugin.id, false)
+            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
     }
 
     function accessLabels(permissions) {
@@ -93,30 +149,79 @@ SettingsPane {
         return parts.join("  ·  ")
     }
 
-    Loading {
-        Layout.alignment: Qt.AlignHCenter
-        visible: !pane.catalog
+    Segmented {
+        objectName: "marketSegments"
+        visible: Theme.material
+        Layout.fillWidth: true
+        options: pane.tabs
+        value: pane.themes
+        onChosen: choice => pane.themes = choice
     }
-
+    Row {
+        visible: !Theme.material
+        spacing: Theme.unit
+        Repeater {
+            model: pane.tabs
+            delegate: Chip {
+                required property var modelData
+                text: modelData.label
+                selected: pane.themes === modelData.value
+                onClicked: pane.themes = modelData.value
+            }
+        }
+    }
+    CommunityThemes {
+        id: gallery
+        objectName: "communityThemes"
+        visible: pane.themes
+    }
     AppText {
         Layout.fillWidth: true
-        visible: !!pane.catalog && !!pane.catalog.marketplaceError
-        text: pane.catalog ? pane.catalog.marketplaceError || "" : ""
+        visible: !pane.themes
+        text: Api.t("plugins_description")
         color: Theme.m3onSurfaceVariant
         wrapMode: Text.Wrap
     }
+    Loading {
+        Layout.alignment: Qt.AlignHCenter
+        visible: !pane.themes && pane.loading && !pane.catalog
+    }
+    AppText {
+        Layout.fillWidth: true
+        visible: !pane.themes && !!pane.catalog?.marketplaceError
+        text: visible ? Api.t("plugins_marketplace_unreachable", {error:pane.catalog.marketplaceError}) : ""
+        color: Theme.warning
+        wrapMode: Text.Wrap
+    }
+    EmptyState {
+        objectName: "pluginFailure"
+        Layout.alignment: Qt.AlignHCenter
+        visible: !pane.themes && !!pane.failure
+        error: true
+        title: Api.t("settings_read_failed")
+        detail: pane.failure
+        onAction: pane.load()
+    }
 
     Repeater {
-        model: pane.catalog ? [
-            { title: Api.t("plugins_installed"), plugins: (pane.catalog.plugins || []).filter(plugin => plugin.installedVersion !== undefined) },
-            { title: qsTr("Available"), plugins: (pane.catalog.plugins || []).filter(plugin => plugin.installedVersion === undefined) }
+        model: pane.catalog && !pane.themes ? [
+            { title: Api.t("plugins_installed"), plugins: (pane.catalog.plugins || []).filter(pane.onDisk) },
+            { title: Api.t("plugins_marketplace"), plugins: (pane.catalog.plugins || []).filter(plugin => !pane.onDisk(plugin)) }
         ] : []
         delegate: SettingsCard {
             id: group
             required property var modelData
-            visible: modelData.plugins.length > 0 || modelData.title === Api.t("plugins_installed")
+            required property int index
+            visible: modelData.plugins.length > 0 || index === 1
             title: modelData.title
-            footer: modelData.plugins.length === 0 ? qsTr("No plugins installed") : ""
+            EmptyState {
+                objectName: "pluginEmpty"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.margins: Theme.spacing.larger
+                visible: !group.modelData.plugins.length && !pane.loading
+                title: Api.t("plugins_marketplace_empty")
+                icon: "extension"
+            }
             Repeater {
                 model: group.modelData.plugins
                 delegate: Item {
@@ -126,16 +231,19 @@ SettingsPane {
                     Layout.fillWidth: true
                     implicitHeight: body.implicitHeight + 24
 
-                    RowLayout {
+                    GridLayout {
                         id: body
+                        columns: width < Theme.font.normal * 36 ? 1 : 3
+                        columnSpacing: Theme.spacing.larger
+                        rowSpacing: Theme.spacing.small
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 20
-                        anchors.rightMargin: 16
-                        spacing: 16
+                        anchors.leftMargin: Theme.spacing.large
+                        anchors.rightMargin: Theme.spacing.large
 
                         Rectangle {
+                            visible: body.columns > 1
                             Layout.alignment: Qt.AlignTop
                             Layout.preferredWidth: 44
                             Layout.preferredHeight: 44
@@ -154,21 +262,41 @@ SettingsPane {
                             RowLayout {
                                 spacing: 6
                                 AppText {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    wrapMode: Text.Wrap
                                     text: row.plugin.name
                                     color: Theme.m3onSurface
                                     font.pixelSize: Theme.font.larger
                                     font.weight: Font.DemiBold
                                 }
-                                Icon {
-                                    visible: row.plugin.origin === "PLUGIN_ORIGIN_OFFICIAL"
-                                    name: "check"
-                                    size: 16
-                                    color: Theme.primary
-                                }
                                 AppText {
                                     text: row.plugin.installedVersion || row.plugin.availableVersion || ""
                                     color: Theme.m3onSurfaceVariant
                                     font.pixelSize: Theme.font.smaller
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: Theme.unit
+                                Repeater {
+                                    model: pane.badges(row.plugin)
+                                    delegate: AppText {
+                                        required property string modelData
+                                        text: modelData
+                                        leftPadding: Theme.spacing.small
+                                        rightPadding: leftPadding
+                                        topPadding: Theme.unit / 2
+                                        bottomPadding: topPadding
+                                        color: Theme.m3onSurface
+                                        font.pixelSize: Theme.font.smaller
+                                        Rectangle {
+                                            z: -1
+                                            anchors.fill: parent
+                                            radius: Theme.rounding.small
+                                            color: Theme.surfaceContainerHigh
+                                        }
+                                    }
                                 }
                             }
                             AppText {
@@ -183,7 +311,7 @@ SettingsPane {
                                 Layout.fillWidth: true
                                 visible: text.length > 0
                                 text: pane.permissions(row.plugin)
-                                color: Theme.outline
+                                color: Theme.m3onSurfaceVariant
                                 font.pixelSize: Theme.font.smaller
                                 wrapMode: Text.Wrap
                             }
@@ -191,7 +319,9 @@ SettingsPane {
                                 spacing: 12
                                 AppText {
                                     visible: !!row.plugin.author
-                                    text: row.plugin.author || ""
+                                    text: Api.t("plugin_by", {author:row.plugin.author || ""})
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
                                     color: Theme.m3onSurfaceVariant
                                     font.pixelSize: Theme.font.smaller
                                 }
@@ -209,31 +339,38 @@ SettingsPane {
                                 }
                             }
                         }
-                        ColumnLayout {
-                            Layout.alignment: Qt.AlignTop
-                            spacing: 6
+                        GridLayout {
+                            columns: body.columns === 1 ? 3 : 1
+                            Layout.alignment: Qt.AlignTop | Qt.AlignRight
+                            columnSpacing: Theme.unit
+                            rowSpacing: Theme.unit
                             Loading {
                                 visible: !!pane.busy[row.plugin.id]
-                                size: 28
+                                size: Theme.spacing.extraLarge
                             }
                             TextButton {
-                                visible: !pane.busy[row.plugin.id] && !!row.plugin.update
-                                objectName: "updatePlugin." + row.plugin.id
-                                text: Api.t("plugin_update")
+                                visible: !pane.busy[row.plugin.id] && (!!row.plugin.update ||
+                                         (!pane.onDisk(row.plugin) && row.plugin.origin !== "PLUGIN_ORIGIN_OFFICIAL"))
+                                objectName: (row.plugin.update ? "updatePlugin." : "installPlugin.") + row.plugin.id
+                                text: Api.t(row.plugin.update ? "plugin_update" : "plugin_install")
+                                disabled: pane.working
                                 onClicked: pane.install(row.plugin)
                             }
                             TextButton {
-                                visible: !pane.busy[row.plugin.id] && row.plugin.installedVersion !== undefined && !row.plugin.system
-                                kind: "outlined"
-                                text: qsTr("Uninstall")
-                                onClicked: pane.uninstall(row.plugin)
-                            }
-                            TextButton {
-                                visible: !pane.busy[row.plugin.id] && row.plugin.installedVersion === undefined
+                                visible: !!row.plugin.integration && row.plugin.installedVersion !== undefined
+                                objectName: "setupPlugin." + row.plugin.id
                                 kind: "tonal"
-                                objectName: "installPlugin." + row.plugin.id
-                                text: Api.t("plugin_install")
-                                onClicked: pane.install(row.plugin)
+                                text: Api.t("plugin_set_up")
+                                disabled: pane.working
+                                onClicked: Nav.settings = "integrations"
+                            }
+                            TextButton {
+                                visible: !pane.busy[row.plugin.id] && pane.removable(row.plugin)
+                                kind: "text"
+                                objectName: "removePlugin." + row.plugin.id
+                                text: Api.t("plugin_remove")
+                                disabled: pane.working
+                                onClicked: pane.confirmRemoval(row.plugin)
                             }
                         }
                     }

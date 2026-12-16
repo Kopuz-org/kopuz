@@ -84,7 +84,7 @@ TestCase {
         tryVerify(() => picker.visible)
         compare(picker.value, "gruvbox-dark-soft")
         compare(String(Theme.surface), "#32302f")
-        verify(Api.waiting.some(call => call.name === "GetCommunityThemes"))
+        verify(!Api.waiting.some(call => call.name === "GetCommunityThemes"))
         Store.configView = { config: material }
         verify(!picker.visible)
         compare(String(Theme.surface), Desktop.dark ? "#141218" : "#fef7ff")

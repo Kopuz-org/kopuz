@@ -1,123 +1,118 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
 SettingsCard {
     id: card
-    title: Api.t("marketplace_themes")
-    property var catalog: []
+    property var catalog: null
     property string failure: ""
-    property bool loaded: false
+    property bool loading: false
+    property int serial: 0
 
-    readonly property var installed: Store.config.customThemes || ({})
-
-    Component.onCompleted: load()
     function load() {
+        const request = ++serial
+        loading = true
+        failure = ""
         Api.call("GetCommunityThemes", {}, reply => {
-            card.catalog = reply.themes || []
-            card.failure = reply.marketplaceError || ""
-            card.loaded = true
+            if (!card || request !== card.serial) return
+            card.catalog = reply
+            card.loading = false
         }, error => {
-            card.failure = error.message
-            card.loaded = true
-        })
-    }
-
-    function localId(theme) {
-        return "community-" + theme.id
-    }
-
-    function install(theme) {
-        const id = localId(theme)
-        Api.call("EditConfig", { edits: [{ customThemes: { put: { name: id, theme: { name: theme.name, vars: theme.vars || {} } } } }, { theme: id }] }, report => {
-            if (report.view)
-                Store.configView = report.view
-            Store.raise(theme.name)
-        })
-    }
-
-    function remove(id) {
-        const edits = [{ customThemes: { delete: { name: id } } }]
-        if (Store.config.theme === id)
-            edits.push({ theme: "default" })
-        Api.call("EditConfig", { edits: edits }, report => {
-            if (report.view)
-                Store.configView = report.view
+            if (!card || request !== card.serial) return
+            card.failure = error.message || Api.t("settings_read_failed")
+            card.loading = false
         })
     }
 
     SettingRow {
-        title: qsTr("Make your own")
-        subtitle: qsTr("Start from any theme and change its colors.")
+        title: Api.t("marketplace_themes")
+        subtitle: Api.t("marketplace_themes_description")
         TextButton {
             kind: "tonal"
             icon: "edit"
-            text: qsTr("Open Editor")
-            onClicked: editor.start()
+            text: Api.t("marketplace_theme_open_editor")
+            onClicked: ThemeLibrary.editRequested("")
+        }
+        IconButton {
+            icon: "refresh"
+            tip: Api.t("refresh")
+            disabled: card.loading
+            onClicked: card.load()
         }
     }
-
-    Repeater {
-        model: Object.keys(card.installed).filter(id => !id.startsWith("community-"))
-        delegate: SettingRow {
-            required property string modelData
-            title: (card.installed[modelData] || {}).name || modelData
-            subtitle: Store.config.theme === modelData ? qsTr("In use") : qsTr("Yours")
-            Swatches { vars: (card.installed[modelData] || {}).vars || {} }
-            TextButton { kind: "text"; text: Api.t("edit"); onClicked: editor.start(modelData) }
-            TextButton { kind: "text"; text: Api.t("remove"); onClicked: card.remove(modelData) }
-            TextButton {
-                visible: Store.config.theme !== modelData
-                kind: "tonal"
-                text: Api.t("marketplace_theme_apply")
-                onClicked: Store.setConfig("theme", modelData)
-            }
-        }
-    }
-
+    Loading { Layout.alignment: Qt.AlignHCenter; visible: card.loading }
     AppText {
         Layout.fillWidth: true
-        Layout.margins: 16
-        visible: card.failure.length > 0
-        text: qsTr("The community themes couldn't be loaded: %1").arg(card.failure)
-        color: Theme.m3onSurfaceVariant
-        font.pixelSize: Theme.font.normal
+        Layout.margins: Theme.spacing.large
+        visible: !!card.catalog?.marketplaceError
+        text: visible ? Api.t("marketplace_themes_unreachable", {error:card.catalog.marketplaceError}) : ""
+        color: Theme.warning
         wrapMode: Text.Wrap
+    }
+    EmptyState {
+        objectName: "themeStatus"
+        Layout.alignment: Qt.AlignHCenter
+        Layout.margins: Theme.spacing.large
+        visible: !card.loading && (!!card.failure || !card.catalog?.themes?.length)
+        error: !!card.failure
+        icon: "edit"
+        title: Api.t(error ? "settings_read_failed" : "marketplace_themes_empty")
+        detail: card.failure
+        onAction: card.load()
     }
 
     Repeater {
-        model: card.catalog
+        model: card.catalog?.themes || []
         delegate: SettingRow {
+            id: row
             required property var modelData
-            readonly property string localId: card.localId(modelData)
-            readonly property bool have: !!card.installed[localId]
+            readonly property string localId: "community-" + modelData.id
+            readonly property bool have: !!ThemeLibrary.saved[localId]
+            readonly property bool active: have && Theme.source === "palette" && Store.config.theme === localId
             title: modelData.name
-            subtitle: [modelData.author ? qsTr("by %1").arg(modelData.author) : "", modelData.description || ""].filter(part => !!part).join(" · ")
-            Swatches { vars: modelData.vars || {} }
-            TextButton { visible: have; kind: "text"; text: Api.t("remove"); onClicked: card.remove(localId) }
-            TextButton {
-                visible: Store.config.theme !== localId
-                kind: "tonal"
-                text: have ? Api.t("marketplace_theme_apply") : qsTr("Try")
-                onClicked: card.install(modelData)
+            subtitle: [modelData.author ? Api.t("plugin_by", {author:modelData.author}) : "", modelData.description || ""].filter(Boolean).join(" · ")
+            disabled: ThemeLibrary.busy
+            lockKey: Store.lockFor("customThemes") ? "customThemes" : "theme"
+
+            Row {
+                spacing: -Theme.unit
+                Repeater {
+                    model: ["bg","raised","accent","highlight","text"]
+                    delegate: Rectangle {
+                        required property string modelData
+                        readonly property string hex: row.modelData.vars?.[modelData] || ""
+                        width: Theme.spacing.large
+                        height: width
+                        radius: width / 2
+                        color: /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : Theme.surface
+                        border.width: 1
+                        border.color: Theme.outlineVariant
+                    }
+                }
             }
-        }
-    }
-
-    ThemeEditor { id: editor }
-
-    component Swatches: Row {
-        property var vars: ({})
-        spacing: -6
-        Repeater {
-            model: ["bg", "raised", "accent", "highlight", "text"]
-            delegate: Rectangle {
-                required property string modelData
-                width: 20
-                height: 20
-                radius: 10
-                color: /^#[0-9a-fA-F]{6}$/.test(vars[modelData] || "") ? vars[modelData] : "transparent"
-                border.width: 1
-                border.color: Theme.outlineVariant
+            AppText {
+                objectName: "activeTheme." + row.localId
+                visible: row.active
+                text: Api.t("marketplace_theme_active")
+                color: Theme.primaryText
+                font.weight: Font.DemiBold
+            }
+            TextButton {
+                objectName: "applyTheme." + row.localId
+                visible: !row.active
+                kind: "tonal"
+                text: Api.t(row.have ? "marketplace_theme_apply" : "plugin_install")
+                onClicked: {
+                    if (row.have) ThemeLibrary.apply(row.localId)
+                    else ThemeLibrary.save(row.localId, row.modelData.name, row.modelData.vars || {})
+                }
+            }
+            IconButton {
+                objectName: "removeTheme." + row.localId
+                visible: row.have
+                icon: "delete"
+                tip: Api.t("remove")
+                onClicked: ThemeLibrary.remove(row.localId)
             }
         }
     }

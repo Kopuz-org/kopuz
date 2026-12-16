@@ -5,6 +5,7 @@ import Kopuz
 QtObject {
     id: index
     property var target: null
+    property bool themes: false
 
     function open(category, title) {
         target = title ? { category, title } : null
@@ -21,14 +22,14 @@ QtObject {
         { id: "sources", icon: "library", label: Api.t("sources"), page: "SettingsSources.qml" },
         { id: "account", icon: "person", label: Api.t("source_account"), page: "SettingsAccount.qml" },
         { id: "integrations", icon: "link", label: qsTr("Integrations"), page: "SettingsIntegrations.qml" },
-        { id: "plugins", icon: "extension", label: Api.t("plugins"), page: "SettingsPlugins.qml" },
+        { id: "plugins", icon: "extension", label: Api.t("marketplace"), page: "SettingsPlugins.qml" },
         { id: "advanced", icon: "build", label: qsTr("Advanced"), page: "SettingsAdvanced.qml" }
     ].concat(Hyprland.available ? [{ id: "hyprland", icon: "graphic_eq", label: "Hyprland", page: "SettingsHyprland.qml" }] : [])
 
     // The palette can search settings without constructing every page or starting its reads.
     readonly property var labels: ({
         general: [
-            Api.t("appearance"), Api.t("language"), Api.t("ui_style"), qsTr("Theme source"),
+            Api.t("theme_editor"), Api.t("appearance"), Api.t("language"), Api.t("ui_style"), qsTr("Theme source"),
             (Theme.source === "palette") && Api.t("settings_group_theme"),
             (Theme.source === "live") && Api.t("live_theme_file"), Api.t("custom_font"),
             (Theme.supportsBackdrop) && Api.t("cover_art_background"),
@@ -114,7 +115,12 @@ QtObject {
     })
 
     readonly property var entries: {
-        const list = []
+        const list = [
+            {label:Api.t("marketplace_themes"),detail:Api.t("marketplace"),icon:"edit",
+             run:() => { index.themes = true; index.open("plugins","") }, key:"s:marketplace:themes"},
+            {label:Api.t("plugins"),detail:Api.t("marketplace"),icon:"extension",
+             run:() => { index.themes = false; index.open("plugins","") }, key:"s:marketplace:plugins"}
+        ]
         for (const section of categories) {
             const id = section.id
             list.push({ label:section.label, detail:Api.t("settings"), icon:section.icon,

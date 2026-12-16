@@ -241,7 +241,9 @@ ApplicationWindow {
             else if (part === "fullscreen")
                 Qt.callLater(() => Nav.fullScreenRequested())
             else if (part.startsWith("settings:")) {
-                Nav.settings = part.slice(9)
+                const category = part.slice(9)
+                SettingsIndex.themes = category === "themes"
+                Nav.settings = SettingsIndex.themes ? "plugins" : category
                 Nav.section = "settings"
             }
         }

@@ -68,6 +68,16 @@ SettingsPane {
             value: Store.config.uiStyle || "UI_STYLE_NORMAL"
             options: Theme.styles
         }
+        SettingRow {
+            title: Api.t("theme_editor")
+            subtitle: Api.t("theme_description")
+            TextButton {
+                text: Api.t("marketplace_theme_open_editor")
+                icon: "edit"
+                kind: "tonal"
+                onClicked: ThemeLibrary.editRequested("")
+            }
+        }
         SettingChoice {
             title: Api.t("appearance")
             preference: "appearance"
@@ -257,13 +267,6 @@ SettingsPane {
             visible: !!pane.job
             value: pane.job && pane.job.total ? (pane.job.current || 0) / pane.job.total : -1
         }
-    }
-
-    Loader {
-        Layout.fillWidth: true
-        active: Theme.source === "palette"
-        visible: active
-        sourceComponent: CommunityThemes {}
     }
 
     SettingsCard {

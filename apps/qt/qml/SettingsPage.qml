@@ -16,6 +16,14 @@ Item {
         return notices
     }
     Component.onDestruction: Store.flushConfig()
+    ThemeEditor { id: editor }
+    Connections {
+        target: ThemeLibrary
+        function onEditRequested(themeId) {
+            page.category = "general"
+            editor.start(themeId)
+        }
+    }
     property string category: Nav.settings
     Connections {
         target: Nav
