@@ -343,7 +343,9 @@ Item {
         Api.call("GetConfig", {}, reply => configView = reply, () => {})
     }
 
+    property int pendingConfigEdits: 0
     function setConfig(name, value) {
+        pendingConfigEdits++
         const view = Object.assign({}, configView)
         view.config = Object.assign({}, config)
         view.config[name] = value
@@ -353,6 +355,7 @@ Item {
         Api.call("EditConfig", { edits: [edit] }, report => {
             if (report.view)
                 configView = report.view
+            pendingConfigEdits--
             for (const outcome of report.outcomes || []) {
                 if (outcome.locked !== undefined)
                     raise(qsTr("That setting is locked by a settings file."), "NOTICE_LEVEL_WARNING")
@@ -360,6 +363,7 @@ Item {
                     raise(outcome.invalid.reason, "NOTICE_LEVEL_ERROR")
             }
         }, error => {
+            pendingConfigEdits--
             raise(error.message, "NOTICE_LEVEL_ERROR")
             loadConfig()
         })

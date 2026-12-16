@@ -4,18 +4,18 @@ SettingsPane {
     SettingsCard {
         title: Api.t("lyrics")
         SettingSwitch {
-            title: qsTr("Prefer word-by-word lyrics")
-            subtitle: qsTr("Use lyrics timed per word when a provider has them.")
+            title: Api.t("prefer_word_synced_lyrics")
+            subtitle: Api.t("prefer_word_synced_lyrics_description")
             setting: "preferWordSyncedLyrics"
         }
         SettingSwitch {
-            title: qsTr("Prefer lyrics in the music files")
-            subtitle: qsTr("Use embedded and .lrc lyrics before looking online.")
+            title: Api.t("prefer_local_lyrics")
+            subtitle: Api.t("prefer_local_lyrics_description")
             setting: "preferLocalLyrics"
         }
         SettingSwitch {
             title: Api.t("romanize_lyrics")
-            subtitle: qsTr("Show a Latin-script reading under Japanese, Korean, Chinese and Cyrillic lines.")
+            subtitle: Api.t("romanize_lyrics_description")
             setting: "romanizeLyrics"
         }
     }
@@ -23,17 +23,17 @@ SettingsPane {
     SettingsCard {
         title: qsTr("Timing")
         SettingSwitch {
-            title: qsTr("Adjust timing automatically")
-            subtitle: qsTr("Compensate for the output device's delay.")
+            title: Api.t("lyrics_offset_auto")
+            subtitle: Api.t("lyrics_offset_auto_description", {latency: Math.round(Store.latencyMs)})
             setting: "lyricsOffsetAuto"
         }
         SettingSlider {
-            title: qsTr("Offset")
-            subtitle: qsTr("Positive shows each line later.")
+            title: Api.t("lyrics_offset")
+            subtitle: Api.t("lyrics_offset_description")
             setting: "lyricsOffsetMs"
             disabled: !!Store.config.lyricsOffsetAuto
-            from: -5000
-            to: 5000
+            from: -1000
+            to: 1000
             step: 100
             value: Store.config.lyricsOffsetMs || 0
             format: value => value === 0 ? Api.t("library_group_none") : (value > 0 ? "+" : "") + (value / 1000).toFixed(1) + " s"
@@ -44,8 +44,7 @@ SettingsPane {
     SettingsCard {
         title: qsTr("Look")
         SettingSwitch {
-            title: qsTr("Depth blur")
-            subtitle: qsTr("Soften the lines away from the one being sung.")
+            title: Api.t("lyrics_depth_blur")
             setting: "lyricsDepthBlur"
         }
         SettingSlider {
