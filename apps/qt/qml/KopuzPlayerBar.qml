@@ -201,7 +201,7 @@ Rectangle {
             onClicked: Nav.togglePane("panels")
         }
         IconButton {
-            visible: UiPrefs.values.queue
+            visible: UiPrefs.values.queue || Nav.paneOpen("queue")
             icon: "queue"
             size: bar.narrow ? 26 : 32
             toggle: true
@@ -210,7 +210,7 @@ Rectangle {
             onClicked: Nav.togglePane("queue")
         }
         IconButton {
-            visible: UiPrefs.values.lyrics
+            visible: UiPrefs.values.lyrics || Nav.paneOpen("lyrics")
             icon: "lyrics"
             size: bar.narrow ? 26 : 32
             toggle: true

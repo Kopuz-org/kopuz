@@ -223,7 +223,7 @@ Rectangle {
                 onClicked: Nav.togglePane("panels")
             }
             IconButton {
-                visible: UiPrefs.values.lyrics
+                visible: UiPrefs.values.lyrics || Nav.paneOpen("lyrics")
                 connected: Theme.material && UiPrefs.values.queue
                 first: true
                 icon: "lyrics"
@@ -234,7 +234,7 @@ Rectangle {
                 onClicked: Nav.togglePane("lyrics")
             }
             IconButton {
-                visible: UiPrefs.values.queue
+                visible: UiPrefs.values.queue || Nav.paneOpen("queue")
                 connected: Theme.material && UiPrefs.values.lyrics
                 last: true
                 icon: "queue"

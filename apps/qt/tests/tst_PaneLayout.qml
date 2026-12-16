@@ -74,10 +74,13 @@ TestCase {
         }
         const row = findChild(library, "panelRow.0")
         compare(row.height, Theme.navRowHeight)
-        compare(findChild(library, "panelClose").width, Theme.toolbarButton)
+        verify(!findChild(library, "panelClose"))
+        const toggle = findChild(findChild(root, Theme.material ? "navigationRail" : "kopuzToolbar"), "libraryToggle")
+        verify(toggle.visible && toggle.checked)
         const initial = page.width
-        view.toggleLibrary()
+        toggle.clicked()
         compare(library.parent.extent, 0)
+        verify(!toggle.checked)
         tryCompare(page, "width", initial + library.width + Theme.paneGap)
         for (const kind of ["queue", "lyrics", "panels"]) {
             Nav.pane = kind

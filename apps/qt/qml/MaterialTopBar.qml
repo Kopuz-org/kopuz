@@ -46,22 +46,7 @@ Rectangle {
 
         Item { Layout.fillWidth: true }
 
-        // Three buttons on each side keep the search field centered.
-        IconButton {
-            icon: "lyrics"
-            toggle: true
-            checked: Nav.paneOpen("lyrics")
-            disabled: !Store.track && !Nav.paneOpen("lyrics")
-            tip: qsTr("Show Lyrics")
-            onClicked: Nav.togglePane("lyrics")
-        }
-        IconButton {
-            icon: "queue"
-            toggle: true
-            checked: !!Nav.pane
-            tip: Api.t(checked ? "hide_side_panel" : "up_next")
-            onClicked: Nav.pane = checked ? "" : "queue"
-        }
+        PanelToggle {}
         IconButton {
             id: bell
             icon: "notifications"

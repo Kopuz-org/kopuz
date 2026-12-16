@@ -104,14 +104,7 @@ Rectangle {
             tip: Api.t("downloads")
             onClicked: Nav.go("downloads")
         }
-        IconButton {
-            icon: "queue"
-            size: Theme.spacing.extraLarge + Theme.spacing.smaller
-            toggle: true
-            checked: !!Nav.pane
-            tip: Api.t(checked ? "hide_side_panel" : "up_next")
-            onClicked: Nav.pane = checked ? "" : "queue"
-        }
+        PanelToggle {}
         IconButton {
             id: bell
             icon: "notifications"

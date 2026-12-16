@@ -13,7 +13,6 @@ Item {
     readonly property int total: QueueState.tracks.length
     readonly property int current: QueueState.current
     readonly property var entries: QueueState.tracks.slice(first)
-    signal closeRequested()
 
     Component.onCompleted: ++QueueState.viewers
     Component.onDestruction: --QueueState.viewers
@@ -104,11 +103,6 @@ Item {
                 color: Theme.m3onSurface
                 font.pixelSize: Theme.font.title
                 font.weight: Font.Bold
-            }
-            IconButton {
-                icon: "close"
-                tip: Api.t("close")
-                onClicked: queuePane.closeRequested()
             }
         }
 

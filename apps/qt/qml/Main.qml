@@ -234,6 +234,7 @@ ApplicationWindow {
         enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
         onActivated: window.toggleLibrary()
     }
+    readonly property bool libraryVisible: librarySlot.open || libraryPopup.visible
     function toggleLibrary() {
         if (libraryPopup.visible)
             libraryPopup.close()
@@ -259,7 +260,6 @@ ApplicationWindow {
             sourceComponent: PlaylistsPanel {
                 onRight: contentArea.rightPanel
                 floating: true
-                onDismissed: libraryPopup.close()
                 onNavigated: libraryPopup.close()
             }
         }
@@ -276,8 +276,6 @@ ApplicationWindow {
                 window.showNormal()
             else if (Nav.selectionCount > 0)
                 Nav.clearSelection()
-            else if (Nav.pane)
-                Nav.pane = ""
         }
     }
 
@@ -551,6 +549,8 @@ ApplicationWindow {
                         visible: stack.depth > 1 && Theme.material && !Store.materialTopBar
                         readonly property var page: stack.currentItem
                         readonly property bool raised: !!page?.scrollEdges?.before
+                        topLeftRadius: Theme.paneRadius
+                        topRightRadius: Theme.paneRadius
                         color: raised ? page.scrollEdges.headerTone : "transparent"
                         Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                         z: 2

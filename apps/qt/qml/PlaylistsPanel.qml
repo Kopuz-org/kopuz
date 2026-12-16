@@ -20,7 +20,13 @@ PaneSurface {
     readonly property bool customOrder: UiPrefs.values.panelOrder.length > 0
     property var artwork: new Map()
     implicitWidth: desired
-    signal dismissed()
+    Keys.onShortcutOverride: event => event.accepted = !floating && event.key === Qt.Key_Escape
+    Keys.onEscapePressed: event => {
+        if (floating)
+            event.accepted = false
+        else
+            UiPrefs.set("panel", false)
+    }
     signal navigated()
     function openRow(row) {
         Store.rowOpen(row)
@@ -109,13 +115,6 @@ PaneSurface {
                         options.push({ label: Api.t("panel_reset_order"), icon: "history", action: () => Store.resetPanelOrder() })
                     Nav.menu(options, overflow, 0, overflow.height)
                 }
-            }
-            IconButton {
-                objectName: "panelClose"
-                icon: "close"
-                size: create.size
-                tip: Api.t("close")
-                onClicked: panel.floating ? panel.dismissed() : UiPrefs.set("panel", false)
             }
         }
 

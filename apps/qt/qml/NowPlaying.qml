@@ -308,6 +308,8 @@ Rectangle {
         PaneSurface {
             id: pane
             floating: true
+            Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
+            Keys.onEscapePressed: player.side = ""
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: player.side !== ""
@@ -320,7 +322,7 @@ Rectangle {
             Loader {
                 anchors.fill: parent
                 active: player.side === "queue"
-                sourceComponent: QueuePane { onCloseRequested: player.side = "" }
+                sourceComponent: QueuePane {}
             }
         }
     }

@@ -129,6 +129,12 @@ Rectangle {
             }
         }
 
+        PanelToggle {
+            visible: !Store.materialTopBar && available
+            Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
+            Layout.leftMargin: rail.expanded ? Theme.unit : 0
+        }
+
         DrawerItem {
             Layout.fillWidth: true
             icon: "settings"

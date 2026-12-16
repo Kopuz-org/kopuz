@@ -31,12 +31,13 @@ TestCase {
         const grip = findChild(view, "panelGrip")
         mouseDrag(grip, 2, 60, -125, 0, Qt.LeftButton)
         tryVerify(() => view.collapsed)
-        verify(!findChild(view, "panelClose").visible)
+        verify(!findChild(view, "panelClose"))
         UiPrefs.load(Api.waiting.pop().request.entries)
         compare(view.width, 72)
         mouseDrag(grip, 2, 60, 170, 0, Qt.LeftButton)
         tryVerify(() => !view.collapsed)
-        findChild(view, "panelClose").clicked()
+        findChild(view, "panelList").forceActiveFocus()
+        keyClick(Qt.Key_Escape)
         verify(!UiPrefs.values.panel)
     }
 

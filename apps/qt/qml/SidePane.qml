@@ -5,6 +5,8 @@ import QtQuick.Layouts
 PaneSlot {
     id: side
     required property string kind
+    Keys.onShortcutOverride: event => event.accepted = event.key === Qt.Key_Escape
+    Keys.onEscapePressed: if (side.open) Nav.togglePane(side.kind)
     required property real available
     required property real otherWidth
     readonly property var pluginTabs: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").map(panel => ({
@@ -41,27 +43,45 @@ PaneSlot {
                 Layout.fillWidth: true
                 Layout.margins: Theme.spacing.small
                 spacing: Theme.spacing.smaller
-                Segmented {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
-                        .concat(side.pluginTabs)
-                    value: side.kind === "panels" ? side.pluginTab : side.kind
-                    objectName: "dockTabs"
-                    onChosen: value => {
-                        if (value === "queue" || value === "lyrics")
-                            Nav.openDock(value)
-                        else {
-                            UiPrefs.set("dockPlugin", value)
-                            Nav.openDock("panels")
-                        }
+                objectName: "dockTabs"
+                id: tabs
+                readonly property var options: [{ value: "queue", label: Api.t("up_next") }, { value: "lyrics", label: Api.t("lyrics") }]
+                    .concat(side.pluginTabs)
+                readonly property string value: side.kind === "panels" ? side.pluginTab : side.kind
+                function chosen(value) {
+                    if (value === tabs.value)
+                        return
+                    if (value === "queue" || value === "lyrics")
+                        Nav.openDock(value)
+                    else {
+                        UiPrefs.set("dockPlugin", value)
+                        Nav.openDock("panels")
                     }
                 }
-                IconButton {
-                    size: Theme.toolbarButton
-                    icon: "close"
-                    tip: Api.t("close")
-                    onClicked: Nav.togglePane(side.kind)
+                Segmented {
+                    objectName: "dockSegments"
+                    visible: Theme.material
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    options: tabs.options
+                    value: tabs.value
+                    onChosen: value => tabs.chosen(value)
+                }
+                Flow {
+                    visible: !Theme.material
+                    Layout.fillWidth: true
+                    spacing: Theme.unit
+                    Repeater {
+                        model: Theme.material ? [] : tabs.options
+                        delegate: Chip {
+                            required property var modelData
+                            objectName: "dockChip." + modelData.value
+                            width: Math.min(implicitWidth, parent.width)
+                            text: modelData.label
+                            selected: modelData.value === tabs.value
+                            onClicked: tabs.chosen(modelData.value)
+                        }
+                    }
                 }
             }
             Loader {

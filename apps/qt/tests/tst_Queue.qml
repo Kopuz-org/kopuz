@@ -41,13 +41,17 @@ TestCase {
         id: dock
         SidePane { kind: "panels"; width: 400; height: 660; available: 1300; otherWidth: 0 }
     }
-    function test_tabs() {
+    function test_tabs_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
+    function test_tabs(data) {
+        Theme.forced = data.tag
         Store.track = songs[0]
         Plugins.panels = ["A", "B"].map(id => ({ id, plugin: "plugin", title: id, places: ["PANEL_PLACE_NOW_PLAYING"] }))
         Nav.openDock("panels")
         const panel = createTemporaryObject(dock, test)
         const tabs = findChild(panel, "dockTabs")
         compare(tabs.options.length, 4)
+        compare(findChild(tabs, "dockSegments").visible, Theme.material)
+        compare(!!findChild(tabs, "dockChip.queue"), !Theme.material)
         const first = last("RenderPluginPanel")
         compare(first.request.id, "A")
         tabs.chosen(tabs.options[3].value)
@@ -58,10 +62,13 @@ TestCase {
         Store.track = songs[1]
         compare(last("RenderPluginPanel").request.trackKey, "b")
         compare(last("RenderPluginPanel").request.id, "B")
-        Nav.pane = ""
+        tabs.forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        compare(Nav.pane, "")
         Nav.openDock()
         compare(Nav.pane, "panels")
         Nav.pane = ""
+        Theme.forced = ""
         Plugins.panels = []
         Store.track = null
     }
