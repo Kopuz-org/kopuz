@@ -109,7 +109,7 @@ ScrollPage {
                 spacing: Theme.unit
                 AppText {
                     text: Api.t("home_continue")
-                    color: Theme.primary
+                    color: Theme.primaryText
                     font.pixelSize: Theme.font.smaller
                     font.weight: Font.Bold
                 }

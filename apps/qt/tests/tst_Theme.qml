@@ -158,6 +158,21 @@ TestCase {
         compare(Theme.interfaceFont, "Noto Sans")
     }
 
+    function test_accessible_accent() {
+        UiPrefs.set("themeSource", "desktop")
+        UiPrefs.set("appearance", "light")
+        for (const style of ["kopuz", "material"]) {
+            Theme.forced = style
+            for (const accent of ["#3daee9", "#c88800", "#3584e4"]) {
+                Desktop.hints = { session: "KDE", kdeAccent: accent }
+                compare(String(Theme.primary), accent)
+                verify(Theme.contrast(Theme.primaryText, Theme.textGround) >= 4.5)
+                verify(Theme.contrast(Theme.primaryIndicator, Theme.textGround) >= 3)
+                verify(Theme.contrast(Theme.m3onPrimary, Theme.primary) >= 4.5)
+            }
+        }
+    }
+
     function test_frame() {
         compare(Desktop.decoration("KDE", false), "system")
         compare(Desktop.decoration("ubuntu:GNOME", false), "custom")
@@ -208,7 +223,7 @@ TestCase {
         for (const name of Palettes.order) {
             Store.configView = { config: { theme: name, reduceAnimations: true } }
             for (const ground of [Theme.surface, Theme.surfaceContainerLow, Theme.surfaceContainer, Theme.surfaceContainerHigh, Theme.surfaceContainerHighest]) {
-                for (const ink of [Theme.m3onSurface, Theme.m3onSurfaceVariant, Theme.primary])
+                for (const ink of [Theme.m3onSurface, Theme.m3onSurfaceVariant, Theme.primaryText])
                     verify(Theme.contrast(ink, ground) >= 4.5, name + " " + ink + " / " + ground)
             }
             verify(Theme.contrast(Theme.primary, Theme.m3onPrimary) >= 4.5, name)

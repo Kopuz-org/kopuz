@@ -88,7 +88,7 @@ Rectangle {
             id: devices
             visible: Store.connected
             icon: Nav.outputIcon(Store.output?.kind || "")
-            iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
+            iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primaryText : Theme.m3onSurfaceVariant
             size: bar.buttonSize
             tip: Nav.outputTip()
             onClicked: Nav.openOutputMenu(devices)

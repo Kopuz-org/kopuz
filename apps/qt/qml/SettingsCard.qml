@@ -19,7 +19,7 @@ ColumnLayout {
         AppText {
             Layout.fillWidth: true
             text: card.title
-            color: Theme.primary
+            color: Theme.primaryText
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
         }

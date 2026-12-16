@@ -13,8 +13,8 @@ Item {
         if (textColor.a > 0)
             return textColor
         if (!Theme.material)
-            return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primary : Theme.m3onSurface
-        return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primary
+            return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primaryText : Theme.m3onSurface
+        return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primaryText
     }
 
     signal clicked

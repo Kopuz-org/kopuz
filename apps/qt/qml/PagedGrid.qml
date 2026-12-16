@@ -242,7 +242,7 @@ GridView {
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 text: modelData.letter
-                color: hit.containsMouse ? Theme.primary : Theme.m3onSurfaceVariant
+                color: hit.containsMouse ? Theme.primaryText : Theme.m3onSurfaceVariant
                 font.pixelSize: Math.min(Theme.font.small, height - 2)
                 font.weight: Font.DemiBold
                 MouseArea {

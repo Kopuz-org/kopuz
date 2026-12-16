@@ -198,7 +198,7 @@ SettingsPane {
                                 AppText {
                                     visible: !!row.plugin.homepage
                                     text: qsTr("Website")
-                                    color: Theme.primary
+                                    color: Theme.primaryText
                                     font.pixelSize: Theme.font.smaller
                                     font.underline: true
                                     MouseArea {

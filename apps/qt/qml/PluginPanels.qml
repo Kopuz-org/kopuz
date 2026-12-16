@@ -82,7 +82,7 @@ ColumnLayout {
                     Icon { name: "extension"; size: 18; color: Theme.primary }
                     AppText {
                         text: card.modelData.panel.title
-                        color: Theme.primary
+                        color: Theme.primaryText
                         font.pixelSize: Theme.font.normal
                         font.weight: Font.DemiBold
                     }

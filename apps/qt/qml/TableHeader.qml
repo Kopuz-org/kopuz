@@ -95,7 +95,7 @@ Row {
                 elide: Text.ElideRight
                 font.pixelSize: Theme.font.smaller
                 font.weight: Font.DemiBold
-                color: cell.sorted ? Theme.primary : Theme.m3onSurfaceVariant
+                color: cell.sorted ? Theme.primaryText : Theme.m3onSurfaceVariant
             }
             Icon {
                 visible: cell.field === "durationMs"
@@ -111,7 +111,7 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
                 visible: cell.sorts && (cell.sorted || action.containsMouse || action.activeFocus)
                 name: cell.sorted && header.table.descending ? "arrow_down" : "arrow_up"
-                color: cell.sorted ? Theme.primary : Theme.m3onSurfaceVariant
+                color: cell.sorted ? Theme.primaryText : Theme.m3onSurfaceVariant
                 size: visible ? Theme.font.normal : 0
             }
             MouseArea {

@@ -139,7 +139,7 @@ RowLayout {
             Layout.fillWidth: true
             visible: UiPrefs.values.quality && !!text
             text: UiPrefs.quality
-            color: Theme.readable(Theme.primary, Theme.chrome)
+            color: Theme.primaryText
             font.pixelSize: Math.round(Theme.font.small * info.factor)
             elide: Text.ElideRight
         }

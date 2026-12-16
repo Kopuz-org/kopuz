@@ -89,7 +89,7 @@ Row {
                     font.underline: cell.link && (linkArea.containsMouse || linkArea.activeFocus)
                     font.features: { "tnum": 1 }
                     horizontalAlignment: cell.field === "durationMs" || cell.field === "plays" ? Text.AlignRight : Text.AlignLeft
-                    color: cell.title ? (cells.row.current && !Theme.material ? Theme.primary : cells.row.ink) : cells.row.detail
+                    color: cell.title ? (cells.row.current && !Theme.material ? Theme.primaryText : cells.row.ink) : cells.row.detail
                     StateLayer {
                         id: linkArea
                         disabled: !cell.link

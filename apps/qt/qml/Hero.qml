@@ -111,7 +111,7 @@ Item {
             AppText {
                 visible: hero.kicker.length > 0
                 text: hero.kicker.toUpperCase()
-                color: Theme.primary
+                color: Theme.primaryText
                 font.pixelSize: Theme.font.smaller
                 font.weight: Font.Bold
                 font.letterSpacing: 1

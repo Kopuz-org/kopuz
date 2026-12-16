@@ -45,6 +45,6 @@ Rectangle {
         anchors.bottom: parent.bottom
         width: parent.width
         height: input.activeFocus ? 2 : 1
-        color: input.activeFocus ? Theme.primary : Theme.outline
+        color: input.activeFocus ? Theme.primaryIndicator : Theme.outline
     }
 }

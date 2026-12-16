@@ -60,7 +60,7 @@ Item {
         radius: Theme.rounding.small
         color: "transparent"
         border.width: 2
-        border.color: Theme.primary
+        border.color: Theme.primaryIndicator
         visible: row.keyed
     }
 
@@ -138,7 +138,7 @@ Item {
             Layout.preferredWidth: 24
             horizontalAlignment: Text.AlignRight
             text: row.position + 1
-            color: row.current ? Theme.primary : row.detail
+            color: row.current ? Theme.primaryText : row.detail
             font.pixelSize: Theme.font.normal
             font.features: { "tnum": 1 }
         }
@@ -172,14 +172,14 @@ Item {
                 Equalizer {
                     anchors.centerIn: parent
                     visible: row.current && Store.playing && !(area.containsMouse || playArea.containsMouse)
-                    color: row.numbered ? Theme.primary : "white"
+                    color: row.numbered ? Theme.primaryText : "white"
                 }
                 Icon {
                     anchors.centerIn: parent
                     visible: area.containsMouse || playArea.containsMouse || !Store.playing
                     name: "play"
                     size: 20
-                    color: row.numbered ? Theme.primary : "white"
+                    color: row.numbered ? Theme.primaryText : "white"
                 }
             }
             Rectangle {
@@ -217,7 +217,7 @@ Item {
             AppText {
                 Layout.fillWidth: true
                 text: row.track.title || ""
-                color: row.current && !Theme.material ? Theme.primary : row.ink
+                color: row.current && !Theme.material ? Theme.primaryText : row.ink
                 font.pixelSize: Theme.font.larger
                 font.weight: row.current ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight

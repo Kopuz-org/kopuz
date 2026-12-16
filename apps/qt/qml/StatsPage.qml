@@ -196,7 +196,7 @@ ScrollPage {
             spacing: 10
             AppText {
                 text: ranking.title
-                color: Theme.primary
+                color: Theme.primaryText
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
             }

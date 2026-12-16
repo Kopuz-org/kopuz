@@ -22,6 +22,8 @@ Item {
         height: blob.size
         radius: blob.corner
         color: blob.fill
+        border.width: Theme.contrast(blob.fill, Theme.chrome) < 3 ? 1 : 0
+        border.color: Theme.primaryIndicator
 
         Behavior on width { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }

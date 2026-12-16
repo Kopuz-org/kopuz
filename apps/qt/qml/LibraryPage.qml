@@ -447,7 +447,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacing.small
                         text: parent.heading
-                        color: Theme.primary
+                        color: Theme.primaryText
                         font.weight: Font.DemiBold
                     }
                 }

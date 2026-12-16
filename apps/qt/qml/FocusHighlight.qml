@@ -6,6 +6,6 @@ Rectangle {
     radius: Theme.rounding.small
     color: "transparent"
     border.width: 2
-    border.color: Theme.primary
+    border.color: Theme.primaryIndicator
     visible: !!view && view.activeFocus && view.count > 0
 }

@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")/.."
+# A fill can be much lighter than its accessible text counterpart.
+awk '
+    FNR == 1 { depth = 0; text = 0 }
+    /(^|[ :])(AppText|Text|Label|TextField|TextInput) *\{/ { text = depth + 1 }
+    text && /(^|[ ;{])color:.*Theme\.primary([^[:alnum:]_]|$)/ {
+        print FILENAME ":" FNR ": use Theme.primaryText on text"
+        failed = 1
+    }
+    { depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth < text) text = 0 }
+    END { exit failed }
+' qml/*.qml
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Kopuz"

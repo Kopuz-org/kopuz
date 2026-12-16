@@ -25,7 +25,7 @@ Item {
         if (kind === "tonal")
             return toggle && checked ? Theme.m3onSecondary : Theme.m3onSecondaryContainer
         if (toggle && checked)
-            return Theme.material ? Theme.m3onSecondaryContainer : Theme.primary
+            return Theme.material ? Theme.m3onSecondaryContainer : Theme.primaryText
         return Theme.m3onSurfaceVariant
     }
 

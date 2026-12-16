@@ -113,7 +113,7 @@ Dialog {
 
                 AppText {
                     text: modelData.name
-                    color: Theme.primary
+                    color: Theme.primaryText
                     font.pixelSize: Theme.font.normal
                     font.weight: Font.DemiBold
                     Layout.bottomMargin: 4
@@ -201,7 +201,7 @@ Dialog {
             spacing: 4
             AppText {
                 text: qsTr("Lists")
-                color: Theme.primary
+                color: Theme.primaryText
                 font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
                 Layout.bottomMargin: 4

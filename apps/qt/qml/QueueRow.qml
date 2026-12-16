@@ -27,7 +27,7 @@ Item {
         anchors.rightMargin: Theme.spacing.small
         radius: Theme.rounding.normal
         border.width: row.keyed ? Theme.unit / 2 : 0
-        border.color: Theme.primary
+        border.color: Theme.primaryIndicator
         color: row.current ? Theme.secondaryContainer : Theme.material ? Theme.surfaceContainerLow : Theme.alpha(Theme.surface, 0)
         opacity: drag.active ? 0.4 : 1
         StateLayer {

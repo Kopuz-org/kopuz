@@ -137,7 +137,7 @@ SettingsPane {
         AppText {
             Layout.fillWidth: true
             text: Api.t("sources")
-            color: Theme.primary
+            color: Theme.primaryText
             font.pixelSize: Theme.font.normal
             font.weight: Font.DemiBold
         }

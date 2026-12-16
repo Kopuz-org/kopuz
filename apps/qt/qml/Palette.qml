@@ -461,7 +461,7 @@ Popup {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 4
                 text: row.head
-                color: Theme.primary
+                color: Theme.primaryText
                 font.pixelSize: Theme.font.small
                 font.weight: Font.DemiBold
             }

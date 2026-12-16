@@ -164,7 +164,7 @@ Popup {
                 anchors.fill: parent
                 radius: Theme.rounding.small
                 border.width: menu.current === position ? 2 : 0
-                border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primary
+                border.color: option.checked ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
                 color: option.checked ? Theme.secondaryContainer : menu.current === position ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
                 StateLayer {
                     focusable: false

@@ -116,7 +116,7 @@ Item {
                 Layout.minimumWidth: 0
                 visible: !!QueueState.origin
                 text: Api.t("playing_from") + " " + (QueueState.origin?.label || "")
-                color: Theme.primary
+                color: Theme.primaryText
                 font.pixelSize: Theme.font.smaller
                 elide: Text.ElideRight
                 StateLayer {

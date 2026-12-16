@@ -28,7 +28,7 @@ Item {
         radius: height / 2
         color: "transparent"
         border.width: 2
-        border.color: Theme.primary
+        border.color: Theme.primaryIndicator
         visible: control.activeFocus
     }
 

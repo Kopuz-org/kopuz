@@ -59,7 +59,7 @@ MouseArea {
         color: "transparent"
         border.width: 2
         border.color: visible && stateLayer.surface && stateLayer.surface.color.a > 0.8
-            ? Theme.readable(Theme.primary, stateLayer.surface.color, 3) : Theme.primary
+            ? Theme.readable(Theme.primary, stateLayer.surface.color, 3) : Theme.primaryIndicator
         visible: stateLayer.activeFocus
         z: 1
     }

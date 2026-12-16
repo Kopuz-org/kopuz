@@ -196,7 +196,7 @@ Item {
         AppText {
             Layout.fillWidth: true
             text: tile.title
-            color: tile.playing || (tile.tintTitle && (tile.hovered || tile.focusedCard)) ? Theme.readable(Theme.primary, Theme.surface) : Theme.m3onSurface
+            color: tile.playing || (tile.tintTitle && (tile.hovered || tile.focusedCard)) ? Theme.primaryText : Theme.m3onSurface
             font.pixelSize: Theme.font.larger
             font.weight: Font.DemiBold
             elide: Text.ElideRight

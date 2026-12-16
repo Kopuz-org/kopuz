@@ -50,7 +50,7 @@ SettingsCard {
             AppText {
                 Layout.fillWidth: true
                 text: card.integration.configured ? qsTr("Connected") : qsTr("Not connected")
-                color: card.integration.configured ? Theme.primary : Theme.m3onSurfaceVariant
+                color: card.integration.configured ? Theme.primaryText : Theme.m3onSurfaceVariant
                 font.pixelSize: Theme.font.smaller
             }
         }
