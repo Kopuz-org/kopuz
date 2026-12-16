@@ -310,6 +310,7 @@ struct SongsTable: View {
         }
         .alternatingRowBackgrounds()
         .scrollContentBackground(.hidden)
+        .reportsTableScroll()
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !selected.isEmpty {
                 SelectionBar(count: selected.count, clear: { selection.removeAll() },

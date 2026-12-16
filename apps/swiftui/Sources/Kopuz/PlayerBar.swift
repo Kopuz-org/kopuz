@@ -727,6 +727,7 @@ extension View {
 /// visible through it and let the scroll view supply the soft edge.
 private struct PageToolbar: ViewModifier {
     @State private var scrolled = false
+    @State private var tableScrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -742,7 +743,12 @@ private struct PageToolbar: ViewModifier {
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0
                 } action: { _, value in scrolled = value }
-                .toolbarBackground(.clear, for: .windowToolbar)
+                // Over a scrolled table the toolbar keeps its background: while it is hidden,
+                // AppKit recomputes the window's drag region on every frame of a table scroll,
+                // walking each row's hosting views, which doubles the cost of the scroll. The
+                // table's pinned header already covers the rows under it, so nothing shows.
+                .toolbarBackgroundVisibility(tableScrolled ? .automatic : .hidden, for: .windowToolbar)
+                .onPreferenceChange(TableScrolled.self) { tableScrolled = $0 }
         } else {
             content
         }
@@ -762,6 +768,91 @@ private struct PlayerBarSpacing: ViewModifier {
                 }
         } else {
             content.contentMargins(top ? .top : .bottom, inset, for: .scrollContent)
+        }
+    }
+}
+
+extension View {
+    /// Tells the page's toolbar whether this table is scrolled off its top. A Table sends SwiftUI
+    /// no scroll geometry, so a probe watches its clip view.
+    func reportsTableScroll() -> some View {
+        modifier(TableScrollReport())
+    }
+}
+
+private struct TableScrolled: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct TableScrollReport: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(TableScrollProbe(scrolled: $scrolled))
+            .preference(key: TableScrolled.self, value: scrolled)
+    }
+}
+
+private struct TableScrollProbe: NSViewRepresentable {
+    @Binding var scrolled: Bool
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.report = { value in if scrolled != value { scrolled = value } }
+        probe.attach()
+    }
+
+    final class Probe: NSView {
+        var report: (Bool) -> Void = { _ in }
+        private weak var scroll: NSScrollView?
+        private var observer: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach()
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            attach()
+        }
+
+        /// Runs after the current update, once the table is in the window and laid out.
+        func attach() {
+            DispatchQueue.main.async { [weak self] in self?.find() }
+        }
+
+        private func find() {
+            guard let window, let root = window.contentView?.superview else { return detach() }
+            var hit = root.hitTest(convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil))
+            while let view = hit, !(view is NSScrollView) { hit = view.superview }
+            guard let found = hit as? NSScrollView, found.documentView is NSTableView else { return detach() }
+            guard found !== scroll else { return }
+            detach()
+            scroll = found
+            observer = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification, object: found.contentView, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.update() }
+            }
+            update()
+        }
+
+        private func update() {
+            guard let scroll else { return }
+            report(scroll.contentView.bounds.minY + scroll.contentInsets.top > 0.5)
+        }
+
+        private func detach() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            scroll = nil
+            report(false)
         }
     }
 }
