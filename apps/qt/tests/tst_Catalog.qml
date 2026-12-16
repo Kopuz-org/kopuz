@@ -36,6 +36,40 @@ TestCase {
         return call
     }
 
+    function test_remoteAlbum_data() { return test_chips_data() }
+    function test_remoteAlbum(data) {
+        Theme.forced = data.tag
+        const previous = test.height
+        try {
+            test.height = Theme.albumSplitHeight
+            const page = createTemporaryObject(catalog, test, {kind:"CATALOG_ITEM_ALBUM"})
+            last().done({ title:"Dusk", subtitle:"Duo", year:"2010", artistKey:"a",
+                tracks: [Object.assign({},song,{durationMs:120000}), Object.assign({},song,{durationMs:90000})] })
+            const hero = findChild(page, "catalogHero")
+            tryVerify(() => page.split && hero.stacked && hero.visible)
+            compare(hero.title, "Dusk")
+            compare(hero.subtitle, "Duo")
+            compare(hero.detail, "2010  ·  showcase_song_count  ·  3:30")
+            verify(!!hero.openSubtitle)
+            const cover = findChild(hero, "heroCover")
+            tryCompare(cover, "width", 300)
+            tryVerify(() => hero.width < page.width / 2)
+            test.height = Theme.albumSplitHeight - 1
+            tryVerify(() => !page.split && !hero.stacked && hero.visible)
+            tryCompare(hero, "width", page.width)
+            test.height = Theme.albumSplitHeight
+            tryVerify(() => page.split)
+            test.width = Theme.albumSplitWidth - 1
+            tryVerify(() => !page.split && hero.visible)
+            tryCompare(hero, "width", page.width)
+            test.width = Theme.albumSplitWidth
+            tryVerify(() => page.split && hero.visible)
+        } finally {
+            test.height = previous
+            test.width = 1100
+        }
+    }
+
     function test_chips_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
     function test_chips(data) {
         Theme.forced = data.tag

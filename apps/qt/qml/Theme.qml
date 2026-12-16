@@ -363,6 +363,9 @@ Item {
     readonly property real unit: system ? Desktop.spacing : 6
     // Leave room for the cover, title and actions in a detail header.
     readonly property real minimumPageWidth: 560
+    readonly property real catalogCoverSize: 300
+    readonly property real albumSplitWidth: 840
+    readonly property real albumSplitHeight: 760
     readonly property real paneRadius: corner(material ? 24 : 0)
     readonly property real paneGap: material ? spacing.smaller : unit
     readonly property real toolbarButton: material ? 40 : 32

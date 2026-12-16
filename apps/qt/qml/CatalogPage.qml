@@ -1,9 +1,16 @@
 import QtQuick
 import QtQuick.Layouts
 
-ScrollPage {
+Item {
     id: page
-    topPadding: 0
+    property alias contentY: body.contentY
+    readonly property alias contentHeight: body.contentHeight
+    readonly property alias scrollEdges: body.scrollEdges
+    readonly property string barTitle: heading
+    readonly property bool album: shownKind === "CATALOG_ITEM_ALBUM"
+    readonly property bool split: album && !!detail && width >= Theme.albumSplitWidth
+        && (Window.window?.height || height) >= Theme.albumSplitHeight
+    readonly property real totalMs: album ? tracks.reduce((sum, track) => sum + (track.durationMs || 0), 0) : 0
     property string kind
     property string itemId
     property string title
@@ -133,24 +140,12 @@ ScrollPage {
             Store.playTracks(songs, 0, shuffled)
     }
 
-    LoadingHero { visible: page.loading && !page.detail; round: page.artist }
-
-    AppText {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge + (Theme.material && !Store.materialTopBar && Nav.depth > 1 ? Theme.spacing.extraLarge * 2 : 0)
-        Layout.topMargin: Theme.spacing.extraLarge
-        visible: page.titleOnly && !!text
-        text: page.heading
-        color: Theme.m3onSurface
-        font.pixelSize: Theme.font.title
-        font.weight: Font.Bold
-        elide: Text.ElideRight
-    }
-
     Hero {
         id: hero
+        objectName: "catalogHero"
+        stacked: page.split
+        coverSize: page.album ? Theme.catalogCoverSize : implicitCoverSize
         coverMenu: () => options.entries
-        visible: !!page.detail && !page.titleOnly
         enabled: !page.loading && !page.failure
         opacity: enabled ? 1 : 0.5
         openSubtitle: page.detail?.artistKey ? () => Nav.openArtist(page.detail.artistKey, page.detail.subtitle) : null
@@ -160,7 +155,9 @@ ScrollPage {
         kicker: page.kind === "CATALOG_ITEM_ARTIST" ? Api.t("artist") : page.playlist ? Api.t("pinned_playlist") : page.shownKind === "CATALOG_ITEM_ALBUM" ? Api.t("album") : ""
         title: page.heading
         subtitle: page.detail ? page.detail.subtitle || page.detail.owner || "" : ""
-        detail: page.detail ? [page.detail.year || "", page.detail.monthlyListeners || "", page.detail.plays || ""].filter(part => !!part).join("  ·  ") : ""
+        detail: page.detail ? [page.detail.year, page.detail.monthlyListeners, page.detail.plays,
+            page.album && page.tracks.length ? Api.t("showcase_song_count", { count:page.tracks.length }) : "",
+            page.totalMs ? Api.clock(page.totalMs) : ""].filter(Boolean).join("  ·  ") : ""
 
         TextButton {
             visible: page.songs.length > 0 || (page.catalog && !!page.detail?.playbackId)
@@ -230,108 +227,151 @@ ScrollPage {
         }
     }
 
-    AppText {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !page.artist && !!page.description
-        text: page.description
-        color: Theme.m3onSurfaceVariant
-        font.pixelSize: Theme.font.normal
-        wrapMode: Text.Wrap
-        maximumLineCount: 4
-        elide: Text.ElideRight
-    }
-
-    Flow {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        visible: chips.count > 0
-        spacing: Theme.spacing.small
-        Repeater {
-            id: chips
-            model: page.detail?.chips || []
-            delegate: Chip {
-                required property var modelData
-                text: modelData.label
-                selected: page.selected(modelData)
-                onClicked: page.pick(modelData)
-            }
+    ScrollPage {
+        id: artworkPane
+        visible: page.split
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: Theme.catalogCoverSize + Theme.spacing.extraLarge * 2
+        topPadding: !Nav.hasBar && Nav.depth > 1 ? Theme.spacing.extraLarge : 0
+        LayoutItemProxy {
+            target: hero
+            Layout.fillWidth: true
+            visible: page.split
         }
     }
 
-    EmptyState {
-        Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: Theme.spacing.extraLarge
-        visible: !page.loading && (!!page.failure || page.empty)
-        title: page.failure || Api.t("catalog_page_empty")
-        icon: "explore"
-        error: !!page.failure
-        actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
-        onAction: {
-            if (page.signIn) {
-                Nav.settings = "sources"
-                Nav.go("settings")
-            } else {
-                page.load(true)
-            }
+    ScrollPage {
+        id: body
+        anchors.fill: parent
+        anchors.leftMargin: page.split ? artworkPane.width : 0
+        topPadding: page.split ? Theme.spacing.extraLarge : 0
+        headerInset: pinned.visible ? pinned.height : 0
+        LoadingHero { visible: page.loading && !page.detail; round: page.artist }
+
+        AppText {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge + (Theme.material && !Store.materialTopBar && Nav.depth > 1 ? Theme.spacing.extraLarge * 2 : 0)
+            Layout.topMargin: Theme.spacing.extraLarge
+            visible: page.titleOnly && !!text
+            text: page.heading
+            color: Theme.m3onSurface
+            font.pixelSize: Theme.font.title
+            font.weight: Font.Bold
+            elide: Text.ElideRight
         }
-    }
 
-    TrackColumn {
-        visible: page.tracks.length > 0
-        tracks: page.tracks
-        selectable: false
-        enabled: !page.loading && !page.failure
-        opacity: enabled ? 1 : 0.5
-        context: page.playContext
-        numbered: page.shownKind === "CATALOG_ITEM_ALBUM"
-        showsAlbum: !numbered
-    }
+        LayoutItemProxy {
+            id: header
+            target: hero
+            Layout.fillWidth: true
+            visible: !page.split && !!page.detail && !page.titleOnly
+        }
 
-    CatalogShelves {
-        model: page.shelves
-        enabled: !page.loading && !page.failure
-        opacity: enabled ? 1 : 0.5
-        artistName: page.artist ? page.heading : ""
-        pageable: true
-        paging: page.paging
-        stalled: page.stalled
-        onTopUp: index => page.more(index)
-    }
+        AppText {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
+            visible: !page.artist && !!page.description
+            text: page.description
+            color: Theme.m3onSurfaceVariant
+            font.pixelSize: Theme.font.normal
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+        }
 
-    TextButton {
-        Layout.alignment: Qt.AlignHCenter
-        visible: !!page.detail?.continuation && !page.loading && page.paging < 0
-        text: page.stalled === -1 ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
-            : Api.t(page.paging === -1 ? "discover_more_loading" : "discover_show_more")
-        disabled: page.paging !== -2
-        kind: "text"
-        onClicked: page.more(-1)
-    }
-
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        implicitHeight: about.implicitHeight + Theme.spacing.large * 2
-        visible: page.artist && !!page.description
-        color: Theme.surfaceContainer
-        radius: Theme.rounding.large
-        ColumnLayout {
-            id: about
-            anchors.fill: parent
-            anchors.margins: Theme.spacing.large
+        Flow {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
+            visible: chips.count > 0
             spacing: Theme.spacing.small
-            AppText { text: Api.t("artist_about"); color: Theme.m3onSurface; font.weight: Font.Bold }
-            AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
+            Repeater {
+                id: chips
+                model: page.detail?.chips || []
+                delegate: Chip {
+                    required property var modelData
+                    text: modelData.label
+                    selected: page.selected(modelData)
+                    onClicked: page.pick(modelData)
+                }
+            }
         }
+
+        EmptyState {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Theme.spacing.extraLarge
+            visible: !page.loading && (!!page.failure || page.empty)
+            title: page.failure || Api.t("catalog_page_empty")
+            icon: "explore"
+            error: !!page.failure
+            actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
+            onAction: {
+                if (page.signIn) {
+                    Nav.settings = "sources"
+                    Nav.go("settings")
+                } else {
+                    page.load(true)
+                }
+            }
+        }
+
+        TrackColumn {
+            visible: page.tracks.length > 0
+            tracks: page.tracks
+            selectable: false
+            enabled: !page.loading && !page.failure
+            opacity: enabled ? 1 : 0.5
+            context: page.playContext
+            numbered: page.shownKind === "CATALOG_ITEM_ALBUM"
+            showsAlbum: !numbered
+        }
+
+        CatalogShelves {
+            model: page.shelves
+            enabled: !page.loading && !page.failure
+            opacity: enabled ? 1 : 0.5
+            artistName: page.artist ? page.heading : ""
+            pageable: true
+            paging: page.paging
+            stalled: page.stalled
+            onTopUp: index => page.more(index)
+        }
+
+        TextButton {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !!page.detail?.continuation && !page.loading && page.paging < 0
+            text: page.stalled === -1 ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
+                : Api.t(page.paging === -1 ? "discover_more_loading" : "discover_show_more")
+            disabled: page.paging !== -2
+            kind: "text"
+            onClicked: page.more(-1)
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing.extraLarge
+            Layout.rightMargin: Theme.spacing.extraLarge
+            implicitHeight: about.implicitHeight + Theme.spacing.large * 2
+            visible: page.artist && !!page.description
+            color: Theme.surfaceContainer
+            radius: Theme.rounding.large
+            ColumnLayout {
+                id: about
+                anchors.fill: parent
+                anchors.margins: Theme.spacing.large
+                spacing: Theme.spacing.small
+                AppText { text: Api.t("artist_about"); color: Theme.m3onSurface; font.weight: Font.Bold }
+                AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
+            }
+        }
+
+        readonly property string barTitle: heading
     }
 
-    readonly property string barTitle: heading
     readonly property var barPlay: artist && songs.length ? () => play() : null
-    headerInset: pinned.visible ? pinned.height : 0
     Rectangle {
         id: pinned
         parent: page
@@ -339,7 +379,7 @@ ScrollPage {
         width: page.width
         height: Theme.spacing.large * 3
         color: page.scrollEdges.headerTone
-        visible: !page.scrollEdges.barInset && page.artist && page.contentY > hero.y + hero.height
+        visible: !page.scrollEdges.barInset && page.artist && page.contentY > header.y + header.height
         RowLayout {
             anchors.fill: parent
             anchors.margins: Theme.spacing.small

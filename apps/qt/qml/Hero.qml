@@ -15,6 +15,9 @@ Item {
     property var openSubtitle: null
     property string coverTip: Api.t("choose_image")
     property bool round: false
+    property bool stacked: false
+    readonly property real implicitCoverSize: 232
+    property real coverSize: implicitCoverSize
     property string icon: "album"
     default property alias actions: buttons.data
 
@@ -61,22 +64,28 @@ Item {
         }
     }
 
-    RowLayout {
+    GridLayout {
         id: heroRow
+        columns: hero.stacked ? 1 : 2
         anchors.fill: parent
         anchors.margins: Theme.spacing.extraLarge
         anchors.topMargin: 40
-        spacing: 28
+        columnSpacing: Theme.spacing.extraLarge
+        rowSpacing: Theme.spacing.large
 
         Cover {
             id: picture
-            Layout.preferredWidth: 232
-            Layout.preferredHeight: 232
+            Layout.preferredWidth: hero.coverSize
+            Layout.preferredHeight: hero.coverSize
             Layout.alignment: Qt.AlignBottom
             artwork: hero.artwork
             hq: true
             icon: hero.icon
-            radius: hero.round ? 116 : Theme.rounding.large
+            radius: hero.round ? width / 2 : Theme.rounding.large
+            PaneCorners {
+                radius: picture.software ? picture.radius : 0
+                fill: Theme.surface
+            }
             StateLayer {
                 id: coverAction
                 objectName: "heroCover"
@@ -134,7 +143,7 @@ Item {
                 Layout.fillWidth: true
                 text: hero.title
                 color: Theme.m3onSurface
-                font.pixelSize: Theme.font.display
+                font.pixelSize: hero.stacked ? Theme.font.headline : Theme.font.display
                 font.weight: Font.Black
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
