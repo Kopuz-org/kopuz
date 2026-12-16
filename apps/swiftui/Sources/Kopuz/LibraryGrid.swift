@@ -209,14 +209,17 @@ struct LibraryGridPage: View {
                     ContentUnavailableView {
                         Label(fluent("mac_couldn_t_load_library"), systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let cards {
                     if folderID != nil && folder == nil {
                         ContentUnavailableView {
                             Label(fluent("mac_folder_not_found"), systemImage: "folder.badge.questionmark")
                         } actions: { Button(fluent("playlists")) { Shell.shared.select(.playlists) } }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if cards.isEmpty {
                         if folder != nil, !filter.narrowed {
                             ContentUnavailableView(fluent("mac_empty_folder"), systemImage: "folder", description: Text(fluent("mac_use_move_to_folder_in_a_playlist_s_menu")))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
                             EmptyLibrary(filter: filterBinding, playlists: facet == .playlists)
                         }

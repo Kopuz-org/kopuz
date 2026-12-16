@@ -155,6 +155,7 @@ struct SongsTable: View {
                 ContentUnavailableView {
                     Label(fluent("mac_couldn_t_load_songs"), systemImage: "exclamationmark.triangle")
                 } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let window {
                 if window.total == 0 {
                     EmptyLibrary(filter: filterBinding, favorites: favorites)

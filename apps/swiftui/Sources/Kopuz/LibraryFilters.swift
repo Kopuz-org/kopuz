@@ -236,7 +236,13 @@ struct EmptyLibrary: View {
     private var daemon: Daemon { .shared }
     @Environment(\.openSettings) private var openSettings
 
-    @ViewBuilder var body: some View {
+    var body: some View {
+        // Fills the page's remaining height, so the header stays at the top and the player
+        // bar at the bottom instead of the whole page being centred.
+        message.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var message: some View {
         let source = daemon.activeSource
         if filter.narrowed {
             ContentUnavailableView {
