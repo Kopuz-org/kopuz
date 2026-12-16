@@ -82,6 +82,12 @@ struct QueueContents {
         for index in min(start, end)...max(start, end) { items[index].index = UInt32(index) }
     }
 
+    /// Where Option-Up or Option-Down moves the row at `index`, when it has a neighbour there.
+    func nudged(_ index: UInt32, up: Bool) -> UInt32? {
+        let destination = Int(index) + (up ? -1 : 1)
+        return items.indices.contains(destination) ? UInt32(destination) : nil
+    }
+
     mutating func remove(_ indexes: Set<UInt32>) {
         items.removeAll { indexes.contains($0.index) }
         for index in items.indices { items[index].index = UInt32(index) }
@@ -208,9 +214,7 @@ struct QueuePane: View {
             .onDeleteCommand { remove(Array(selection)) }
             .onKeyPress(keys: [.upArrow, .downArrow]) { key in
                 guard key.modifiers.contains(.option), selection.count == 1, let index = selection.first else { return .ignored }
-                let destination = Int(index) + (key.key == .upArrow ? -1 : 1)
-                guard items.indices.contains(destination) else { return .handled }
-                shift(index, to: UInt32(destination))
+                if let destination = contents.nudged(index, up: key.key == .upArrow) { shift(index, to: destination) }
                 return .handled
             }
             .dropDestination(for: SongDragPayload.self) { songs, _ in
