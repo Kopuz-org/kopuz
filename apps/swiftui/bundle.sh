@@ -37,6 +37,15 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <string>Kopuz</string>
   <key>CFBundleIdentifier</key>
   <string>moe.kopuz.swiftui</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Audio</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.audio</string></array>
+    </dict>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

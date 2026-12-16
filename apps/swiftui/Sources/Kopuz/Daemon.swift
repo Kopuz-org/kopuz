@@ -127,16 +127,33 @@ final class Daemon {
     }
 
     /// Keep one connection for all windows for the lifetime of the app.
-    func run(socket: String = Daemon.socketPath, launchIfNeeded: Bool = true) async {
+    func run() async {
+        let environment = ProcessInfo.processInfo.environment
+        let address = environment["KOPUZ_DAEMON_ADDR"]
+        await run(socket: Self.socketPath, launchIfNeeded: address == nil && environment["KOPUZ_SOCKET"] == nil, address: address)
+    }
+
+    nonisolated static func endpoint(_ address: String) throws -> (host: String, port: Int) {
+        guard let parts = URLComponents(string: "http://" + address), let host = parts.host, !host.isEmpty,
+              let port = parts.port, (1...65535).contains(port), parts.user == nil, parts.password == nil,
+              parts.path.isEmpty, parts.query == nil, parts.fragment == nil else { throw URLError(.badURL) }
+        return (host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), port)
+    }
+
+    func run(socket: String, launchIfNeeded: Bool, address: String? = nil) async {
         let transport: HTTP2ClientTransport.Posix
         do {
-            transport = try HTTP2ClientTransport.Posix(
-                target: .unixDomainSocket(path: socket, authority: "localhost"),
-                transportSecurity: .plaintext
-            )
+            if let address {
+                let endpoint = try Self.endpoint(address)
+                transport = try .init(target: .dns(host: endpoint.host, port: endpoint.port), transportSecurity: .plaintext)
+            } else {
+                transport = try .init(target: .unixDomainSocket(path: socket, authority: "localhost"), transportSecurity: .plaintext)
+            }
         } catch {
             setupFailed = true
-            status = error.localizedDescription
+            status = (error as? URLError)?.code == .badURL
+                ? String(localized: "KOPUZ_DAEMON_ADDR needs a host and port, such as localhost:5000.")
+                : error.localizedDescription
             return
         }
         let client = GRPCClient(transport: transport)

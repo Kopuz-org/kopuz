@@ -94,13 +94,23 @@ bar. The chrome is the system's own: `NavigationSplitView`, a unified toolbar wi
 a `Table` for songs, an `.inspector` for Up Next and Lyrics, SF Symbols, the accent color, and
 Liquid Glass on the player bar from macOS 26 (a material panel before it).
 
+## Launch options
+
+Pass audio file paths or local file URLs to play them in order. Use `--offline` to
+start offline and `--` before a filename beginning with a dash. Set `KOPUZ_ROUTE`
+to a route like `albums` or `settings/sources` to open that page at launch.
+
 ## Connecting to the daemon
+
+- An explicit `KOPUZ_DAEMON_ADDR=host:port` selects a plaintext TCP connection and
+  takes precedence over `KOPUZ_SOCKET`. Both variables select an existing daemon.
+  Only use TCP on a trusted network.
 
 - The socket is `KOPUZ_SOCKET`, else `~/Library/Caches/kopuz/kopuzd.sock`, or `kopuzd.sock` under
   `KOPUZ_RUNTIME_DIR`, matching `proto::default_socket_path`. Its 0600 mode is the access control.
 - The transport sets `:authority` to `localhost`. Left alone, grpc-swift sends the socket path,
   which the daemon's HTTP/2 server rejects as malformed.
-- When nothing answers, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`,
+- When nothing answers on the default socket, `Daemon` starts `kopuzd --socket … --exit-with-app` from `KOPUZD`,
   the bundled helper, a sibling executable, an installed Kopuz app or `PATH`. The helper lives at
   `Contents/Helpers/Kopuz.app/Contents/MacOS/kopuzd` and shares the app’s icon and version.
   The client checks the wire revision before using the connection and waits for the first

@@ -1,5 +1,6 @@
 import KopuzProto
 import SwiftUI
+import OSLog
 
 enum DeepLink: Equatable {
     case page(Destination)
@@ -91,20 +92,75 @@ struct SourceOffer: Equatable, Identifiable {
     }
 }
 
+struct LaunchRequest {
+    var offline = false
+    var links: [DeepLink] = []
+    var files: [String] = []
+
+    init(arguments: [String], route: String? = nil, directory: URL = URL.currentDirectory()) {
+        if let route, let url = URL(string: "kopuz://open/\(route)"), let link = DeepLink(url) {
+            links.append(link)
+        }
+        var literal = false
+        for argument in arguments {
+            if !literal {
+                if argument == "--" { literal = true; continue }
+                if argument == "--offline" { offline = true; continue }
+                if argument.hasPrefix("-") {
+                    Logger().warning("Ignoring unknown launch option \(argument, privacy: .private)")
+                    continue
+                }
+                if let url = URL(string: argument) {
+                    if url.isFileURL { appendFile(url); continue }
+                    if let link = DeepLink(url) { links.append(link); continue }
+                }
+            }
+            appendFile(URL(filePath: argument, relativeTo: directory))
+        }
+    }
+
+    mutating func appendFile(_ url: URL) {
+        guard url.isFileURL, ["", "localhost"].contains(url.host?.lowercased() ?? ""),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return }
+        files.append(url.resolvingSymlinksInPath().path)
+    }
+}
+
 struct LinkHandler: ViewModifier {
+    // Reopening the window must not replay the launch arguments.
+    @MainActor private static var launch: LaunchRequest? = LaunchRequest(
+        arguments: Array(CommandLine.arguments.dropFirst()), route: ProcessInfo.processInfo.environment["KOPUZ_ROUTE"]
+    )
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var invalidLink = false
-    @State private var pending: [DeepLink] = []
+    @State private var pending = LaunchRequest(arguments: [])
     @State private var offer: SourceOffer?
     private var daemon: Daemon { .shared }
 
     func body(content: Content) -> some View {
         content
+            .onAppear {
+                if let request = Self.launch {
+                    Self.launch = nil
+                    pending = request
+                    drain()
+                }
+            }
             .onOpenURL { url in
                 PlayerWindow.showLibrary(openWindow)
+                if url.isFileURL {
+                    pending.appendFile(url)
+                    return
+                }
                 guard let link = DeepLink(url) else { invalidLink = true; return }
-                pending.append(link)
+                pending.links.append(link)
+                drain()
+            }
+            .task(id: pending.files) {
+                guard !pending.files.isEmpty else { return }
+                // SwiftUI delivers one callback per document in a Finder selection.
+                do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
                 drain()
             }
             .alert("This link can’t be opened", isPresented: $invalidLink) {}
@@ -117,7 +173,8 @@ struct LinkHandler: ViewModifier {
     private func drain() {
         guard daemon.connected else { return }
         let shell = Shell.shared
-        for link in pending {
+        if pending.offline { daemon.setOffline(true) }
+        for link in pending.links {
             switch link {
             case .page(let destination): shell.select(destination)
             case .detail(let route): shell.open(route)
@@ -145,6 +202,9 @@ struct LinkHandler: ViewModifier {
             case .addSource(let source): offer = source
             }
         }
-        pending.removeAll()
+        if !pending.files.isEmpty {
+            daemon.play(.with { $0.tracks.keys = pending.files }, at: 0, shuffle: false)
+        }
+        pending = LaunchRequest(arguments: [])
     }
 }
