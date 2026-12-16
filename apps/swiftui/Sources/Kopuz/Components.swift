@@ -44,6 +44,7 @@ struct TrackRows: View {
     var play: (Int) -> Void
 
     var body: some View {
+        let numbers = numbered || !Preferences.shared.config.showRowImages
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                 let position = positions?[index] ?? offset + index
@@ -51,7 +52,7 @@ struct TrackRows: View {
                     track: track,
                     index: index,
                     inPlayingList: playlistID == nil || queuedRow == index,
-                    numbered: numbered,
+                    numbered: numbers,
                     showsAlbum: showsAlbum,
                     separator: separators && index < tracks.count - 1,
                     edits: edits(index),
@@ -1070,12 +1071,13 @@ private struct RetryableLoad<ID: Equatable>: ViewModifier {
     struct Request: Equatable {
         let id: ID
         let attempt: Int
+        let refresh: Int
     }
 
     func body(content: Content) -> some View {
         content
             .environment(\.retryLoad, $attempt)
-            .task(id: Request(id: id, attempt: attempt)) { await load() }
+            .task(id: Request(id: id, attempt: attempt, refresh: Daemon.shared.queueEpoch)) { await load() }
     }
 }
 

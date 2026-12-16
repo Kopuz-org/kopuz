@@ -553,3 +553,61 @@ import SwiftUI
     #expect(host.fittingSize.width == 420)
     #expect(host.fittingSize.height > 100)
 }
+
+@Test @MainActor func filterAndSectionHistoryRestoreDetailsWithoutSteppingThroughTyping() throws {
+    let name = "kopuz.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set("library", forKey: "navigation.start")
+    let shell = Shell(defaults: defaults)
+    #expect(shell.section == .library)
+    let songs = shell.filter(for: .library)
+    songs.wrappedValue.search = "Rock"
+    songs.wrappedValue.search = "Rock and Roll"
+    #expect(!shell.canGoBack)
+    songs.wrappedValue.genre = "Rock"
+    shell.open(.playlist("a"))
+    shell.select(.artists)
+    shell.goBack()
+    #expect(shell.section == .library)
+    #expect(shell.path == [.playlist("a")])
+    shell.goBack()
+    #expect(songs.wrappedValue.genre == "Rock")
+    shell.goBack()
+    #expect(songs.wrappedValue == LibraryFilter(search: "Rock and Roll"))
+    #expect(!shell.canGoBack)
+    shell.goForward()
+    shell.goForward()
+    shell.goForward()
+    #expect(shell.section == .artists)
+    #expect(!shell.canGoForward)
+    let restored = Shell(defaults: defaults)
+    #expect(restored.filter(for: .library).wrappedValue.genre == "Rock")
+    shell.goBack()
+    shell.open(.playlist("b"))
+    #expect(!shell.canGoForward)
+    shell.sourceChanged()
+    #expect(!shell.canGoBack)
+    #expect(shell.section == .home)
+    #expect(!songs.wrappedValue.narrowed)
+}
+
+@Test @MainActor func sidebarPreferencesPersistAndRetainAllDestinations() throws {
+    let name = "kopuz.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let layout = SidebarLayout(defaults: defaults)
+    layout.move(.home, by: -1)
+    #expect(layout.destinations.first == .home)
+    layout.move(.discover, by: -1)
+    layout.visible(.genres).wrappedValue = false
+    layout.covers = false
+    layout.right = true
+    layout.width = 320
+    let restored = SidebarLayout(defaults: defaults)
+    #expect(restored.destinations.first == .discover)
+    #expect(Set(restored.destinations) == Set(Destination.roots))
+    #expect(!restored.visible(.genres).wrappedValue)
+    #expect(!restored.covers)
+    #expect(restored.separate && restored.width == 320)
+}

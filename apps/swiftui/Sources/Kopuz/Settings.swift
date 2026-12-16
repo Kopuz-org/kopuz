@@ -213,13 +213,13 @@ private struct GeneralSettings: View {
     @AppStorage("albums.list") private var list = false
     @AppStorage("albums.tile") private var size = 180
     @AppStorage("library.compact") private var compact = false
-    @AppStorage("library.images") private var images = true
     @State private var artwork = false
     private var daemon: Daemon { .shared }
     private var preferences: Preferences { .shared }
 
     var body: some View {
         SettingsForm {
+            SidebarSettings()
             NotificationSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
@@ -236,7 +236,8 @@ private struct GeneralSettings: View {
                     Text("Comfortable").tag(false)
                     Text("Compact").tag(true)
                 }
-                Toggle("Show artwork in lists", isOn: $images)
+                Toggle("Show artwork in lists", isOn: preferences.binding(\.showRowImages) { .showRowImages($0) })
+                    .setting(.showRowImages)
                 Toggle("Fetch missing artwork automatically", isOn: preferences.binding(\.autoFetchCovers) { .autoFetchCovers($0) })
                     .setting(.autoFetchCovers)
                 Button("Artwork Settings…") { artwork = true }

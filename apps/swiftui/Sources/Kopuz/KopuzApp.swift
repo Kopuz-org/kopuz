@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        if ProcessInfo.processInfo.environment["KOPUZ_BACKGROUND"] != "1" { NSApp.activate() }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             Self.keepForText(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
         }
@@ -119,7 +119,7 @@ struct KopuzApp: App {
                 item(.queue)
                 item(.lyrics)
                 Divider()
-                item(.back).disabled(shell.path.isEmpty || shell.fullPlayer)
+                item(.back).disabled(!shell.canGoBack || shell.fullPlayer)
                 item(.forward).disabled(!shell.canGoForward || shell.fullPlayer)
                 item(.home)
                 item(.library)

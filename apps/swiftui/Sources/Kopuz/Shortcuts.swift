@@ -170,7 +170,7 @@ enum Command: String, CaseIterable, Identifiable {
         case .queue: shell.show(.queue)
         case .lyrics: shell.show(.lyrics)
         case .newPlaylist: shell.prompt = .newPlaylist([])
-        case .back: if !shell.path.isEmpty { shell.path.removeLast() }
+        case .back: shell.goBack()
         case .forward: shell.goForward()
         case .home: shell.select(.home)
         case .library: shell.select(.library)

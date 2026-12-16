@@ -332,6 +332,20 @@ final class Daemon {
         if state.queue.rev != queueRevision { queueRevision = state.queue.rev }
     }
 
+    private(set) var refreshing = false
+    private(set) var switching = false
+
+    func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        raise(.init(level: .info, text: "Refreshing everything…"))
+        Task {
+            defer { refreshing = false }
+            await reloadEverything()
+            await Pins.shared.load()
+        }
+    }
+
     private func reloadEverything() async {
         async let favorites: Void = loadFavorites()
         async let sources: Void = loadSources()
@@ -623,9 +637,12 @@ final class Daemon {
     }
 
     func selectSource(_ id: String) {
+        guard !switching, id != activeSource?.id else { return }
+        switching = true
         Task {
+            defer { switching = false }
             guard await perform({ try await $0.selectSource(.with { $0.id = id }) }) != nil else { return }
-            Shell.shared.select(.home)
+            Shell.shared.sourceChanged()
             await reloadEverything()
         }
     }

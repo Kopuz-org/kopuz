@@ -53,33 +53,55 @@ final class Pins {
         apply(panel)
     }
 
-    /// Pin it, or unpin it when it is already pinned. The sidebar shows the change at once and
-    /// goes back to the stored list when the daemon refuses it; the write's own
-    /// FrontendPrefsChanged event then reloads the list, as it does for a pin made elsewhere.
     func toggle(_ pin: Pin) {
-        let before = pins
-        if isPinned(pin.kind, pin.rawID) {
-            pins.removeAll { $0.id == pin.id }
-        } else {
-            pins.append(pin)
+        let remove = isPinned(pin.kind, pin.rawID)
+        changePins { list in
+            if remove { list.removeAll { $0.id == pin.id } }
+            else if !list.contains(where: { $0.id == pin.id }) { list.append(pin) }
         }
-        Task {
-            guard var panel = await readPanel() else {
-                pins = before
-                return
-            }
+    }
+
+    func move(_ pin: Pin, by delta: Int) {
+        changePins { list in
+            guard let index = list.firstIndex(where: { $0.id == pin.id }), list.indices.contains(index + delta) else { return }
+            list.swapAt(index, index + delta)
+        }
+    }
+
+    func reorder(from: Int, to: Int) {
+        guard pins.indices.contains(from), pins.indices.contains(to) else { return }
+        let source = pins[from].id
+        let target = pins[to].id
+        changePins { list in
+            guard let a = list.firstIndex(where: { $0.id == source }),
+                  let b = list.firstIndex(where: { $0.id == target }) else { return }
+            let moved = list.remove(at: a)
+            list.insert(moved, at: b)
+        }
+    }
+
+    func setShown(_ value: Bool) {
+        save { $0["show_pins"] = value }
+    }
+
+    private func changePins(_ change: @escaping (inout [Pin]) -> Void) {
+        save { panel in
             var stored = Self.pins(in: panel)
-            if before.contains(where: { $0.id == pin.id }) {
-                stored.removeAll { $0.id == pin.id }
-            } else if !stored.contains(where: { $0.id == pin.id }) {
-                stored.append(pin)
-            }
+            change(&stored)
             panel["pins"] = stored.map { ["kind": $0.kind.rawValue, "id": $0.rawID, "name": $0.name] }
+        }
+    }
+
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    private func save(_ change: @escaping @MainActor (inout [String: Any]) -> Void) {
+        let previous = saving
+        saving = Task {
+            await previous?.value
+            guard var panel = await readPanel() else { return }
+            change(&panel)
             guard let data = try? JSONSerialization.data(withJSONObject: panel),
-                  let json = String(data: data, encoding: .utf8) else {
-                pins = before
-                return
-            }
+                  let json = String(data: data, encoding: .utf8) else { return }
             let saved = await daemon.perform { try await $0.setFrontendPrefs(.with {
                 $0.frontend = Self.frontend
                 $0.entries = [.with {
@@ -87,10 +109,7 @@ final class Pins {
                     $0.value = json
                 }]
             }) }
-            if saved == nil {
-                pins = before
-                await load()
-            }
+            if saved != nil { apply(panel) }
         }
     }
 
@@ -141,6 +160,10 @@ struct PinnedSection: View {
                     ForEach(pins.pins) { pin in
                         row(pin)
                     }
+                    .onMove { from, to in
+                        guard let start = from.first else { return }
+                        pins.reorder(from: start, to: start < to ? to - 1 : to)
+                    }
                 }
             }
         }
@@ -150,7 +173,10 @@ struct PinnedSection: View {
     @ViewBuilder
     private func row(_ pin: Pins.Pin) -> some View {
         let label = Label {
-            Text(pin.name).lineLimit(1)
+            VStack(alignment: .leading) {
+                Text(pin.name).lineLimit(1)
+                Text(pin.kind.rawValue.capitalized).font(.caption).foregroundStyle(.secondary)
+            }
         } icon: {
             Artwork(ref: artwork(pin), symbol: pin.symbol)
                 .cover(18, radius: pin.kind == .artist ? 9 : 4)

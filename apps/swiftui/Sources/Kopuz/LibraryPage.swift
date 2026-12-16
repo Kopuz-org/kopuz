@@ -86,8 +86,12 @@ struct SongsTable: View {
     @AppStorage private var descending: Bool
     @AppStorage private var group: String
     @AppStorage("library.compact") private var compact = false
-    @AppStorage("library.images") private var images = true
-    @State private var filter = LibraryFilter()
+    private var images: Bool { Preferences.shared.config.showRowImages }
+    @State private var standaloneFilter = LibraryFilter()
+    private var filterBinding: Binding<LibraryFilter> {
+        scope == .songs ? Shell.shared.filter(for: .library) : $standaloneFilter
+    }
+    private var filter: LibraryFilter { filterBinding.wrappedValue }
     @State private var window: SongWindow?
     @State private var selection = Set<Int>()
     @State private var error: String?
@@ -140,7 +144,7 @@ struct SongsTable: View {
         let request = request
         VStack(spacing: 0) {
             if !activity {
-                LibraryFilterBar(filter: $filter, scope: favorites ? .favorites : .songs)
+                LibraryFilterBar(filter: filterBinding, scope: favorites ? .favorites : .songs)
             }
             controls
             if let error {
@@ -149,7 +153,7 @@ struct SongsTable: View {
                 } description: { Text(error) } actions: { Button("Retry") { retry += 1 } }
             } else if let window {
                 if window.total == 0 {
-                    EmptyLibrary(filter: $filter, favorites: favorites)
+                    EmptyLibrary(filter: filterBinding, favorites: favorites)
                 } else {
                     table(window)
                         .disabled(window.request != request)

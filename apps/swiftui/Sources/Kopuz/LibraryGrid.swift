@@ -138,11 +138,16 @@ struct LibraryGridPage: View {
     @AppStorage private var descending: Bool
     @AppStorage private var list: Bool
     @AppStorage private var size: Int
-    @AppStorage("library.images") private var images = true
+    private var images: Bool { Preferences.shared.config.showRowImages }
     @State private var cards: [LibraryCard]?
     @State private var letters: [Kopuz_V1_LetterOffset] = []
     @State private var downloads = Set<String>()
-    @State private var filter = LibraryFilter()
+    @State private var folderFilter = LibraryFilter()
+    private var filterBinding: Binding<LibraryFilter> {
+        if folderID != nil { return $folderFilter }
+        return Shell.shared.filter(for: facet == .albums ? .albums : facet == .artists ? .artists : .playlists)
+    }
+    private var filter: LibraryFilter { filterBinding.wrappedValue }
     @State private var error: String?
     @State private var retry = 0
     @State private var selection = RowSelection()
@@ -182,7 +187,7 @@ struct LibraryGridPage: View {
                               retry: retry, folder: folderID, source: daemon.activeSource?.id)
         VStack(spacing: 0) {
             header
-            LibraryFilterBar(filter: $filter, scope: facet == .albums ? .albums : .names)
+            LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
             controls
             if let error {
                 ContentUnavailableView {
@@ -197,7 +202,7 @@ struct LibraryGridPage: View {
                     if folder != nil, !filter.narrowed {
                         ContentUnavailableView("Empty Folder", systemImage: "folder", description: Text("Use Move to Folder in a playlist’s menu."))
                     } else {
-                        EmptyLibrary(filter: $filter, playlists: facet == .playlists)
+                        EmptyLibrary(filter: filterBinding, playlists: facet == .playlists)
                     }
                 } else {
                     grid(cards)

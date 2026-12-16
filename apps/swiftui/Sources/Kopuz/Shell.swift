@@ -6,6 +6,17 @@ enum Destination: Hashable {
     case home, artists, albums, library, favorites, playlists, discover, radio, genres, stats, downloads, folders
     case playlist(String)
 
+    static let roots: [Self] = [.home, .discover, .radio, .artists, .albums, .library, .favorites, .genres, .folders, .downloads, .stats, .playlists]
+
+    var key: String {
+        switch self {
+        case .playlist(let id): "playlist:\(id)"
+        default: String(describing: self)
+        }
+    }
+
+    static func root(_ key: String) -> Self? { roots.first { $0.key == key } }
+
     var title: LocalizedStringKey {
         switch self {
         case .home: LocalizedStringKey(fluent("home"))
@@ -93,12 +104,68 @@ enum Pane: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class Shell {
-    static let shared = Shell()
+    static let shared = Shell(defaults: .standard)
+
+    private struct Location {
+        let section: Destination
+        let path: [Route]
+        let filter: LibraryFilter
+    }
+
+    private let defaults: UserDefaults?
+    private var filters: [String: LibraryFilter] = [:]
+    private var previous: [Location] = []
+    private var next: [Location] = []
+    @ObservationIgnored private var restoring = false
+
+    private func location(_ page: Destination) -> Location {
+        Location(section: page, path: browsePath, filter: filters[page.key] ?? .init())
+    }
+
+    private func remember(_ page: Destination) {
+        previous.append(location(page))
+        if previous.count > 100 { previous.removeFirst() }
+        next.removeAll()
+    }
+
+    func filter(for page: Destination) -> Binding<LibraryFilter> {
+        Binding(get: { self.filters[page.key] ?? .init() }, set: { value in
+            var old = self.filters[page.key] ?? LibraryFilter()
+            old.search = value.search
+            if old != value && self.section == page { self.remember(page) }
+            self.saveFilter(value, for: page)
+        })
+    }
+
+    private func saveFilter(_ filter: LibraryFilter, for page: Destination) {
+        filters[page.key] = filter
+        defaults?.set(try? JSONEncoder().encode(filters), forKey: "navigation.filters")
+    }
+
+    private func restore(_ location: Location) {
+        restoring = true
+        defer { restoring = false }
+        section = location.section
+        browsePath = location.path
+        saveFilter(location.filter, for: location.section)
+        fullPlayer = false
+    }
+
+    var canGoBack: Bool { !path.isEmpty || (!searching && !previous.isEmpty) }
+
+    func goBack() {
+        if !path.isEmpty { path.removeLast(); return }
+        guard !searching, let page = section, let entry = previous.popLast() else { return }
+        next.append(location(page))
+        restore(entry)
+    }
 
     /// Picking a page in the sidebar leaves search, the way Music does.
     var section: Destination? = .home {
         didSet {
-            if section != oldValue { toRoot() }
+            guard section != oldValue, !restoring else { return }
+            if let oldValue, section != nil { remember(oldValue) }
+            toRoot()
         }
     }
     /// What the detail stack shows: the search results and what was opened from them while
@@ -109,19 +176,41 @@ final class Shell {
         set {
             if newValue == path { return }
             if path.starts(with: newValue) {
-                forward.append(contentsOf: path.dropFirst(newValue.count).reversed())
+                if searching {
+                    forward.append(contentsOf: path.dropFirst(newValue.count).reversed())
+                } else if let section {
+                    for count in (newValue.count + 1...path.count).reversed() {
+                        next.append(Location(section: section, path: Array(path.prefix(count)), filter: filters[section.key] ?? .init()))
+                    }
+                }
             } else {
+                if !searching { next.removeAll() }
                 forward.removeAll()
             }
             if searching { searchPath = newValue } else { browsePath = newValue }
         }
     }
     private var forward: [Route] = []
-    var canGoForward: Bool { !forward.isEmpty }
+    var canGoForward: Bool { searching ? !forward.isEmpty : !next.isEmpty }
 
     func goForward() {
-        guard let route = forward.popLast() else { return }
-        if searching { searchPath.append(route) } else { browsePath.append(route) }
+        if searching {
+            if let route = forward.popLast() { searchPath.append(route) }
+            return
+        }
+        guard let page = section, let entry = next.popLast() else { return }
+        if page != entry.section || !entry.path.starts(with: browsePath) || entry.path == browsePath {
+            previous.append(location(page))
+        }
+        restore(entry)
+    }
+
+    func sourceChanged() {
+        if section != .downloads { select(.home) }
+        previous.removeAll()
+        next.removeAll()
+        filters.removeAll()
+        defaults?.removeObject(forKey: "navigation.filters")
     }
 
     private var browsePath: [Route] = []
@@ -131,7 +220,7 @@ final class Shell {
 
     func libraryShortcut(_ event: NSEvent) -> Bool {
         let sections: [Destination] = [.playlists, .library, .albums, .artists]
-        guard let section, let window = event.window, window.attachedSheet == nil,
+        guard let section, let window = event.window, window.identifier?.rawValue == "main", window.attachedSheet == nil,
               window.sheetParent == nil, !fullPlayer, !Palette.shared.isOpen,
               !searching, path.isEmpty, !(window.firstResponder is NSText),
               section == .favorites || sections.contains(section) else { return false }
@@ -182,7 +271,16 @@ final class Shell {
     /// does not cover them.
     var barInView: Bool { onScreen && !fullPlayer }
 
-    init() {
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        if let page = defaults?.string(forKey: "navigation.start"), let destination = Destination.root(page) {
+            restoring = true
+            section = destination
+            restoring = false
+        }
+        if let data = defaults?.data(forKey: "navigation.filters") {
+            filters = (try? JSONDecoder().decode([String: LibraryFilter].self, from: data)) ?? [:]
+        }
         let names = [
             NSWindow.didChangeOcclusionStateNotification,
             NSApplication.didHideNotification,
@@ -207,7 +305,10 @@ final class Shell {
     /// destination's root, leaving search and any pushed page.
     func select(_ destination: Destination) {
         fullPlayer = false
-        if section == destination { toRoot() } else { section = destination }
+        if section == destination {
+            if !browsePath.isEmpty { remember(destination) }
+            toRoot()
+        } else { section = destination }
     }
 
     private func toRoot() {
