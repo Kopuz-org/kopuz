@@ -12,7 +12,7 @@ QtObject {
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,
         trayLyrics: false, sheetTab: "lyrics", sheetSide: "right", queueSide: "right", queueStyle: "classic",
         lyricsSize: 100, backdrop: "artwork", heroSize: "auto",
-        libraryView: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
+        libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
         navOrder: [], hiddenNav: ["playlists", "favorites"], homeOrder: [], hiddenHome: ["listen", "releases", "genre", "artists", "lists", "catalog"], mutedJobs: []
@@ -88,6 +88,12 @@ QtObject {
         next.queueWidth = Math.max(300, Math.min(600, next.queueWidth))
         next.lyricsWidth = Math.max(300, Math.min(800, next.lyricsWidth))
         values = next
+    }
+
+    function setFacet(facet, patch) {
+        const updated = Object.assign({}, values.facets)
+        updated[facet] = Object.assign({}, updated[facet] || {}, patch)
+        set("facets", updated)
     }
 
     function set(key, value) {

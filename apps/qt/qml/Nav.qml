@@ -125,12 +125,25 @@ QtObject {
             placeholder: Api.t("source_name"),
             confirm: Api.t("create"),
             input: true,
-            done: name => Api.call("CreatePlaylist", { name: name, keys: (tracks || []).map(track => track.key) }, reply => {
-                Store.raise(qsTr("Created %1").arg(name))
-                if (reply.id)
-                    nav.open("PlaylistPage", { playlistId: reply.id, title: name })
-            })
+            folder: Store.capabilities.folders && !tracks?.length ? nav.playlistFromFolder : null,
+            done: name => nav.createPlaylist(name, tracks || [])
         })
+    }
+
+    function createPlaylist(name, tracks) {
+        Api.call("CreatePlaylist", { name, keys: tracks.map(track => track.key) }, reply => {
+            Store.raise(qsTr("Created %1").arg(name))
+            if (reply.id)
+                nav.open("PlaylistPage", { playlistId: reply.id, title: name })
+        })
+    }
+
+    function playlistFromFolder(path) {
+        const base = path.replace(/[\\/]+$/, "")
+        const name = base.split(/[\\/]/).pop() || path
+        const prefix = base + (Qt.platform.os === "windows" ? "\\" : "/")
+        Api.all("GetFolderTracks", { prefix }, reply => ({ items: reply.items || [], total: reply.total || 0 }),
+            tracks => nav.createPlaylist(name, tracks))
     }
 
     function removePlaylistRows(playlist, slots, reorderable) {

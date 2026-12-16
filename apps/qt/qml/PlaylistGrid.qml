@@ -52,7 +52,7 @@ PagedGrid {
             width: parent.width - Theme.spacing.large
             position: cell.index
             selection: grid.selection
-            asRow: UiPrefs.table
+            asRow: grid.asRow
             title: cell.modelData.name
             subtitle: {
                 const item = cell.modelData
@@ -72,6 +72,14 @@ PagedGrid {
                 : Nav.open("PlaylistPage", { playlistId: cell.modelData.id, title: cell.modelData.name })
             onPlay: Store.play({ playlist: { id: cell.modelData.id } })
             onMenu: (x, y) => Nav.menu(grid.selection.singleMenu(cell.modelData), tile, x, y)
+        }
+        DownloadToggle {
+            anchors.top: tile.top
+            anchors.left: tile.left
+            anchors.margins: Theme.spacing.small
+            trackKeys: cell.modelData.folder ? [] : cell.modelData.trackKeys || []
+            kind: "tonal"
+            size: Theme.spacing.extraLarge
         }
     }
 }

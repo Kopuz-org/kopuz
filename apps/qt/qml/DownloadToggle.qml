@@ -2,8 +2,9 @@ import QtQuick
 
 IconButton {
     id: button
-    required property var tracks
-    readonly property var keys: [...new Set(tracks.map(track => track.key))]
+    property var tracks: []
+    property var trackKeys: tracks.map(track => track.key)
+    readonly property var keys: [...new Set(trackKeys)]
     readonly property var missing: keys.filter(key => !Store.downloads.has(key))
     readonly property bool busy: missing.some(key => Store.downloading.has(key))
     property bool sending: false
@@ -11,7 +12,7 @@ IconButton {
     toggle: true
     checked: missing.length === 0
     disabled: sending || busy
-    tip: Api.t(checked ? "remove_download" : "download_offline")
+    tip: Api.t(checked ? "remove_download" : "download_offline") + " · " + (keys.length - missing.length) + "/" + keys.length
     icon: checked ? "check" : "download"
     onClicked: {
         sending = true

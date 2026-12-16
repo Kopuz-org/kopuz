@@ -7,6 +7,8 @@ Item {
     property int position: 0
     property bool first: position === 0
     property bool last: ListView.view ? position === ListView.view.count - 1 : false
+    property TrackTable table: null
+    readonly property bool hovered: area.containsMouse
     property bool numbered: false
     property bool showsAlbum: true
     property bool indexed: !Theme.material && !numbered
@@ -26,7 +28,7 @@ Item {
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant
     readonly property bool favorite: Store.isFavorite(track.key)
 
-    implicitHeight: Math.max(UiPrefs.compact ? 44 : 56, Theme.font.normal * 2.5 + 10)
+    implicitHeight: table ? table.rowHeight : Math.max(UiPrefs.compact ? 44 : 56, Theme.font.normal * 2.5 + 10)
     Accessible.role: Accessible.ListItem
     Accessible.name: (track.title || "") + (track.artist ? ", " + track.artist : "")
     Accessible.selected: selected
@@ -85,7 +87,16 @@ Item {
         }
     }
 
+    Loader {
+        id: cells
+        anchors.fill: parent
+        active: !!row.table
+        sourceComponent: TrackCells { row: cells.owner; table: cells.owner.table }
+        property var owner: row
+    }
+
     RowLayout {
+        visible: !row.table
         anchors.fill: parent
         anchors.leftMargin: 8
         anchors.rightMargin: 12

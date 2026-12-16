@@ -9,7 +9,47 @@ Item {
     readonly property var songSort: liked ? Nav.librarySort.favorites : Nav.librarySort.songs
     readonly property var albumSort: Nav.librarySort.albums
     readonly property var artistSort: Nav.librarySort.artists
-    readonly property var songFilter: Object.assign({}, filters.trackFilter, songSort)
+    readonly property var songFilter: Object.assign({}, filters.trackFilter, songSort.local ? {} : songSort)
+    readonly property bool whole: !!filters.filters.folder || table.whole
+    readonly property bool queued: {
+        if (whole) {
+            const keys = Store.queueContext.tracks?.keys
+            return !!keys && !!view?.rows && keys.length === view.rows.length && keys.every((key, index) => key === view.rows[index].key)
+        }
+        const current = Store.queueContext.filter
+        if (!current)
+            return false
+        const normalized = value => Object.fromEntries(Object.keys(value).sort()
+            .filter(key => value[key] && value[key] !== "TRACK_SORT_UNSPECIFIED")
+            .map(key => [key, value[key]]))
+        return JSON.stringify(normalized(current)) === JSON.stringify(normalized(songFilter))
+    }
+
+    property alias layoutTable: table
+    TrackTable {
+        id: table
+        objectName: "libraryTable"
+        facet: page.tab
+        selection: filters.tracks && page.view ? page.view.selection : null
+        rows: filters.tracks && page.view ? page.view.loadedRows || [] : []
+        available: page.width - 2 * Theme.spacing.large
+    }
+
+    function viewMenu() {
+        if (filters.tracks)
+            return table.menu()
+        const entries = ["grid", "table"].map(value => ({
+            label: Api.t(value === "grid" ? "view_grid" : "view_list"), checked: (value === "table") === !!view.asRow,
+            action: () => UiPrefs.setFacet(page.tab, { view: value })
+        }))
+        if (!view.asRow) {
+            entries.push({ divider: true })
+            for (const size of ["small", "medium", "large"])
+                entries.push({ label: Api.t("library_tile_" + size), checked: size === view.tileSize,
+                    action: () => UiPrefs.setFacet(page.tab, { tileSize: size }) })
+        }
+        return entries
+    }
     readonly property var albumQuery: Object.assign({}, filters.common, { sort: [albumSort] })
     readonly property string search: filters.search
     readonly property var artistQuery: Object.assign(search ? { search } : {}, { sort: [artistSort] })
@@ -36,7 +76,9 @@ Item {
     }
 
     function play(index, shuffled) {
-        if (filters.filters.folder)
+        if (queued && !shuffled)
+            Api.call("EditQueue", { jumpPhysical: { index } })
+        else if (whole)
             Store.playTracks(view.rows, index, shuffled)
         else
             Store.play({ filter: songFilter }, index, shuffled)
@@ -74,11 +116,15 @@ Item {
         return !!b && (a.sort || a.field) === (b.sort || b.field)
     }
     function sortMenu() {
-        const current = Nav.librarySort[tab]
+        const current = Nav.librarySort[tab] || {}
         const entries = sortOptions[sortKind].map(option => ({
             label: option.label,
             checked: sameSort(option.value, current),
-            action: () => Nav.setLibrarySort(page.tab, option.value)
+            action: () => {
+                if (table.group && table.fields[table.group] !== option.value.sort)
+                    table.change({ group: "" })
+                Nav.setLibrarySort(page.tab, option.value)
+            }
         }))
         const startsDescending = ["TRACK_SORT_DATE_ADDED", "TRACK_SORT_PLAY_COUNT"].includes(current.sort)
         const descending = sortKind === "songs" ? startsDescending !== !!current.reverse : !!current.descending
@@ -227,6 +273,13 @@ Item {
                     { label: Api.t("folders"), checked: page.tab === "folders", action: () => Nav.libraryView("folders", {}) }
                 ] : []), browse, 0, height)
             }
+            IconButton {
+                id: viewButton
+                visible: !!page.sortKind
+                icon: "tune"
+                tip: Api.t("view")
+                onClicked: Nav.menu(page.viewMenu(), viewButton, 0, height)
+            }
             Dropdown {
                 id: sortButton
                 visible: page.sortKind !== ""
@@ -234,6 +287,8 @@ Item {
                     if (!page.sortKind)
                         return ""
                     const option = page.sortOptions[page.sortKind].find(item => page.sameSort(item.value, Nav.librarySort[page.tab]))
+                    if (page.sortKind === "songs" && page.songSort.local)
+                        return table.labels[page.songSort.local] || Api.t("sort_field_year")
                     return option ? option.label : Api.t("sort_by")
                 }
                 onClicked: Nav.menu(page.sortMenu(), sortButton, 0, height)
@@ -259,8 +314,9 @@ Item {
         if (filters.narrowed)
             return { title: page.liked && search ? Api.t("no_results_found", { query: search }) : Api.t("library_no_matches"),
                 detail: Api.t("library_no_matches_detail"), label: Api.t("clear"), run: () => filters.clear() }
-        if (Store.offline)
-            return { title: Api.t("library_empty_offline"), detail: Api.t("library_empty_offline_detail") }
+        if (Store.offlineReads)
+            return { title: Api.t("library_empty_offline"), detail: Api.t("library_empty_offline_detail"),
+                label: Api.t("offline_mode_turn_off"), run: () => Api.call("SetOffline", { offline: false }, reply => Store.network = reply) }
         if (source && source.anonymous && (liked || tab === "playlists"))
             return { title: Api.t(liked ? "source_anon_favorites" : "source_anon_playlists") }
         const settings = () => { Nav.settings = "sources"; Nav.go("settings") }
@@ -281,8 +337,9 @@ Item {
 
     Component {
         id: tableHead
-        TrackHeader {
-            width: ListView.view.width - 2 * Theme.spacing.large
+        TableHeader {
+            table: layoutTable
+            width: layoutTable.available
         }
     }
 
@@ -302,12 +359,31 @@ Item {
             items: reply => reply.items || []
             stamp: Store.generation("TABLE_TRACKS") + (page.songFilter.favorite ? Store.generation("TABLE_FAVORITES") : 0)
             folder: filters.filters.folder || ""
-            header: Theme.material ? null : tableHead
+            table: page.layoutTable
+            header: tableHead
+            section.property: table.group ? "groupLabel" : ""
+            section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
+            section.delegate: Rectangle {
+                // Required properties retain the first label when Qt recycles section delegates.
+                readonly property string heading: section
+                objectName: "groupLabel"
+                width: page.layoutTable.available
+                height: Theme.spacing.extraLarge + Theme.spacing.smaller
+                color: Theme.surface
+                AppText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: parent.heading
+                    color: Theme.primary
+                    font.weight: Font.DemiBold
+                }
+            }
             delegate: TrackRow {
                 id: song
                 required property var modelData
                 required property int index
                 width: ListView.view.width - 2 * Theme.spacing.large
+                table: page.layoutTable
+                markCurrent: page.queued
                 track: modelData
                 position: index
                 selection: trackList.selection
@@ -356,7 +432,7 @@ Item {
                     playing: Store.queueContext.album?.id === modelData.id
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
-                    asRow: UiPrefs.table
+                    asRow: albumGrid.asRow
                 }
             }
         }
@@ -397,7 +473,7 @@ Item {
                     playing: Store.queueContext.artistKey === modelData.key
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
-                    asRow: UiPrefs.table
+                    asRow: artistGrid.asRow
                     title: modelData.name
                     subtitle: modelData.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), modelData.albumCount) : Api.plural(qsTr("%1 song"), qsTr("%1 songs"), modelData.trackCount)
                     artwork: modelData.artwork || null

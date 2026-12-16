@@ -11,12 +11,46 @@ ListView {
     property string folder: ""
     onFolderChanged: reset()
 
-    property var rows: []
+    property TrackTable table: null
+    function extend(to) {
+        if (to < rows.length) {
+            selection.click(to, Qt.ShiftModifier)
+            return
+        }
+        if (!selection.fetchAll || selection.resolving || to >= total)
+            return
+        const mine = serial
+        const revision = selection.revision
+        selection.resolving = true
+        selection.fetchAll(items => {
+            if (!list || mine !== list.serial || revision !== list.selection.revision)
+                return
+            list.selection.resolving = false
+            list.serial++
+            list.loading = false
+            list.total = items.length
+            list.loadedRows = items
+            if (items.length)
+                list.selection.click(Math.min(to, items.length - 1), Qt.ShiftModifier)
+        }, error => {
+            if (list && mine === list.serial && revision === list.selection.revision) {
+                list.selection.resolving = false
+                Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            }
+        })
+    }
+    property var loadedRows: []
+    readonly property var rows: table ? table.sortedRows(loadedRows) : loadedRows
+    readonly property bool whole: !!folder || !!table?.whole
+    readonly property bool stale: !done && loading && rows.length > 0
+    enabled: !stale
+    opacity: stale ? 0.55 : 1
+    onWholeChanged: if (call) reset()
     property Selection selection: Selection {
         rows: list.rows
         total: list.total
         active: list.visible
-        fetchAll: list.folder ? null : (done, fail) => Api.all(list.call, list.request,
+        fetchAll: list.whole ? null : (done, fail) => Api.all(list.call, list.request,
             reply => ({ items: list.items(reply), total: reply.total || 0 }), done, fail)
         onCursor: index => {
             list.forceActiveFocus()
@@ -54,7 +88,10 @@ ListView {
     Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
     Keys.onMenuPressed: Nav.rowMenu(currentItem)
     Keys.onPressed: event => {
-        if (selection.handles(event))
+        if (selection.count && (event.modifiers & Qt.ShiftModifier) && event.key === Qt.Key_End) {
+            event.accepted = true
+            list.extend(list.total - 1)
+        } else if (selection.handles(event))
             selection.key(event, currentIndex)
         else if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
             event.accepted = true
@@ -70,11 +107,11 @@ ListView {
         if (!refresh)
             selection.clear()
         serial += 1
+        selection.resolving = false
         loading = false
         done = false
         failure = ""
         total = 0
-        rows = []
         more()
     }
 
@@ -83,34 +120,39 @@ ListView {
             return
         loading = true
         const mine = serial
-        if (folder) {
+        if (whole) {
             // FolderRequest cannot carry the other filters or their ordering.
             const prefix = folder.replace(/[\\/]+$/, "") + "/"
             Api.all(call, request, reply => ({ items: reply.items || [], total: reply.total || 0 }), tracks => {
                 if (!list || mine !== list.serial)
                     return
-                list.rows = tracks.filter(track => track.key.replace(/\\/g, "/").startsWith(prefix.replace(/\\/g, "/")))
-                list.total = list.rows.length
+                list.loadedRows = !list.folder ? tracks : tracks.filter(track => track.key.replace(/\\/g, "/").startsWith(prefix.replace(/\\/g, "/")))
+                list.total = list.loadedRows.length
+                list.positionViewAtBeginning()
                 list.loading = false
                 list.done = true
                 list.selection.retain()
             }, error => {
                 if (list && mine === list.serial) {
+                    list.loadedRows = []
                     list.loading = false
                     list.failure = error.message || Api.t("library_read_failed")
                 }
             })
             return
         }
-        const body = Object.assign({}, request, { page: { offset: rows.length, limit: pageSize } })
+        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: pageSize } })
         Api.call(call, body, reply => {
             if (!list || mine !== list.serial)
                 return
             const got = list.items(reply)
             list.total = reply.total || 0
             const at = list.contentY
-            list.rows = list.rows.concat(got)
-            list.contentY = at
+            list.loadedRows = list.done ? list.loadedRows.concat(got) : got
+            if (list.done)
+                list.contentY = at
+            else
+                list.positionViewAtBeginning()
             list.loading = false
             list.done = true
             list.failure = ""
@@ -121,6 +163,8 @@ ListView {
             if (!list || mine !== list.serial)
                 return
             list.loading = false
+            if (!list.done)
+                list.loadedRows = []
             if (list.rows.length === 0)
                 list.failure = error.message || qsTr("Something went wrong")
             else
@@ -133,10 +177,24 @@ ListView {
             more()
     }
 
-    Loading {
+    footer: LoadingBands {
+        width: list.width - list.leftMargin - list.rightMargin
+        tiles: false
+        rows: list.done && list.loading ? Math.max(0, Math.min(4, list.total - list.rows.length)) : 0
+        TapHandler {
+            acceptedModifiers: Qt.ShiftModifier
+            enabled: list.selection.count > 0 && parent.rows > 0
+            onTapped: point => list.extend(list.rows.length + Math.floor(point.position.y / (parent.height + parent.spacing) * parent.rows))
+        }
+    }
+
+    LoadingBands {
         parent: list
-        anchors.centerIn: parent
-        size: 36
+        x: list.leftMargin
+        y: list.headerItem?.height || 0
+        width: list.width - list.leftMargin - list.rightMargin
+        tiles: false
+        rows: 14
         visible: list.loading && list.rows.length === 0
     }
 

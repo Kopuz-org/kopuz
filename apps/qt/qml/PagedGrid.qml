@@ -5,6 +5,13 @@ GridView {
     id: grid
     property string call
     property string facet
+    readonly property var layout: UiPrefs.values.facets[facet] || ({})
+    readonly property bool asRow: (layout.view || UiPrefs.values.view) === "table"
+    readonly property string tileSize: layout.tileSize || UiPrefs.values.tileSize
+    readonly property real tileWidth: (tileSize === "small" ? 140 : tileSize === "large" ? 240 : 180) + Theme.spacing.large
+    readonly property bool stale: !done && loading && rows.length > 0
+    enabled: !stale
+    opacity: stale ? 0.55 : 1
     property var localRows: null
     property Selection selection: Selection {
         active: grid.visible
@@ -79,8 +86,8 @@ GridView {
     leftMargin: Theme.spacing.large
     rightMargin: Theme.spacing.large
     bottomMargin: 24
-    cellWidth: UiPrefs.table ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / UiPrefs.tileWidth)))
-    cellHeight: UiPrefs.table ? (UiPrefs.compact ? 48 : 64) : cellWidth + 54
+    cellWidth: asRow ? width - leftMargin - rightMargin : Math.floor((width - leftMargin - rightMargin) / Math.max(1, Math.floor((width - leftMargin - rightMargin) / grid.tileWidth)))
+    cellHeight: asRow ? (UiPrefs.compact ? 48 : 64) : cellWidth + 54
     boundsBehavior: Flickable.StopAtBounds
     property Wheel wheel: Wheel { flick: grid }
     reuseItems: true
@@ -156,7 +163,6 @@ GridView {
         done = false
         failure = ""
         total = 0
-        rows = []
         more()
     }
 
@@ -165,15 +171,18 @@ GridView {
             return
         loading = true
         const mine = serial
-        const body = Object.assign({}, request, { page: { offset: rows.length, limit: pageSize } })
+        const body = Object.assign({}, request, { page: { offset: done ? rows.length : 0, limit: pageSize } })
         Api.call(call, body, reply => {
             if (!grid || mine !== grid.serial)
                 return
             const got = grid.items(reply)
             grid.total = reply.total || 0
             const at = grid.contentY
-            grid.rows = grid.rows.concat(got)
-            grid.contentY = at
+            grid.rows = grid.done ? grid.rows.concat(got) : got
+            if (grid.done)
+                grid.contentY = at
+            else
+                grid.positionViewAtBeginning()
             grid.loading = false
             grid.done = true
             grid.failure = ""
@@ -186,6 +195,8 @@ GridView {
             if (!grid || mine !== grid.serial)
                 return
             grid.loading = false
+            if (!grid.done)
+                grid.rows = []
             if (grid.rows.length === 0)
                 grid.failure = error.message || qsTr("Something went wrong")
             else
@@ -239,10 +250,13 @@ GridView {
         }
     }
 
-    Loading {
+    LoadingBands {
         parent: grid
-        anchors.centerIn: parent
-        size: 36
+        x: grid.leftMargin
+        width: grid.width - grid.leftMargin - grid.rightMargin
+        tiles: !grid.asRow
+        rows: tiles ? 3 : 14
+        round: grid.facet === "artists"
         visible: grid.loading && grid.rows.length === 0
     }
 

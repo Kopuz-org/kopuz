@@ -726,6 +726,17 @@ ApplicationWindow {
             onAccepted: prompt.accept()
         }
         actions: [
+            TextButton {
+                visible: !!prompt.spec.folder
+                icon: "folder"
+                kind: "text"
+                text: Api.t("add_folder")
+                onClicked: Nav.folderRequested(path => {
+                    const load = prompt.spec.folder
+                    prompt.close()
+                    load(path)
+                })
+            },
             TextButton { kind: "text"; text: Api.t("cancel"); onClicked: prompt.close() },
             TextButton {
                 text: prompt.spec.confirm || qsTr("OK")
