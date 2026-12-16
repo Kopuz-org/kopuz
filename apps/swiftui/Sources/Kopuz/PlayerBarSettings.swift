@@ -23,8 +23,27 @@ struct PlayerBarSettings: View {
     @AppStorage("bar.lyrics") private var lyrics = true
     @AppStorage("bar.favorite") private var favorite = true
     @AppStorage("bar.quality") private var quality = false
+    @AppStorage("mini.frameless") private var frameless = false
+    @AppStorage("mini.hideLibrary") private var hideLibrary = false
+    @AppStorage("menu.enabled") private var menuEnabled = false
+    @AppStorage("menu.lyrics") private var menuLyrics = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        Section("Mini Player") {
+            Toggle("Hide the title bar", isOn: $frameless)
+            Toggle("Minimize Kopuz while Mini Player is open", isOn: $hideLibrary)
+        }
+        Section("Menu Bar") {
+            Toggle(isOn: $menuEnabled) {
+                Text("Show Kopuz in the menu bar")
+                Text("Control playback and reopen Kopuz after closing the library window.")
+            }
+            .onChange(of: menuEnabled) { PlaybackMenu.shared.configure(openWindow) }
+            Toggle("Show lyrics in the menu bar", isOn: $menuLyrics)
+                .disabled(!menuEnabled)
+                .onChange(of: menuLyrics) { PlaybackMenu.shared.configure(openWindow) }
+        }
         Section("Player") {
             Picker("Position", selection: preferences.binding(\.playerBarPosition) { .playerBarPosition($0) }) {
                 Text("Bottom").tag(Kopuz_V1_PlayerBarPosition.bottom)

@@ -61,6 +61,7 @@ struct PaletteView: View {
     private var shell: Shell { .shared }
     private var palette: Palette { .shared }
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var query = ""
     @State private var selection = 0
     @State private var results: Kopuz_V1_SearchResults?
@@ -407,6 +408,15 @@ struct PaletteView: View {
                     daemon.play(.trackRadio(track.key))
                 }
             }
+        }
+        add("fullscreen", String(localized: "Toggle Full Screen"), "arrow.up.left.and.arrow.down.right") {
+            PlayerWindow.library?.toggleFullScreen(nil)
+        }
+        add("mini", String(localized: "Mini Player"), "pip", shortcut: "⌃M") {
+            PlayerWindow.toggleMini(openWindow)
+        }
+        if NSScreen.screens.count > 1 {
+            add("presentation", String(localized: "Player on Other Display"), "display.2") { openWindow(id: "presentation") }
         }
         add("nowplaying", shell.fullPlayer ? String(localized: "Close Now Playing") : String(localized: "Show Now Playing"), "play.rectangle", shortcut: Shortcuts.shared.label(.nowPlaying), keywords: ["full", "player"]) { shell.fullPlayer.toggle() }
         add("queue", String(localized: "Show Up Next"), "list.bullet", shortcut: Shortcuts.shared.label(.queue), keywords: ["queue"]) { shell.show(.queue) }

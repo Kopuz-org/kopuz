@@ -93,6 +93,7 @@ struct SourceOffer: Equatable, Identifiable {
 
 struct LinkHandler: ViewModifier {
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var invalidLink = false
     @State private var pending: [DeepLink] = []
     @State private var offer: SourceOffer?
@@ -101,6 +102,7 @@ struct LinkHandler: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { url in
+                PlayerWindow.showLibrary(openWindow)
                 guard let link = DeepLink(url) else { invalidLink = true; return }
                 pending.append(link)
                 drain()

@@ -736,3 +736,27 @@ import SwiftUI
     #expect(ranks.map(\.name) == ["One", "Two"])
     #expect(ranks.map(\.plays) == [5, 4])
 }
+
+@Test @MainActor func menuBarLyricSkipsBackingVocalsAndInstrumentalPauses() {
+    var lyrics = Kopuz_V1_Lyrics()
+    lyrics.synced = [
+        .with { $0.startMs = 1000; $0.endMs = 6000; $0.text = "Lead" },
+        .with { $0.startMs = 2000; $0.background = true; $0.text = "Backing" },
+        .with { $0.startMs = 17000; $0.text = "Next" },
+    ]
+    lyrics.insertInterludes()
+    #expect(PlaybackMenu.lyric(lyrics.synced, at: 0.1) == nil)
+    #expect(PlaybackMenu.lyric(lyrics.synced, at: 2.5) == "Lead")
+    #expect(PlaybackMenu.lyric(lyrics.synced, at: 6) == nil)
+    #expect(PlaybackMenu.lyric(lyrics.synced, at: 12) == nil)
+    #expect(PlaybackMenu.lyric(lyrics.synced, at: 17) == "Next")
+}
+
+@Test @MainActor func menuBarKeepsTransportDisabledWithoutASong() {
+    let menu = NSMenu()
+    PlaybackMenu.shared.menuNeedsUpdate(menu)
+    #expect(menu.items.prefix(3).map(\.isEnabled) == [false, false, false])
+    #expect(menu.items.filter { !$0.isSeparatorItem }.count == 7)
+    PlaybackMenu.shared.menuNeedsUpdate(menu)
+    #expect(menu.items.filter { !$0.isSeparatorItem }.count == 7)
+}

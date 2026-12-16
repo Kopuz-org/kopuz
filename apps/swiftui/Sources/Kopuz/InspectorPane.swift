@@ -479,7 +479,7 @@ extension Kopuz_V1_Lyrics {
     }
 }
 
-private struct LyricsRequest: Equatable {
+struct LyricsRequest: Equatable {
     let key: String
     let epoch: Int
     let local: Bool

@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         if ProcessInfo.processInfo.environment["KOPUZ_BACKGROUND"] != "1" { NSApp.activate() }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            Self.keepForText(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
+            Self.keepForText(event) || PlayerWindow.escape(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
         }
         ScrollActivity.start()
         // All player windows share one subscription, including when the library is closed.
@@ -53,6 +53,8 @@ struct KopuzApp: App {
     var body: some Scene {
         Window("Kopuz", id: "main") {
             ContentView()
+                .background(LibraryWindowReader())
+                .onAppear { PlaybackMenu.shared.configure(openWindow) }
                 .modifier(WindowLayout())
                 .modifier(AppAppearance())
                 .modifier(LinkHandler())
@@ -113,9 +115,11 @@ struct KopuzApp: App {
                     .keyboardShortcut(.palette)
                 Divider()
                 item(.nowPlaying)
-                Button("Mini Player") { openWindow(id: "mini") }
+                Button("Mini Player") { PlayerWindow.toggleMini(openWindow) }
                     .keyboardShortcut("m", modifiers: [.control])
-                Button("Now Playing in Separate Window") { openWindow(id: "presentation") }
+                if NSScreen.screens.count > 1 {
+                    Button("Player on Other Display") { openWindow(id: "presentation") }
+                }
                 Divider()
                 item(.queue)
                 item(.lyrics)

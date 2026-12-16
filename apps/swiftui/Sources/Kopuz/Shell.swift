@@ -220,7 +220,7 @@ final class Shell {
 
     func libraryShortcut(_ event: NSEvent) -> Bool {
         let sections: [Destination] = [.playlists, .library, .albums, .artists]
-        guard let section, let window = event.window, window.identifier?.rawValue == "main", window.attachedSheet == nil,
+        guard let section, let window = event.window, window === PlayerWindow.library, window.attachedSheet == nil,
               window.sheetParent == nil, !fullPlayer, !Palette.shared.isOpen,
               !searching, path.isEmpty, !(window.firstResponder is NSText),
               section == .favorites || sections.contains(section) else { return false }
