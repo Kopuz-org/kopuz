@@ -97,7 +97,7 @@ Rectangle {
                         height: 34
                         AppText {
                             anchors.left: parent.left
-                            anchors.leftMargin: 16
+                            anchors.leftMargin: Theme.navInset
                             anchors.bottom: parent.bottom
                             anchors.bottomMargin: 6
                             text: parent.parent.entryData.heading
@@ -146,7 +146,7 @@ Rectangle {
         signal menu(real x, real y)
 
         readonly property bool stacked: !rail.expanded && !small
-        implicitHeight: !stacked ? (small ? 44 : 52) : rail.iconsOnly ? 44
+        implicitHeight: !stacked ? (small ? 44 : Theme.navRowHeight) : rail.iconsOnly ? 44
             : Math.min(76, (rail.height - 142) / (Nav.visibleDestinations.length + 1))
 
         Column {
@@ -203,8 +203,8 @@ Rectangle {
         RowLayout {
             visible: !item.stacked
             anchors.fill: parent
-            anchors.leftMargin: 16
-            anchors.rightMargin: 16
+            anchors.leftMargin: Theme.navInset
+            anchors.rightMargin: Theme.navInset
             spacing: 12
             Cover {
                 visible: !!item.artwork
@@ -216,7 +216,7 @@ Rectangle {
             Icon {
                 visible: !item.artwork
                 name: item.icon
-                size: item.small ? 20 : 24
+                size: item.small ? 20 : Theme.navIcon
                 color: item.selected ? Theme.m3onSecondaryContainer : Theme.m3onSurfaceVariant
             }
             AppText {

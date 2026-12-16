@@ -1,7 +1,8 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
-Item {
+PaneSlot {
     id: side
     required property string kind
     required property real available
@@ -13,31 +14,25 @@ Item {
     readonly property bool lyrics: kind === "lyrics"
     property bool onLeft: UiPrefs.values.queueSide === "left"
     readonly property string preference: lyrics ? "lyricsWidth" : "queueWidth"
-    readonly property real gutter: Theme.material ? 16 : 6
-    readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + 520 : 360
+    property bool standalone: false
+    readonly property real gutter: standalone ? 0 : Theme.paneGap
+    readonly property real reserve: Nav.paired && Nav.canPair ? (lyrics ? 300 + gutter : otherWidth) + Theme.minimumPageWidth : Theme.minimumPageWidth
     readonly property real limit: Math.max(300, Math.min(lyrics ? 800 : 600, available - reserve - gutter))
     readonly property real desired: drag.pressed ? drag.preview : UiPrefs.values[preference]
-    readonly property real paneWidth: Math.min(limit, desired)
-    Layout.fillHeight: true
-    visible: Nav.paneOpen(kind)
-    Layout.preferredWidth: paneWidth + gutter
-    clip: true
+    readonly property real paneWidth: standalone ? available : Math.min(limit, desired)
+    open: Nav.paneOpen(kind)
+    resizing: drag.pressed || standalone
+    span: paneWidth + gutter
+    Layout.fillWidth: standalone
+    Layout.preferredWidth: standalone ? 0 : extent
 
-    Rectangle {
+    PaneSurface {
         width: side.paneWidth
         anchors.left: side.onLeft ? parent.left : undefined
         anchors.right: side.onLeft ? undefined : parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        anchors.topMargin: Theme.material ? 10 : 0
-        radius: Theme.corner(Theme.material ? 24 : 0)
         objectName: "dockSurface." + side.kind
-        color: Theme.material ? Theme.surface : Theme.surfaceContainerLow
-        border.width: Theme.material ? 0 : 1
-        border.color: Theme.outlineVariant
-        clip: true
-
-        PaneCorners { radius: parent.radius }
         ColumnLayout {
             anchors.fill: parent
             spacing: Theme.spacing.small
@@ -62,6 +57,7 @@ Item {
                     }
                 }
                 IconButton {
+                    size: Theme.toolbarButton
                     icon: "close"
                     tip: Api.t("close")
                     onClicked: Nav.togglePane(side.kind)
@@ -70,7 +66,7 @@ Item {
             Loader {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                active: Nav.paneOpen(side.kind)
+                active: side.visible
                 sourceComponent: side.lyrics ? lyricsPage : side.kind === "panels" ? pluginsPage : queuePage
             }
         }
@@ -82,7 +78,6 @@ Item {
         anchors.left: side.onLeft ? undefined : parent.left
         anchors.right: side.onLeft ? parent.right : undefined
         anchors.top: parent.top
-        anchors.topMargin: 10
         anchors.bottom: parent.bottom
         width: side.gutter
         hoverEnabled: true
@@ -101,7 +96,7 @@ Item {
         onDoubleClicked: UiPrefs.set(side.preference, UiPrefs.defaults[side.preference])
 
         Rectangle {
-            visible: Theme.material
+            visible: !side.standalone && (drag.containsMouse || drag.pressed)
             anchors.centerIn: parent
             width: drag.containsMouse || drag.pressed ? 6 : 4
             height: drag.pressed ? 64 : drag.containsMouse ? 48 : 36

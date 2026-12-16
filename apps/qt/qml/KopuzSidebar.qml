@@ -99,7 +99,7 @@ Rectangle {
         signal menu(real x, real y)
 
         Layout.fillWidth: true
-        implicitHeight: 34
+        implicitHeight: Theme.navRowHeight
 
         Rectangle {
             anchors.fill: parent
@@ -119,13 +119,13 @@ Rectangle {
         }
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 10
+            anchors.leftMargin: Theme.navInset
             anchors.rightMargin: 8
             spacing: 10
             Icon {
                 visible: row.icon.length > 0
                 name: row.icon
-                size: 16
+                size: Theme.navIcon
                 color: row.selected ? Theme.m3onSurface : Theme.m3onSurfaceVariant
             }
             AppText {

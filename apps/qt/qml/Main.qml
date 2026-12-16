@@ -153,6 +153,10 @@ ApplicationWindow {
                 Nav.position = part.slice(4)
                 window.navPinned = true
             }
+            else if (part === "minimum") {
+                window.width = window.minimumWidth
+                window.height = window.minimumHeight
+            }
             else if (part === "nosetup")
                 window.setupSkipped = true
             else if (part === "setup") {
@@ -183,6 +187,8 @@ ApplicationWindow {
                 shot.path = part.slice(5)
             else if (part.startsWith("palette"))
                 Qt.callLater(() => Nav.paletteRequested(part.slice(8)))
+            else if (part === "toggle-library")
+                Qt.callLater(window.toggleLibrary)
             else if (part === "shortcuts")
                 Qt.callLater(() => Nav.shortcutsRequested())
             else if (part === "mini")
@@ -216,7 +222,37 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+B"
         enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
-        onActivated: UiPrefs.set("panel", !UiPrefs.values.panel)
+        onActivated: window.toggleLibrary()
+    }
+    function toggleLibrary() {
+        if (libraryPopup.visible)
+            libraryPopup.close()
+        else if (!contentArea.fitsLibrary)
+            libraryPopup.open()
+        else
+            UiPrefs.set("panel", !UiPrefs.values.panel)
+    }
+    Popup {
+        id: libraryPopup
+        objectName: "libraryPopup"
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 0
+        x: contentArea.rightPanel ? window.width - width - Theme.paneGap : Theme.paneGap
+        y: contentArea.y * window.uiScale + Theme.paneGap
+        width: Math.max(UiPrefs.defaults.panelWidth, UiPrefs.values.panelWidth)
+        height: contentArea.height * window.uiScale - Theme.paneGap * 2
+        background: null
+        contentItem: Loader {
+            active: libraryPopup.visible
+            sourceComponent: PlaylistsPanel {
+                onRight: contentArea.rightPanel
+                floating: true
+                onDismissed: libraryPopup.close()
+                onNavigated: libraryPopup.close()
+            }
+        }
     }
     Shortcut {
         sequence: "Escape"
@@ -357,10 +393,13 @@ ApplicationWindow {
             readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
             readonly property bool hasSidebar: !Theme.material && Nav.position === "left" && !Nav.sidebarHidden
             readonly property bool merged: hasSidebar || (Theme.material && rail.expanded)
-            readonly property bool railRight: merged && playlists.visible ? rightPanel : rtl
+            readonly property real inset: Theme.material ? Theme.paneGap : 0
+            readonly property bool railRight: merged && librarySlot.visible ? rightPanel : rtl
             readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
-            readonly property real room: frame.width - dockSize - 400
-            readonly property real navWidth: playlists.visible && merged ? playlists.desired
+            readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
+            readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (Theme.material ? rail.implicitWidth : 0)) <= room
+            onFitsLibraryChanged: if (fitsLibrary && libraryPopup.visible) libraryPopup.close()
+            readonly property real navWidth: librarySlot.visible && merged ? playlists.desired
                 : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
             rowSpacing: 0
             columnSpacing: 0
@@ -371,7 +410,7 @@ ApplicationWindow {
                 objectName: "navigationRail"
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
-                Layout.fillHeight: !playlists.visible || !contentArea.merged
+                Layout.fillHeight: !librarySlot.visible || !contentArea.merged
                 Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
                 Layout.preferredWidth: contentArea.navWidth
                 visible: Theme.material
@@ -381,44 +420,54 @@ ApplicationWindow {
                 objectName: "navigationSidebar"
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
-                Layout.fillHeight: !playlists.visible
+                Layout.fillHeight: !librarySlot.visible
                 Layout.maximumHeight: Layout.fillHeight ? contentArea.height : contentArea.height * 0.6
                 Layout.preferredWidth: contentArea.navWidth
                 visible: contentArea.hasSidebar
             }
-            PlaylistsPanel {
-                id: playlists
-                objectName: "playlistPanel"
-                merged: contentArea.merged
-                onRight: contentArea.rightPanel
-                visible: UiPrefs.values.panel && (UiPrefs.values.pins || UiPrefs.values.playlists)
-                    && (resizing || desired + (!merged && Theme.material ? rail.implicitWidth : 0) <= contentArea.room)
-                Layout.row: merged ? 1 : 0
-                Layout.column: !merged && onRight === contentArea.rtl ? 1 : onRight ? 2 : 0
-                Layout.fillHeight: true
-                Layout.minimumHeight: 0
+            PaneSlot {
+                id: librarySlot
+                open: UiPrefs.values.panel && (UiPrefs.values.pins || UiPrefs.values.playlists)
+                    && (playlists.resizing || contentArea.fitsLibrary)
+                resizing: playlists.resizing || contentArea.merged
+                span: playlists.desired + (contentArea.merged ? 0 : Theme.paneGap)
+                Layout.row: contentArea.merged ? 1 : 0
+                Layout.column: !contentArea.merged && contentArea.rightPanel === contentArea.rtl ? 1 : contentArea.rightPanel ? 2 : 0
+                Layout.topMargin: contentArea.inset
+                Layout.bottomMargin: contentArea.inset
+
+                PlaylistsPanel {
+                    id: playlists
+                    objectName: "playlistPanel"
+                    merged: contentArea.merged
+                    onRight: contentArea.rightPanel
+                    width: merged ? parent.width : desired
+                    height: parent.height
+                    readonly property real gap: merged ? 0 : Theme.paneGap - contentArea.inset
+                    x: onRight ? gap : parent.width - width - gap
+                }
             }
 
             RowLayout {
                 id: workspace
                 Layout.row: 0
-                Layout.rowSpan: contentArea.merged && playlists.visible ? 2 : 1
-                Layout.column: playlists.visible && !contentArea.merged && contentArea.rightPanel === contentArea.rtl
+                Layout.rowSpan: contentArea.merged && librarySlot.visible ? 2 : 1
+                Layout.column: librarySlot.visible && !contentArea.merged && contentArea.rightPanel === contentArea.rtl
                     ? (contentArea.rtl ? 0 : 2) : 1
-                Layout.leftMargin: Theme.material ? 10 : 0
-                Layout.rightMargin: Theme.material ? 10 : 0
+                Layout.margins: contentArea.inset
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 layoutDirection: (UiPrefs.values.queueSide === "left") !== contentArea.rtl ? Qt.RightToLeft : Qt.LeftToRight
                 spacing: 0
-                Rectangle {
+                readonly property bool compact: width < Theme.minimumPageWidth + 300 + Theme.paneGap
+                PaneSurface {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.topMargin: Theme.material ? 10 : 0
-                    radius: Theme.corner(Theme.material ? 24 : 0)
+                    Layout.minimumWidth: 0
+                    visible: !workspace.compact || !Nav.pane
                     objectName: "pageSurface"
-                    color: Theme.surface
-                    clip: true
 
                     Backdrop { anchors.fill: parent }
 
@@ -432,7 +481,6 @@ ApplicationWindow {
                             GradientStop { position: 1; color: Theme.alpha(Theme.wash, Theme.ambient === "glow" ? 0 : 0.08) }
                         }
                     }
-                    PaneCorners { radius: parent.radius }
 
                     StackView {
                         id: stack
@@ -502,6 +550,7 @@ ApplicationWindow {
                 SidePane {
                     kind: Nav.pane === "panels" ? "panels" : "queue"
                     available: workspace.width
+                    standalone: workspace.compact
                     onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: lyricsSide.width
                 }
@@ -509,6 +558,7 @@ ApplicationWindow {
                     id: lyricsSide
                     kind: "lyrics"
                     available: workspace.width
+                    standalone: workspace.compact
                     onLeft: workspace.layoutDirection === Qt.RightToLeft
                     otherWidth: 0
                 }
