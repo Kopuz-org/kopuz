@@ -139,6 +139,58 @@ struct DownloadButton: View {
     }
 }
 
+struct DownloadQueue: View {
+    let showAll: () -> Void
+    @State private var tracks: [String: Track] = [:]
+    private var batch: DownloadBatch { Downloads.shared.batch }
+
+    var body: some View {
+        ToolbarPopover(title: "Downloads") {
+            Button("Show All", action: showAll)
+        } rows: {
+            if batch.items.isEmpty {
+                PopoverEmpty(title: "No Active Downloads", symbol: "arrow.down.circle")
+            } else {
+                ForEach(batch.items.prefix(20)) { item in
+                    DownloadRow(item: item, track: tracks[item.id])
+                }
+                if batch.items.count > 20 {
+                    Button("Show All Downloads", action: showAll)
+                }
+            }
+        }
+        .task(id: batch.items.prefix(20).map(\.id)) {
+            let keys = batch.items.prefix(20).map(\.id)
+            guard !keys.isEmpty, let api = Daemon.shared.api,
+                  let response = try? await api.getTracksByKeys(.with { $0.keys = keys }),
+                  !Task.isCancelled else { return }
+            tracks = Dictionary(response.items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+}
+
+private struct DownloadRow: View {
+    let item: DownloadBatch.Item
+    let track: Track?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            switch item.state {
+            case .downloading: ProgressView().controlSize(.small)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            default: Image(systemName: "clock").foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track?.title ?? item.id).lineLimit(1)
+                if let track {
+                    Text(track.artist).font(.callout).lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
 /// Downloads from a link or a search, the songs the source keeps offline, and what came before.
 struct DownloadsPage: View {
     private var daemon: Daemon { .shared }
@@ -342,21 +394,7 @@ struct DownloadsPage: View {
             }
             .padding(.horizontal, 28)
             ForEach(batch.items) { item in
-                HStack(spacing: 12) {
-                    switch item.state {
-                    case .downloading: ProgressView().controlSize(.small)
-                    case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    default: Image(systemName: "clock").foregroundStyle(.secondary)
-                    }
-                    let track = activeTracks[item.id]
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track?.title ?? item.id).lineLimit(1)
-                        if let track {
-                            Text(track.artist).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                }
+                DownloadRow(item: item, track: activeTracks[item.id])
                 .padding(.vertical, 6)
                 .padding(.horizontal, 28)
             }

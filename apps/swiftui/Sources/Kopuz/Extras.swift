@@ -239,13 +239,9 @@ struct AudioOutputMenu: View {
             .accessibilityLabel("Audio Output")
             .accessibilityValue(daemon.output?.name ?? "")
             .popover(isPresented: $open, arrowEdge: .bottom) {
-                ViewThatFits(in: .vertical) {
-                    outputList.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { outputList }
-                }
-                .frame(width: 278)
-                .frame(maxHeight: 380)
-                .padding(12)
+                PopoverContent { outputList }
+                .padding(16)
+                .frame(width: 344)
                 .task(id: discovery) { await discover(discovery) }
             }
     }

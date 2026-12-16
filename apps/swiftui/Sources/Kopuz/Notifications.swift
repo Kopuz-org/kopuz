@@ -122,31 +122,30 @@ struct NotificationBell: View {
     var body: some View {
         let unseen = daemon.notices.unseen
         Button("Notifications", systemImage: "bell") { open.toggle() }
-            .statusCount(unseen)
+            .badge(unseen > 99 ? Text("99+") : unseen > 0 ? Text("\(unseen)") : nil)
             .accessibilityValue(Text("\(unseen) unread"))
             .help("Notifications")
             .popover(isPresented: $open) {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("Notifications").font(.headline)
-                        Spacer()
-                        Button("Clear") { daemon.clearNotices() }.disabled(daemon.notices.history.isEmpty)
-                    }.padding()
-                    Divider()
+                ToolbarPopover(title: "Notifications") {
+                    if !daemon.notices.history.isEmpty {
+                        Button("Clear") { daemon.clearNotices() }
+                    }
+                } rows: {
                     if daemon.notices.history.isEmpty {
-                        ContentUnavailableView("No Notifications", systemImage: "bell")
+                        PopoverEmpty(title: "No Notifications", symbol: "bell")
                     } else {
-                        List(daemon.notices.history) { notice in
-                            HStack(alignment: .firstTextBaseline) {
+                        ForEach(daemon.notices.history) { notice in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Image(systemName: notice.symbol).accessibilityHidden(true)
                                 Text(notice.text).textSelection(.enabled)
-                                Spacer()
-                                if notice.repeats > 1 { Text("×\(notice.repeats)").foregroundStyle(.secondary) }
-                            }.padding(.vertical, 4)
+                                Spacer(minLength: 0)
+                                if notice.repeats > 1 {
+                                    Text("×\(notice.repeats)").foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 }
-                .frame(width: 350, height: 360)
                 .onChange(of: unseen, initial: true) { _, _ in
                     if unseen > 0 { daemon.markSeen() }
                 }

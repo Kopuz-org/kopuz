@@ -32,35 +32,83 @@ struct ActivityButtons: View {
     private var daemon: Daemon { .shared }
     private var batch: DownloadBatch { Downloads.shared.batch }
     @State private var open = false
+    @State private var downloads = false
 
     var body: some View {
         let count = daemon.jobs.count
         let pending = batch.pending
         let failed = batch.failed.count
         Button("Activity", systemImage: "waveform.path.ecg") { open.toggle() }
-            .statusCount(count)
+            .badge(count)
             .help("Activity")
             .accessibilityValue(Text("\(count) running"))
             .popover(isPresented: $open) { ActivityList() }
-        Button("Downloads", systemImage: "arrow.down.circle") { Shell.shared.select(.downloads) }
-            .statusCount(pending, failed: failed > 0)
+        Button("Downloads", systemImage: "arrow.down.circle") { downloads.toggle() }
+            .badge(failed > 0 ? Text("!") : pending > 0 ? Text("\(pending)") : nil)
+            .popover(isPresented: $downloads) {
+                DownloadQueue {
+                    downloads = false
+                    Shell.shared.select(.downloads)
+                }
+            }
             .help(pending + failed > 0 ? String(localized: "\(pending) pending, \(failed) failed") : String(localized: "Downloads"))
             .accessibilityValue(Text("\(pending) pending, \(failed) failed"))
         NotificationBell()
     }
 }
 
-extension View {
-    func statusCount(_ count: Int, failed: Bool = false) -> some View {
-        overlay(alignment: .topTrailing) {
-            if failed || count > 0 {
-                Text(failed ? "!" : count > 9 ? "9+" : String(count))
-                    .font(.caption2.weight(.bold)).monospacedDigit()
-                    .padding(.horizontal, 3).frame(minWidth: 14, minHeight: 14)
-                    .foregroundStyle(.white).background(.red, in: .capsule)
-                    .offset(x: -2, y: 1).allowsHitTesting(false).accessibilityHidden(true)
+/// Keep the system popover's material visible behind the entire contents. Only long
+/// collections need a scroll view, including when a message wraps across several lines.
+struct ToolbarPopover<Actions: View, Rows: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder var actions: () -> Actions
+    @ViewBuilder var rows: () -> Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                actions()
+            }
+            .buttonStyle(.bordered)
+            PopoverContent {
+                VStack(alignment: .leading, spacing: 12) { rows() }
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .padding(16)
+        .frame(width: 344)
+    }
+}
+
+struct PopoverEmpty: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: symbol)
+                .labelStyle(.titleAndIcon)
+                .font(.body)
+        }
+        .frame(height: 88)
+    }
+}
+
+struct PopoverContent<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content().fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                content().padding(.trailing, 8)
+            }
+            .playingPaneEdges(fade: 18)
+        }
+        .frame(maxHeight: 320)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -70,50 +118,41 @@ private struct ActivityList: View {
     var body: some View {
         let running = daemon.runningJobs
         let finished = daemon.finishedJobs
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Activity").font(.headline)
-                Spacer()
-                if daemon.capabilities.scanFolders, !running.contains(where: { $0.kind == .scan }) {
-                    Button("Rescan Library", systemImage: "arrow.clockwise") { daemon.startJob(.scan) }
-                }
+        ToolbarPopover(title: "Activity") {
+            if daemon.capabilities.scanFolders, !running.contains(where: { $0.kind == .scan }) {
+                Button("Rescan Library", systemImage: "arrow.clockwise") { daemon.startJob(.scan) }
             }
-            Divider()
+        } rows: {
             if running.isEmpty && finished.isEmpty {
-                ContentUnavailableView("No Activity", systemImage: "waveform.path.ecg")
-                    .frame(height: 110)
+                PopoverEmpty(title: "No Activity", symbol: "waveform.path.ecg")
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(running, id: \.id) { job in
-                            VStack(alignment: .leading, spacing: 4) {
-                                JobProgressView(job: job)
-                                if job.kind == .audioRip {
-                                    Button("Show Details") { RipSession.shared.present(RipSession.shared.keys) }
-                                        .buttonStyle(.link)
-                                }
-                                HStack {
-                                    if job.automatic { Label("Scheduled", systemImage: "clock") }
-                                    if !job.hasMessage { Text(job.phase) }
-                                    Spacer()
-                                    if job.hasTotal { Text("\(job.current) / \(job.total)").monospacedDigit() }
-                                }
-                                .font(.caption).foregroundStyle(.secondary)
-                            }
+                ForEach(running, id: \.id) { job in
+                    VStack(alignment: .leading, spacing: 4) {
+                        JobProgressView(job: job)
+                        if job.kind == .audioRip {
+                            Button("Show Details") { RipSession.shared.present(RipSession.shared.keys) }
+                                .buttonStyle(.link)
                         }
-                        ForEach(finished) { job in
+                        if job.automatic || (!job.hasMessage && !job.phase.isEmpty) || (job.hasTotal && job.hasMessage) {
                             HStack {
-                                Image(systemName: job.stopped ? "stop.circle" : job.success ? "checkmark.circle" : "exclamationmark.triangle")
-                                Text(job.kind.title)
+                                if job.automatic { Label("Scheduled", systemImage: "clock") }
+                                if !job.hasMessage { Text(job.phase) }
                                 Spacer()
-                                Text(job.message).foregroundStyle(.secondary).textSelection(.enabled)
+                                if job.hasTotal && job.hasMessage { Text("\(job.current) / \(job.total)").monospacedDigit() }
                             }
+                            .font(.caption)
                         }
                     }
                 }
-                .frame(maxHeight: 340).fixedSize(horizontal: false, vertical: true)
+                ForEach(finished) { job in
+                    HStack {
+                        Image(systemName: job.stopped ? "stop.circle" : job.success ? "checkmark.circle" : "exclamationmark.triangle")
+                        Text(job.kind.title)
+                        Spacer()
+                        Text(job.message).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
             }
         }
-        .padding(16).frame(width: 370)
     }
 }
