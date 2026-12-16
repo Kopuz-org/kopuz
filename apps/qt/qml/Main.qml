@@ -920,58 +920,7 @@ ApplicationWindow {
 
     Palette { id: commandPalette }
     ShortcutsSheet { id: shortcutsSheet }
-    Dialog {
-        id: password
-        property var source: null
-        title: Api.t("login_to_service", {service: source?.name || ""})
-        onClosed: { user.text = ""; secret.text = ""; source = null }
-        Connections {
-            target: Store
-            function onPasswordRequested(source) {
-                password.source = source
-                password.open()
-            }
-        }
-        property string error
-        onOpened: {
-            error = ""
-            user.text = ""
-            secret.text = ""
-            user.focusInput()
-        }
-        TextInputField {
-            id: user
-            Layout.fillWidth: true
-            placeholder: Api.t("username")
-        }
-        TextInputField {
-            id: secret
-            Layout.fillWidth: true
-            placeholder: Api.t("password")
-            secret: true
-            onAccepted: if (!login.disabled) login.clicked()
-        }
-        AppText {
-            Layout.fillWidth: true
-            visible: password.error.length > 0
-            text: password.error
-            color: Theme.error
-            wrapMode: Text.Wrap
-        }
-        actions: [
-            TextButton { kind: "text"; text: Api.t("cancel"); onClicked: password.close() },
-            TextButton {
-                id: login
-                text: Api.t("login")
-                disabled: !user.text || !secret.text
-                onClicked: Api.call("LoginSource", { serverId: password.source.id, username: user.text, password: secret.text }, () => {
-                    Store.loadSources()
-                    password.close()
-                }, error => password.error = error.message)
-            }
-        ]
-    }
-
+    SourceLogin {}
     UploadDialog { id: uploader }
     DownloadDialog { id: urlDownload }
     PlaylistDetailsDialog { id: playlistDetails }

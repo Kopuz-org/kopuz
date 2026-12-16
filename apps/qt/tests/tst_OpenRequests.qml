@@ -65,7 +65,8 @@ TestCase {
     function test_offer() {
         const links = createTemporaryObject(inbox, test)
         const form = createTemporaryObject(add, test)
-        const offer = links.parse("kopuz://add-source/demo?name=Demo+server&url=local&directories=forbidden&token=ignored&username=one")
+        const offer = links.parse("kopuz://add-source/demo?name=Demo+server&url=local&directories=forbidden&token=ignored&username=one&password=ignore")
+        verify(!offer.fields.has("password"))
         form.services = [{ id: "demo", fields: [
             { key: "url", kind: { tag: "FIELD_KIND_TAG_URL" } },
             { key: "directories", kind: { tag: "FIELD_KIND_TAG_DIRECTORIES" } },

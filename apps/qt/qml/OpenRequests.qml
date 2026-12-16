@@ -55,8 +55,10 @@ QtObject {
                 return { kind, value: path[0] }
             if (kind === "jam" && /^[a-z0-9]{4,16}$/i.test(path[0]))
                 return { kind, value: path[0].toUpperCase() }
-            if (kind === "add-source")
+            if (kind === "add-source") {
+                query.delete("password")
                 return { kind, service: path[0], fields: query }
+            }
         } catch (ignored) {}
         return null
     }

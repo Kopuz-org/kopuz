@@ -11,9 +11,14 @@ SettingsPane {
     property var report: []
     property bool testing: false
 
-    onSourceChanged: {
-        if (source && !Api.sameAnswers(answers, Api.formAnswers(fields)) && !dirty)
-            answers = Api.formAnswers(fields)
+    property string editingSource: ""
+    property var saved: ({})
+    onFieldsChanged: {
+        const next = Api.formAnswers(fields)
+        if (editingSource !== selected || Api.sameAnswers(answers, saved))
+            answers = next
+        editingSource = selected
+        saved = next
     }
     property var quota: null
     function loadQuota() {
@@ -57,9 +62,8 @@ SettingsPane {
         loadQuota()
         loadAccounts()
         report = []
-        answers = source ? Api.formAnswers(fields) : {}
     }
-    readonly property bool dirty: !!source && !Api.sameAnswers(answers, Api.formAnswers(fields))
+    readonly property bool dirty: !!source && !Api.sameAnswers(answers, saved)
 
     function stateTitle(state) {
         switch (state) {
@@ -79,41 +83,6 @@ SettingsPane {
         case "SOURCE_STATE_OFFLINE": return Theme.error
         default: return Theme.outline
         }
-    }
-
-    function signIn() {
-        const kind = source.state === "SOURCE_STATE_AUTH_EXPIRED" && source.reauth !== "SIGN_IN_KIND_UNSPECIFIED" ? source.reauth : source.signIn
-        if (kind === "SIGN_IN_KIND_PASSWORD")
-            Store.passwordRequested(source)
-        else if (kind === "SIGN_IN_KIND_BROWSER")
-            offerSessions(source)
-        else
-            browserSignIn(source.id)
-    }
-
-    function browserSignIn(id) {
-        Store.browserSignIn(id)
-    }
-
-    function offerSessions(source) {
-        const id = source.id
-        Api.call("GetBrowserSessions", { service: source.service ? source.service.id : "" }, reply => {
-            const sessions = reply.sessions || []
-            if (sessions.length === 0) {
-                pane.browserSignIn(id)
-                return
-            }
-            const entries = sessions.map(session => ({
-                label: [session.browser, session.profile].filter(part => !!part).join(" · ") + (session.account ? " (" + session.account + ")" : ""),
-                icon: "person",
-                action: () => Api.call("ImportBrowserSession", { id: id, session: session.id }, () => {
-                    Store.loadSources()
-                    Store.raise(Api.t("signed_in"))
-                })
-            }))
-            entries.push({ divider: true }, { label: qsTr("Sign In in a New Browser Window…"), icon: "open_new", action: () => pane.browserSignIn(id) })
-            Nav.menu(entries, signInButton, 0, signInButton.height + 4)
-        }, () => pane.browserSignIn(id))
     }
 
     function test() {
@@ -291,7 +260,7 @@ SettingsPane {
         SettingRow {
             id: account
             visible: Store.canSignIn(pane.source) || ["SIGN_IN_KIND_BROWSER", "SIGN_IN_KIND_PASSWORD"].includes(pane.source?.reauth)
-            readonly property bool signedIn: !!pane.source && pane.source.authenticated && pane.source.state !== "SOURCE_STATE_AUTH_EXPIRED"
+            readonly property bool signedIn: !!pane.source?.authenticated && pane.source.state !== "SOURCE_STATE_AUTH_EXPIRED"
             title: Api.t("source_account")
             subtitle: signedIn ? Api.t("signed_in") : qsTr("Not signed in")
             TextButton {
@@ -301,11 +270,10 @@ SettingsPane {
                 onClicked: Api.call("ClearCredentials", { id: pane.source.id }, () => Store.loadSources())
             }
             TextButton {
-                id: signInButton
                 visible: !account.signedIn
                 disabled: !!Store.browserSource
                 text: Api.t(Store.browserSource === pane.source?.id ? "waiting_for_browser" : "login")
-                onClicked: pane.signIn()
+                onClicked: Store.signIn(pane.source)
             }
         }
         SettingRow {
@@ -366,7 +334,7 @@ SettingsPane {
         TextButton {
             kind: "text"
             text: qsTr("Revert")
-            onClicked: pane.answers = Api.formAnswers(pane.fields)
+            onClicked: pane.answers = pane.saved
         }
         TextButton {
             text: Api.t("save")

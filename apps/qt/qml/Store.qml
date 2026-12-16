@@ -801,11 +801,29 @@ Item {
     function canSignIn(source) {
         return ["SIGN_IN_KIND_PASSWORD","SIGN_IN_KIND_BROWSER"].includes(loginKind(source))
     }
+    signal profileRequested(var source, var profiles)
+    property int signInRequest: 0
     function signIn(source) {
-        if (loginKind(source) === "SIGN_IN_KIND_PASSWORD")
+        const mine = ++signInRequest
+        const kind = loginKind(source)
+        if (kind === "SIGN_IN_KIND_PASSWORD") {
             passwordRequested(source)
-        else if (loginKind(source) === "SIGN_IN_KIND_BROWSER")
+            return
+        }
+        if (kind !== "SIGN_IN_KIND_BROWSER") return
+        if (!source.service?.id) {
             browserSignIn(source.id)
+            return
+        }
+        Api.call("GetBrowserSessions", {service:source.service.id}, reply => {
+            if (mine !== store.signInRequest) return
+            if (reply.sessions?.length)
+                store.profileRequested(source, reply.sessions)
+            else
+                store.browserSignIn(source.id)
+        }, () => {
+            if (mine === store.signInRequest) store.browserSignIn(source.id)
+        })
     }
     function browserSignIn(id) {
         if (browserSource) return

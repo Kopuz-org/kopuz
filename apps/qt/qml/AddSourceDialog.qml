@@ -42,7 +42,7 @@ Dialog {
         }
         answers = next
         login.text = offer.fields.get("username") || ""
-        password.text = offer.fields.get("password") || ""
+        password.text = ""
     }
     onClosed: {
         ++revision
@@ -216,16 +216,22 @@ Dialog {
                 Store.loadSources()
                 if (!Store.activeSource && !dialog.offered)
                     Store.selectSource(source.id)
+                else if (reply.signIn === "SIGN_IN_KIND_BROWSER" || reply.signIn === "SIGN_IN_KIND_PASSWORD")
+                    Store.signIn(Object.assign({}, source, {signIn: reply.signIn}))
                 dialog.added(source.id)
                 dialog.close()
             }
-            if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text && password.text) {
-                Api.call("LoginSource", { serverId: source.id, username: login.text, password: password.text }, done, failure => {
+            if (dialog.offered && reply.signIn === "SIGN_IN_KIND_PASSWORD" && login.text.trim() && password.text) {
+                Api.call("LoginSource", {serverId:source.id, username:login.text.trim(), password:password.text}, () => {
+                    Store.loadSources()
+                    dialog.busy = false
+                    dialog.added(source.id)
+                    dialog.close()
+                }, failure => {
                     Store.raise(failure.message, "NOTICE_LEVEL_ERROR")
                     done()
                 })
             } else {
-                if (reply.signIn === "SIGN_IN_KIND_BROWSER") Store.browserSignIn(source.id)
                 done()
             }
         }, failure => {
