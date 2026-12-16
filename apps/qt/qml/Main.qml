@@ -175,6 +175,10 @@ ApplicationWindow {
                 window.opening = part
             else if (part.startsWith("genre:"))
                 Qt.callLater(() => Nav.open("GenrePage", { genre: part.slice(6) }))
+            else if (part.startsWith("catalog:")) {
+                const [, kind, ...id] = part.split(":")
+                Qt.callLater(() => Nav.open("CatalogPage", { kind: "CATALOG_ITEM_" + kind.toUpperCase(), itemId: id.join(":") }))
+            }
             else if (part.startsWith("playlist:"))
                 Qt.callLater(() => Nav.open("PlaylistPage", { playlistId: part.slice(9) }))
             else if (part.startsWith("search:")) {

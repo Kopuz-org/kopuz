@@ -8,69 +8,170 @@ ScrollPage {
     property string itemId
     property string title
     property var detail: null
-    property var tracks: []
-    property var shelves: []
-    property string continuation: ""
+    readonly property var tracks: detail?.tracks || []
+    readonly property var shelves: detail?.shelves || []
+    readonly property string heading: Store.marks["details:" + itemId]?.name || detail?.title || title
+    readonly property string description: Store.marks["details:" + itemId]?.description ?? detail?.description ?? ""
+    readonly property string shownKind: detail?.kind || kind
+    readonly property bool artist: shownKind === "CATALOG_ITEM_ARTIST"
+    readonly property bool playlist: shownKind === "CATALOG_ITEM_PLAYLIST"
+    readonly property bool catalog: ["CATALOG_ITEM_PAGE", "CATALOG_ITEM_MOOD"].includes(kind)
+    readonly property bool titleOnly: catalog && !["CATALOG_HEADER_ARTIST", "CATALOG_HEADER_DETAIL"].includes(detail?.header)
+    readonly property var songs: tracks.length || !artist ? tracks
+        : (shelves.find(shelf => shelf.items?.some(item => item.track))?.items || []).filter(item => item.track).map(item => item.track)
+    property var picked: null
+    readonly property string showing: picked || itemId
+    property int serial: 0
     property bool loading: false
+    property string failure: ""
+    property bool signIn: false
+    property int paging: -2
+    property int stalled: -2
+    readonly property bool empty: !tracks.length && !shelves.some(shelf => shelf.items?.length)
+    readonly property var playContext: !detail ? null
+        : shownKind === "CATALOG_ITEM_ALBUM" ? { album: { id: detail.playbackId || itemId } }
+        : playlist ? { playlist: { id: detail.playbackId || itemId } }
+        : null
 
-    Component.onCompleted: load("")
+    Component.onCompleted: load()
+    Connections {
+        target: CatalogCache
+        function onSourceChanged() {
+            page.detail = null
+            page.picked = null
+            Qt.callLater(page.load)
+        }
+    }
 
-    function load(after) {
-        if (loading)
-            return
+    function load(refresh = false) {
+        const mine = ++serial
         loading = true
-        const request = { kind: kind, id: itemId }
-        if (after)
-            request.continuation = after
-        Api.call("GetCatalogDetail", request, reply => {
-            page.loading = false
-            if (after && after !== page.continuation)
+        failure = ""
+        signIn = false
+        paging = stalled = -2
+        const id = showing
+        function ask(type) {
+            CatalogCache.get(type, id, (reply, stale) => {
+                if (!page || mine !== page.serial)
+                    return
+                page.detail = Object.assign({ kind: type, id }, reply)
+                page.loading = !!stale
+            }, error => {
+                if (!page || mine !== page.serial)
+                    return
+                if (type === "CATALOG_ITEM_PLAYLIST") {
+                    ask("CATALOG_ITEM_ALBUM")
+                    return
+                }
+                page.loading = false
+                page.failure = error.message || Api.t("library_read_failed")
+                page.signIn = error.code === 16 || error.code === 9
+            }, refresh, true)
+        }
+        ask(picked ? "CATALOG_ITEM_PAGE" : kind)
+    }
+
+    function selected(chip) { return picked === null ? !!chip.selected : picked === chip.id }
+
+    function pick(chip) {
+        picked = selected(chip) ? "" : chip.id
+        load()
+    }
+
+    function more(index) {
+        if (loading || paging !== -2 || !detail || failure)
+            return
+        const token = index < 0 ? detail.continuation : shelves[index]?.continuation
+        if (!token)
+            return
+        const mine = serial
+        paging = index
+        stalled = -2
+        Api.call("GetCatalogDetail", { kind: shownKind, id: showing, continuation: token }, reply => {
+            if (!page || mine !== page.serial)
                 return
-            if (!after)
-                page.detail = reply
-            page.tracks = after ? page.tracks.concat(reply.tracks || []) : reply.tracks || []
-            page.shelves = after ? page.shelves.concat(reply.shelves || []) : reply.shelves || []
-            page.continuation = reply.continuation || ""
-        }, error => {
-            page.loading = false
-            Store.raise(error.message, "NOTICE_LEVEL_ERROR")
+            const next = Object.assign({}, page.detail)
+            if (index < 0) {
+                next.tracks = page.tracks.concat(reply.tracks || [])
+                next.shelves = page.shelves.concat(reply.shelves || [])
+                next.continuation = reply.continuation === token ? "" : reply.continuation
+            } else {
+                const addition = reply.shelves?.[0]
+                const prior = page.shelves[index]
+                next.shelves = page.shelves.slice()
+                next.shelves[index] = Object.assign({}, prior, {
+                    items: (prior.items || []).concat(addition?.items || []),
+                    continuation: addition?.continuation === token ? "" : addition?.continuation
+                })
+            }
+            page.detail = next
+            CatalogCache.update(page.shownKind, page.showing, next)
+            page.paging = -2
+        }, () => {
+            if (page && mine === page.serial) {
+                page.stalled = index
+                page.paging = -2
+            }
         })
     }
 
     onContentYChanged: {
-        if (continuation && !loading && contentY + height > contentHeight - 600)
-            load(continuation)
+        if (contentY > 0 && contentY + height > contentHeight - UiPrefs.tileWidth * 2 && stalled === -2)
+            more(detail?.continuation ? -1 : shelves.length - 1)
     }
 
-    readonly property var playContext: !detail ? null
-        : kind === "CATALOG_ITEM_ALBUM" ? { album: { id: detail.playbackId || itemId } }
-        : kind === "CATALOG_ITEM_PLAYLIST" ? { playlist: { id: detail.playbackId || itemId } }
-        : null
+    function play(shuffled = false) {
+        if (catalog && detail.playbackId)
+            Store.playCatalog({ kind: "CATALOG_ITEM_PLAYLIST", id: detail.playbackId })
+        else if (playContext)
+            Store.play(playContext, null, shuffled)
+        else if (songs.length)
+            Store.playTracks(songs, 0, shuffled)
+    }
+
+    LoadingHero { visible: page.loading && !page.detail; round: page.artist }
+
+    AppText {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.spacing.extraLarge + (Theme.material && !Store.materialTopBar && Nav.depth > 1 ? Theme.spacing.extraLarge * 2 : 0)
+        Layout.topMargin: Theme.spacing.extraLarge
+        visible: page.titleOnly && !!text
+        text: page.heading
+        color: Theme.m3onSurface
+        font.pixelSize: Theme.font.title
+        font.weight: Font.Bold
+        elide: Text.ElideRight
+    }
 
     Hero {
+        id: hero
+        visible: !!page.detail && !page.titleOnly
+        enabled: !page.loading && !page.failure
+        opacity: enabled ? 1 : 0.5
+        openSubtitle: page.detail?.artistKey ? () => Nav.openArtist(page.detail.artistKey, page.detail.subtitle) : null
         artwork: page.detail ? page.detail.artwork || null : null
-        round: page.kind === "CATALOG_ITEM_ARTIST"
-        icon: page.kind === "CATALOG_ITEM_ARTIST" ? "person" : page.kind === "CATALOG_ITEM_PLAYLIST" ? "playlist" : "album"
-        kicker: page.kind === "CATALOG_ITEM_ARTIST" ? Api.t("artist") : page.kind === "CATALOG_ITEM_PLAYLIST" ? Api.t("pinned_playlist") : page.kind === "CATALOG_ITEM_ALBUM" ? Api.t("album") : ""
-        title: page.detail ? page.detail.title : page.title
+        round: page.artist || page.detail?.header === "CATALOG_HEADER_ARTIST"
+        icon: page.kind === "CATALOG_ITEM_ARTIST" ? "person" : page.playlist ? "playlist" : "album"
+        kicker: page.kind === "CATALOG_ITEM_ARTIST" ? Api.t("artist") : page.playlist ? Api.t("pinned_playlist") : page.shownKind === "CATALOG_ITEM_ALBUM" ? Api.t("album") : ""
+        title: page.heading
         subtitle: page.detail ? page.detail.subtitle || page.detail.owner || "" : ""
         detail: page.detail ? [page.detail.year || "", page.detail.monthlyListeners || "", page.detail.plays || ""].filter(part => !!part).join("  ·  ") : ""
 
         TextButton {
-            visible: page.tracks.length > 0
+            visible: page.songs.length > 0 || (page.catalog && !!page.detail?.playbackId)
             text: Api.t("play")
             icon: "play"
-            onClicked: page.playContext ? Store.play(page.playContext) : Store.playTracks(page.tracks, 0)
+            onClicked: page.play()
         }
         TextButton {
-            visible: page.tracks.length > 0
+            visible: page.songs.length > 0 && !page.detail?.shuffleRadio && !page.catalog
             text: Api.t("shuffle")
             icon: "shuffle"
             kind: "tonal"
-            onClicked: page.playContext ? Store.play(page.playContext, null, true) : Store.playTracks(page.tracks, 0, true)
+            onClicked: page.play(true)
         }
         TextButton {
-            visible: !!(page.detail && page.detail.shuffleRadio) && page.tracks.length === 0
+            visible: !!(page.detail && page.detail.shuffleRadio)
             text: Api.t("shuffle")
             icon: "shuffle"
             onClicked: Store.play({ playlistRadio: { id: page.detail.shuffleRadio } })
@@ -84,7 +185,7 @@ ScrollPage {
         }
         TextButton {
             readonly property var refs: page.detail ? Store.marked(page.detail.actions || {}) : ({})
-            visible: !!Store.capabilities.save && !!refs.saveRef
+            visible: !!Store.capabilities.save && !!refs.saveRef && !page.playlist
             text: refs.saved ? Api.t("setting_saved") : Api.t("save")
             icon: refs.saved ? "check" : "add"
             kind: "outlined"
@@ -106,7 +207,8 @@ ScrollPage {
             readonly property var entries: {
                 if (!page.detail)
                     return []
-                const list = Nav.catalogEntries(page.detail.actions).filter(entry => entry.icon !== "check" && entry.icon !== "add" && entry.icon !== "person")
+                const list = Nav.catalogEntries(page.detail.actions).filter(entry => entry.icon !== "person"
+                    && (page.playlist ? entry.icon !== "check" : !["add", "check"].includes(entry.icon)))
                 if (page.detail.artistKey)
                     list.push({ label: qsTr("Go to Artist"), icon: "person", action: () => Nav.openArtist(page.detail.artistKey, page.detail.subtitle) })
                 if (page.tracks.length > 0 && Store.canEditPlaylists)
@@ -115,6 +217,8 @@ ScrollPage {
                     list.push({ label: Api.t("downloader_download"), icon: "download", action: () => Nav.download(page.tracks) })
                 if (page.detail.webUrl)
                     list.push({ divider: true }, { label: qsTr("Copy Link"), icon: "link", action: () => Nav.copy(page.detail.webUrl, qsTr("Copied")) })
+                if (page.playlist)
+                    list.push(...Nav.catalogPlaylistMenu(page.detail))
                 return list
             }
             onClicked: Nav.menu(entries, more, 0, more.height + 4)
@@ -125,8 +229,8 @@ ScrollPage {
         Layout.fillWidth: true
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !!(page.detail && page.detail.description)
-        text: page.detail && page.detail.description || ""
+        visible: !page.artist && !!page.description
+        text: page.description
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.normal
         wrapMode: Text.Wrap
@@ -134,20 +238,111 @@ ScrollPage {
         elide: Text.ElideRight
     }
 
+    Flow {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.spacing.extraLarge
+        Layout.rightMargin: Theme.spacing.extraLarge
+        visible: chips.count > 0
+        spacing: Theme.spacing.small
+        Repeater {
+            id: chips
+            model: page.detail?.chips || []
+            delegate: Chip {
+                required property var modelData
+                text: modelData.label
+                selected: page.selected(modelData)
+                onClicked: page.pick(modelData)
+            }
+        }
+    }
+
+    EmptyState {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: Theme.spacing.extraLarge
+        visible: !page.loading && (!!page.failure || page.empty)
+        title: page.failure || Api.t("catalog_page_empty")
+        icon: "explore"
+        error: !!page.failure
+        actionLabel: page.failure ? Api.t(page.signIn ? "library_sign_in" : "update_retry") : ""
+        onAction: {
+            if (page.signIn) {
+                Nav.settings = "sources"
+                Nav.go("settings")
+            } else {
+                page.load(true)
+            }
+        }
+    }
+
     TrackColumn {
         visible: page.tracks.length > 0
         tracks: page.tracks
+        selectable: false
+        enabled: !page.loading && !page.failure
+        opacity: enabled ? 1 : 0.5
         context: page.playContext
-        numbered: page.kind === "CATALOG_ITEM_ALBUM"
-        showsAlbum: page.kind !== "CATALOG_ITEM_ALBUM"
+        numbered: page.shownKind === "CATALOG_ITEM_ALBUM"
+        showsAlbum: !numbered
     }
 
     CatalogShelves {
         model: page.shelves
+        enabled: !page.loading && !page.failure
+        opacity: enabled ? 1 : 0.5
+        artistName: page.artist ? page.heading : ""
+        pageable: true
+        paging: page.paging
+        stalled: page.stalled
+        onTopUp: index => page.more(index)
     }
 
-    Loading {
+    TextButton {
         Layout.alignment: Qt.AlignHCenter
-        visible: page.loading
+        visible: !!page.detail?.continuation && !page.loading && page.paging < 0
+        text: page.stalled === -1 ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
+            : Api.t(page.paging === -1 ? "discover_more_loading" : "discover_show_more")
+        disabled: page.paging !== -2
+        kind: "text"
+        onClicked: page.more(-1)
+    }
+
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.leftMargin: Theme.spacing.extraLarge
+        Layout.rightMargin: Theme.spacing.extraLarge
+        implicitHeight: about.implicitHeight + Theme.spacing.large * 2
+        visible: page.artist && !!page.description
+        color: Theme.surfaceContainer
+        radius: Theme.rounding.large
+        ColumnLayout {
+            id: about
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.large
+            spacing: Theme.spacing.small
+            AppText { text: Api.t("artist_about"); color: Theme.m3onSurface; font.weight: Font.Bold }
+            AppText { Layout.fillWidth: true; text: page.description; color: Theme.m3onSurfaceVariant; wrapMode: Text.Wrap }
+        }
+    }
+
+    Rectangle {
+        parent: page
+        width: page.width
+        height: Theme.spacing.large * 3
+        color: Theme.surfaceContainer
+        visible: page.artist && page.contentY > hero.y + hero.height
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: Theme.spacing.small
+            spacing: Theme.spacing.normal
+            Cover {
+                Layout.preferredHeight: parent.height
+                Layout.preferredWidth: parent.height
+                artwork: page.detail?.artwork || null
+                icon: "person"
+                radius: width / 2
+            }
+            AppText { Layout.fillWidth: true; text: page.heading; color: Theme.m3onSurface; elide: Text.ElideRight }
+            IconButton { visible: page.songs.length > 0; icon: "play"; tip: Api.t("play"); onClicked: page.play() }
+        }
     }
 }

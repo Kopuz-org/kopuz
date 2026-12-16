@@ -7,6 +7,12 @@ ColumnLayout {
     property bool searching: false
     property bool filtered: false
     signal showFilter(string value)
+    property string artistName
+    property bool pageable: false
+    property int paging: -2
+    property int stalled: -2
+    signal topUp(int index)
+    onModelChanged: Store.noteSongs(model || [])
     Layout.fillWidth: true
     spacing: Theme.spacing.extraLarge
 
@@ -27,7 +33,9 @@ ColumnLayout {
         delegate: ColumnLayout {
             id: section
             required property var modelData
-            readonly property var items: modelData.items || []
+            required property int index
+            readonly property var items: (modelData.items || []).filter(item =>
+                !item.actions?.historyToken || !Store.removedHistory.has(item.actions.historyToken))
             readonly property string layout: modelData.layout || "SHELF_LAYOUT_CAROUSEL"
             readonly property bool songs: layout === "SHELF_LAYOUT_LIST" && items.every(item => !!item.track)
             readonly property bool picks: layout === "SHELF_LAYOUT_TRACK_GRID"
@@ -63,12 +71,13 @@ ColumnLayout {
 
             Shelf {
                 id: carousel
+                objectName: "catalogCarousel"
                 Layout.fillWidth: true
                 visible: section.horizontal
                 title: section.modelData.title || ""
                 strapline: section.modelData.strapline || ""
                 more: section.more
-                tileWidth: section.picks ? Math.min(width * 0.85, Theme.font.normal * 26) : UiPrefs.tileWidth
+                tileWidth: section.picks ? Math.min(shelves.width * 0.85, Theme.font.normal * 26) : UiPrefs.tileWidth
                 rowHeight: section.picks ? Theme.spacing.extraLarge * 10 : tileWidth + Theme.spacing.extraLarge * 2
                 model: visible ? (section.picks ? Math.ceil(section.items.length / 4) : section.items) : []
                 delegate: section.picks ? picksColumn : card
@@ -98,13 +107,20 @@ ColumnLayout {
                 visible: section.songs
                 selectable: false
                 catalogItems: visible ? section.items : []
-                tracks: catalogItems.map(item => item.track)
+                tracks: catalogItems.map(item => {
+                    const track = item.track
+                    if (!shelves.artistName)
+                        return track
+                    const others = (track.credits || []).filter(credit => credit.name !== shelves.artistName)
+                    return track.artist === shelves.artistName || others.length < (track.credits || []).length
+                        ? Object.assign({}, track, { artist: others.map(credit => credit.name).join(", ") }) : track
+                })
                 actions: catalogItems.map(item => item.actions || null)
                 searchRadio: shelves.searching && !!Store.capabilities.searchRadio
             }
 
             Flow {
-                id: grid
+                id: tileGrid
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.spacing.extraLarge
                 Layout.rightMargin: Theme.spacing.extraLarge
@@ -112,7 +128,7 @@ ColumnLayout {
                 spacing: Theme.spacing.normal
                 readonly property int columns: Math.max(1, Math.floor((width + spacing) / (UiPrefs.tileWidth + spacing)))
                 Repeater {
-                    model: grid.visible ? section.items : []
+                    model: tileGrid.visible ? section.items : []
                     delegate: section.buttons ? mood : tile
                 }
                 Component {
@@ -134,7 +150,7 @@ ColumnLayout {
                 Component {
                     id: tile
                     CatalogTile {
-                        width: Math.floor((grid.width + grid.spacing) / grid.columns - grid.spacing)
+                        width: Math.floor((tileGrid.width + tileGrid.spacing) / tileGrid.columns - tileGrid.spacing)
                         searching: shelves.searching
                     }
                 }
@@ -167,6 +183,16 @@ ColumnLayout {
                         }
                     }
                 }
+            }
+
+            TextButton {
+                Layout.alignment: Qt.AlignHCenter
+                visible: shelves.pageable && !!section.modelData.continuation
+                kind: "text"
+                disabled: shelves.paging !== -2
+                text: shelves.stalled === section.index ? Api.t("discover_more_failed") + " · " + Api.t("update_retry")
+                    : Api.t(shelves.paging === section.index ? "discover_more_loading" : "discover_show_more")
+                onClicked: shelves.topUp(section.index)
             }
         }
     }

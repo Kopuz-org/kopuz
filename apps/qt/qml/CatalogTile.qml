@@ -17,6 +17,11 @@ Tile {
         : !!modelData.id && (Store.catalogPlaying === modelData.id
             || (album && Store.queueContext.album?.id === modelData.id)
             || (playlist && Store.queueContext.playlist?.id === modelData.id))
+    Timer {
+        interval: 250
+        running: tile.hovered && (tile.album || tile.playlist) && !!tile.modelData.id
+        onTriggered: CatalogCache.get(tile.modelData.kind, tile.modelData.id)
+    }
     onOpen: {
         if (modelData.track)
             playOrPause()

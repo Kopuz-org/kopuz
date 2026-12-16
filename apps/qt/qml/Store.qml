@@ -312,6 +312,9 @@ Item {
             const next = {}
             for (const key of reply.refs || [])
                 next[key] = true
+            for (const key of songActions.keys())
+                if (!!next[key] !== !!favorites[key])
+                    syncHeart(key, !!next[key])
             favorites = next
         }, () => {})
     }
@@ -401,7 +404,7 @@ Item {
         else
             delete next[key]
         favorites = next
-        Api.call("SetFavorite", { key: key, favorite: favorite }, null, () => loadFavorites())
+        Api.call("SetFavorite", { key, favorite }, () => syncHeart(key, favorite), () => loadFavorites())
     }
 
     property string catalogPending: ""
@@ -426,7 +429,7 @@ Item {
                 cursors.add(cursor)
                 request.continuation = cursor
             }
-            Api.call("GetCatalogDetail", request, reply => {
+            const ready = reply => {
                 if (mine !== catalogSerial)
                     return
                 const first = !seen.size
@@ -456,7 +459,11 @@ Item {
                     next()
                 else
                     Api.call("SetQueue", { mode: first ? "QUEUE_MODE_REPLACE" : "QUEUE_MODE_APPEND", context: { tracks: { keys } } }, next, fail)
-            }, fail)
+            }
+            if (cursor)
+                Api.call("GetCatalogDetail", request, ready, fail)
+            else
+                CatalogCache.get(item.kind, item.id, ready, fail)
         }
         load("")
     }
@@ -660,6 +667,33 @@ Item {
     }
 
     property var marks: ({})
+    readonly property string sourceId: activeSource?.id || ""
+    property var songActions: new Map()
+    property var removedHistory: new Set()
+    onSourceIdChanged: {
+        marks = {}
+        songActions = new Map()
+        removedHistory = new Set()
+        ++catalogSerial
+        catalogPending = ""
+        catalogPlaying = ""
+    }
+
+    function noteSongs(shelves) {
+        for (const shelf of shelves)
+            for (const item of shelf.items || [])
+                if (item.track?.key && item.actions?.rateRef)
+                    songActions.set(item.track.key, item.actions)
+    }
+
+    function syncHeart(key, favorite) {
+        const actions = songActions.get(key)
+        if (!actions)
+            return
+        const liked = marked(actions).rating === "RATING_LIKE"
+        if (favorite !== liked)
+            mark("r:" + actions.rateRef, favorite ? "RATING_LIKE" : "RATING_NONE")
+    }
 
     function marked(actions) {
         const result = Object.assign({}, actions)
@@ -682,26 +716,40 @@ Item {
     }
 
     function rateItem(ref, rating) {
-        mark("r:" + ref, rating)
-        Api.call("Rate", { itemRef: ref, rating: rating }, null, error => {
-            mark("r:" + ref, undefined)
-            raise(error.message, "NOTICE_LEVEL_ERROR")
+        const source = sourceId
+        Api.call("Rate", { itemRef: ref, rating }, () => {
+            if (source !== sourceId)
+                return
+            mark("r:" + ref, rating)
+            loadFavorites()
         })
     }
 
     function saveItem(ref, saved) {
-        mark("s:" + ref, saved)
-        Api.call("Save", { itemRef: ref, saved: saved }, () => raise(saved ? qsTr("Saved to your library") : qsTr("Removed from your library")), error => {
-            mark("s:" + ref, undefined)
-            raise(error.message, "NOTICE_LEVEL_ERROR")
+        const source = sourceId
+        Api.call("Save", { itemRef: ref, saved }, () => {
+            if (source !== sourceId)
+                return
+            mark("s:" + ref, saved)
+            raise(Api.t(saved ? "setting_saved" : "catalog_unsave"))
         })
     }
 
     function followArtist(ref, follow) {
-        mark("f:" + ref, follow)
-        Api.call("Follow", { artistRef: ref, follow: follow }, null, error => {
-            mark("f:" + ref, undefined)
-            raise(error.message, "NOTICE_LEVEL_ERROR")
+        const source = sourceId
+        Api.call("Follow", { artistRef: ref, follow }, () => {
+            if (source === sourceId)
+                mark("f:" + ref, follow)
+        })
+    }
+
+    function removeHistory(token) {
+        const source = sourceId
+        Api.call("RemoveFromHistory", { token }, () => {
+            if (source !== sourceId)
+                return
+            removedHistory = new Set([...removedHistory, token])
+            bump(["TABLE_RECENTS"])
         })
     }
 

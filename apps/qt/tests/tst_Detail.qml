@@ -102,6 +102,7 @@ TestCase {
     }
 
     function test_playlist_data() { return test_album_data() }
+    SignalSpy { id: confirmation; target: Nav; signalName: "promptRequested" }
     function test_playlist(data) {
         Theme.forced = data.tag
         const page = createTemporaryObject(playlist, test)
@@ -116,7 +117,11 @@ TestCase {
         compare(Api.waiting.pop().request.jumpPhysical.index, 2)
         Nav.open("PlaylistPage", { playlistId: "mix" })
         Nav.depth = 2
-        Nav.deletePlaylist("mix")
+        const before = Api.waiting.length
+        Nav.confirmPlaylistRemoval({ id: "mix", name: "Mix" })
+        compare(Api.waiting.length, before)
+        confirmation.signalArguments.pop()[0].done()
+        compare(Api.waiting[before].name, "DeletePlaylist")
         Api.waiting.pop().done({})
         compare(Nav.trail.length, 0)
         compare(Nav.ahead.length, 0)

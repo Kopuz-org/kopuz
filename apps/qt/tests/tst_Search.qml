@@ -119,6 +119,7 @@ TestCase {
         compare(last("SetQueue").request.context.tracks.keys, ["second"])
         last("SetQueue").done({})
         compare(Api.waiting.filter(item => item.name === "GetCatalogDetail").length, 2)
+        CatalogCache.clear()
         Store.playCatalog(album)
         const late = last("GetCatalogDetail")
         Store.playTracks([song], 0)

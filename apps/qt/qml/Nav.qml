@@ -335,7 +335,7 @@ QtObject {
                 input: true,
                 done: name => Api.call("RenamePlaylist", { id: playlist.id, name: name })
             }) })
-            entries.push({ label: Api.t("delete_playlist"), icon: "delete", destructive: true, action: () => nav.deletePlaylist(playlist.id) })
+            entries.push({ label: Api.t("delete_playlist"), icon: "delete", destructive: true, action: () => nav.confirmPlaylistRemoval(playlist) })
         }
         return entries
     }
@@ -366,10 +366,7 @@ QtObject {
         if (caps.follow && refs.followRef)
             entries.push({ label: refs.followed ? Api.t("catalog_unfollow") : Api.t("catalog_follow"), icon: "person", action: () => Store.followArtist(refs.followRef, !refs.followed) })
         if (caps.removeFromHistory && refs.historyToken)
-            entries.push({ label: qsTr("Remove from History"), icon: "history", action: () => Api.call("RemoveFromHistory", { token: refs.historyToken }, () => {
-                Store.raise(qsTr("Removed from history"))
-                Store.bump(["TABLE_RECENTS"])
-            }) })
+            entries.push({ label: qsTr("Remove from History"), icon: "history", action: () => Store.removeHistory(refs.historyToken) })
         return entries
     }
 
@@ -580,13 +577,54 @@ QtObject {
         return Store.playlistFolders.find(folder => (folder.playlistIds || []).indexOf(playlistId) >= 0) || null
     }
 
-    function deletePlaylist(id, folder = false) {
-        Api.call(folder ? "DeletePlaylistFolder" : "DeletePlaylist", { id }, () => {
-            const current = trail[trail.length - 1]
-            if (current && current.page === (folder ? "PlaylistFolderPage" : "PlaylistPage")
-                    && current.properties[folder ? "folderId" : "playlistId"] === id) {
-                back()
-                ahead = []
+    function catalogPlaylistMenu(detail) {
+        const entries = []
+        const id = detail.id
+        const owned = !!detail.privacy
+        const refs = Store.marked(detail.actions || {})
+        if (Store.capabilities.playlistDetails && owned)
+            entries.push({ label: Api.t("playlist_edit_details"), icon: "edit", action: () => {
+                const saved = Store.marks["details:" + id] || {}
+                nav.detailsRequested(Object.assign({ id, name: detail.title, description: detail.description,
+                    privacy: detail.privacy, catalog: true }, saved))
+            } })
+        if (Store.canEditPlaylists && (owned || (refs.saveRef && refs.saved !== false))) {
+            entries.push({ label: Api.t(owned ? "delete_playlist" : "catalog_unsave"), icon: "delete", destructive: true,
+                action: () => nav.confirmPlaylistRemoval({ id, name: detail.title }, false, owned ? "" : refs.saveRef, true) })
+        }
+        return entries
+    }
+
+    function confirmPlaylistRemoval(item, folder = false, unsave = "", catalog = false) {
+        const source = Store.activeSource
+        const service = Api.text(source?.service?.name) || source?.name || ""
+        const args = { name: item.name, service }
+        const body = folder ? "folder_delete_body" : unsave ? "playlist_unsave_body"
+            : catalog || !Store.capabilities.folders ? "playlist_delete_body" : "playlist_delete_local_body"
+        prompt({
+            title: Api.t(folder ? "delete_folder" : unsave ? "playlist_unsave_title" : "playlist_delete_title"),
+            icon: "delete", text: Api.t(body, args), destructive: true,
+            confirm: Api.t(unsave ? "catalog_unsave" : "delete"),
+            done: () => {
+                if (Store.activeSource?.id !== source?.id)
+                    return
+                const method = unsave ? "Save" : folder ? "DeletePlaylistFolder" : "DeletePlaylist"
+                Api.call(method, unsave ? { itemRef: unsave, saved: false } : { id: item.id }, () => {
+                    if (Store.activeSource?.id !== source?.id)
+                        return
+                    if (unsave)
+                        Store.mark("s:" + unsave, false)
+                    const current = nav.trail[nav.trail.length - 1]
+                    const properties = current?.properties
+                    if ((catalog && properties?.kind === "CATALOG_ITEM_PLAYLIST" && properties.itemId === item.id)
+                            || (!catalog && properties?.[folder ? "folderId" : "playlistId"] === item.id)) {
+                        nav.back()
+                        nav.ahead = []
+                    }
+                    if (catalog)
+                        CatalogCache.pages.delete(CatalogCache.key("CATALOG_ITEM_PLAYLIST", item.id))
+                    Store.loadPlaylists()
+                })
             }
         })
     }
@@ -599,7 +637,7 @@ QtObject {
                 title: qsTr("Rename folder"), icon: "edit", value: folder.name, placeholder: Api.t("source_name"), confirm: qsTr("Rename"), input: true,
                 done: name => Api.call("RenamePlaylistFolder", { id: folder.id, name: name })
             }) },
-            { label: Api.t("delete_folder"), icon: "delete", destructive: true, action: () => nav.deletePlaylist(folder.id, true) }
+            { label: Api.t("delete_folder"), icon: "delete", destructive: true, action: () => nav.confirmPlaylistRemoval(folder, true) }
         ]
     }
 

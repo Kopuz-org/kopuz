@@ -12,6 +12,7 @@ Dialog {
     property string error: ""
 
     function start(item) {
+        item = Object.assign({}, item, Store.marks["details:" + item.id] || {})
         playlist = item
         name.text = item.name || ""
         description.text = item.description || ""
@@ -26,7 +27,11 @@ Dialog {
         if (!playlist || !title)
             return
         sending = true
-        Api.call("RenamePlaylist", { id: playlist.id, name: title, description: description.text.trim(), privacy: privacy }, () => {
+        const edit = { id: playlist.id, name: title, description: description.text.trim(), privacy }
+        const source = Store.sourceId
+        Api.call("RenamePlaylist", edit, () => {
+            if (source === Store.sourceId)
+                Store.mark("details:" + edit.id, edit)
             dialog.sending = false
             Store.reload()
             dialog.close()
@@ -37,7 +42,7 @@ Dialog {
     }
 
     TextInputField { id: name; Layout.fillWidth: true; placeholder: Api.t("source_name") }
-    TextInputField { id: description; Layout.fillWidth: true; placeholder: qsTr("Description (optional)") }
+    TextInputField { id: description; Layout.fillWidth: true; placeholder: Api.t("playlist_description") }
 
     Segmented {
         Layout.fillWidth: true

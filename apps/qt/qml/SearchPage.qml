@@ -132,7 +132,7 @@ ScrollPage {
                 return
             page.results = null
             page.failure = error.message || Api.t("library_read_failed")
-            page.signIn = error.code === 16 || error.code === 7
+            page.signIn = error.code === 16 || error.code === 9
             page.loading = false
         })
     }
