@@ -9,7 +9,7 @@ settings_layout_topbar = Barra superiore
 theme_editor = Modifica il tema
 appearance = Aspetto
 language = Lingua
-library = Biblioteca
+library = Libreria
 playlists = Playlist
 album = Album
 release_single = Singolo
@@ -78,7 +78,7 @@ device_change_resume = Continua a riprodurre
 device_change_pause = Pausa
 sample_rate_mode = Frequenza di campionamento in uscita
 sample_rate_mode_system = Segui il sistema
-sample_rate_mode_source = Adatta alla traccia
+sample_rate_mode_source = Adatta al brano
 settings_group_streaming = Streaming
 stream_quality = Qualità dello streaming
 stream_quality_low = Bassa
@@ -127,12 +127,12 @@ sources = Sorgenti
 manage_sources = Gestisci sorgenti
 source_on_this_device = Su questo dispositivo
 server = Server
-downloader = Scaricati
-downloader_title = Scaricati
+downloader = Download
+downloader_title = Download
 downloader_subtitle = YouTube · YouTube Music
 downloader_options = Opzioni
 downloader_url_placeholder = Titolo, artista o album, oppure incolla un link…
-downloader_download = Scaricati
+downloader_download = Scarica
 downloader_output_dir_placeholder = Cartella di output (default cartella musica)
 downloader_pick_folder = Scegli una cartella
 downloader_clear_history = Cancella cronologia 
@@ -166,18 +166,18 @@ update_failed = Impossibile installare Kopuz { $version }.
 update_retry = Riprova
 
 # UI Actions & Buttons
-add_to_favorites = Aggiungi a Preferiti
-remove_from_favorites = Rimuovi dai Preferiti
+add_to_favorites = Aggiungi ai preferiti
+remove_from_favorites = Rimuovi dai preferiti
 dont_recommend = Non consigliare
-add_to_queue = Aggiungi alla Coda
+add_to_queue = Aggiungi alla coda
 play_next = Riproduci come successivo 
-add_to_playlist = Aggiungi alla Playlist
-remove_from_playlist = Rimuovi dalla Playlist
+add_to_playlist = Aggiungi alla playlist
+remove_from_playlist = Rimuovi dalla playlist
 start_radio = Avvia Radio
 radio_starting = Avvio radio…
 radio_empty = Nessun brano simile trovato
 radio_failed = Impossibile avviare la radio
-remove_from_queue = Rimuovi dalla Coda
+remove_from_queue = Rimuovi dalla coda
 downloading = Download in corso…
 downloading_progress = Download di { $done } / { $total }
 more_actions_for = Altre azioni per { $name }
@@ -185,16 +185,16 @@ share_musicbrainz = Condividi (MusicBrainz)
 share_link_copied = link MusicBrainz copiato
 delete = Elimina
 delete_from_device = Elimina dal dispositivo
-delete_song = Elimina canzone 
+delete_song = Elimina brano
 delete_album = Elimina album
 delete_playlist = Elimina la playlist
 delete_folder = Elimina la cartella 
 rename_playlist = Rinomina la playlist 
 rename_folder = Rinomina la cartella
-add_all_to_queue = Aggiungi tutto alla Coda
+add_all_to_queue = Aggiungi tutto alla coda
 add_all_to_playlist = Aggiungi tutto alla playlist
 select_all = Seleziona tutto
-select_all_tracks = Seleziona tutte le tracce
+select_all_tracks = Seleziona tutti i brani
 deselect_all_tracks = Deseleziona tutti i brani
 remove_from_cache = Rimuovi dalla cache
 create = Crea
@@ -208,10 +208,10 @@ restore_full_player = Ripristina lettore completo
 enabled = Abilitato
 disabled = Disabilitato
 play = Riproduci
-shuffle = Rimescola
+shuffle = Casuale
 
 # Navigation & Headers
-tracks = Tracce
+tracks = Brani
 albums = Album
 artists = Artisti
 all_albums = Tutti gli album
@@ -233,17 +233,17 @@ music_video = Videoclip
 loading_lyrics = Caricando il testo...
 lyrics_not_found = Testo non trovato
 instrumental_break = Strumentale
-no_previous_songs = Nessuna canzone precedente 
+no_previous_songs = Nessun brano precedente
 playlist_tracks_added =
     { $count ->
-        [one] Aggiunta { $count } traccia a { $playlist }
-       *[other] Aggiunte { $count } tracce a { $playlist }
+        [one] Aggiunto { $count } brano a { $playlist }
+       *[other] Aggiunti { $count } brani a { $playlist }
     }
-playlist_already_holds = { $playlist } contiene già queste tracce
+playlist_already_holds = { $playlist } contiene già questi brani
 playlist_track_count =
     { $count ->
-        [one] { $count } traccia
-       *[other] { $count } tracce
+        [one] { $count } brano
+       *[other] { $count } brani
     }
 playlist_folder_count = { $count } playlist
 playlists_synced_count =
@@ -251,23 +251,27 @@ playlists_synced_count =
         [one] { $count } playlist sincronizzata
        *[other] { $count } playlist sincronizzate
     }
-playlists_loading_tracks = Caricamento tracce — playlist { $done } / { $count } ({ $remaining } rimanenti)
+playlists_loading_tracks =
+    { $count ->
+        [one] Caricamento brani: playlist { $done } / { $count } ({ $remaining } rimanenti)
+       *[other] Caricamento brani: playlist { $done } / { $count } ({ $remaining } rimanenti)
+    }
 music_playlist_count =
     { $count ->
-        [one] Musica • { $count } traccia
-       *[other] Musica • { $count } tracce
+        [one] Musica • { $count } brano
+       *[other] Musica • { $count } brani
     }
 showcase_song_count =
     { $count ->
-        [one] { $count } canzone
-       *[other] { $count } canzoni
+        [one] { $count } brano
+       *[other] { $count } brani
     }
 
 # Modal Titles
 add_playlist = Aggiungi playlist
 create_new_playlist = Crea nuova playlist
 playlist_name_placeholder = Nome della playlist
-playlist_name_input = Nome della Playlist
+playlist_name_input = Nome della playlist
 browser_sign_in_needs_host = L'accesso tramite browser richiede l'accesso all'host. Esegui il comando qui sotto e riavvia kopuz.
 browser_playback_needs_host = La riproduzione avviene in un browser sull'host, che questo Flatpak non può ancora raggiungere. Esegui il comando qui sotto e riavvia kopuz.
 experimental = sperimentale
@@ -293,11 +297,11 @@ apple_music_token = Media user token
 spotify_client_id = Client ID
 spotify_client_id_help = Crea un'app Spotify con URI di reindirizzamento http://127.0.0.1:8898/callback e incolla qui il suo Client ID. La riproduzione richiede Premium. https://developer.spotify.com/dashboard
 change = Cambiare
-heart_track_to_add = Aggiungi il cuore ad una traccia mentre è in riproduzione per aggiungerla qui.
-heart_track_to_add_server = Aggiungi il cuore ad una trccia mentre è in riproduzione per aggiungerla qui e sincronizzala con il server.
+heart_track_to_add = Aggiungi il cuore a un brano mentre è in riproduzione per aggiungerlo qui.
+heart_track_to_add_server = Aggiungi il cuore a un brano mentre è in riproduzione per aggiungerlo qui e sincronizzarlo con il server.
 
 # Search & Placeholders
-search_placeholder = Cerca un artista, album o traccia...
+search_placeholder = Cerca un artista, album o brano...
 quick_search_placeholder = Digita per cercare, Invio per riprodurre…
 no_results_found = Nessun risultato per "{ $query }"
 listenbrainz_token_placeholder = Inserisci il tuo token di ListenBrainz
@@ -309,7 +313,7 @@ artist_load_failed = Impossibile caricare questo artista: { $error }
 playlist_not_found = Playlist non trovata
 no_playlists_found = Nessuna playlist trovata 
 playlist_folder_missing = Questa cartella non esiste più.
-no_playlists_yet = Nessuna playlist per ora. Aggiungi canzoni dalla tua libreria
+no_playlists_yet = Nessuna playlist per ora. Aggiungi brani dalla tua libreria
 add_music_to_get_started = Aggiungi musica per cominciare
 
 # Data Labels
@@ -319,8 +323,8 @@ genre = Genere
 plays = Riproduzioni
 track_count =
     { $count ->
-        [one] { $count } traccia
-       *[other] { $count } tracce
+        [one] { $count } brano
+       *[other] { $count } brani
     }
 album_count = { $count } album
 artist_count =
@@ -328,7 +332,7 @@ artist_count =
         [one] { $count } artista
        *[other] { $count } artisti
     }
-songs = canzoni
+songs = brani
 min = min
 
 # Error Messages
@@ -341,7 +345,7 @@ apple_music_token_required = Inserisci il tuo media-user-token di Apple Music, o
 spotify_client_id_required = Inserisci il Client ID della tua app Spotify (creane una su developer.spotify.com).
 signin_failed = Accesso non riuscito: { $error }
 error_server_not_configured = Server non configurato o credenziali mancanti
-error_fetch_songs = Impossibile ottenere canzoni per l'album '{ $album_id }': { $error }
+error_fetch_songs = Impossibile ottenere brani per l'album '{ $album_id }': { $error }
 unsupported_provider = { $service } è configurato, ma questa pagina non è ancora disponibile per questo provider
 unsupported_provider_desc = La navigazione specifica per il provider { $service } sarà aggiunta attraverso la nuova astrazione sui server
 
@@ -354,30 +358,30 @@ start_listening = Inizia ad ascoltare
 listen_now = Ascolta ora
 no_albums_found = Nessun album trovato nella tua libreria.
 no_favorites = Nessun preferito.
-no_tracks_found = Nessuna traccia trovata.
+no_tracks_found = Nessun brano trovato.
 unknown_artist = Artista sconosciuto 
 unknown_album = Album sconosciuto
 unknown_title = Titolo sconosciuto
 unknown_genre = Sconosciuto
-no_tracks_in_library = Nessuna traccia trovata nella tua libreria.
-no_songs_here = Non ci sono canzoni qui.
+no_tracks_in_library = Nessun brano trovato nella tua libreria.
+no_songs_here = Non ci sono brani qui.
 syncing_with_server = Sincronizzando con il server...
 yt_syncing_progress =
     { $count ->
-        [one] Sincronizzando — { $count } traccia caricata finora
-       *[other] Sincronizzando — { $count } tracce caricate finora
+        [one] Sincronizzazione: { $count } brano caricato finora
+       *[other] Sincronizzazione: { $count } brani caricati finora
     }
 yt_synced_total =
     { $count ->
-        [one] { $count } traccia preferita sincronizzata
-       *[other] { $count } tracce preferite sincronizzate
+        [one] { $count } brano preferito sincronizzato
+       *[other] { $count } brani preferiti sincronizzati
     }
 refreshing_everything = Rilettura di tutto in corso
 refresh = Aggiorna
-most_played_tracks = Le tue tracce più riprodotte.
-no_more_songs = Nessuna canzone rimasta in coda 
+most_played_tracks = I tuoi brani più riprodotti.
+no_more_songs = Nessun brano rimasto in coda
 server_playlist = Playlist del server
-folder_playlists = Playlists della cartella
+folder_playlists = Playlist della cartella
 folder_playlist = Cartella
 featured_album = Album in evidenza
 continue_listening = Continua ad ascoltare 
@@ -420,7 +424,7 @@ shuffle_on = Casuale: Sì
 shuffle_off = Casuale: No
 repeat_off = Ripetizione: No
 repeat_queue = Ripetizione: Coda
-repeat_track = Ripetizione: Traccia
+repeat_track = Ripetizione: Brano
 rescan_library = Ri-scansiona libreria
 refresh_music_library = Aggiorna libreria della musica
 listenbrainz = ListenBrainz
@@ -468,7 +472,7 @@ theme_group_custom = Personalizzato
 colors = Colori
 preview = Anteprima
 save_theme = Salva il tema
-track_title = Titolo della traccia 
+track_title = Titolo del brano
 
 # Color Labels
 bg = Sfondo
@@ -510,10 +514,10 @@ folder_name = Nome della cartella...
 new_folder = Nuova cartella
 remove_from_folder = Rimuovi dalla cartella
 back_behavior = Comportamento del pulsante indietro
-back_behavior_rewind = RIAVVOLGI → PRECEDENTE
-back_behavior_always_prev = SEMPRE PRECEDENTE
+back_behavior_rewind = Riavvolgi, poi precedente
+back_behavior_always_prev = Sempre precedente
 
-metadata_read_failed = Impossibile caricare i metadati della traccia
+metadata_read_failed = Impossibile caricare i metadati del brano
 metadata = Metadati
 auto_fetch_covers = Cerca in automatico copertine album
 prefer_local_lyrics = Preferisci testi locali (.lrc / incorporati, nessun ripiego online)
@@ -543,7 +547,7 @@ radio_station_col = Stazione
 radio_description_col = Descrizione
 radio_streams_col = Trasmissioni
 radio_listen_moe_desc = Musica pop coreana e anime, 24/7.
-radio_j1_desc = Successi attuali e canzoni classiche del Giappone.
+radio_j1_desc = Successi attuali e brani classici del Giappone.
 radio_doujinstyle_desc = Musica doujin, colonne sonore di videogiochi e altro.
 radio_vocaloid_desc = Successi Vocaloid giapponesi. Li trasmettiamo tutti!
 radio_asiadreamradio_desc = Il cuore della musica J-Pop - J-Pop, J-Rock, J-HipHop, J-Jazz, classici.
@@ -560,7 +564,7 @@ radio_registry_import_failed = Errore nell'importare l'elenco: { $error }
 radio_registry_enable_failed = Errore nell'abilitare l'elenco: { $error }
 radio_registries_active = { $enabled_count }/{ $total } attivi
 radio_registries_empty = Nessun elenco configurato
-offline_downloads = Scaricati senza connessione
+offline_downloads = Download offline
 download_quality = Qualità del download
 saving = Salvando...
 discover_more_failed = Impossibile caricare altri risultati
@@ -595,8 +599,8 @@ catalog_like = Mi piace
 catalog_unlike = Rimuovi Mi piace
 catalog_dislike = Non mi piace
 catalog_undislike = Rimuovi Non mi piace
-catalog_save = Salva in raccolta
-catalog_unsave = Rimuovi dalla raccolta
+catalog_save = Salva nella libreria
+catalog_unsave = Rimuovi dalla libreria
 catalog_follow = Segui
 catalog_unfollow = Non seguire più
 catalog_following = Segui già
@@ -609,8 +613,8 @@ playlist_privacy_unlisted = Non in elenco
 playlist_privacy_private = Privata
 playlist_delete_title = Eliminare questa playlist?
 playlist_delete_body = “{ $name }” verrà eliminata da { $service } definitivamente.
-playlist_unsave_title = Rimuovere dalla tua raccolta?
-playlist_unsave_body = “{ $name }” esce dalla tua raccolta di { $service }. La playlist resta su { $service }.
+playlist_unsave_title = Rimuovere dalla tua libreria?
+playlist_unsave_body = “{ $name }” esce dalla tua libreria di { $service }. La playlist resta su { $service }.
 source_anon_playlists = Accedi a YouTube Music per vedere le tue playlist.
 source_anon_favorites = Accedi a YouTube Music per vedere i tuoi brani preferiti.
 source_anon_discover = Accedi a YouTube Music per sfogliare Esplora.
@@ -657,7 +661,7 @@ sort_field_duration = Durata
 sort_field_date_added = Data di aggiunta
 sort_field_last_played = Ultimo ascolto
 sort_field_name = Nome
-sort_field_tracks = Tracce
+sort_field_tracks = Brani
 sort_field_albums = Album
 view_grid = Vista a griglia
 view_list = Vista a elenco
@@ -669,7 +673,7 @@ spotify_player = Lettore Spotify
 spotify_player_auto = Automatico (preferisci Soloist)
 spotify_browser_only = Solo browser
 spotify_pairing_title = In attesa dell'associazione con Spotify
-spotify_pairing = Apri Spotify sulla stessa rete e scegli Kopuz dall'elenco dei dispositivi. La traccia partirà automaticamente.
+spotify_pairing = Apri Spotify sulla stessa rete e scegli Kopuz dall'elenco dei dispositivi. Il brano partirà automaticamente.
 spotify_connect_device = Dispositivo di riproduzione Spotify
 spotify_connect_device_other = Altro dispositivo
 spotify_connect_device_this = Questa app
@@ -702,12 +706,12 @@ interface_scale_description = Ridimensiona testo e controlli in tutta l'app.
 
 choose = Scegli
 daemon_unreachable = Impossibile raggiungere il daemon di kopuz
-download_offline = Scarica Offline
-go_to_album = Vai all'Album
-go_to_artist = Vai all'Artista
+download_offline = Scarica offline
+go_to_album = Vai all'album
+go_to_artist = Vai all'artista
 new_playlist_name = Nome della nuova playlist
 playlist_name_required = Il nome della playlist è obbligatorio
-remove_download = Rimuovi Download
+remove_download = Rimuovi download
 settings_connectivity = Connettività
 settings_customization = Aspetto
 settings_general = Generale
@@ -718,7 +722,7 @@ settings_player = Lettore
 settings_tools = Strumenti
 share = Condividi
 share_copied = Link copiato
-share_no_page = Impossibile trovare una pagina per questa traccia
+share_no_page = Impossibile trovare una pagina per questo brano
 share_no_album_page = Impossibile trovare una pagina per questo album
 link_unknown = Impossibile aprire questo link
 explicit = Esplicito
@@ -740,7 +744,7 @@ first_run_streaming_hint = L'accesso apre il browser; Kopuz non vede mai la tua 
 first_run_services_failed = Impossibile caricare i servizi
 first_run_no_services = Nessun servizio disponibile
 first_run_sync_title = Creazione della libreria
-first_run_sync_hint = Avviene in background. Le tracce compaiono man mano che vengono trovate.
+first_run_sync_hint = Avviene in background. I brani compaiono man mano che vengono trovati.
 first_run_waiting_sign_in = In attesa che tu completi l'accesso…
 first_run_progress = { $current } di { $total }
 first_run_go_to_library = Vai alla libreria
@@ -748,8 +752,8 @@ first_run_back = Indietro
 first_run_skip = Salta per ora
 
 play_pause = Riproduci/Pausa
-next_track = Traccia successiva
-previous_track = Traccia precedente
+next_track = Brano successivo
+previous_track = Brano precedente
 seek_forward = Avanza
 seek_backward = Riavvolgi
 volume_up = Alza il volume
@@ -770,11 +774,11 @@ waiting_for_browser = In attesa del browser…
 signed_in = Accesso effettuato
 metadata_number_invalid = Inserisci un numero, oppure lascia vuoto per cancellare il tag.
 metadata_batch_keep = Lascia invariato
-metadata_batch_partial = Salvate { $saved } tracce su { $total }, poi: { $error }
+metadata_batch_partial = Salvati { $saved } brani su { $total }, poi: { $error }
 metadata_batch_count =
     { $count ->
-        [one] Modifica di { $count } traccia
-       *[other] Modifica di { $count } tracce
+        [one] Modifica di { $count } brano
+       *[other] Modifica di { $count } brani
     }
 interface_font_load_failed = Impossibile caricare il font personalizzato. Controlla che il file sia un font OpenType o TrueType leggibile.
 interface_font = Font dell'interfaccia
@@ -784,7 +788,7 @@ interface_font_placeholder = Predefinito del tema
 theme_description = La tavolozza di colori con cui è disegnata tutta l'app.
 auto_check_updates_description = Cerca una nuova versione di Kopuz all'avvio.
 minimize_to_tray_description = Chiudendo la finestra, Kopuz resta in esecuzione nella barra di sistema.
-back_behavior_description = Cosa fa il pulsante indietro a metà di una traccia.
+back_behavior_description = Cosa fa il pulsante indietro a metà di un brano.
 cover_art_background_description = Usa la copertina corrente come sfondo della finestra.
 cover_art_background_off = Disattivato
 cover_art_background_cover = Copertina
@@ -793,20 +797,20 @@ custom_background_description = Un'immagine da usare al posto dello sfondo con l
 custom_font_description = Un file di font da caricare e con cui disegnare l'interfaccia.
 reduce_animations_description = Riduce transizioni e movimento in tutta l'app.
 show_source_toggle_description = Mette il selettore della sorgente nella cornice della finestra.
-show_row_images_description = Mostra le miniature delle copertine negli elenchi di tracce e album.
+show_row_images_description = Mostra le miniature delle copertine negli elenchi di brani e album.
 download_quality_description = Il bitrate con cui vengono salvati i download, dove la sorgente offre una scelta.
 prefer_local_lyrics_description = Usa solo file .lrc e testi incorporati; non interroga mai un servizio di testi.
 romanize_lyrics_description = Mostra una lettura in alfabeto latino sotto le righe dei testi in altri alfabeti, come coreano, kana giapponese, cinese o cirillico.
 prefer_word_synced_lyrics_description = Chiede a ogni provider di testi la temporizzazione parola per parola e ricontrolla i testi salvati senza. Usa più richieste di rete.
 lyrics_offset_description = Sposta il testo rispetto all'audio, in millisecondi.
 lyrics_offset_auto_description = Sposta in base alla latenza di uscita misurata dal motore, attualmente { $latency } ms.
-crossfade_description = Sovrappone la fine di una traccia all'inizio della successiva.
+crossfade_description = Sovrappone la fine di un brano all'inizio del successivo.
 smart_crossfade = Dissolvenza intelligente
 smart_crossfade_description = Riproduce i brani di un album senza dissolvenza e inizia la dissolvenza dove finisce la musica e non dopo il silenzio.
 volume_scroll_step_description = Di quanto si sposta il volume a ogni scorrimento sul controllo.
 channel_mode_description = Rimappa i canali di uscita, per un solo altoparlante o una cuffia guasta.
 device_change_behavior_description = Cosa fa la riproduzione quando cambia il dispositivo di uscita audio.
-sample_rate_mode_description = Ricampiona alla frequenza del sistema, oppure segue quella di ciascuna traccia.
+sample_rate_mode_description = Ricampiona alla frequenza del sistema, oppure segue quella di ciascun brano.
 equalizer_description = Una curva di guadagno applicata a tutto ciò che viene riprodotto.
 enable_tracing_description = Scrive una traccia delle prestazioni per diagnosticare i rallentamenti.
 language_auto = Predefinita del sistema
@@ -830,7 +834,7 @@ palette_mode_commands = Comandi
 palette_mode_artists = Artisti
 palette_mode_albums = Album
 palette_mode_playlists = Playlist
-palette_current_track = Traccia corrente · { $title }
+palette_current_track = Brano corrente · { $title }
 palette_recent_commands = Recenti
 palette_recent_searches = Ricerche recenti
 palette_commands = Comandi
@@ -846,8 +850,8 @@ palette_history_description = Un riquadro vuoto propone ciò che hai usato per u
 palette_recents = Quanti ricordarne
 palette_recents_description = Oltre questo numero, il più vecchio viene dimenticato.
 palette_recents_count = { $count }
-palette_current_track_first = Prima le azioni della traccia corrente
-palette_current_track_first_description = Durante la riproduzione, le azioni sulla traccia in corso compaiono per prime nell'elenco.
+palette_current_track_first = Prima le azioni del brano corrente
+palette_current_track_first_description = Durante la riproduzione, le azioni sul brano in corso compaiono per prime nell'elenco.
 
 downloads = Download
 notifications = Notifiche
@@ -888,7 +892,7 @@ job_scan = Scansione della libreria
 job_library_sync = Sincronizzazione della libreria
 job_favorites_sync = Sincronizzazione dei preferiti
 job_playlist_sync = Sincronizzazione delle playlist
-job_download = Download delle tracce
+job_download = Download dei brani
 job_url_download = Download da URL
 job_audio_rip = Estrazione del disco
 job = Attività in background
@@ -899,7 +903,7 @@ job_done = Completato
 job_stopped = Interrotto
 removed_from_queue = «{ $title }» rimosso dalla coda
 queue_replaced = Coda sostituita
-unfavorited_count = Rimossi { $count } dai Preferiti
+unfavorited_count = Rimossi { $count } dai preferiti
 track_removed_from_playlist = Rimosso dalla playlist
 interface_notifications = Notifiche
 interface_notifications_errors = Notifiche di errore
@@ -917,7 +921,7 @@ cleared_upcoming = Rimossi { $count } dalla coda
 shuffle_upcoming = Rimescola i prossimi
 save_queue_as_playlist = Salva la coda come playlist
 related = Correlati
-related_soon = Le tracce correlate non sono ancora disponibili
+related_soon = I brani correlati non sono ancora disponibili
 playback_extras = Riproduzione
 sleep_timer = Timer di spegnimento
 playback_speed = Velocità di riproduzione
@@ -937,7 +941,7 @@ interface_player_queue = Mostra il pulsante della coda
 interface_player_lyrics = Mostra il pulsante del testo
 interface_player_favorite = Mostra il pulsante dei preferiti
 interface_player_quality = Mostra qualità audio
-interface_player_quality_description = Il formato della traccia, la profondità di bit e la frequenza di campionamento accanto alla traccia nella barra, e le statistiche complete in In riproduzione.
+interface_player_quality_description = Il formato del brano, la profondità di bit e la frequenza di campionamento accanto al brano nella barra, e le statistiche complete in In riproduzione.
 interface_player_mini_frameless = Nascondi la barra del titolo del mini lettore
 interface_player_mini_frameless_description = Trascina invece il mini lettore dal bordo superiore.
 interface_player_mini_hides_main = Riduci a icona Kopuz mentre il mini lettore è aperto
@@ -1010,8 +1014,8 @@ library_default_view = Apri le griglie come
 library_default_view_description = Se album, artisti e playlist si aprono come riquadri o come righe.
 library_artist_tracks =
     { $count ->
-        [one] { $count } traccia
-       *[other] { $count } tracce
+        [one] { $count } brano
+       *[other] { $count } brani
     }
 library_selected = { $count } selezionati
 library_whole_selection = Tutto ciò che corrisponde
@@ -1028,7 +1032,7 @@ library_empty_not_synced = Ancora niente qui
 library_empty_not_synced_detail = Scarica la libreria dal server per riempirla.
 interface_library = Libreria
 playlist_empty = Questa playlist è vuota
-playlist_empty_detail = Aggiungi tracce da qualsiasi punto della libreria.
+playlist_empty_detail = Aggiungi brani da qualsiasi punto della libreria.
 
 home_continue = Continua
 home_queue_left = { $count } rimanenti
@@ -1114,12 +1118,12 @@ browser_session_help = Kopuz copia la sessione dal profilo del browser che scegl
 
 playback_error_session_expired = L'accesso a { $source } è scaduto. Accedi di nuovo per continuare la riproduzione.
 playback_error_challenged = { $source } vuole verificare che tu non sia un bot. Attendi qualche minuto e riprova.
-playback_error_refused = { $source } ha rifiutato di riprodurre questa traccia. Il tuo accesso è a posto: il problema dipende da { $source } e di solito si risolve da solo.
+playback_error_refused = { $source } ha rifiutato di riprodurre questo brano. Il tuo accesso è a posto: il problema dipende da { $source } e di solito si risolve da solo.
 playback_error_unreachable = Impossibile raggiungere { $source }. Controlla la connessione e riprova.
-playback_error_unavailable = { $source } non può riprodurre questa traccia. Potrebbe essere stata rimossa, resa privata o bloccata nella tua regione.
+playback_error_unavailable = { $source } non può riprodurre questo brano. Potrebbe essere stato rimosso, reso privato o bloccato nella tua regione.
 playback_sign_in_again = Accedi di nuovo
 playback_try_again = Riprova
-playback_skip = Salta traccia
+playback_skip = Salta brano
 playback_copy_details = Copia dettagli
 playback_details_copied = Dettagli copiati
 source_signed_out = ● Disconnesso
@@ -1196,8 +1200,8 @@ onboarding_privacy_watch_history = La cronologia di visualizzazione di YouTube a
 onboarding_fill_failed = Impossibile riempire la libreria. Puoi sincronizzare di nuovo da Impostazioni, Sorgenti.
 onboarding_ready_summary =
     { $tracks ->
-        [one] { $tracks } traccia
-       *[other] { $tracks } tracce
+        [one] { $tracks } brano
+       *[other] { $tracks } brani
     }, { $albums ->
         [one] { $albums } album
        *[other] { $albums } album
@@ -1206,8 +1210,8 @@ onboarding_start_listening = Inizia ad ascoltare
 onboarding_run_again = Ripeti la configurazione
 onboarding_probe_found =
     { $count ->
-        [one] Trovata { $count } traccia
-       *[other] Trovate { $count } tracce
+        [one] Trovato { $count } brano
+       *[other] Trovati { $count } brani
     }
 onboarding_probe_empty = Nessuna musica trovata in questa cartella
 onboarding_probe_unreachable = Impossibile raggiungere { $url }
@@ -1272,9 +1276,9 @@ plugin_integration_hint = Aggiunge un'integrazione invece di una sorgente. Attiv
 plugin_set_up = Configura
 plugin_controls_playback = Può riprodurre, mettere in pausa, saltare e cambiare ciò che è in coda. Installalo solo se ti fidi.
 plugin_reads_library = Può vedere la tua libreria, le playlist e i preferiti. Installalo solo se ti fidi.
-plugin_reads_audio = Può leggere l'audio delle tue tracce. Installalo solo se ti fidi.
+plugin_reads_audio = Può leggere l'audio dei tuoi brani. Installalo solo se ti fidi.
 plugin_keeps_storage = Conserva dati propri. Installalo solo se ti fidi.
-plugin_tab_empty = Niente qui per questa traccia
+plugin_tab_empty = Niente qui per questo brano
 library_empty_offline = Ancora niente disponibile offline
 library_empty_offline_detail = Scarica brani, oppure riproducili online, per conservarli per l'ascolto offline.
 
@@ -1314,7 +1318,7 @@ output_target_lost_paused = L'altoparlante ha smesso di rispondere. La riproduzi
 output_target_lost_stopped = L'altoparlante ha smesso di rispondere e la riproduzione si è fermata.
 output_target_refused = L'altoparlante non ha accettato l'audio, quindi la riproduzione è rimasta dov'era.
 exclusive_output = Modalità esclusiva
-exclusive_output_description = Occupa da solo il dispositivo hardware della scheda scelta, senza mixaggio, alla frequenza di campionamento di ciascuna traccia. Nel frattempo nient'altro può riprodurre su di esso; con PipeWire, rilascia prima la scheda con pw-reserve.
+exclusive_output_description = Occupa da solo il dispositivo hardware della scheda scelta, senza mixaggio, alla frequenza di campionamento di ciascun brano. Nel frattempo nient'altro può riprodurre su di esso; con PipeWire, rilascia prima la scheda con pw-reserve.
 pin_to_sidebar = Fissa nella barra laterale
 unpin_from_sidebar = Rimuovi dalla barra laterale
 pinned = Fissati
@@ -1329,7 +1333,7 @@ sleep_timer_left = Si ferma tra { $minutes } min
 export_m3u = Esporta come M3U
 playlist_exported = Brani salvati nel file della playlist: { $count }.
 interface_notifications_track = In riproduzione
-interface_notifications_track_description = Mostra quale brano è partito quando cambia traccia.
+interface_notifications_track_description = Mostra quale brano è partito a ogni cambio di brano.
 interface_notifications_track_in_app = Nell'app
 interface_notifications_track_desktop = Notifica del desktop
 player_on_other_display = Lettore sull'altro schermo
@@ -1415,8 +1419,8 @@ hub_jam_invite_code = Codice o link di invito
 hub_jam_copy_invite = Copia il link di invito
 hub_jam_invite_copied = Link di invito a Jam copiato
 hub_jam_members = Ascoltatori
-hub_jam_queue = Coda di Jam
-hub_jam_add_current = Aggiungi la traccia corrente
+hub_jam_queue = Coda della Jam
+hub_jam_add_current = Aggiungi il brano corrente
 
 hub_sync_now = Sincronizza ora
 hub_sync_status_synced = Sincronizzato
@@ -1599,7 +1603,7 @@ refresh_discover = Aggiorna Esplora
 genres = Generi
 folders = Cartelle
 import_playlist_csv = Importa playlist CSV
-listening_top_tracks = Tracce più ascoltate
+listening_top_tracks = Brani più ascoltati
 jam_host = Organizzatore
 jam_error = Jam non è connesso
 jam_name = Nome della sessione
@@ -1653,7 +1657,7 @@ canvas_remove = Rimuovi video di copertina
 # Qt desktop
 qt_add = Aggiungi { $name }
 qt_album_load = Impossibile caricare l’album
-qt_missing = L’elemento potrebbe essere stato rimosso dalla biblioteca o dalla sorgente.
+qt_missing = L’elemento potrebbe essere stato rimosso dalla libreria o dalla sorgente.
 qt_days_hours = { $days } g { $hours } h
 qt_error = Si è verificato un errore
 qt_artist_load = Impossibile caricare l’artista
@@ -1687,7 +1691,7 @@ qt_expand = Espandi navigazione
 qt_playlist_load = Impossibile caricare la playlist
 qt_dial = Accesso rapido
 qt_local = Solo locale
-qt_theme_source = Origine del tema
+qt_theme_source = Sorgente del tema
 qt_themes = Temi di Kopuz
 qt_desktop = Usa colori e caratteri del desktop.
 qt_setup = Rivedi le scelte iniziali.
@@ -1796,7 +1800,7 @@ mac_host_controls_playback_everyone_adds_songs = L’organizzatore controlla la 
 mac_import_link = Importa link
 mac_import_playlist = Importa playlist
 mac_integrations = Integrazioni
-mac_its_library_goes_with_it_music = Verrà rimossa anche la biblioteca associata. I file musicali sul disco e gli account del servizio rimarranno invariati.
+mac_its_library_goes_with_it_music = Verrà rimossa anche la libreria associata. I file musicali sul disco e gli account del servizio rimarranno invariati.
 mac_keep_playing_similar_music_when_the_queue_ends = Continua con musica simile al termine della coda.
 mac_keeps_its_own_data = Conserva i propri dati
 mac_kopuz_asks_github_for_the_latest_release = Kopuz chiede a GitHub la versione più recente.
@@ -1804,7 +1808,7 @@ mac_level_songs_from_streaming_services_by = Uniforma il volume percepito dei br
 mac_listening = Ascolto
 mac_loading = Caricamento
 mac_locked = Bloccato
-mac_match_each_track = Adatta a ogni traccia
+mac_match_each_track = Adatta a ogni brano
 mac_moving_a_band_switches_the_preset_to_custom = Spostando una banda, la preimpostazione passa a Personalizzato.
 mac_network = Rete
 mac_new_playlist = Nuova playlist
@@ -1830,7 +1834,7 @@ mac_public_spotify_playlist_or_album_link = Link pubblico a una playlist o un al
 mac_reach_the_server = Contatta il server
 mac_reads_audio = Legge audio
 mac_reads_music_folders = Legge le cartelle musicali
-mac_reads_your_library = Legge la biblioteca
+mac_reads_your_library = Legge la libreria
 mac_reload_a_theme_file_when_it_changes = Ricarica il file del tema quando cambia.
 mac_remote_access = Accesso remoto
 mac_remove_current_song_from_favorites = Rimuovi brano attuale dai preferiti
@@ -1874,7 +1878,7 @@ mac_account_key = Chiave dell’account
 mac_account_settings = Impostazioni account
 mac_actions_for_arg1 = Azioni per { $v1 }
 mac_add_a_description = Aggiungi una descrizione
-mac_add_a_link_or_download_songs_from_your_library = Aggiungi un link o scarica brani dalla tua biblioteca.
+mac_add_a_link_or_download_songs_from_your_library = Aggiungi un link o scarica brani dalla tua libreria.
 mac_add_a_listen_button = Aggiungi un pulsante Ascolta
 mac_add_album_to_favorites = Aggiungi album ai preferiti
 mac_add_another_folder = Aggiungi un’altra cartella
@@ -1985,7 +1989,7 @@ mac_connecting_to_kopuz = Connessione a Kopuz
 mac_connection_lost_check_activity_before_trying = Connessione persa. Controlla Attività prima di riprovare.
 mac_connects_to_arg1 = Si connette a { $v1 }
 mac_control_playback = Controlla riproduzione
-mac_control_playback_and_reopen_kopuz_after = Controlla la riproduzione e riapri Kopuz dopo aver chiuso la finestra della biblioteca.
+mac_control_playback_and_reopen_kopuz_after = Controlla la riproduzione e riapri Kopuz dopo aver chiuso la finestra della libreria.
 mac_control_playback_from_connected_devices = Controlla la riproduzione dai dispositivi connessi.
 mac_control_streaming_bitrate = Regola il bitrate dello streaming.
 mac_control_the_depth_blur_on_inactive_lyrics = Regola la sfocatura delle righe inattive del testo.
@@ -1999,7 +2003,7 @@ mac_couldn_t_connect_to_kopuz = Impossibile connettersi a Kopuz
 mac_couldn_t_copy_version_information = Impossibile copiare le informazioni sulla versione
 mac_couldn_t_load = Caricamento non riuscito
 mac_couldn_t_load_integrations = Impossibile caricare le integrazioni
-mac_couldn_t_load_library = Impossibile caricare la biblioteca
+mac_couldn_t_load_library = Impossibile caricare la libreria
 mac_couldn_t_load_lyrics = Impossibile caricare il testo
 mac_couldn_t_load_music = Impossibile caricare la musica
 mac_couldn_t_load_plugins = Impossibile caricare i plugin
@@ -2015,7 +2019,7 @@ mac_couldn_t_update_to_arg1 = Impossibile aggiornare a { $v1 }
 mac_create_key = Crea chiave
 mac_create_theme = Crea tema
 mac_current_song = Brano attuale
-mac_current_track_first = Prima la traccia attuale
+mac_current_track_first = Prima il brano attuale
 mac_custom_themes = Temi personalizzati
 mac_customize_sidebar = Personalizza barra laterale
 mac_customized = Personalizzato
@@ -2070,7 +2074,7 @@ mac_expand_folder = Espandi cartella
 mac_expanded = Espansa
 mac_favorite = Preferito
 mac_filter = Filtra
-mac_filter_explicit_tracks_from_playback = Escludi dalla riproduzione le tracce esplicite.
+mac_filter_explicit_tracks_from_playback = Escludi dalla riproduzione i brani espliciti.
 mac_filter_shortcuts = Filtra abbreviazioni
 mac_filters = Filtri
 mac_finding_devices = Ricerca dispositivi
@@ -2078,7 +2082,7 @@ mac_finding_outputs = Ricerca uscite
 mac_fingerprint = Impronta
 mac_folder_name = Nome cartella
 mac_folder_not_found = Cartella non trovata
-mac_follow_the_system_or_match_each_track = Segui il sistema o adatta la frequenza a ogni traccia.
+mac_follow_the_system_or_match_each_track = Segui il sistema o adatta la frequenza a ogni brano.
 mac_from_cover = Dalla copertina
 mac_from_file_tags = Dai tag del file
 mac_from_preset = Da una preimpostazione
@@ -2098,10 +2102,10 @@ mac_hide_password = Nascondi password
 mac_hide_section = Nascondi sezione
 mac_hide_statistics = Nascondi statistiche
 mac_hide_the_title_bar = Nascondi barra del titolo
-mac_hide_the_title_bar_or_minimize = Nascondi la barra del titolo o riduci la biblioteca mentre è aperto il mini lettore.
+mac_hide_the_title_bar_or_minimize = Nascondi la barra del titolo o riduci la libreria mentre è aperto il mini lettore.
 mac_how_far_the_volume_moves_with_the_scroll_wheel = Variazione del volume con la rotella del mouse.
 mac_hub_sync = Sincronizzazione Hub
-mac_if_you_already_use_kopuz_on = Se usi già Kopuz su questo Mac, la tua biblioteca è qui.
+mac_if_you_already_use_kopuz_on = Se usi già Kopuz su questo Mac, la tua libreria è qui.
 mac_ignore = Ignora
 mac_import_account_key = Importa chiave dell’account
 mac_in_use = In uso
@@ -2143,8 +2147,8 @@ mac_last_synced = Ultima sincronizzazione
 mac_leave = Esci
 mac_less = Meno
 mac_let_other_devices_reach_this_mac = Consenti agli altri dispositivi di raggiungere Kopuz su questo Mac a un indirizzo come 0.0.0.0:7878. Lascia vuoto per limitare l’accesso a questo Mac.
-mac_library_sync_interval = Intervallo di sincronizzazione della biblioteca
-mac_library_view = Vista della biblioteca
+mac_library_sync_interval = Intervallo di sincronizzazione della libreria
+mac_library_view = Vista della libreria
 mac_link = Link
 mac_link_copied = Link copiato
 mac_linked = Collegato
@@ -2179,13 +2183,13 @@ mac_month = Mese
 mac_more = Altro
 mac_more_actions = Altre azioni
 mac_most_played_songs = Brani più ascoltati
-mac_move_or_hide_shelves_resize_the = Sposta o nascondi sezioni, ridimensiona l’album in primo piano e scegli la disposizione di Ascolta ora.
+mac_move_or_hide_shelves_resize_the = Sposta o nascondi sezioni, ridimensiona l’album in evidenza e scegli la disposizione di Ascolta ora.
 mac_move_song = Sposta brano
 mac_move_to_arg1 = Sposta in { $v1 }
 mac_move_to_new_folder = Sposta in una nuova cartella
 mac_music_source = Sorgente musicale
 mac_music_sources = Sorgenti musicali
-mac_named_arg1_leaves_your_arg2_library = “{ $v1 }” verrà rimossa dalla biblioteca di { $v2 }. La playlist rimarrà su { $v3 }.
+mac_named_arg1_leaves_your_arg2_library = “{ $v1 }” verrà rimossa dalla libreria di { $v2 }. La playlist rimarrà su { $v3 }.
 mac_named_arg1_moves_into_it = “{ $v1 }” verrà spostata al suo interno.
 mac_named_arg1_will_be_deleted_from_arg2_for_good = “{ $v1 }” verrà eliminata definitivamente da { $v2 }.
 mac_native = Nativo
@@ -2193,7 +2197,7 @@ mac_new_album = Nuovo album
 mac_new_permissions_arg1 = Nuovi permessi: { $v1 }
 mac_new_playlist_with_arg1 = Nuova playlist con { $v1 }
 mac_next = Avanti
-mac_next_library_view = Vista successiva della biblioteca
+mac_next_library_view = Vista successiva della libreria
 mac_next_page = Pagina successiva
 mac_no_active_downloads = Nessun download attivo
 mac_no_activity = Nessuna attività
@@ -2244,7 +2248,7 @@ mac_on = Attivo
 mac_on_this_mac = Su questo Mac
 mac_one_song = Un brano
 mac_only_play_local_music_or_songs = Riproduci solo musica locale o salvata su questo Mac.
-mac_open_a_specific_library_page_when = Apri una pagina specifica della biblioteca all’avvio di Kopuz.
+mac_open_a_specific_library_page_when = Apri una pagina specifica della libreria all’avvio di Kopuz.
 mac_open_album = Apri album
 mac_open_full_player = Apri lettore completo
 mac_open_mini_player = Apri mini lettore
@@ -2265,7 +2269,7 @@ mac_people_arg1 = Persone ({ $v1 })
 mac_period = Periodo
 mac_pinned_items_playlist_covers_side_and_width = Elementi fissati, copertine delle playlist, lato e larghezza.
 mac_play_a_song_to_see_its_lyrics = Riproduci un brano per vederne il testo.
-mac_play_an_album_to_feature_it_here = Riproduci un album per metterlo in primo piano qui.
+mac_play_an_album_to_feature_it_here = Riproduci un album per metterlo in evidenza qui.
 mac_play_only_music_that_s_on = Riproduci solo musica su questo Mac o salvata per l’ascolto offline.
 mac_play_this_album = Riproduci questo album
 mac_playback_settings = Impostazioni di riproduzione
@@ -2295,7 +2299,7 @@ mac_rate_arg1 = Valuta { $v1 }
 mac_read_audio = Leggi audio
 mac_read_more = Leggi di più
 mac_read_selected_folders = Leggi cartelle selezionate
-mac_read_your_library = Leggi la biblioteca
+mac_read_your_library = Leggi la libreria
 mac_ready = Pronto
 mac_ready_to_install = Pronto per l’installazione
 mac_ready_to_listen = Tutto pronto per l’ascolto
@@ -2329,7 +2333,7 @@ mac_removed_arg1 = Rimosso: { $v1 }
 mac_removed_arg1_from_arg2 = Rimozione di { $v1 } da { $v2 }
 mac_removed_arg1_from_queue = Rimosso dalla coda: { $v1 }
 mac_removed_the_source_added_during_setup = La sorgente aggiunta durante la configurazione è stata rimossa.
-mac_reorder_destinations_and_show_or_hide = Riordina le destinazioni e mostra o nascondi le pagine della biblioteca.
+mac_reorder_destinations_and_show_or_hide = Riordina le destinazioni e mostra o nascondi le pagine della libreria.
 mac_replaygain_album_gain_track_gain_and = ReplayGain, guadagno album e traccia e protezione dalla distorsione.
 mac_rescan_folders = Ripeti scansione cartelle
 mac_rescan_folders_or_sync_with_the = Programma la scansione delle cartelle o la sincronizzazione con il server.
@@ -2340,9 +2344,9 @@ mac_reset_home = Ripristina pagina iniziale
 mac_reset_home_question = Ripristinare la pagina iniziale?
 mac_reset_order = Ripristina ordine
 mac_reset_pin_order = Ripristina ordine degli elementi fissati
-mac_resize_featured_album = Ridimensiona album in primo piano
-mac_restore_library = Ripristina biblioteca
-mac_restore_the_default_layout_and_remove = Ripristina la disposizione predefinita e rimuovi gli elementi fissati dalla barra laterale. Musica e playlist resteranno nella biblioteca.
+mac_resize_featured_album = Ridimensiona album in evidenza
+mac_restore_library = Ripristina libreria
+mac_restore_the_default_layout_and_remove = Ripristina la disposizione predefinita e rimuovi gli elementi fissati dalla barra laterale. Musica e playlist resteranno nella libreria.
 mac_restore_the_default_settings_for_this_section = Ripristina le impostazioni predefinite di questa sezione.
 mac_restore_the_standard_shortcut = Ripristina abbreviazione predefinita
 mac_results = Risultati
@@ -2398,7 +2402,7 @@ mac_show_in_finder = Mostra nel Finder
 mac_show_in_player_bar = Mostra nella barra del lettore
 mac_show_inspector = Mostra pannello informazioni
 mac_show_kopuz_in_the_menu_bar = Mostra Kopuz nella barra dei menu
-mac_show_library = Mostra biblioteca
+mac_show_library = Mostra libreria
 mac_show_lyrics_in_the_menu_bar = Mostra testo nella barra dei menu
 mac_show_messages_in_kopuz_or_as = Mostra i messaggi in Kopuz o come notifiche di sistema.
 mac_show_now_playing = Mostra In riproduzione
@@ -2421,7 +2425,7 @@ mac_sign_in_to_see_favorites = Accedi per vedere i preferiti
 mac_sign_in_to_see_playlists = Accedi per vedere le playlist
 mac_sign_in_to_test_this_source = Accedi per provare questa sorgente.
 mac_sign_in_with_browser = Accedi con il browser
-mac_size_cover_shuffle_repeat_lyrics_favorite = Dimensioni, copertina, ordine casuale, ripetizione, testo, preferiti, volume e qualità audio.
+mac_size_cover_shuffle_repeat_lyrics_favorite = Dimensioni, copertina, riproduzione casuale, ripetizione, testo, preferiti, volume e qualità audio.
 mac_skip_setup = Salta configurazione
 mac_socket = Socket di connessione
 mac_soften_the_lyrics_around_the_current_line = Sfuma il testo attorno alla riga attuale.
@@ -2463,7 +2467,7 @@ mac_switch_to_song = Passa al brano
 mac_switch_to_video = Passa al video
 mac_switching_source = Cambio sorgente
 mac_sync = Sincronizza
-mac_sync_library_now = Sincronizza biblioteca ora
+mac_sync_library_now = Sincronizza libreria ora
 mac_sync_your_account_between_devices = Sincronizza l’account tra i dispositivi.
 mac_syncing = Sincronizzazione
 mac_system_default_arg1 = Predefinito di sistema ({ $v1 })
@@ -2473,9 +2477,9 @@ mac_testing = Verifica in corso
 mac_that_setting_is_locked_by_a_settings_file = Un file di configurazione blocca questa impostazione.
 mac_the_album_is_larger_than_500_mb = L’album supera i 500 MB.
 mac_the_clipboard_did_not_take_the_image = Non è stato possibile copiare l’immagine negli appunti
-mac_the_files_will_stay_in_your_library = I file resteranno nella biblioteca.
+mac_the_files_will_stay_in_your_library = I file resteranno nella libreria.
 mac_the_kopuz_app = l’app Kopuz
-mac_the_library_update_didn_t_finish = L’aggiornamento della biblioteca non è terminato.
+mac_the_library_update_didn_t_finish = L’aggiornamento della libreria non è terminato.
 mac_the_log_folder_is_unavailable = La cartella dei registri non è disponibile.
 mac_the_music_service_can_t_open = Il servizio musicale non può aprire il browser per l’accesso.
 mac_the_music_service_isn_t_answering = Il servizio musicale non risponde.
@@ -2483,7 +2487,7 @@ mac_the_music_service_kopuzd = il servizio musicale (kopuzd)
 mac_the_playlists_in_it_are_kept = Le playlist al suo interno saranno conservate.
 mac_the_server_is_unreachable_check_the_address = Server irraggiungibile. Controlla l’indirizzo.
 mac_the_server_returned_http_arg1 = Il server ha restituito HTTP { $v1 }.
-mac_the_songs_stay_in_your_library = I brani restano nella biblioteca.
+mac_the_songs_stay_in_your_library = I brani restano nella libreria.
 mac_the_source_kopuz_plays_from = La sorgente da cui Kopuz riproduce musica
 mac_theme_submitted = Tema inviato.
 mac_this_album_has_no_page_to_share = Questo album non ha una pagina da condividere
@@ -2496,8 +2500,8 @@ mac_this_source_needs_a_browser_for_playback = Questa sorgente richiede un brows
 mac_top_result = Risultato migliore
 mac_top_songs = Brani principali
 mac_track_arg1_of_arg2_in_queue = Traccia { $v1 } di { $v2 } in coda
-mac_turn_off_shuffle = Disattiva ordine casuale
-mac_turn_on_shuffle = Attiva ordine casuale
+mac_turn_off_shuffle = Disattiva riproduzione casuale
+mac_turn_on_shuffle = Attiva riproduzione casuale
 mac_turn_shuffle_off = Disattiva riproduzione casuale
 mac_turn_shuffle_on = Attiva riproduzione casuale
 mac_uninstall = Disinstalla
@@ -2533,7 +2537,7 @@ mac_working_offline = Offline
 mac_write_a_trace_of_what_the = Registra l’attività del servizio musicale per le segnalazioni di errore.
 mac_writes_directly_to_the_files_no_undo = Scrive direttamente nei file. Non si può annullare.
 mac_your_account_key_encrypts_what_syncs = La chiave dell’account cifra i dati sincronizzati. Creala sul primo dispositivo e importa il codice di recupero sugli altri.
-mac_your_library_will_keep_updating_in = La biblioteca continuerà ad aggiornarsi in secondo piano.
+mac_your_library_will_keep_updating_in = La libreria continuerà ad aggiornarsi in secondo piano.
 mac_your_mix = Il tuo mix
 mac_your_music_source = La tua sorgente musicale
 mac_your_playlists = Le tue playlist
