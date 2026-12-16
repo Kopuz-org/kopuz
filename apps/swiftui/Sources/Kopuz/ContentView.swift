@@ -4,7 +4,6 @@ import SwiftUI
 struct ContentView: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    @FocusState private var searchFocused: Bool
     @State private var room = ColumnRoom()
     @State private var columns = NavigationSplitViewVisibility.all
     @WindowSetting("queue.left") private var queueLeft = false
@@ -59,24 +58,16 @@ struct ContentView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: daemon.switching)
         .toolbar(removing: .title)
         .windowToolbarFullScreenVisibility(.visible)
-        .background {
-            if !shell.fullPlayer {
-                Color.clear
-                    .searchable(text: $shell.query, placement: .toolbar, prompt: "Search")
-                    .searchFocused($searchFocused)
-                    .onChange(of: shell.focusSearch) { searchFocused = true }
-                    .searchSuggestions { SearchSuggestionList() }
-            }
-        }
-        .task(id: shell.query) { await shell.loadSuggestions() }
         .inspector(isPresented: Binding(get: { !shell.fullPlayer && !queueLeft && shell.inspector }, set: { shown in
             if !shell.fullPlayer && !queueLeft { shell.inspector = shown }
         })) {
             InspectorColumn(room: room)
         }
         .onKeyPress(.escape) {
-            guard shell.inspector, !Palette.shared.isOpen, !shell.fullPlayer, !shell.searching else { return .ignored }
-            shell.inspector = false
+            guard !Palette.shared.isOpen, !shell.fullPlayer else { return .ignored }
+            if shell.searching { shell.query = "" }
+            else if shell.inspector { shell.inspector = false }
+            else { return .ignored }
             return .handled
         }
         .accessibilityHidden(shell.fullPlayer || Palette.shared.isOpen || !daemon.connected || daemon.sources.isEmpty)
@@ -235,6 +226,7 @@ struct InspectorColumn: View {
                 if !shell.fullPlayer {
                     if shell.inspector { InspectorSwitcher() }
                     InspectorToggle()
+                    SearchButton()
                 }
             }
             .inspectorColumnWidth(min: 260, ideal: 290, max: min(420, 300 + room.extra * 0.6))
@@ -465,8 +457,15 @@ private struct ShellChrome: ViewModifier {
     }
 }
 
-/// The inspector contributes its toolbar even when closed. The toggle then sits
-/// beside the collapsed search field at the trailing edge of the page.
+struct SearchButton: View {
+    var body: some View {
+        Button("Search", systemImage: "magnifyingglass") { Command.palette.run() }
+            .keyboardShortcut("f")
+            .help([String(localized: "Search"), Shortcuts.shared.label(.palette)].compactMap { $0 }.joined(separator: "  "))
+    }
+}
+
+/// The inspector contributes its toolbar even when closed.
 private struct InspectorToggle: View {
     var body: some View {
         let shell = Shell.shared

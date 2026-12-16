@@ -234,11 +234,12 @@ final class Shell {
         fullPlayer = false
     }
 
-    var canGoBack: Bool { !path.isEmpty || (!searching && !previous.isEmpty) }
+    var canGoBack: Bool { !path.isEmpty || searching || !previous.isEmpty }
 
     func goBack() {
         if !path.isEmpty { path.removeLast(); return }
-        guard !searching, let page = section, let entry = previous.popLast() else { return }
+        if searching { query = ""; return }
+        guard let page = section, let entry = previous.popLast() else { return }
         next.append(location(page))
         restore(entry)
     }
@@ -298,7 +299,6 @@ final class Shell {
 
     private var browsePath: [Route] = []
     private var searchPath: [Route] = []
-    var focusSearch = false
     var focusFilter = false
 
     func libraryShortcut(_ event: NSEvent) -> Bool {
@@ -320,7 +320,7 @@ final class Shell {
     var query = "" {
         didSet {
             let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-            if searching != self.searching {
+            if searching != self.searching || (searching && query != oldValue) {
                 searchPath = []
                 forward.removeAll()
                 self.searching = searching
@@ -328,7 +328,6 @@ final class Shell {
         }
     }
     private(set) var searching = false
-    var suggestions: [Kopuz_V1_SearchSuggestion] = []
     var inspector = UserDefaults.standard.bool(forKey: "shell.inspector") {
         didSet { UserDefaults.standard.set(inspector, forKey: "shell.inspector") }
     }

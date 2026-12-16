@@ -38,12 +38,35 @@ struct LibraryFilter: Equatable, Codable {
     }
 }
 
-/// The library filter shares a window with a toolbar search of a different scope.
-private struct LibrarySearch: NSViewRepresentable {
+struct SearchField: NSViewRepresentable {
     @Binding var text: String
     let focus: Bool
+    var prompt = String(localized: "Filter")
+    var command: ((Selector) -> Bool)?
 
-    final class Field: NSSearchField {
+    final class Field: NSSearchField, NSSearchFieldDelegate {
+        var command: ((Selector) -> Bool)?
+        private weak var previous: NSResponder?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, command != nil else { return }
+            previous = window.firstResponder
+            window.makeFirstResponder(self)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil, let previous, currentEditor() != nil {
+                window?.makeFirstResponder(previous)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            return command?(selector) ?? false
+        }
+
         var query: Binding<String> = .constant("")
         var focus = false
 
@@ -60,8 +83,11 @@ private struct LibrarySearch: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
-        field.placeholderString = String(localized: "Filter")
-        field.setAccessibilityLabel(String(localized: "Filter"))
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        field.delegate = field
+        field.command = command
+        if command != nil { field.controlSize = .large }
         field.focus = focus
         field.target = field
         field.action = #selector(Field.filter)
@@ -71,6 +97,7 @@ private struct LibrarySearch: NSViewRepresentable {
     }
 
     func updateNSView(_ field: Field, context: Context) {
+        field.command = command
         field.query = $text
         if field.stringValue != text { field.stringValue = text }
         if field.focus != focus {
@@ -91,7 +118,7 @@ struct LibraryFilterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            LibrarySearch(text: $text, focus: Shell.shared.focusFilter)
+            SearchField(text: $text, focus: Shell.shared.focusFilter)
                 .frame(minWidth: 100, maxWidth: 260)
             if scope != .names {
                 ViewThatFits(in: .horizontal) {

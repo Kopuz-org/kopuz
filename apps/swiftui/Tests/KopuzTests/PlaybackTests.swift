@@ -46,6 +46,19 @@ import SwiftUI
     #expect(jobs["c"]?.hasTotal == false)
 }
 
+@Test @MainActor func backFromSearchRestoresTheUnderlyingPage() {
+    let shell = Shell()
+    shell.open(.playlist("original"))
+    shell.query = "album"
+    shell.open(.playlist("result"))
+    shell.query = "other"
+    #expect(shell.path.isEmpty)
+    #expect(shell.canGoBack)
+    shell.goBack()
+    #expect(!shell.searching)
+    #expect(shell.path == [.playlist("original")])
+}
+
 @Test @MainActor func navigationLeavesSearchAndPlayer() {
     let shell = Shell()
     shell.query = "artist"
@@ -850,6 +863,62 @@ import SwiftUI
     #expect(PaletteQuery(":mix").section == .playlists)
     #expect(PaletteQuery("Live @ home").section == nil)
     #expect(PaletteQuery("Live @ home").text == "Live @ home")
+}
+
+@Test @MainActor func palettePromotesOneMatchAndArrowsFollowItsID() {
+    let tracks = ["DTMF Live", "DTMF"].map { title in Track.with { $0.key = title; $0.title = title } }
+    let songs = tracks.map { PaletteItem.song($0, queue: tracks) }
+    let matches = PaletteItem.rankedMusic(songs, for: "dtmf")
+    #expect(matches.map(\.section) == [.top, .songs])
+    #expect(matches.map(\.id) == songs.reversed().map(\.id))
+    #expect(PaletteItem.next(nil, step: 1, in: matches) == songs.last?.id)
+    #expect(PaletteItem.next(nil, step: -1, in: matches) == songs.first?.id)
+    #expect(PaletteItem.next(songs.first?.id, step: 1, in: matches) == songs.last?.id)
+    #expect(PaletteItem.next(songs.last?.id, step: -1, in: matches) == songs.first?.id)
+    #expect(PaletteItem.next(nil, step: 1, in: []) == nil)
+}
+
+@Test @MainActor func searchFieldUsesThePaletteForNavigationAndPlainReturn() async throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let palette = Palette(defaults: defaults)
+    let shell = Shell(defaults: defaults)
+    palette.isOpen = true
+    let controller = NSHostingController(rootView: PaletteView(shell: shell, palette: palette))
+    let window = NSWindow(contentViewController: controller)
+    defer { window.orderOut(nil) }
+    window.setContentSize(NSSize(width: 940, height: 640))
+    func findField(_ view: NSView) -> SearchField.Field? {
+        if let field = view as? SearchField.Field { return field }
+        for child in view.subviews {
+            if let field = findField(child) { return field }
+        }
+        return nil
+    }
+    func update() async throws {
+        try await Task.sleep(for: .milliseconds(50))
+        controller.view.layoutSubtreeIfNeeded()
+    }
+    try await update()
+    let field = try #require(findField(controller.view))
+    let editor = NSTextView()
+    func send(_ selector: Selector) -> Bool {
+        field.control(field, textView: editor, doCommandBy: selector)
+    }
+    field.setAccessibilityValue("dtmf")
+    try await update()
+    #expect(send(#selector(NSResponder.moveDown(_:))))
+    #expect(send(#selector(NSResponder.moveUp(_:))))
+    #expect(send(#selector(NSResponder.cancelOperation(_:))))
+    try await update()
+    #expect(field.stringValue.isEmpty)
+    #expect(palette.isOpen)
+    field.setAccessibilityValue("dtmf")
+    try await update()
+    #expect(send(#selector(NSResponder.insertNewline(_:))))
+    #expect(shell.query == "dtmf")
+    #expect(!palette.isOpen)
 }
 
 @Test @MainActor func paletteActivationFollowsTheClickedResultAcrossUpdates() throws {

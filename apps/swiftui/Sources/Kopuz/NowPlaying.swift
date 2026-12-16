@@ -316,6 +316,9 @@ private struct PlaybackToolbar: ToolbarContent {
         if Daemon.shared.capabilities.musicVideos, Daemon.shared.track?.cut != nil {
             ToolbarItem(placement: .principal) { CutPicker() }
         }
+        if !separateWindow {
+            ToolbarItem(placement: .primaryAction) { SearchButton() }
+        }
         if showVolume {
             ToolbarItemGroup(placement: .primaryAction) {
                 AudioOutputMenu(height: 28, idle: .primary)

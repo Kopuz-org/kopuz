@@ -334,34 +334,3 @@ private struct TopResultCard: View {
         playback.press(target, start: play)
     }
 }
-
-/// What the source suggests for the words typed so far, under the search field.
-struct SearchSuggestionList: View {
-    private var shell: Shell { .shared }
-
-    var body: some View {
-        ForEach(Array(shell.suggestions.enumerated()), id: \.offset) { _, suggestion in
-            if suggestion.hasItem {
-                Label(suggestion.item.title, systemImage: suggestion.item.kind.symbol)
-                    .searchCompletion(suggestion.text)
-            } else {
-                Label(suggestion.text, systemImage: suggestion.fromHistory ? "clock.arrow.circlepath" : "magnifyingglass")
-                    .searchCompletion(suggestion.text)
-            }
-        }
-    }
-}
-
-extension Shell {
-    func loadSuggestions() async {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else {
-            suggestions = []
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled, let api = Daemon.shared.api else { return }
-        let answer = try? await api.getSearchSuggestions(.with { $0.query = query })
-        if !Task.isCancelled { suggestions = Array((answer?.suggestions ?? []).prefix(8)) }
-    }
-}
