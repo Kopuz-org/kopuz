@@ -5,7 +5,6 @@ SettingsPane {
     id: pane
     readonly property var gain: Store.config.replayGain || ({})
     readonly property var equalizer: Store.config.equalizer || ({})
-    readonly property bool gainOff: !gain.mode || gain.mode === "REPLAY_GAIN_MODE_OFF"
 
     readonly property var presets: ({
         EQ_PRESET_FLAT: { label: Api.t("eq_preset_flat"), gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: 0 },
@@ -66,7 +65,7 @@ SettingsPane {
         SettingSwitch {
             title: Api.t("replay_gain_prevent_clipping")
             value: !!pane.gain.preventClipping
-            disabled: pane.gainOff
+            visible: SettingsIndex.gainEnabled
             onToggled: value => pane.setGain("preventClipping", value)
         }
         SettingSwitch {
@@ -77,7 +76,7 @@ SettingsPane {
         }
         SettingSlider {
             title: Api.t("replay_gain_preamp")
-            disabled: pane.gainOff
+            visible: SettingsIndex.gainEnabled
             from: -15
             to: 15
             step: 0.5
@@ -88,7 +87,7 @@ SettingsPane {
         }
         SettingSlider {
             title: Api.t("mac_gain_for_untagged_songs")
-            disabled: pane.gainOff
+            visible: SettingsIndex.gainEnabled
             from: -15
             to: 15
             step: 0.5
@@ -109,6 +108,7 @@ SettingsPane {
             onToggled: value => pane.setEqualizer({ enabled: value })
         }
         SettingChoice {
+            opacity: pane.equalizer.enabled ? 1 : 0.5
             title: Api.t("eq_preset")
             value: pane.equalizer.preset || "EQ_PRESET_FLAT"
             options: Object.keys(pane.presets).map(key => ({ value: key, label: pane.presets[key].label }))
@@ -120,6 +120,7 @@ SettingsPane {
             }
         }
         SettingSlider {
+            opacity: pane.equalizer.enabled ? 1 : 0.5
             title: Api.t("eq_preamp")
             from: -12
             to: 6
@@ -131,8 +132,8 @@ SettingsPane {
         EqualizerBands {
             Layout.fillWidth: true
             Layout.margins: 16
-            enabled: !!pane.equalizer.enabled
-            opacity: enabled ? 1 : 0.5
+            objectName: "equalizerBands"
+            opacity: pane.equalizer.enabled ? 1 : 0.5
             gains: pane.bands(pane.equalizer)
             onPreview: gains => pane.preview("PreviewEqualizer", Object.assign({}, pane.equalizer, { preset: "EQ_PRESET_CUSTOM", bands: gains }))
             onCommitted: gains => pane.setEqualizer({ preset: "EQ_PRESET_CUSTOM", bands: gains })

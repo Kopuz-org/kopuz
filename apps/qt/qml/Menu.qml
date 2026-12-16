@@ -17,6 +17,8 @@ Popup {
         scroller.forceActiveFocus()
     }
     onClosed: {
+        // Destroy delegates before Qt tears down the popup's window.
+        entries = []
         if (counted) {
             counted = false
             Nav.openPopups = Math.max(0, Nav.openPopups - 1)

@@ -6,6 +6,7 @@ QtObject {
     id: index
     property var target: null
     property bool themes: false
+    readonly property bool gainEnabled: !!Store.config.replayGain?.mode && Store.config.replayGain.mode !== "REPLAY_GAIN_MODE_OFF"
 
     function categoryFor(slug) {
         const name = ({ appearance: "general", audio: "sound", library: "interface", marketplace: "plugins",
@@ -91,14 +92,15 @@ QtObject {
             (Store.capabilities.watchHistory) && Api.t("mac_pause_listening_history")
         ],
         sound: [
-            Api.t("replay_gain"), Api.t("qt_mode"), Api.t("replay_gain_prevent_clipping"),
-            Api.t("mac_normalize_streamed_music"), Api.t("replay_gain_preamp"), Api.t("mac_gain_for_untagged_songs"),
+            Api.t("replay_gain"), Api.t("qt_mode"), gainEnabled && Api.t("replay_gain_prevent_clipping"),
+            Api.t("mac_normalize_streamed_music"), gainEnabled && Api.t("replay_gain_preamp"),
+            gainEnabled && Api.t("mac_gain_for_untagged_songs"),
             Api.t("equalizer"), Api.t("eq_preset"), Api.t("eq_preamp")
         ],
         lyrics: [
             Api.t("lyrics"), Api.t("prefer_word_synced_lyrics"), Api.t("prefer_local_lyrics"),
             Api.t("romanize_lyrics"), Api.t("mac_timing"), Api.t("lyrics_offset_auto"), Api.t("lyrics_offset"),
-            Api.t("appearance"), Api.t("lyrics_depth_blur"), Api.t("lyrics_depth_blur_strength")
+            Api.t("appearance"), Api.t("lyrics_depth_blur"), !!Store.config.lyricsDepthBlur && Api.t("lyrics_depth_blur_strength")
         ],
         advanced: [
             Api.t("mac_remote_access"), Api.t("mac_address"), Api.t("logs"),

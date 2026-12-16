@@ -6,11 +6,18 @@ Item {
     property var gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     property var held: null
     readonly property var shown: held || gains
-    readonly property var labels: ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+    readonly property var labels: ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
     signal preview(var gains)
     signal committed(var gains)
 
     implicitHeight: 220
+    property int cursor: 0
+
+    function adjust(index, value) {
+        const next = gains.slice()
+        next[index] = Math.max(-12, Math.min(12, value))
+        committed(next)
+    }
 
     Canvas {
         id: curve
@@ -43,10 +50,12 @@ Item {
         spacing: 0
 
         Repeater {
+            id: columns
             model: 10
             delegate: ColumnLayout {
                 id: band
                 required property int index
+                property alias target: track
                 readonly property real gain: bands.shown[index] || 0
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -64,6 +73,36 @@ Item {
                     Layout.fillHeight: true
                     Layout.preferredWidth: 28
                     Layout.alignment: Qt.AlignHCenter
+                    objectName: "frequency." + band.index
+                    activeFocusOnTab: band.index === bands.cursor
+                    Accessible.role: Accessible.Slider
+                    Accessible.name: bands.labels[band.index].replace("k", "000") + " Hz, " + band.gain + " dB"
+                    Accessible.onIncreaseAction: bands.adjust(band.index, band.gain + 0.5)
+                    Accessible.onDecreaseAction: bands.adjust(band.index, band.gain - 0.5)
+                    Keys.onShortcutOverride: event => event.accepted = Nav.boundary(event)
+                        || (event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(event.key))
+                    Keys.onPressed: event => {
+                        if (event.modifiers !== Qt.NoModifier) return
+                        if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                            const forward = (event.key === Qt.Key_Right) !== LayoutMirroring.enabled
+                            const next = Math.max(0, Math.min(9, band.index + (forward ? 1 : -1)))
+                            columns.itemAt(next).target.forceActiveFocus(Qt.TabFocusReason)
+                            bands.cursor = next
+                        } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                            bands.adjust(band.index, band.gain + (event.key === Qt.Key_Up ? 0.5 : -0.5))
+                        else if (Nav.boundary(event))
+                            bands.adjust(band.index, event.key === Qt.Key_Home ? -12 : 12)
+                        else return
+                        event.accepted = true
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.rounding.small
+                        visible: Desktop.keyboardNavigation && track.activeFocus
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Theme.primaryIndicator
+                    }
                     readonly property real middle: height / 2
                     readonly property real handleY: middle - band.gain / 12 * (height / 2 - 2)
 

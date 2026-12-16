@@ -71,7 +71,54 @@ TestCase {
         Api.diagnostic("GetGenres")({code:14})
         compare(Daemon.failedRequest, "GetGenres:14")
     }
-    Component { id: sound; SettingsSound {} }
+    Component { id: sound; SettingsSound { width: 900; height: 600 } }
+    Component { id: words; SettingsLyrics { width: 900; height: 600 } }
+    Component { id: layout; SettingsInterface { width: 900; height: 600 } }
+    function test_visibility_data() { return test_validation_data() }
+    function test_visibility(data) {
+        Theme.forced = data.tag
+        Store.configView = {config:{reduceAnimations:true}}
+        UiPrefs.load([])
+        const pane = createTemporaryObject(sound, test)
+        const lyrics = createTemporaryObject(words, test)
+        const settings = createTemporaryObject(layout, test)
+        function row(page, label) {
+            return page.matches(label, {}).find(hit => hit.label === label)?.target
+        }
+        const keys = ["replay_gain_prevent_clipping","replay_gain_preamp","mac_gain_for_untagged_songs"]
+        const strength = "lyrics_depth_blur_strength"
+        for (const key of keys) verify(!row(pane, key))
+        verify(!row(lyrics, strength))
+        const names = keys.concat([strength])
+        verify(!SettingsIndex.entries.some(entry => names.includes(entry.label)))
+        const eq = findChild(pane, "equalizerBands")
+        compare(eq.opacity, 0.5)
+        compare(eq.labels.slice(0, 2), ["32","64"])
+        Store.configView = {config:{reduceAnimations:true, lyricsDepthBlur:true,
+            replayGain:{mode:"REPLAY_GAIN_MODE_TRACK"}, equalizer:{enabled:true}}}
+        compare(eq.opacity, 1)
+        for (const key of keys) verify(!!row(pane, key))
+        compare(row(lyrics, strength).step, 10)
+        compare(row(settings, "interface_lyrics_size").step, 10)
+        compare(row(settings, "interface_scale").options.map(option => option.value), [80,90,100,110,125,140])
+        for (const key of names) verify(SettingsIndex.entries.some(entry => entry.label === key))
+        for (const key of ["qt_queue_width","qt_lyrics_width"]) {
+            const slider = row(settings, key)
+            compare(slider.from, 280)
+            compare(slider.to, 600)
+        }
+        const first = findChild(eq, "frequency.0")
+        first.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Right)
+        verify(findChild(eq, "frequency.1").activeFocus)
+        keyClick(Qt.Key_Up)
+        compare(Store.config.equalizer.preset, "EQ_PRESET_CUSTOM")
+        compare(Store.config.equalizer.bands[1], 0.5)
+        keyClick(Qt.Key_Home)
+        compare(Store.config.equalizer.bands[1], -12)
+        keyClick(Qt.Key_End)
+        compare(Store.config.equalizer.bands[1], 12)
+    }
     Component { id: source; SourceForm {} }
     Component { id: settings; SettingsPage {} }
     Component { id: playback; SettingsPlayback {} }

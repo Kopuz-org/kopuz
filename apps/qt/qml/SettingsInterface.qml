@@ -104,13 +104,12 @@ SettingsPane {
                 { value: "off", label: Api.t("interface_ambient_off") }
             ]
         }
-        SettingSlider {
+        SettingChoice {
             title: Api.t("interface_scale")
             preference: "scale"
-            from: 80
-            to: 140
-            step: 5
-            format: value => value + "%"
+            readonly property var presets: [80, 90, 100, 110, 125, 140]
+            options: (presets.includes(value) ? presets : [value].concat(presets))
+                .map(size => ({ value: size, label: size + "%" }))
         }
         SettingChoice {
             title: Api.t("interface_page_width")
@@ -352,15 +351,15 @@ SettingsPane {
         SettingSlider {
             title: Api.t("qt_queue_width")
             preference: "queueWidth"
-            from: 300
+            from: 280
             to: 600
             step: 10
         }
         SettingSlider {
             title: Api.t("qt_lyrics_width")
             preference: "lyricsWidth"
-            from: 300
-            to: 800
+            from: 280
+            to: 600
             step: 10
         }
         SettingChoice {
@@ -374,9 +373,9 @@ SettingsPane {
         SettingSlider {
             title: Api.t("interface_lyrics_size")
             preference: "lyricsSize"
-            from: 60
-            to: 180
-            step: 5
+            from: 80
+            to: 300
+            step: 10
             format: value => value + "%"
         }
         SettingChoice {

@@ -98,5 +98,8 @@ TestCase {
         keyClick(Qt.Key_Down)
         compare(menu.current, 0)
         menu.close()
+        tryCompare(menu, "opened", false)
+        tryVerify(() => menu.entries.length === 0)
+        compare(menu.current, -1)
     }
 }

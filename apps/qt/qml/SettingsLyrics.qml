@@ -50,10 +50,10 @@ SettingsPane {
         SettingSlider {
             title: Api.t("lyrics_depth_blur_strength")
             setting: "lyricsDepthBlurStrength"
-            disabled: !Store.config.lyricsDepthBlur
+            visible: !!Store.config.lyricsDepthBlur
             from: 10
             to: 200
-            step: 5
+            step: 10
             format: value => value + "%"
             onCommitted: value => Store.queueSetting("lyricsDepthBlurStrength", value)
         }
