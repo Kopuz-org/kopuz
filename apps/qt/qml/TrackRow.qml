@@ -52,7 +52,7 @@ Item {
     readonly property color detail: Theme.material && (current || selected) ? ink : Theme.m3onSurfaceVariant
     readonly property bool favorite: Store.isFavorite(track.key)
 
-    implicitHeight: table ? table.rowHeight : Math.max(UiPrefs.compact ? 44 : 56, Theme.font.normal * 2.5 + 10)
+    implicitHeight: table ? table.rowHeight : Math.max(Theme.trackHeight, Theme.font.normal * 2.5 + 10)
     Accessible.role: Accessible.ListItem
     Accessible.name: (track.title || "") + (track.artist ? ", " + track.artist : "")
     Accessible.selected: selected
@@ -149,8 +149,8 @@ Item {
         }
 
         Item {
-            Layout.preferredWidth: row.numbered ? 28 : UiPrefs.compact ? 34 : 40
-            Layout.preferredHeight: UiPrefs.compact ? 34 : 40
+            Layout.preferredWidth: row.numbered ? 28 : Theme.trackImage
+            Layout.preferredHeight: Theme.trackImage
 
             Cover {
                 id: thumbnail

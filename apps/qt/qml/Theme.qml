@@ -8,6 +8,16 @@ Item {
     visible: false
 
     readonly property bool material: forced ? forced === "material" : Store.config.uiStyle === "UI_STYLE_MATERIAL3"
+    readonly property bool sectioned: forced ? forced === "vaxry" : Store.config.uiStyle === "UI_STYLE_VAXRY"
+    readonly property real trackHeight: sectioned || UiPrefs.compact ? 44 : 56
+    readonly property real trackImage: sectioned ? 32 : UiPrefs.compact ? 34 : 40
+    readonly property real heroSize: sectioned ? 176 : 232
+    readonly property real playerHeight: sectioned ? 64 : 92
+    readonly property var styles: [
+        { value: "UI_STYLE_NORMAL", label: Api.t("ui_style_kopuz") },
+        { value: "UI_STYLE_VAXRY", label: Api.t("ui_vaxry") },
+        { value: "UI_STYLE_MATERIAL3", label: qsTr("Material 3 Expressive") }
+    ]
     property string forced: ""
     readonly property string themeName: Store.config.theme || "default"
     readonly property string source: {

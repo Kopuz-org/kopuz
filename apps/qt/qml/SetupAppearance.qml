@@ -16,8 +16,7 @@ ColumnLayout {
         Store.writeConfig({coverArtBackground:value !== "off", coverArtBlur:value === "blurred" ? previousBlur : 0})
     }
 
-    function pickStyle(material) {
-        const value = material ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL"
+    function pickStyle(value) {
         if (Store.config.uiStyle !== value)
             Store.setConfig("uiStyle", value)
     }
@@ -28,16 +27,23 @@ ColumnLayout {
         StyleCard {
             title: qsTr("Kopuz")
             note: qsTr("The original look: a top bar, flat panes and your theme's colors.")
-            chosen: !Theme.material
+            chosen: !Theme.material && !Theme.sectioned
             material: false
-            onPicked: look.pickStyle(false)
+            onPicked: look.pickStyle("UI_STYLE_NORMAL")
+        }
+        StyleCard {
+            title: Api.t("ui_vaxry")
+            note: [Api.t("settings_layout_sidebar"), Api.t("library_density_compact")].join(" · ")
+            chosen: Theme.sectioned
+            sectioned: true
+            onPicked: look.pickStyle("UI_STYLE_VAXRY")
         }
         StyleCard {
             title: qsTr("Material 3 Expressive")
             note: qsTr("A side rail, rounded panes and colors drawn from the cover that's playing.")
             chosen: Theme.material
             material: true
-            onPicked: look.pickStyle(true)
+            onPicked: look.pickStyle("UI_STYLE_MATERIAL3")
         }
     }
     SettingsCard {
@@ -65,6 +71,7 @@ ColumnLayout {
     }
     SettingsCard {
         SettingChoice {
+            visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
             value: Nav.position
             options: [
@@ -74,7 +81,7 @@ ColumnLayout {
             onChosen: value => Nav.setPosition(value)
         }
         SettingSwitch {
-            visible: Nav.position === "left"
+            visible: Nav.effectivePosition === "left"
             title: Api.t("interface_nav_controls_up_top")
             value: Store.materialTopBar
             onToggled: value => Store.setMaterialTopBar(value)
@@ -97,6 +104,7 @@ ColumnLayout {
         property string note
         property bool chosen: false
         property bool material: false
+        property bool sectioned: false
         signal picked
 
         Layout.fillWidth: true
@@ -126,7 +134,7 @@ ColumnLayout {
                 color: card.material ? "#211f26" : "#000000"
 
                 Rectangle {
-                    visible: !card.material
+                    visible: !card.material && !card.sectioned
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: 18
@@ -163,7 +171,7 @@ ColumnLayout {
                     }
                 }
                 Column {
-                    visible: card.material
+                    visible: card.material || card.sectioned
                     x: 10
                     y: 14
                     spacing: 6
@@ -174,14 +182,14 @@ ColumnLayout {
                             width: 46
                             height: 12
                             radius: 6
-                            color: index === 0 ? "#4a4458" : "#2b2930"
+                            color: card.sectioned ? (index === 0 ? Theme.primary : Theme.outline) : index === 0 ? "#4a4458" : "#2b2930"
                         }
                     }
                 }
                 Rectangle {
                     id: pagePane
-                    x: card.material ? 64 : 0
-                    y: card.material ? 8 : 19
+                    x: card.material || card.sectioned ? 64 : 0
+                    y: card.material || card.sectioned ? 8 : 19
                     width: parent.width - x - (card.material ? 8 : 0)
                     height: parent.height - y - 34
                     radius: card.material ? 12 : 0
@@ -211,7 +219,7 @@ ColumnLayout {
                     height: 30
                     color: card.material ? "#211f26" : "#000000"
                     Rectangle {
-                        visible: !card.material
+                        visible: !card.material && !card.sectioned
                         width: parent.width
                         height: 1
                         color: "#1f1f1f"
@@ -258,6 +266,7 @@ ColumnLayout {
                     AppText {
                         Layout.fillWidth: true
                         text: card.title
+                        wrapMode: Text.Wrap
                         color: Theme.m3onSurface
                         font.pixelSize: Theme.font.large
                         font.weight: Font.Bold

@@ -481,7 +481,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            readonly property bool rtl: Qt.locale(Store.config.language || Qt.locale().name).textDirection === Qt.RightToLeft
+            readonly property bool rtl: Api.locale.textDirection === Qt.RightToLeft
             readonly property bool rightPanel: (UiPrefs.values.panelSide === "right") !== rtl
             readonly property bool hasSidebar: !Theme.material && Nav.railVisible
             readonly property bool merged: hasSidebar || (rail.visible && rail.expanded)

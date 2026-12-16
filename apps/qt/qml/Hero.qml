@@ -16,13 +16,13 @@ Item {
     property string coverTip: Api.t("choose_image")
     property bool round: false
     property bool stacked: false
-    readonly property real implicitCoverSize: 232
+    readonly property real implicitCoverSize: Theme.heroSize
     property real coverSize: implicitCoverSize
     property string icon: "album"
     default property alias actions: buttons.data
 
     Layout.fillWidth: true
-    implicitHeight: Math.max(320, heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
+    implicitHeight: Math.max(Theme.heroSize + Theme.spacing.extraLarge * 3, heroRow.implicitHeight + 40 + Theme.spacing.extraLarge)
 
     Item {
         id: wash
@@ -143,7 +143,7 @@ Item {
                 Layout.fillWidth: true
                 text: hero.title
                 color: Theme.m3onSurface
-                font.pixelSize: hero.stacked ? Theme.font.headline : Theme.font.display
+                font.pixelSize: hero.stacked || Theme.sectioned ? Theme.font.headline : Theme.font.display
                 font.weight: Font.Black
                 wrapMode: Text.Wrap
                 maximumLineCount: 2

@@ -118,7 +118,7 @@ ScrollPage {
         pickCover: page.editable ? () => Nav.pickArtwork({ playlist: page.playlistId }) : null
         coverMenu: page.playlist ? () => Nav.playlistMenu(page.playlist) : null
         title: page.playlist ? page.playlist.name : page.title
-        detail: [page.tracks.length > 0 ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
+        detail: [page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
             .filter(part => !!part).join("  ·  ")
 
         TextButton {
@@ -207,8 +207,8 @@ ScrollPage {
         Layout.leftMargin: Theme.spacing.extraLarge
         Layout.rightMargin: Theme.spacing.extraLarge
         visible: page.loaded && page.failure === "" && page.unavailable > 0 && page.tracks.length > 0
-        text: Api.plural(qsTr("%1 more song isn't in your library yet. It shows up once the library has synced."),
-            qsTr("%1 more songs aren't in your library yet. They show up once the library has synced."), page.unavailable)
+        text: [Api.t("track_count", {count:page.unavailable}), Api.t("playlist_tracks_unavailable"),
+               Api.t("playlist_tracks_unavailable_detail")].join(" · ")
         color: Theme.m3onSurfaceVariant
         font.pixelSize: Theme.font.normal
         wrapMode: Text.Wrap

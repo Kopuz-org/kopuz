@@ -74,8 +74,9 @@ QtObject {
     }
     property bool nowPlaying: false
     property string position: Theme.material ? "left" : "top"
-    readonly property bool hasBar: position === "top" || Store.materialTopBar
-    readonly property bool railVisible: position === "left" && (!hasBar || !sidebarHidden)
+    readonly property string effectivePosition: Theme.sectioned ? "left" : position
+    readonly property bool hasBar: effectivePosition === "top" || Store.materialTopBar
+    readonly property bool railVisible: effectivePosition === "left" && (!hasBar || !sidebarHidden)
     property bool sidebarHidden: false
     readonly property var destinations: UiPrefs.ordered([
         { id: "home", icon: "home", label: Api.t("home") },
@@ -93,6 +94,10 @@ QtObject {
 
     function selected(id) {
         const current = trail[trail.length - 1]
+        if (Theme.sectioned && section === "library") {
+            const facet = { AlbumPage:"albums", ArtistPage:"artists", PlaylistPage:"playlists", PlaylistFolderPage:"playlists" }[current?.page]
+            return id === (facet || (["albums","artists","playlists","favorites"].includes(libraryTab) ? libraryTab : "library"))
+        }
         const shown = key => visibleDestinations.some(item => item.id === key)
         let active = section
         if (section === "library" && ["favorites", "playlists"].includes(libraryTab))
@@ -111,12 +116,12 @@ QtObject {
         return id === active
     }
     function customizeMenu() {
-        const entries = destinations.map(item => ({
+        const entries = Theme.sectioned ? [] : destinations.map(item => ({
             label: item.label,
             checked: !UiPrefs.values.hiddenNav.includes(item.id),
             action: () => UiPrefs.show("hiddenNav", item.id, UiPrefs.values.hiddenNav.includes(item.id))
         }))
-        entries.push({divider:true})
+        if (entries.length) entries.push({divider:true})
         for (const [key,label] of [["pins","interface_panel_show_pins"], ["playlists","interface_panel_show_playlists"],
                                     ["playlistCovers","interface_panel_playlist_covers"]])
             entries.push({label:Api.t(label), checked:UiPrefs.values[key], action:() => UiPrefs.set(key,!UiPrefs.values[key])})
@@ -127,7 +132,9 @@ QtObject {
         return entries
     }
     function destination(id) {
-        if (id === "favorites" || id === "playlists") {
+        if (Theme.sectioned && ["library","albums","artists"].includes(id)) {
+            openLibrary(id === "library" ? "songs" : id)
+        } else if (id === "favorites" || id === "playlists") {
             openLibrary(id)
         } else {
             go(id)
@@ -580,7 +587,7 @@ QtObject {
     function sleepMenu() {
         const entries = [{ label: Api.t("crossfade_off"), checked: !Store.sleepArmed, action: () => Store.setSleep(0) }]
         for (const minutes of [5, 15, 30, 45, 60])
-            entries.push({ label: Api.plural(qsTr("%1 minute"), qsTr("%1 minutes"), minutes), checked: Store.sleepMinutes === minutes, action: () => Store.setSleep(minutes) })
+            entries.push({ label: Api.t("duration_minutes", { minutes }), checked: Store.sleepMinutes === minutes, action: () => Store.setSleep(minutes) })
         entries.push({ label: qsTr("End of song"), checked: Store.sleepEndOfTrack, action: () => Store.setSleep(-1) })
         return entries
     }

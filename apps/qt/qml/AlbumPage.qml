@@ -115,7 +115,7 @@ ScrollPage {
         title: page.album ? page.album.title : page.title
         subtitle: page.album ? page.album.artist : ""
         detail: [page.album && page.album.year ? String(page.album.year) : "", page.album ? page.album.genre : "",
-            page.tracks.length > 0 ? Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
+            page.tracks.length > 0 ? Api.t("showcase_song_count", {count:page.tracks.length}) : "", page.totalMs > 0 ? Api.clock(page.totalMs) : ""]
             .filter(part => !!part).join("  ·  ")
 
         TextButton {

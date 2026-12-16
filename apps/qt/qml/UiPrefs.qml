@@ -58,10 +58,13 @@ QtObject {
     readonly property bool table: values.view === "table"
     readonly property int tileWidth: values.tileSize === "small" ? 156 : values.tileSize === "large" ? 256 : 196
     readonly property real barScale: values.playerSize === "small" ? 0.85 : values.playerSize === "large" ? 1.2 : 1
-    readonly property int barHeight: Math.ceil(Math.max(92, Theme.font.normal * 5 + Theme.spacing.small) * barScale)
-    readonly property int coverSize: Math.round((values.playerCover === "small" ? 40 : values.playerCover === "large" ? 72 : 56) * barScale)
+    readonly property int barHeight: Math.ceil(Math.max(Theme.playerHeight, Theme.font.normal * (Theme.sectioned ? 3 : 5) + Theme.spacing.small) * barScale)
+    readonly property int coverSize: Math.round((Theme.sectioned ? Theme.trackHeight : values.playerCover === "small" ? 40 : values.playerCover === "large" ? 72 : 56) * barScale)
+    function stackedPlayer(width) {
+        return width < (Theme.sectioned ? 980 * barScale : 820)
+    }
     function playerHeight(width) {
-        return barHeight + (width < 820 ? Math.ceil(Theme.spacing.large * 2.5 * barScale) : 0)
+        return barHeight + (stackedPlayer(width) ? Math.ceil(Theme.spacing.large * 2.5 * barScale) : 0)
     }
     readonly property int pageLimit: values.pageWidth === "standard" ? 1100 : values.pageWidth === "wide" ? 1440 : 100000
     readonly property string quality: {

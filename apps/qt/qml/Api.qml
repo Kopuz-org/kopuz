@@ -211,15 +211,10 @@ QtObject {
         return name ? glyphs[name] : fallback
     }
 
-    function ago(unix) {
-        const seconds = Math.max(0, Date.now() / 1000 - unix)
-        if (seconds < 60)
-            return qsTr("just now")
-        if (seconds < 3600)
-            return api.plural(qsTr("%1 minute ago"), qsTr("%1 minutes ago"), Math.floor(seconds / 60))
-        if (seconds < 86400)
-            return api.plural(qsTr("%1 hour ago"), qsTr("%1 hours ago"), Math.floor(seconds / 3600))
-        return api.plural(qsTr("%1 day ago"), qsTr("%1 days ago"), Math.floor(seconds / 86400))
+    readonly property var locale: !Store.config.language || Store.config.language === "auto"
+        ? Qt.locale() : Qt.locale(Store.config.language)
+    function timestamp(unix) {
+        return unix > 0 ? new Date(unix * 1000).toLocaleString(locale, Locale.ShortFormat) : ""
     }
 
     function localPath(url) {
@@ -239,10 +234,6 @@ QtObject {
         const drive = /^[A-Za-z]:$/.test(parts[0])
         const encoded = parts.map((part, index) => drive && index === 0 ? part : encodeURIComponent(part)).join("/")
         return (drive ? "file:///" : "file://") + encoded
-    }
-
-    function plural(one, many, count) {
-        return (count === 1 ? one : many).arg(count)
     }
 
     function bytes(count) {

@@ -178,6 +178,7 @@ SettingsPane {
         title: Api.t("interface_nav")
         extraKeys: ["navOrder", "hiddenNav"]
         SettingChoice {
+            visible: !Theme.sectioned
             title: Api.t("interface_nav_position")
             subtitle: Api.t("interface_nav_position_description")
             value: Nav.position
@@ -188,7 +189,7 @@ SettingsPane {
             onChosen: value => Nav.setPosition(value)
         }
         SettingSwitch {
-            visible: Nav.position === "left"
+            visible: Nav.effectivePosition === "left"
             title: Api.t("interface_nav_controls_up_top")
             subtitle: Api.t("interface_nav_controls_up_top_description")
             value: Store.materialTopBar
@@ -199,7 +200,7 @@ SettingsPane {
             preference: "start"
             options: Nav.destinations.map(item => ({ value: item.id, label: item.label }))
         }
-        OrderRows { model: Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
+        OrderRows { model: Theme.sectioned ? [] : Nav.destinations; orderKey: "navOrder"; hiddenKey: "hiddenNav" }
     }
 
     Group {

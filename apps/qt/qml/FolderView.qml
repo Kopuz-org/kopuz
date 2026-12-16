@@ -189,7 +189,7 @@ ScrollPage {
         spacing: 8
         AppText {
             Layout.fillWidth: true
-            text: Api.plural(qsTr("%1 song"), qsTr("%1 songs"), page.tracks.length)
+            text: Api.t("showcase_song_count", {count:page.tracks.length})
             color: Theme.m3onSurface
             font.pixelSize: Theme.font.title
             font.weight: Font.Bold

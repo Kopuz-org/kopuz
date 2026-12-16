@@ -63,13 +63,10 @@ SettingsPane {
                 JSON.parse(Daemon.languages()).map(pair => ({value: pair[0], label: pair[1]})))
         }
         SettingChoice {
-            title: qsTr("Style")
+            title: Api.t("ui_style")
             setting: "uiStyle"
-            value: Store.config.uiStyle === "UI_STYLE_MATERIAL3" ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL"
-            options: [
-                { value: "UI_STYLE_NORMAL", label: qsTr("Kopuz") },
-                { value: "UI_STYLE_MATERIAL3", label: qsTr("Material 3 Expressive") }
-            ]
+            value: Store.config.uiStyle || "UI_STYLE_NORMAL"
+            options: Theme.styles
         }
         SettingChoice {
             title: Api.t("appearance")

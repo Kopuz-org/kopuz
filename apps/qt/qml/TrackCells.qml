@@ -52,7 +52,7 @@ Row {
             spacing: Theme.spacing.small
             Item {
                 visible: cell.title && !cells.table.compact && Store.config.showRowImages !== false
-                Layout.preferredHeight: cells.height - Theme.spacing.larger
+                Layout.preferredHeight: Theme.sectioned ? Theme.trackImage : cells.height - Theme.spacing.larger
                 Layout.preferredWidth: Layout.preferredHeight
                 Cover {
                     id: cover

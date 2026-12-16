@@ -8,7 +8,8 @@ Rectangle {
     color: Theme.chrome
     implicitHeight: UiPrefs.playerHeight(width)
     readonly property real factor: UiPrefs.barScale
-    readonly property bool stacked: width < 820
+    readonly property bool stacked: UiPrefs.stackedPlayer(width)
+    readonly property bool inlineSeek: stacked || Theme.sectioned
     readonly property real buttonSize: Math.round((Theme.material ? Theme.spacing.large * 2 : Theme.spacing.larger * 2) * factor)
     readonly property real edge: Theme.spacing.larger * factor
     readonly property real gap: Theme.unit * factor
@@ -21,7 +22,7 @@ Rectangle {
     readonly property int fixed: 2 + Number(output.visible) + Number(playOn.visible) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
     readonly property real sideRoom: stacked ? width - 2 * edge - infoMin : (width - centerWidth) / 2 - 2 * edge
     readonly property real infoMin: UiPrefs.coverSize + buttonSize + Theme.font.normal * 8 * factor
-    readonly property real centerWidth: Math.max(transport.implicitWidth, Math.min(width * 0.36, Theme.font.normal * 44))
+    readonly property real centerWidth: Theme.sectioned ? Math.max(transport.implicitWidth + edge + Theme.font.normal * 12, width * 0.42) : Math.max(transport.implicitWidth, Math.min(width * 0.36, Theme.font.normal * 44))
     readonly property real spare: sideRoom - fixed * stride
     readonly property bool showLyrics: wantsLyrics && spare >= (1 + Number(wantsQueue)) * stride + (UiPrefs.values.volume ? level + gap : 0)
     readonly property bool showLevel: UiPrefs.values.volume && spare >= Number(wantsQueue) * stride + level + gap
@@ -61,18 +62,18 @@ Rectangle {
         x: bar.stacked ? bar.edge : Math.round((bar.width - width) / 2)
         y: bar.stacked ? Theme.unit : Math.round((bar.height - height) / 2)
         width: bar.stacked ? bar.width - bar.edge * 2 : bar.centerWidth
-        height: bar.stacked ? transport.height : transport.height + seek.height + bar.gap
+        height: bar.inlineSeek ? transport.height : transport.height + seek.height + bar.gap
 
         Transport {
             id: transport
-            x: bar.stacked ? 0 : (center.width - width) / 2
+            x: bar.inlineSeek ? 0 : (center.width - width) / 2
             factor: bar.factor
         }
         SeekRow {
             id: seek
             factor: bar.factor
-            x: bar.stacked ? transport.width + bar.edge : 0
-            y: bar.stacked ? (center.height - height) / 2 : transport.height + bar.gap
+            x: bar.inlineSeek ? transport.width + bar.edge : 0
+            y: bar.inlineSeek ? (center.height - height) / 2 : transport.height + bar.gap
             width: center.width - x
         }
     }

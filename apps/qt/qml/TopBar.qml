@@ -10,7 +10,7 @@ Rectangle {
 
     WindowDrag { visible: bar.dragWindow }
 
-    readonly property bool sidebar: Nav.position === "left"
+    readonly property bool sidebar: Nav.effectivePosition === "left"
     readonly property bool labels: width >= slots.advanceWidth + sections.length * Theme.toolbarButton * 1.8 + Theme.toolbarButton * 19
     TextMetrics {
         id: slots

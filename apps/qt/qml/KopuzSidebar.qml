@@ -8,7 +8,20 @@ Rectangle {
     implicitHeight: scroller.contentHeight
     color: Theme.surface
 
-    readonly property var entries: Nav.visibleDestinations.filter(item => item.id !== "search")
+    readonly property var entries: {
+        if (!Theme.sectioned) return Nav.visibleDestinations.filter(item => item.id !== "search")
+        const byId = {}
+        for (const item of Nav.destinations) byId[item.id] = item
+        return [
+            Object.assign({},byId.home,{heading:Api.t("discover")}), Store.canDiscover && byId.discover, byId.radio,
+            { id:"library", icon:"library", label:Api.t("tracks"), heading:Api.t("library") },
+            { id:"albums", icon:"album", label:Api.t("albums") },
+            { id:"artists", icon:"person", label:Api.t("artists") },
+            byId.favorites, Object.assign({},byId.stats,{label:Api.t("activity")}), byId.playlists,
+            Object.assign({},byId.downloads,{heading:Api.t("settings_tools")}),
+            { id:"settings", icon:"settings", label:Api.t("settings") }
+        ].filter(Boolean)
+    }
     readonly property var browse: (Store.capabilities.pages || [])
         .filter(page => !(page.label && page.label.value === "home"))
 
@@ -52,15 +65,25 @@ Rectangle {
                 model: sidebar.entries
                 vertical: true
                 viewport: scroller
-                delegate: Place {
+                delegate: ColumnLayout {
+                    id: entry
                     required property var modelData
-                    objectName: "nav." + modelData.id
+                    readonly property alias focusTarget: place.focusTarget
                     width: strip.width
-                    roving: true
-                    icon: modelData.icon
-                    label: modelData.label
-                    selected: Nav.selected(modelData.id)
-                    onClicked: Nav.destination(modelData.id)
+                    spacing: 0
+                    Heading {
+                        visible: !!entry.modelData.heading
+                        text: entry.modelData.heading || ""
+                    }
+                    Place {
+                        id: place
+                        objectName: "nav." + entry.modelData.id
+                        roving: true
+                        icon: entry.modelData.icon
+                        label: entry.modelData.label
+                        selected: Nav.selected(entry.modelData.id)
+                        onClicked: Nav.destination(entry.modelData.id)
+                    }
                 }
             }
 
@@ -91,7 +114,7 @@ Rectangle {
                 Layout.fillWidth: true
             }
             Place {
-                visible: !Store.materialTopBar
+                visible: !Store.materialTopBar && !Theme.sectioned
                 label: Api.t("settings")
                 selected: Nav.section === "settings"
                 icon: "settings"

@@ -28,7 +28,7 @@ QtObject {
     // The palette can search settings without constructing every page or starting its reads.
     readonly property var labels: ({
         general: [
-            Api.t("appearance"), Api.t("language"), qsTr("Style"), qsTr("Theme source"),
+            Api.t("appearance"), Api.t("language"), Api.t("ui_style"), qsTr("Theme source"),
             (Theme.source === "palette") && Api.t("settings_group_theme"),
             (Theme.source === "live") && Api.t("live_theme_file"), Api.t("custom_font"),
             (Theme.supportsBackdrop) && Api.t("cover_art_background"),
@@ -49,8 +49,8 @@ QtObject {
             Api.t("interface_page_width"), Api.t("interface_font"), Api.t("interface_similar_artists"),
             Api.t("show_source_toggle"), Api.t("show_row_images"), (!Theme.material) && Api.t("settings_layout"),
             Api.t("titlebar_mode"), Api.t("keyboard_shortcuts"), Api.t("shortcuts_editor_hint"),
-            Api.t("interface_nav"), Api.t("interface_nav_position"),
-            (Nav.position === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
+            Api.t("interface_nav"), !Theme.sectioned && Api.t("interface_nav_position"),
+            (Nav.effectivePosition === "left") && Api.t("interface_nav_controls_up_top"), Api.t("interface_nav_start"),
             Api.t("interface_panel"), Api.t("interface_panel_shown"), Api.t("interface_panel_side"),
             Api.t("interface_panel_width"), (!Store.pins.length) && Api.t("interface_panel_no_pins"),
             Api.t("interface_panel_show_pins"), Api.t("interface_panel_show_playlists"),
@@ -69,7 +69,7 @@ QtObject {
             Api.t("palette_current_track_first"), Api.t("interface_notifications"),
             Api.t("interface_notifications_errors"), Api.t("interface_notifications_track"),
             qsTr("Recent notifications")
-        ].concat(Nav.destinations.map(item => item.label), UiPrefs.home.map(item => item.label),
+        ].concat(Theme.sectioned ? [] : Nav.destinations.map(item => item.label), UiPrefs.home.map(item => item.label),
             UiPrefs.jobKinds.map(item => item.label), Store.pins.map(item => item.title)),
         playback: [
             Api.t("settings_group_output"), Api.t("output_device"),

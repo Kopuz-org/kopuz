@@ -13,7 +13,7 @@ Row {
             width: 3
             radius: 1.5
             color: bars.color
-            anchors.bottom: parent.bottom
+            anchors.bottom: bars.bottom
             height: 4
 
             SequentialAnimation on height {

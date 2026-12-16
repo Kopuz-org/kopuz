@@ -37,7 +37,7 @@ QtObject {
     readonly property real gap: Theme.spacing.normal
     readonly property real lead: Theme.spacing.extraLarge + Theme.spacing.small
     readonly property real end: Theme.spacing.extraLarge + Theme.spacing.smaller
-    readonly property real rowHeight: Math.max(Theme.font.normal * (stacked ? 3 : 2), Theme.spacing.extraLarge * (compact ? 1.6 : 2))
+    readonly property real rowHeight: Math.max(Theme.font.normal * (stacked ? 3 : 2), Theme.sectioned && !compact ? Theme.trackHeight : Theme.spacing.extraLarge * (compact ? 1.6 : 2))
     readonly property var columns: arrange()
     readonly property bool metadata: group === "year" || visibleFields.includes("genre")
     readonly property bool counts: visibleFields.includes("plays") || visibleFields.includes("rating")

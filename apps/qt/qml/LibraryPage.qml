@@ -550,7 +550,7 @@ Item {
                     width: parent.width - 18
                     asRow: artistGrid.asRow
                     title: modelData.name
-                    subtitle: modelData.albumCount ? Api.plural(qsTr("%1 album"), qsTr("%1 albums"), modelData.albumCount) : Api.plural(qsTr("%1 song"), qsTr("%1 songs"), modelData.trackCount)
+                    subtitle: modelData.albumCount ? Api.t("album_count", {count:modelData.albumCount}) : Api.t("showcase_song_count", {count:modelData.trackCount})
                     artwork: modelData.artwork || null
                     round: true
                     icon: "person"

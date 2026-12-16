@@ -401,7 +401,7 @@ SettingsPane {
                 required property var modelData
                 title: modelData.name
                 subtitle: [modelData.platform, modelData.isCurrent ? Api.t("hub_this_device")
-                    : modelData.lastSeenAtUnix > 0 ? Api.ago(modelData.lastSeenAtUnix) : ""].filter(Boolean).join(" · ")
+                    : modelData.lastSeenAtUnix > 0 ? Api.timestamp(modelData.lastSeenAtUnix) : ""].filter(Boolean).join(" · ")
                 TextButton {
                     kind: "text"
                     text: Api.t("hub_revoke_device")
@@ -421,7 +421,7 @@ SettingsPane {
                 id: passkey
                 required property var modelData
                 title: modelData.name
-                subtitle: Api.ago(modelData.lastUsedAtUnix || modelData.createdAtUnix)
+                subtitle: Api.timestamp(modelData.lastUsedAtUnix || modelData.createdAtUnix)
                 TextButton {
                     kind: "text"
                     icon: "delete"
