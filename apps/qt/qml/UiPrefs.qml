@@ -15,23 +15,36 @@ QtObject {
         libraryView: {}, facets: {}, density: "system", view: "grid", tileSize: "medium", similarArtists: true,
         shortcuts: {}, queueWidth: 360, lyricsWidth: 416, history: true, recentActions: [], recents: 5, currentTrackFirst: false, errors: true, trackToast: "off",
         hyprRounding: false, hyprAccent: false, hyprLyrics: false, hyprLyricsEdge: "bottom", hyprShortcuts: true, hyprExport: false,
-        navOrder: [], hiddenNav: ["playlists", "favorites"], homeOrder: [], hiddenHome: ["listen", "releases", "genre", "artists", "lists", "catalog"], mutedJobs: []
+        navOrder: [], hiddenNav: ["playlists", "favorites"], homeOrder: [], hiddenHome: ["dial"],
+        feedOrder: [], hiddenFeed: ["jump", "added", "genre", "artists", "recent", "dial"],
+        homeHeroHeight: 300, listenLayout: "cards", mutedJobs: []
     })
     property var values: defaults
     readonly property bool catalog: !!Store.capabilities.discover || (Store.capabilities.pages || []).length > 0
-    readonly property var home: ordered([
-        { id: "hero", label: Api.t("home_section_hero") },
-        { id: "dial", label: qsTr("Quick dial") },
-        { id: "jump", label: Api.t("jump_back_in") },
-        { id: "mix", label: Api.t("for_you") },
-        { id: "listen", label: Api.t("listen_now") },
-        { id: "releases", label: Api.t("new_releases") },
-        { id: "genre", label: Api.t("made_for_you") },
-        { id: "artists", label: Api.t("top_artists") },
-        { id: "lists", label: Api.t("home_section_playlists") },
-        { id: "recent", label: Api.t("recently_played") },
-        { id: "added", label: Api.t("recently_added") }
-    ].concat(catalog ? [{ id: "catalog", label: Api.t("home_section_catalog") }] : []), values.homeOrder)
+    readonly property string homeOrderKey: catalog ? "feedOrder" : "homeOrder"
+    readonly property string homeHiddenKey: catalog ? "hiddenFeed" : "hiddenHome"
+    readonly property var hidden: values[homeHiddenKey]
+    readonly property var home: {
+        const labels = {
+            mix: Api.t("for_you"), hero: Api.t("home_section_hero"), jump: Api.t("jump_back_in"),
+            listen: Api.t("listen_now"), added: Api.t("recently_added"), releases: Api.t("new_releases"),
+            genre: Api.t("made_for_you"), artists: Api.t("top_artists"), lists: Api.t("home_section_playlists"),
+            recent: Api.t("recently_played"), catalog: Api.t("home_section_catalog"), dial: qsTr("Quick dial")
+        }
+        const ids = catalog ? ["mix", "catalog", "lists", "jump", "added", "genre", "artists", "recent", "dial"]
+            : ["mix", "hero", "jump", "listen", "added", "releases", "genre", "artists", "lists", "recent", "dial"]
+        return ordered(ids.map(id => ({ id, label: labels[id] })), values[homeOrderKey])
+    }
+    function heroHeight(value) { return Math.min(800, Math.max(220, Math.round(value))) }
+    function resetHome() {
+        const order = homeOrderKey
+        const hidden = homeHiddenKey
+        Nav.prompt({
+            title: Api.t("customize_home"), text: Api.t("reset_home_confirm"), icon: "refresh", confirm: Api.t("reset_home"),
+            done: () => prefs.save({ [order]: prefs.defaults[order], [hidden]: prefs.defaults[hidden] })
+        })
+    }
+
     readonly property var jobKinds: [
         { id: "JOB_KIND_SCAN", label: qsTr("Library scan") },
         { id: "JOB_KIND_LIBRARY_SYNC", label: qsTr("Library sync") },
@@ -83,6 +96,7 @@ QtObject {
                     next[key] = value
             } catch (ignored) {}
         }
+        next.homeHeroHeight = heroHeight(next.homeHeroHeight)
         next.scale = Math.max(80, Math.min(140, next.scale))
         next.panelWidth = panelSize(next.panelWidth, next.panelWidth)
         next.queueWidth = Math.max(300, Math.min(600, next.queueWidth))

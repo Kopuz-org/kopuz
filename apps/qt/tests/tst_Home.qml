@@ -1,0 +1,183 @@
+import QtQuick
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "Home"
+    width: 1080
+    height: 780
+    visible: true
+    when: windowShown
+    Component { id: home; HomePage { anchors.fill: parent } }
+    readonly property var albums: Array.from({ length: 32 }, (_, i) =>
+        ({ id: "a" + i, title: "Record " + i, genre: "Jazz", artist: "Group", year: 2000 + i }))
+    readonly property var tracks: [
+        { key: "t", title: "One", artist: "Solo", albumId: "a1", uid: "u", credits: [{ key: "g1", name: "Solo" }] },
+        { key: "t2", title: "Two", artist: "Solo", albumId: "a1", uid: "v", credits: [{ key: "g1", name: "Solo" }] },
+        { key: "t3", title: "Three", artist: "Group", uid: "w", credits: [{ key: "g2", name: "Group" }] }
+    ]
+    SignalSpy { id: prompt; target: Nav; signalName: "promptRequested" }
+    function init() {
+        Store.network = {}
+        Store.downloads = new Set()
+        Store.activeSource = { id: "primary" }
+        Store.capabilities = { completePlayHistory: true, trackRadio: true }
+        Store.track = null
+        Store.favorites = {}
+        Store.playlists = [{ id: "p", name: "Playlist", trackKeys: ["t"] }]
+        Store.configView = { config: { reduceAnimations: true } }
+        UiPrefs.load([])
+        Nav.trail = []
+        CatalogCache.clear()
+        Api.waiting = []
+        prompt.clear()
+    }
+    function last(method) { return Api.waiting.filter(call => call.name === method).pop() }
+    function open() {
+        const page = createTemporaryObject(home, test)
+        tryVerify(() => !!last("GetStats"))
+        return page
+    }
+    function fill() {
+        last("GetRecentTracks").done({ items: tracks })
+        last("GetAlbums").done({ albums, total: albums.length })
+        last("GetRecentlyAddedAlbums").done({ albums })
+        last("GetTopGenre").done({ genre: "Jazz" })
+        last("GetTracks").done({ items: tracks })
+        last("GetStats").done({ listenCounts: { u: 7, v: 5, w: 10 } })
+        last("GetArtists").done({ artists: [] })
+    }
+    function test_browse_data() { return [{ tag: "kopuz" }, { tag: "material" }] }
+    function test_browse(data) {
+        Theme.forced = data.tag
+        const page = open()
+        fill()
+        const lib = page.library
+        compare(lib.artists.map(row => row.count), [12, 10])
+        compare(lib.jump.length, 2)
+        compare(lib.jump[1].key, "t3")
+        compare(lib.lead.artist, "Group")
+        compare(lib.listen.length, 10)
+        compare(lib.releases[0].year, 2031)
+        compare(lib.made.length, 18)
+        tryVerify(() => !!last("GetForYou"))
+        last("GetForYou").done({ mix: { items: tracks } })
+        tryVerify(() => !!findChild(page, "heroHeart"))
+        const heart = findChild(page, "heroHeart")
+        verify(heart.disabled)
+        last("GetAlbumTracks").done({ items: tracks.slice(0, 2), total: 2 })
+        verify(!heart.disabled)
+        heart.clicked()
+        verify(Store.isFavorite("t") && Store.isFavorite("t2"))
+        heart.clicked()
+        verify(!Store.isFavorite("t") && !Store.isFavorite("t2"))
+        Store.track = tracks[0]
+        verify(!page.resume)
+        Store.track = tracks[2]
+        verify(page.resume)
+        const list = findChild(findChild(page, "home.listen"), "shelfViewport")
+        waitForRendering(page)
+        verify(page.contentHeight > page.height)
+        list.forceActiveFocus()
+        keyClick(Qt.Key_Right)
+        compare(list.currentIndex, 1)
+        for (let i = 1; i < list.count; ++i) keyClick(Qt.Key_Right)
+        compare(list.currentIndex, list.count - 1)
+        tryVerify(() => list.contentX > 0)
+        keyClick(Qt.Key_Return)
+        verify(Nav.trail.length > 0)
+        const held = list.contentX
+        UiPrefs.set("listenLayout", "list")
+        wait(10)
+        UiPrefs.set("listenLayout", "cards")
+        const again = findChild(findChild(page, "home.listen"), "shelfViewport")
+        tryCompare(again, "contentX", held, 500)
+        lib.askMix(true)
+        last("RefreshForYou").fail({ message: "offline" })
+        compare(lib.mixError, "offline")
+    }
+    function test_edit_data() { return test_browse_data() }
+    function test_edit(data) {
+        Theme.forced = data.tag
+        const page = open()
+        fill()
+        findChild(page, "customizeHome").clicked()
+        verify(page.editing && page.activeFocus)
+        const grip = findChild(page, "heroGrip")
+        tryVerify(() => grip.visible && grip.width > 0)
+        waitForRendering(page)
+        page.contentY += grip.mapToItem(page, 0, 0).y - page.height / 2
+        waitForRendering(page)
+        mouseDrag(grip, grip.width / 2, grip.height / 2, 0, 50)
+        verify(UiPrefs.values.homeHeroHeight > 300)
+        compare(UiPrefs.heroHeight(-1), 220)
+        compare(UiPrefs.heroHeight(900), 800)
+        UiPrefs.move(UiPrefs.homeOrderKey, UiPrefs.home, 1, 0)
+        UiPrefs.show(UiPrefs.homeHiddenKey, "mix", false)
+        UiPrefs.set("listenLayout", "list")
+        compare(UiPrefs.home[0].id, "hero")
+        verify(findChild(page, "home.listen").listed)
+        keyClick(Qt.Key_Escape)
+        verify(!page.editing)
+        Store.capabilities = { discover: true, pages: [{ id: "feed" }] }
+        compare(UiPrefs.home[0].id, "mix")
+        verify(!UiPrefs.hidden.includes("mix"))
+        UiPrefs.show(UiPrefs.homeHiddenKey, "catalog", false)
+        UiPrefs.resetHome()
+        compare(prompt.count, 1)
+        verify(UiPrefs.hidden.includes("catalog"))
+        prompt.signalArguments[0][0].done()
+        verify(!UiPrefs.hidden.includes("catalog"))
+        Store.capabilities = { completePlayHistory: true }
+        compare(UiPrefs.home[0].id, "hero")
+        verify(UiPrefs.hidden.includes("mix"))
+    }
+    function test_offlineAndEmpty() {
+        Store.network = { offlineMode: "OFFLINE_MODE_REQUESTED" }
+        const page = open()
+        verify(!last("GetForYou"))
+        compare(page.library.lists.length, 0)
+        Store.downloads = new Set(["t"])
+        compare(page.library.lists[0].id, "p")
+        Store.downloads = new Set()
+        for (const call of Api.waiting.slice()) {
+            if (call.name === "GetAlbums") call.fail({ message: "no library" })
+            else if (call.name.startsWith("Get")) call.done({})
+        }
+        tryVerify(() => page.empty)
+        compare(page.library.failure, "no library")
+        page.library.read()
+        fill()
+        tryVerify(() => !page.empty)
+    }
+
+    function test_mixOnlyWhenVisible() {
+        UiPrefs.set("homeOrder", ["added", "listen", "releases", "mix"])
+        const page = open()
+        fill()
+        waitForRendering(page)
+        const row = findChild(page, "home.mix")
+        verify(row.y > page.height)
+        verify(!last("GetForYou"))
+        page.contentY = row.y
+        tryVerify(() => !!last("GetForYou"))
+        last("GetForYou").done({ unavailable: "FOR_YOU_UNAVAILABLE_NO_LIKES" })
+        verify(!row.visible)
+    }
+
+    function test_feed() {
+        Store.capabilities = { discover: true, pages: [{ id: "feed" }] }
+        const page = open()
+        verify(!last("GetForYou"))
+        const chip = { id: "jazz", label: "Jazz" }
+        last("GetCatalogDetail").done({ chips: [chip], shelves: [{ items: [{ id: "a", title: "Album" }] }] })
+        compare(page.chipsAt, "catalog")
+        page.library.feed(chip)
+        compare(last("GetCatalogDetail").request.id, "jazz")
+        last("GetCatalogDetail").done({ shelves: [] })
+        compare(page.library.chips.length, 1)
+        page.library.feed(chip)
+        compare(page.library.catalog.length, 1)
+    }
+}

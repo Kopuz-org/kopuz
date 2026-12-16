@@ -13,6 +13,8 @@ Item {
     property var selection: null
     property int position: -1
     property bool playing: false
+    property bool tintTitle: false
+    readonly property bool focusedCard: !!ListView.view && ListView.view.activeFocus && ListView.isCurrentItem
     readonly property bool selected: !!selection && position >= 0 && !!selection.rows[position]
         && selection.has(selection.idFor(selection.rows[position]))
 
@@ -113,8 +115,8 @@ Item {
             radius: playArea.pressed ? 14 : 24
             color: Theme.primaryContainer
             visible: tile.playable && !tile.round && !tile.asRow
-            opacity: tile.hovered ? 1 : 0
-            scale: tile.hovered || !Theme.spatial ? 1 : 0.9
+            opacity: tile.hovered || tile.focusedCard ? 1 : 0
+            scale: tile.hovered || tile.focusedCard || !Theme.spatial ? 1 : 0.9
 
             Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
             Behavior on scale {
@@ -159,7 +161,7 @@ Item {
         icon: "more_horiz"
         tip: qsTr("More")
         focusable: false
-        opacity: tile.hovered ? 1 : 0
+        opacity: tile.hovered || tile.focusedCard ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
         onClicked: {
@@ -194,7 +196,7 @@ Item {
         AppText {
             Layout.fillWidth: true
             text: tile.title
-            color: Theme.m3onSurface
+            color: tile.playing || (tile.tintTitle && (tile.hovered || tile.focusedCard)) ? Theme.readable(Theme.primary, Theme.surface) : Theme.m3onSurface
             font.pixelSize: Theme.font.larger
             font.weight: Font.DemiBold
             elide: Text.ElideRight

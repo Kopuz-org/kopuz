@@ -108,7 +108,9 @@ Interface. Qt has no standard corner radius hint, so Follow system uses desktop
 defaults or the compositor's rounding value on Hyprland.
 
 The Qt layout lives in the daemon's `qt` frontend preferences. Changing it leaves the
-GPUI layout intact. The optional Home sections start hidden.
+GPUI layout intact. Home remembers separate shelf orders for library and catalog sources.
+Choose Customize Home to reorder or hide shelves, resize the featured album, or
+switch Listen now between cards and rows. Quick dial starts hidden.
 
 Run `./tests/run-qml.sh` from `apps/qt` with Qt Quick Test, `qmltestrunner`,
 `qmake6` (or `QMAKE`) and `make`. The wheel test builds a small Qt event sender

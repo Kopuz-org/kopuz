@@ -5,6 +5,23 @@ import QtQuick.Layouts
 ColumnLayout {
     id: shelf
     property string title
+    property bool waiting: false
+    property bool lead: false
+    property bool alwaysArrows: false
+    property var positions: null
+    property string positionKey
+    function restorePosition() {
+        if (positions && positionKey && list.count && list.width > 0) {
+            list.forceLayout()
+            const offset = positions.get(positionKey) || 0
+            list.contentX = list.wheel.clamp(list.wheel.lowest + offset)
+        }
+    }
+    property Timer restore: Timer {
+        interval: 0
+        onTriggered: shelf.restorePosition()
+    }
+    onPositionKeyChanged: if (positionKey) restore.restart()
     property string strapline
     property alias model: list.model
     property alias delegate: list.delegate
@@ -48,7 +65,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 text: shelf.title
                 color: Theme.m3onSurface
-                font.pixelSize: Theme.font.title
+                font.pixelSize: shelf.lead ? Theme.font.headline : Theme.font.title
                 font.weight: Font.Bold
                 elide: Text.ElideRight
             }
@@ -63,7 +80,7 @@ ColumnLayout {
         IconButton {
             id: back
             objectName: "shelfBack"
-            visible: list.contentWidth + list.leftMargin + list.rightMargin > list.width
+            visible: shelf.alwaysArrows || list.contentWidth + list.leftMargin + list.rightMargin > list.width
             disabled: list.atXBeginning
             icon: "chevron_left"
             tip: Api.t("discover_scroll_back")
@@ -79,19 +96,85 @@ ColumnLayout {
         }
     }
 
-    ListView {
-        id: list
-        objectName: "shelfViewport"
+    Item {
         Layout.fillWidth: true
         Layout.preferredHeight: shelf.rowHeight
-        orientation: ListView.Horizontal
-        Controls.ScrollBar.horizontal: ThemedScrollBar {}
-        spacing: 18
-        leftMargin: Theme.spacing.extraLarge
-        rightMargin: Theme.spacing.extraLarge
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        property Wheel wheel: Wheel { flick: list; horizontal: true }
-        cacheBuffer: 400
+        ListView {
+            id: list
+            objectName: "shelfViewport"
+            enabled: !shelf.waiting
+            opacity: shelf.waiting ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.anim.effects } }
+            anchors.fill: parent
+            orientation: ListView.Horizontal
+            Controls.ScrollBar.horizontal: ThemedScrollBar {}
+            spacing: 18
+            leftMargin: Theme.spacing.extraLarge
+            rightMargin: Theme.spacing.extraLarge
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            property Wheel wheel: Wheel { flick: list; horizontal: true }
+            onModelChanged: if (shelf.positionKey) shelf.restore.restart()
+            onContentXChanged: {
+                if (shelf.positions && shelf.positionKey && !shelf.restore.running && count && contentWidth > 0)
+                    shelf.positions.set(shelf.positionKey, contentX - wheel.lowest)
+            }
+            activeFocusOnTab: count > 0 && !!Nav.rowTarget(currentItem)
+            keyNavigationEnabled: activeFocusOnTab
+            highlightMoveDuration: Theme.anim.small
+            highlight: FocusHighlight { view: list }
+            Accessible.role: Accessible.List
+            Accessible.name: shelf.title
+            Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier &&
+                [Qt.Key_Left, Qt.Key_Right, Qt.Key_Return, Qt.Key_Enter].includes(event.key)
+            Keys.onReturnPressed: event => Nav.activateRow(currentItem, event.modifiers)
+            Keys.onEnterPressed: event => Nav.activateRow(currentItem, event.modifiers)
+            Keys.onMenuPressed: Nav.rowMenu(currentItem)
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                    event.accepted = true
+                    Nav.rowMenu(currentItem)
+                }
+            }
+            onActiveFocusChanged: {
+                if (!activeFocus || !count) return
+                positionViewAtIndex(currentIndex, ListView.Contain)
+                const outer = wheel.enclosing
+                if (outer) {
+                    const y = shelf.mapToItem(outer.flick, 0, 0).y
+                    const bottom = y + shelf.height - outer.flick.height + Theme.spacing.normal
+                    if (y < 0 || bottom > 0)
+                        outer.move(y < 0 ? y - Theme.spacing.normal : bottom, true)
+                }
+            }
+            cacheBuffer: 400
+        }
+
+        Row {
+            id: loading
+            anchors.left: parent.left
+            anchors.leftMargin: list.leftMargin
+            anchors.top: parent.top
+            spacing: list.spacing
+            visible: shelf.waiting || list.opacity < 1
+            opacity: 1 - list.opacity
+            Accessible.role: Accessible.ProgressBar
+            Accessible.name: Api.t("discover_more_loading")
+            Repeater {
+                model: loading.visible ? Math.max(0, Math.floor((shelf.pageWidth + list.spacing) / (shelf.tileWidth + list.spacing))) : 0
+                delegate: Rectangle {
+                    width: shelf.tileWidth
+                    height: width
+                    color: Theme.surfaceContainerHigh
+                    radius: Theme.rounding.normal
+                    SequentialAnimation on opacity {
+                        running: loading.visible && Theme.spatial
+                        loops: Animation.Infinite
+                        NumberAnimation { from: 1; to: 0.5; duration: Theme.anim.large * 2; easing.type: Easing.InOutSine }
+                        NumberAnimation { from: 0.5; to: 1; duration: Theme.anim.large * 2; easing.type: Easing.InOutSine }
+                    }
+                }
+            }
+        }
     }
 }

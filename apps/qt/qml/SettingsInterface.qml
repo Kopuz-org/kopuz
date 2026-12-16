@@ -19,6 +19,10 @@ SettingsPane {
         property var extraKeys: []
         resettable: true
         onReset: {
+            if (extraKeys.includes(UiPrefs.homeOrderKey)) {
+                UiPrefs.resetHome()
+                return
+            }
             const changes = {}
             const keys = Array.from(rows).filter(row => row && row.visible && row.preference).map(row => row.preference)
             for (const key of keys.concat(extraKeys))
@@ -318,8 +322,8 @@ SettingsPane {
 
     Group {
         title: Api.t("home")
-        extraKeys: ["homeOrder", "hiddenHome"]
-        OrderRows { model: UiPrefs.home; orderKey: "homeOrder"; hiddenKey: "hiddenHome" }
+        extraKeys: [UiPrefs.homeOrderKey, UiPrefs.homeHiddenKey]
+        OrderRows { model: UiPrefs.home; orderKey: UiPrefs.homeOrderKey; hiddenKey: UiPrefs.homeHiddenKey }
     }
 
     Group {

@@ -23,7 +23,7 @@ Item {
         Icon {
             anchors.centerIn: parent
             name: cover.icon
-            size: Math.max(14, parent.width * 0.36)
+            size: Math.max(14, Math.min(parent.width, parent.height) * 0.36)
             color: Theme.m3onSurfaceVariant
             opacity: 0.6
         }
