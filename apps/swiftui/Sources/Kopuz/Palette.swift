@@ -8,6 +8,8 @@ final class Palette {
     static let shared = Palette(defaults: .standard)
     private let defaults: UserDefaults
 
+    enum PlaylistAction: Equatable { case edit(String), delete(String) }
+    var requestedPlaylistAction: PlaylistAction?
     var isOpen = false
     var history: Bool {
         didSet {
@@ -521,7 +523,11 @@ struct PaletteView: View {
 
         if let drill { return matches(drill.actions()) }
         if let mode = request.section, mode != .commands {
-            return library.filter { $0.section == mode }
+            return library.filter { $0.section == mode }.map { row in
+                var copy = row
+                copy.inactive = searching
+                return copy
+            }
         }
         var current: [PaletteItem] = []
         if palette.currentFirst, let track = daemon.track {
@@ -551,7 +557,13 @@ struct PaletteView: View {
             return current + recent + searches + (destinations + actions).filter { !shown.contains($0.id) }
         }
         // Never put commands or settings in the space where pending music rows will land.
-        if searching { return [] }
+        if searching {
+            return library.map { row in
+                var copy = row
+                copy.inactive = true
+                return copy
+            }
+        }
         let music = PaletteItem.rankedMusic(library, for: text)
         return music + [searchEverywhere] + current + matches(actions) + matches(destinations) + matches(preferences)
     }
@@ -567,7 +579,6 @@ struct PaletteView: View {
     private var library: [PaletteItem] {
         let text = trimmed
         var rows: [PaletteItem] = []
-        if searching { return [] }
         if failed {
             rows.append(PaletteItem(id: "retry", section: parsed.section ?? .songs,
                                     title: String(localized: "Search failed. Retry"), symbol: "arrow.clockwise", staysOpen: true) {
@@ -605,13 +616,20 @@ struct PaletteView: View {
             }
             let catalog = (results?.shelves.flatMap(\.items) ?? []) + suggestions.filter(\.hasItem).map(\.item)
             var seenTracks = Set(tracks.prefix(8).map(\.key))
+            var seenPages = Set<CatalogCache.Key>()
             for item in catalog {
                 if item.hasTrack {
                     let track = item.track
-                    guard seenTracks.count < 8, seenTracks.insert(track.key).inserted else { continue }
-                    rows.append(.song(track, queue: [track]))
+                    if let index = rows.firstIndex(where: { $0.id == "track-" + track.key }) {
+                        if item.hasActions { rows[index].target = .catalog(item) }
+                    } else if seenTracks.count < 8, seenTracks.insert(track.key).inserted {
+                        var song = PaletteItem.song(track, queue: [track])
+                        song.target = .catalog(item)
+                        rows.append(song)
+                    }
                     continue
                 }
+                guard seenPages.insert(.init(kind: item.kind, id: item.id)).inserted else { continue }
                 let section: PaletteItem.Section
                 switch item.kind {
                 case .album: section = .albums
@@ -704,6 +722,20 @@ struct PaletteView: View {
         add("url", String(localized: "Add URL Download"), "link") {
             shell.select(.downloads)
             shell.focusDownloadURL = true
+        }
+        if case .catalog(.playlist, let id, _)? = shell.path.last,
+           let page = CatalogCache.shared.page(.init(kind: .playlist, id: id)), page.fresh(),
+           page.detail.kind == .playlist, page.detail.hasPrivacy {
+            if daemon.capabilities.playlistDetails {
+                add("edit-source", String(localized: "Edit Details…"), "pencil", subtitle: page.detail.title) {
+                    palette.requestedPlaylistAction = .edit(id)
+                }
+            }
+            if daemon.capabilities.playlists != .none {
+                add("delete-source", String(localized: "Delete Playlist…"), "trash", subtitle: page.detail.title) {
+                    palette.requestedPlaylistAction = .delete(id)
+                }
+            }
         }
         if daemon.capabilities.mixRadio, daemon.queueLength > 0 {
             add("mix", String(localized: "Mix from Queue"), "dot.radiowaves.left.and.right") {

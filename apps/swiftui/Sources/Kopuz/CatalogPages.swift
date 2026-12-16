@@ -396,6 +396,16 @@ struct CatalogDetailPage: View {
         .task(id: "\(daemon.activeSource?.id ?? "")|\(daemon.switching)|\(key.id)|\(retry)") {
             await load(refresh: retry > 0)
         }
+        .onChange(of: Palette.shared.requestedPlaylistAction) { _, action in
+            guard let action, kind == .playlist, let detail, detail.hasPrivacy,
+                  shell.path.last == .catalog(kind: kind, id: id, title: title) else { return }
+            Palette.shared.requestedPlaylistAction = nil
+            switch action {
+            case .edit(let target) where target == id: editing = true
+            case .delete(let target) where target == id: deleteAtSource(detail, owned: true)
+            default: break
+            }
+        }
         .sheet(isPresented: $editing) {
             if let detail {
                 PlaylistDetailsSheet(
