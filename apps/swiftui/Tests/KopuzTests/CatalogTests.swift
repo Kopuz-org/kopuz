@@ -39,6 +39,22 @@ import Testing
     #expect(cache.page(page(64)) == nil)
 }
 
+@Test @MainActor func onlyTheLastHoveredPlayablePagePrefetches() async throws {
+    let cache = CatalogCache()
+    let album = CatalogCache.Key(kind: .album, id: "album")
+    let playlist = CatalogCache.Key(kind: .playlist, id: "playlist")
+    var requests: [String] = []
+    cache.schedulePrefetch(album, inside: true) { requests.append("album") }
+    cache.schedulePrefetch(album, inside: false) { requests.append("left") }
+    cache.schedulePrefetch(playlist, inside: true) { requests.append("playlist") }
+    cache.schedulePrefetch(.init(kind: .artist, id: "id"), inside: true) { requests.append("artist") }
+    #expect(requests.isEmpty)
+    let task = try #require(cache.dwell)
+    await task.value
+    #expect(requests == ["playlist"])
+    cache.clear()
+}
+
 @Test @MainActor func libraryHeartChangesOverrideCatalogLikesWithoutLosingDislikes() {
     let changes = CatalogChanges()
     let item = CatalogItem.with {

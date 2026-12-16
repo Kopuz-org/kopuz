@@ -22,7 +22,7 @@ final class CatalogCache {
 
     private var pages: [Key: Page] = [:]
     private var epoch = 0
-    private var dwell: Task<Void, Never>?
+    private(set) var dwell: Task<Void, Never>?
     private var armed: Key?
 
     func clear() {
@@ -42,6 +42,13 @@ final class CatalogCache {
     }
 
     func hover(_ key: Key, inside: Bool) {
+        schedulePrefetch(key, inside: inside) { [weak self] in
+            guard let api = Daemon.shared.api else { return }
+            _ = try? await self?.fetch(key, api: api)
+        }
+    }
+
+    func schedulePrefetch(_ key: Key, inside: Bool, fetch: @escaping @MainActor () async -> Void) {
         guard key.kind == .album || key.kind == .playlist else { return }
         guard inside || armed == key else { return }
         dwell?.cancel()
@@ -50,8 +57,8 @@ final class CatalogCache {
         armed = key
         dwell = Task {
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let api = Daemon.shared.api else { return }
-            _ = try? await fetch(key, api: api)
+            guard !Task.isCancelled, armed == key else { return }
+            await fetch()
         }
     }
 
