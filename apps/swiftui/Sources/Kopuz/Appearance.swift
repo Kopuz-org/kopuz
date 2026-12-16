@@ -233,6 +233,9 @@ extension EnvironmentValues {
     var themeColors: [String: Color] { windowTheme.colors }
     var artworkAccent: Color? { windowTheme.artwork }
     var glassTint: Color? { windowTheme.glass }
+    // AppKit suspends the glass tint when a window resigns focus. Keep the same
+    // theme shade between the system material and its content until focus returns.
+    var inactiveGlassTint: Color? { appearsActive ? nil : glassTint }
     var columnTint: Color? { windowTheme.column }
 }
 
@@ -328,9 +331,12 @@ struct ThemedGlass<S: Shape>: ViewModifier {
     var glass: Glass = .regular
     let shape: S
     @Environment(\.glassTint) private var tint
+    @Environment(\.inactiveGlassTint) private var inactiveTint
 
     func body(content: Content) -> some View {
-        content.glassEffect(glass.themed(tint), in: shape)
+        content
+            .background { if let inactiveTint { shape.fill(inactiveTint) } }
+            .glassEffect(glass.themed(tint), in: shape)
     }
 }
 

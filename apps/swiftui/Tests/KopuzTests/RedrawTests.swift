@@ -69,6 +69,27 @@ struct RedrawTests {
         #expect(table.contains(".contentShape(.interaction, Rectangle())"))
     }
 
+    @Test @MainActor func glassKeepsItsThemeWhenTheWindowResignsFocus() throws {
+        var environment = EnvironmentValues()
+        for theme in [WindowTheme(["bg": "#2e3440"]), WindowTheme(["bg": "#fef9dd"]),
+                      WindowTheme(samples: [.blue], scheme: .dark)] {
+            environment.windowTheme = theme
+            environment.appearsActive = true
+            let tint = try #require(environment.glassTint)
+            #expect(environment.inactiveGlassTint == nil)
+            environment.appearsActive = false
+            #expect(environment.inactiveGlassTint == tint)
+            #expect(environment.glassTint == tint)
+            environment.appearsActive = true
+            #expect(environment.inactiveGlassTint == nil)
+            #expect(environment.glassTint == tint)
+        }
+        environment.windowTheme = WindowTheme()
+        environment.appearsActive = false
+        #expect(environment.glassTint == nil)
+        #expect(environment.inactiveGlassTint == nil)
+    }
+
     @Test @MainActor func unrelatedSavesLeaveWindowAndThemeAlone() {
         let window = WindowPreferences()
         var config = Kopuz_V1_Config.with {
