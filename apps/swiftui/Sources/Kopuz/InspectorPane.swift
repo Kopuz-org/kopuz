@@ -9,7 +9,7 @@ struct InspectorPane: View {
         Group {
             switch shell.pane {
             case .queue: QueuePane { switcher }
-            case .lyrics: LyricsPane().topBar { switcher }
+            case .lyrics: LyricsPane().playingPaneEdges { switcher }
             case .panels:
                 Group {
                     if let key = Daemon.shared.track?.key {
@@ -23,7 +23,7 @@ struct InspectorPane: View {
                         ContentUnavailableView("Not Playing", systemImage: "puzzlepiece.extension")
                     }
                 }
-                .topBar { switcher }
+                .playingPaneEdges { switcher }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -47,9 +47,6 @@ struct InspectorPane: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .padding(.top, fullScreen ? 16 : 0)
-        // A bar holding only the segmented control, an AppKit view, gets no scroll edge effect:
-        // the system forms one only under a bar with SwiftUI text in it.
-        .background { Text(verbatim: " ").accessibilityHidden(true) }
     }
 }
 
@@ -90,6 +87,7 @@ struct QueueContents {
 }
 
 struct QueuePane<Header: View>: View {
+    var bottom: CGFloat = 0
     @ViewBuilder var header: Header
     private var daemon: Daemon { .shared }
     @State private var contents = QueueContents()
@@ -118,7 +116,7 @@ struct QueuePane<Header: View>: View {
                 } else {
                     if showsHistory { rows(items.prefix(position)) }
                     if current != nil, items.indices.contains(position) {
-                        Text("Now").font(.headline).selectionDisabled()
+                        Text("Now").font(.headline).listRowSeparator(.hidden).selectionDisabled()
                         rows(items[position...position])
                     }
                     upcomingHeader(upcoming)
@@ -131,7 +129,7 @@ struct QueuePane<Header: View>: View {
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
-            .topBar {
+            .playingPaneEdges(bottom: bottom) {
                 VStack(spacing: 0) {
                     header
                     if !radio, !items.isEmpty {
@@ -145,12 +143,12 @@ struct QueuePane<Header: View>: View {
                                 follow(proxy)
                             }
                             .buttonStyle(.plain).monospacedDigit().help("Jump to Current Song")
-                        }.font(.callout).padding(.horizontal, 12).padding(.vertical, 4)
+                        }.font(.callout).padding(.horizontal, 16).padding(.vertical, 4)
                     }
                     if classic {
-                        upcomingHeader(upcoming).padding(.horizontal, 12)
+                        upcomingHeader(upcoming).padding(.horizontal, 16)
                     } else if position > 0 {
-                        historyHeader(played: UInt32(position)).padding(.horizontal, 12).padding(.vertical, 4)
+                        historyHeader(played: UInt32(position)).padding(.horizontal, 16).padding(.vertical, 4)
                     }
                 }
             }
@@ -160,7 +158,7 @@ struct QueuePane<Header: View>: View {
             .overlay(alignment: .bottom) {
                 if !following, current != nil {
                     Button("Follow", systemImage: "scope") { follow(proxy) }
-                        .buttonStyle(.borderedProminent).padding()
+                        .buttonStyle(.borderedProminent).padding().padding(.bottom, bottom)
                 }
             }
             .overlay {
@@ -226,7 +224,7 @@ struct QueuePane<Header: View>: View {
         let selected = selection
         return ForEach(entries, id: \.index) { item in
             QueueRow(track: item.track, index: item.index, count: total, current: now == item.index,
-                     selected: selected.contains(item.index), covers: covers,
+                     selected: selected.contains(item.index), covers: covers, numbered: classic || !covers,
                      shift: { shift(item.index, to: $0) }, remove: { remove([item.index]) })
                 .opacity(item.index < (now ?? 0) ? 0.6 : 1)
         }
@@ -397,7 +395,7 @@ struct QueuePane<Header: View>: View {
 }
 
 extension QueuePane where Header == EmptyView {
-    init() { header = EmptyView() }
+    init(bottom: CGFloat = 0) { self.bottom = bottom; header = EmptyView() }
 }
 
 private struct QueueRow: View {
@@ -407,17 +405,28 @@ private struct QueueRow: View {
     let current: Bool
     let selected: Bool
     let covers: Bool
+    let numbered: Bool
     let shift: (UInt32) -> Void
     let remove: () -> Void
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Group {
-                if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).accessibilityLabel("Playing") }
-                else { Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-            }.frame(minWidth: 18)
-            if covers { Artwork(ref: track.hasArtwork ? track.artwork : nil).cover(36, radius: 5) }
+            if numbered {
+                Group {
+                    if current { Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).accessibilityLabel("Playing") }
+                    else { Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                }.frame(minWidth: 18)
+            }
+            if covers {
+                Artwork(ref: track.hasArtwork ? track.artwork : nil).cover(36, radius: 5)
+                    .overlay {
+                        if !numbered && current {
+                            RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.35))
+                            Image(systemName: "speaker.wave.2.fill").foregroundStyle(.white).accessibilityLabel("Playing")
+                        }
+                    }
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title)
                     .font(.system(size: 13))
@@ -556,8 +565,6 @@ struct LyricsPane: View {
                     .padding(.horizontal, LyricsType.inset(large: large))
                     .padding(.vertical, 36)
                 }
-                .scrollIndicators(.never)
-                .lyricsEdgeFade()
             } else if let failure {
                 ContentUnavailableView {
                     Label("Couldn’t Load Lyrics", systemImage: "exclamationmark.triangle")
@@ -626,23 +633,37 @@ private enum LyricsType {
     }
 }
 
-private extension View {
-    /// Lines fade out at the top and bottom of the column rather than cut off at its edges.
-    func lyricsEdgeFade() -> some View {
-        mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 64)
-                Color.black
-                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 88)
-            }
+extension View {
+    @ViewBuilder private func withoutEdgeMaterial() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectHidden(for: .vertical) }
+        else { self }
+    }
+
+    // A List's scroll edge draws a rectangular material and a divider on the cover wash.
+    // Fade only the scroll content so the pinned controls stay directly on the artwork.
+    func playingPaneEdges<Header: View>(bottom: CGFloat = 0, @ViewBuilder header: () -> Header = { EmptyView() }) -> some View {
+        VStack(spacing: 0) {
+            header()
+            self
+                .safeAreaPadding(.top, 14)
+                .safeAreaPadding(.bottom, bottom + 18)
+                .contentMargins(.trailing, 6, for: .scrollIndicators)
+                .withoutEdgeMaterial()
+                .mask {
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black.opacity(0.35), .black],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: 22)
+                        Color.black
+                        LinearGradient(colors: [.black, .black.opacity(0.28), .clear],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: bottom + 24)
+                    }
+                }
         }
     }
 }
 
-/// The lines of synced lyrics. A tiny clock view follows the playhead and only moves `active`
-/// when the line changes, so the lines are laid out once per line change instead of every tick.
 /// While the pointer is over the lyrics or they are being scrolled, every line is sharp so it
 /// can be read and clicked, and the column stops following the playhead until a moment after.
 private struct SyncedLyrics: View {
@@ -655,6 +676,7 @@ private struct SyncedLyrics: View {
     @State private var active: Int?
     /// Off until the column has scrolled to the current line, so it is never seen getting there.
     @State private var placed = false
+    @State private var activeVisible = true
     @State private var detached = false
     @State private var hovering = false
     @State private var scrolling = false
@@ -709,13 +731,15 @@ private struct SyncedLyrics: View {
                             .id(index)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, LyricsType.inset(large: large))
-                    // Room above the first line and below the last for either to reach the anchor.
                     .padding(.top, max(geometry.size.height * Self.anchor - 20, 40))
-                    .padding(.bottom, max(geometry.size.height * (1 - Self.anchor), 40))
+                    // Leave room to center the last lyric only while following playback.
+                    .padding(.bottom, activeVisible && !detached ? geometry.size.height * (1 - Self.anchor) : 12)
                 }
-                .scrollIndicators(.never)
-                .lyricsEdgeFade()
+                .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { visible in
+                    activeVisible = active.map { visible.contains($0) } ?? true
+                }
                 .opacity(placed ? 1 : 0)
                 .onAppear {
                     follow(proxy, animated: false)
@@ -785,6 +809,8 @@ private struct SyncedLyrics: View {
     /// Opacity and blur for the line at `index`: sharp and bright when current, otherwise dimmed
     /// and blurred about a point per line of distance, passed lines dimmer than coming ones.
     private func style(_ index: Int) -> LyricLineView.Style {
+        // Keyboard and accessibility scrolling can move the text without a gesture phase.
+        let browsing = self.browsing || !activeVisible
         guard let active else {
             return .init(current: false, browsing: browsing, opacity: 0.42, blur: 0)
         }

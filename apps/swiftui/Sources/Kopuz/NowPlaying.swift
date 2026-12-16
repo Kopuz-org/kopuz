@@ -90,12 +90,12 @@ struct NowPlayingView: View {
                             .frame(height: Metrics.controlHeight)
                             .offset(y: Metrics.controlInset - Metrics.top)
                     }
+                    .padding(.bottom, stacked ? 0 : Metrics.bottom)
                     .transaction { if reduceMotion { $0.animation = nil } }
                 if let side, !left || stacked { panel(side, track: track, metrics: metrics) }
             }
             .padding(.horizontal, metrics.margin)
             .padding(.top, Metrics.top)
-            .padding(.bottom, Metrics.bottom)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .overlay {
@@ -134,14 +134,14 @@ struct NowPlayingView: View {
     private func panel(_ side: Pane, track: Track?, metrics: Metrics) -> some View {
         ZStack {
             switch side {
-            case .lyrics: LyricsPane(large: true).transition(.opacity)
-            case .queue: QueuePane().transition(.opacity)
-            case .panels: panels(track).transition(.opacity)
+            case .lyrics: LyricsPane(large: true).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
+            case .queue: QueuePane(bottom: Metrics.bottom).transition(.opacity)
+            case .panels: panels(track).playingPaneEdges(bottom: Metrics.bottom).transition(.opacity)
             }
         }
         .environment(\.colorScheme, .dark)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: side)
-        .frame(width: metrics.column, height: metrics.height)
+        .frame(width: metrics.column, height: metrics.height + Metrics.bottom)
         .transition(reduceMotion ? .opacity : .move(edge: left ? .leading : .trailing).combined(with: .opacity))
     }
 
