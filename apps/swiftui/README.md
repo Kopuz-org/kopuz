@@ -1,7 +1,6 @@
 # Kopuz for macOS (SwiftUI)
 
-**Experimental, English-only preview.** Some shared labels and daemon messages are translated.
-The interface still requires English. GPUI remains the standard macOS release.
+**Experimental preview.** GPUI remains the standard macOS release.
 
 A native macOS frontend for `kopuzd`, written in SwiftUI. It talks to the daemon only through the
 gRPC contract in `shared/proto/proto/kopuz.proto`, using [grpc-swift 2](https://github.com/grpc/grpc-swift-2)
@@ -190,9 +189,14 @@ to a route like `albums` or `settings/sources` to open that page at launch.
 
 ## i18n
 
-The app reads `apps/common/i18n/locales/*.ftl` for daemon labels, sidebar destinations and
-several Settings tabs. Changing the language updates these labels in place. Labels without
-a shared catalog entry are still in English.
+Choose a language in Settings → Appearance or follow the Mac’s preferred languages.
+The interface, commands, accessibility labels and settings search use the 28 Fluent catalogs
+in `apps/common/i18n/locales/`. Changing language updates the interface in place.
+Artist names, song titles and other library data come from the daemon.
+
+Add labels to all catalogs and use `fluent` for their display text. Keep stored identifiers
+independent of the display language. `LocalizationTests` checks the catalogs separately so
+the English fallback cannot hide a missing entry.
 
 ## Open questions
 
