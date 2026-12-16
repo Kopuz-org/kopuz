@@ -49,6 +49,32 @@ TestCase {
         }
     }
 
+    function test_gnome_rtl_buttons() {
+        Daemon.connected = true
+        Daemon.page = "nosetup,nav:left,home"
+        Daemon.portal = JSON.stringify({ "button-layout": "appmenu:minimize,maximize,close" })
+        const view = createTemporaryObject(shell, test, { visible: true, width: 1000, desktopHints: { session: "GNOME" } })
+        const root = view.contentItem
+        try {
+            for (const style of ["kopuz", "material"]) {
+                Theme.forced = style
+                for (const language of ["en", "ar"]) {
+                    Store.configView = { config: { language, reduceAnimations: true } }
+                    const close = findChild(root, "window.close")
+                    const minimize = findChild(root, "window.minimize")
+                    tryVerify(() => close.visible && close.width > 0)
+                    const rtl = language === "ar"
+                    tryVerify(() => (close.mapToItem(root, 0, 0).x < root.width / 2) === rtl, 2000, style + " " + language)
+                    const order = minimize.mapToItem(root, 0, 0).x - close.mapToItem(root, 0, 0).x
+                    verify(rtl ? order > 0 : order < 0, style + " " + language)
+                }
+            }
+        } finally {
+            Store.configView = { config: { language: "en" } }
+            Daemon.portal = ""
+        }
+    }
+
     function test_plasma_custom_frame() {
         Daemon.connected = true
         Daemon.page = "nosetup,nav:left,home"

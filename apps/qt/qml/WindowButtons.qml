@@ -8,6 +8,7 @@ RowLayout {
     required property int side
     required property var host
     readonly property var buttons: Desktop.windowButtons(Desktop.plasma ? ":minimize,maximize,close" : Desktop.buttonLayout, side)
+    LayoutMirroring.enabled: Desktop.gnome && Api.rtl
     visible: host.customTitle && (Desktop.gnome || Desktop.plasma) && buttons.length > 0
     Layout.leftMargin: side === 0 ? 8 : 4
     Layout.rightMargin: side === 1 ? 8 : 4

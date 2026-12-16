@@ -453,6 +453,8 @@ ApplicationWindow {
             spacing: 0
             visible: window.customTitle || Nav.hasBar || window.trafficLights > 0
             Layout.leftMargin: window.trafficLights / window.uiScale
+            // GTK and libadwaita header bars put the end button group at the left in RTL.
+            LayoutMirroring.enabled: Desktop.gnome && contentArea.rtl
 
             WindowButtons { id: leftButtons; side: 0; host: window }
             TopBar {
@@ -482,8 +484,9 @@ ApplicationWindow {
                 Layout.preferredHeight: 36
                 AppText {
                     anchors.verticalCenter: parent.verticalCenter
-                    readonly property real balance: (rightButtons.visible ? rightButtons.width + 12 : 0)
-                        + (controls.visible ? controls.width + 8 : 0) - (leftButtons.visible ? leftButtons.width + 12 : 0)
+                    readonly property real balance: ((rightButtons.visible ? rightButtons.width + 12 : 0)
+                        + (controls.visible ? controls.width + 8 : 0) - (leftButtons.visible ? leftButtons.width + 12 : 0))
+                        * (toolbar.LayoutMirroring.enabled ? -1 : 1)
                     x: Math.max(0, balance) + 12
                     width: Math.max(0, parent.width - Math.abs(balance) - 24)
                     horizontalAlignment: Text.AlignHCenter
