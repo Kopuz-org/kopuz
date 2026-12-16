@@ -36,14 +36,20 @@ struct InspectorPane: View {
 struct InspectorSwitcher: View {
     var body: some View {
         @Bindable var shell = Shell.shared
-        Picker("Pane", selection: $shell.pane) {
-            ForEach(Pane.available) { pane in
+        let panes = Pane.available
+        let picker = Picker("Pane", selection: $shell.pane) {
+            ForEach(panes) { pane in
                 Text(pane.title).tag(pane)
             }
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
         .tint(nil)
+        if panes.count > 2 {
+            // AppKit would move the entire segmented control into toolbar overflow.
+            picker.pickerStyle(.menu).frame(maxWidth: 140)
+        } else {
+            picker.pickerStyle(.segmented)
+        }
     }
 }
 
