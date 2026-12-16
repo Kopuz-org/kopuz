@@ -42,6 +42,21 @@ Item {
     property var generations: ({})
     property var network: ({})
     property var jobs: ({})
+    property var stopping: new Set()
+    function stopJob(id) {
+        if (stopping.has(id) || !jobs[id]) return
+        stopping = new Set(stopping).add(id)
+        Api.call("CancelJob", { id }, null, error => {
+            releaseJob(id)
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
+    }
+    function releaseJob(id) {
+        if (!stopping.has(id)) return
+        const next = new Set(stopping)
+        next.delete(id)
+        stopping = next
+    }
     signal jobFinished(var job)
     readonly property bool offlineReads: offline && !!activeSource && !activeSource.worksOffline
     property var downloads: new Set()
@@ -73,6 +88,45 @@ Item {
     property var configView: ({})
     readonly property var config: configView.config || ({})
     property var update: ({})
+    property bool updateRequested: false
+    signal restartRequested()
+    onUpdateChanged: {
+        if (update.failed)
+            updateRequested = false
+        if (update.ready !== undefined && updateRequested) {
+            updateRequested = false
+            restartRequested()
+        }
+    }
+    function installUpdate() {
+        if (updateRequested) return
+        updateRequested = true
+        Api.call("InstallUpdate", { appPid: Daemon.pid() }, null, error => {
+            updateRequested = false
+            raise(error.message, "NOTICE_LEVEL_ERROR")
+            Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
+        })
+    }
+
+    property string playbackError: ""
+    property string lastPlaybackError: ""
+    function showError(error) {
+        const source = activeSource?.name || Application.displayName
+        const keys = {
+            ERROR_CODE_SOURCE_AUTH_EXPIRED: "playback_error_session_expired",
+            ERROR_CODE_SOURCE_CHALLENGED: "playback_error_challenged",
+            ERROR_CODE_SOURCE_REFUSED: "playback_error_refused",
+            ERROR_CODE_SOURCE_UNREACHABLE: "playback_error_unreachable",
+            ERROR_CODE_ITEM_UNAVAILABLE: "playback_error_unavailable"
+        }
+        const key = keys[error?.code]
+        const message = key ? Api.t(key, { source }) : error?.message || ""
+        if (lastPlaybackError !== message) {
+            lastPlaybackError = message
+            playbackError = message
+        }
+    }
+
 
     property real anchorMs: 0
     property real anchorAt: 0
@@ -190,6 +244,7 @@ Item {
             delete next[event.jobFinished.id]
             jobs = next
             const job = event.jobFinished
+            releaseJob(job.id)
             jobFinished(job)
             if (job.kind === "JOB_KIND_DOWNLOAD")
                 refreshDownloads()
@@ -217,6 +272,7 @@ Item {
     }
 
     function show(state) {
+        showError(state.error)
         const offset = (state.nowMs || 0) - Date.now()
         if (!clockSet || offset > clockOffset || clockOffset - offset > 1000) {
             clockOffset = offset
@@ -290,6 +346,7 @@ Item {
                 if (job.state === "JOB_STATE_RUNNING" || !job.state)
                     next[job.id] = job
             jobs = next
+            stopping = new Set([...stopping].filter(id => !!next[id]))
         }, () => {})
         Api.call("GetNetworkStatus", {}, reply => network = reply, () => {})
         Api.call("GetUpdateStatus", {}, reply => update = reply, () => {})
@@ -301,6 +358,7 @@ Item {
         Api.call("GetSources", {}, reply => {
             sources = reply.sources || []
             const active = sources.find(source => source.active) || null
+            if (activeSource && activeSource.id !== active?.id) showError(null)
             activeSource = active
             capabilities = active ? active.capabilities || {} : {}
         }, () => {})

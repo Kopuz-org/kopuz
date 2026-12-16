@@ -42,7 +42,8 @@ ApplicationWindow {
         target: Nav
         property: "floatingInset"
         value: window.floatingInset + (!Nav.nowPlaying && toasts.height > 0
-            ? (toasts.height + Theme.spacing.larger) / window.uiScale : 0)
+            ? (toasts.height + Theme.spacing.larger) / window.uiScale
+            : tips.active ? (tips.height + Theme.spacing.larger) / window.uiScale : 0)
     }
     readonly property int bottomInset: topPlayer ? 0 : playerHeight * uiScale
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
@@ -410,9 +411,18 @@ ApplicationWindow {
             }
         }
 
+        StatusBanner {
+            id: status
+            room: Math.max(Theme.toolbarButton, frame.height - window.playerHeight - Theme.minimumPageWidth * 0.7)
+            Layout.row: window.topPlayer ? 2 : 1
+            Layout.column: 0
+            Layout.fillWidth: true
+            Layout.margins: implicitHeight > 0 ? Theme.spacing.smaller : 0
+        }
+
         GridLayout {
             id: contentArea
-            Layout.row: window.topPlayer ? 2 : 1
+            Layout.row: window.topPlayer ? 3 : 2
             Layout.column: 0
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -513,7 +523,6 @@ ApplicationWindow {
 
                     StackView {
                         id: stack
-                        anchors.topMargin: status.shown ? status.height + status.anchors.topMargin : 0
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
@@ -549,14 +558,6 @@ ApplicationWindow {
                         duration: Theme.anim.small
                         easing.type: Easing.BezierSpline
                         easing.bezierCurve: Theme.curve.standard
-                    }
-
-                    StatusBanner {
-                        id: status
-                        anchors.top: parent.top
-                        anchors.topMargin: Theme.spacing.normal
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        z: 3
                     }
 
                     Rectangle {
@@ -646,7 +647,7 @@ ApplicationWindow {
             z: 1
             Layout.preferredHeight: window.playerHeight
             Layout.column: 0
-            Layout.row: window.topPlayer ? 1 : 2
+            Layout.row: window.topPlayer ? 1 : 3
             source: "PlayerBar.qml"
         }
     }
@@ -669,6 +670,7 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
 
+    property bool setupComplete: false
     property bool setupOpen: false
     property int setupStep: 0
     property bool setupSkipped: false
@@ -677,6 +679,7 @@ ApplicationWindow {
     Connections {
         target: Store
         function onConnectedChanged() { window.checkSetup() }
+        function onRestartRequested() { Qt.quit() }
     }
     Connections {
         target: Nav
@@ -760,6 +763,7 @@ ApplicationWindow {
                 } catch (ignored) {}
             }
             const done = prefs.some(pref => pref.key === "setup_complete" && pref.value.trim() === "true")
+            window.setupComplete = done
             if (!done && !window.setupSkipped)
                 window.setupOpen = true
             window.restoreGeometry(prefs.find(pref => pref.key === "window"))
@@ -789,7 +793,10 @@ ApplicationWindow {
         active: window.setupOpen
         sourceComponent: Setup {
             step: window.setupStep
-            onFinished: window.setupOpen = false
+            onFinished: {
+                window.setupComplete = true
+                window.setupOpen = false
+            }
         }
     }
 
@@ -978,6 +985,18 @@ ApplicationWindow {
         z: 15
     }
 
+    Loader {
+        id: tips
+        parent: scene
+        active: window.setupComplete && !UiPrefs.values.tipsClosed && !window.setupOpen
+            && !Nav.nowPlaying && !Nav.mini && !Nav.selectionCount && !toasts.height
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.spacing.larger
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: window.bottomInset + Theme.spacing.larger
+        z: 16
+        sourceComponent: FirstTips {}
+    }
     Toast {
         id: toasts
         parent: scene

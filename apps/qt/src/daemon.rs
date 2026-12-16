@@ -31,6 +31,9 @@ pub mod qobject {
         type Daemon = super::DaemonRust;
 
         #[qinvokable]
+        fn pid(self: &Daemon) -> u32;
+
+        #[qinvokable]
         fn retry(self: &Daemon);
 
         #[qsignal]
@@ -263,6 +266,10 @@ fn report(thread: &Thread, phase: &'static str, reason: &str, attempt: i32) {
 }
 
 impl qobject::Daemon {
+    fn pid(&self) -> u32 {
+        std::process::id()
+    }
+
     fn retry(&self) {
         RETRY.notify_one();
     }

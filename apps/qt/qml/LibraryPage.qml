@@ -1,9 +1,12 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Kopuz as App
 
 Item {
     id: page
+    readonly property bool compact: height < Theme.minimumPageWidth * 0.8
+    onCompactChanged: if (!compact) filterDialog.close()
     readonly property string tab: Nav.libraryTab
     readonly property bool liked: tab === "favorites"
     readonly property var songSort: liked ? Nav.librarySort.favorites : Nav.librarySort.songs
@@ -151,7 +154,9 @@ Item {
     function running(kind) {
         return Object.values(Store.jobs).find(job => job.kind === kind) || null
     }
-    readonly property var job: running(refreshKind) || running(syncKind)
+    readonly property var syncing: running(syncKind)
+    readonly property var job: syncing || (refreshKind !== "JOB_KIND_SCAN" ? running(refreshKind) : null)
+    readonly property int expected: Number(job?.total || (syncing ? total : 0))
     readonly property string syncSource: tab === "playlists" && !Store.capabilities.folders && Store.capabilities.sync
         && Store.activeSource && Store.activeSource.authenticated && !Store.offline ? Store.activeSource.id : ""
     onSyncSourceChanged: if (syncSource) Store.syncOnce("JOB_KIND_PLAYLIST_SYNC")
@@ -159,12 +164,12 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: Theme.spacing.normal
+        spacing: page.compact ? Theme.unit : Theme.spacing.normal
         PageHeader {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
-            Layout.topMargin: Theme.spacing.extraLarge
+            Layout.topMargin: page.compact ? Theme.spacing.small : Theme.spacing.extraLarge
             title: Api.t(page.liked ? "favorites" : "your_library")
             AppText {
                 visible: page.liked || filters.narrowed
@@ -234,12 +239,22 @@ Item {
         LinearProgress {
             visible: !!page.job
             Layout.fillWidth: true
-            value: page.job && Number(page.job.total) ? Number(page.job.current || 0) / Number(page.job.total) : -1
+            value: page.expected ? Math.min(1, Number(page.job.current || 0) / page.expected) : -1
         }
         RowLayout {
             visible: !!page.syncKind
             Layout.leftMargin: Theme.spacing.extraLarge
-            AppText { text: Api.t(page.liked ? "job_favorites_sync" : "job_playlist_sync") }
+            Layout.fillWidth: true
+            Layout.rightMargin: Theme.spacing.extraLarge
+            Loading { visible: !!page.syncing; size: Theme.font.large }
+            Icon { visible: !page.syncing && page.total > 0; name: "check"; size: Theme.font.large; color: Theme.primary }
+            AppText {
+                Layout.fillWidth: true
+                color: Theme.m3onSurfaceVariant
+                text: Api.t(page.liked ? "job_favorites_sync" : "job_playlist_sync") + (page.syncing
+                    ? " " + (page.syncing.current || 0) + (page.expected ? " / " + page.expected : "") : " · " + page.total)
+                elide: Text.ElideRight
+            }
             IconButton {
                 icon: "refresh"
                 tip: Api.t("refresh")
@@ -253,8 +268,19 @@ Item {
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
             spacing: Theme.spacing.small
+            Dropdown {
+                id: picker
+                visible: !page.liked && page.compact
+                readonly property var choices: page.facets.concat([{ id: "genres", label: Api.t("genres") }],
+                    Store.capabilities.scanFolders ? [{ id: "folders", label: Api.t("folders") }] : [])
+                text: page.tabLabel(choices.find(item => item.id === page.tab) || page.facets[0])
+                onClicked: Nav.menu(choices.map(item => ({
+                    label: page.tabLabel(item), checked: item.id === page.tab,
+                    action: () => Nav.libraryView(item.id, ["folders", "genres"].includes(item.id) ? {} : filters.filters)
+                })), picker, 0, height)
+            }
             Repeater {
-                model: page.liked ? [] : page.facets
+                model: page.liked || page.compact ? [] : page.facets
                 delegate: Chip {
                     required property var modelData
                     text: page.tabLabel(modelData)
@@ -265,7 +291,7 @@ Item {
             }
             IconButton {
                 id: browse
-                visible: !page.liked
+                visible: !page.liked && !page.compact
                 icon: "more"
                 tip: Api.t("library")
                 onClicked: Nav.menu([
@@ -273,6 +299,14 @@ Item {
                 ].concat(Store.capabilities.scanFolders ? [
                     { label: Api.t("folders"), checked: page.tab === "folders", action: () => Nav.libraryView("folders", {}) }
                 ] : []), browse, 0, height)
+            }
+            IconButton {
+                visible: page.compact && page.tab !== "folders"
+                icon: "search"
+                tip: Api.t("library_filter_placeholder")
+                toggle: true
+                checked: filters.narrowed
+                onClicked: filterDialog.open()
             }
             IconButton {
                 id: viewButton
@@ -295,12 +329,18 @@ Item {
                 onClicked: Nav.menu(page.sortMenu(), sortButton, 0, height)
             }
         }
-        LibraryFilters {
-            id: filters
+        Item {
+            id: filterHost
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.extraLarge
             Layout.rightMargin: Theme.spacing.extraLarge
-            visible: page.tab !== "folders"
+            visible: !page.compact && page.tab !== "folders"
+            implicitHeight: filters.implicitHeight
+            LibraryFilters {
+                id: filters
+                parent: page.compact ? compactFilters : filterHost
+                width: parent.width
+            }
         }
         Rectangle {
             visible: filters.tracks && !table.stacked
@@ -308,7 +348,7 @@ Item {
             Layout.leftMargin: Theme.spacing.large
             Layout.rightMargin: Theme.spacing.large
             Layout.preferredHeight: table.end
-            Layout.bottomMargin: -Theme.spacing.normal
+            Layout.bottomMargin: page.compact ? -Theme.unit : -Theme.spacing.normal
             color: page.scrollEdges?.headerTone ?? Theme.surface
             radius: Theme.rounding.normal
             Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
@@ -323,6 +363,26 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             sourceComponent: ({ songs, favorites: songs, albums, artists, playlists, genres, folders })[page.tab] || songs
+        }
+    }
+
+    App.Dialog {
+        id: filterDialog
+        objectName: "compactFilters"
+        title: Api.t("library_filter_placeholder")
+        onOpened: Nav.focusLibraryFilter()
+        Item {
+            id: compactFilters
+            Layout.fillWidth: true
+            implicitHeight: filters.implicitHeight
+        }
+        actions: TextButton { text: Api.t("close"); onClicked: filterDialog.close() }
+    }
+    Connections {
+        target: Nav
+        function onFocusLibraryFilter() {
+            if (page.visible && page.compact && !filterDialog.visible && page.tab !== "folders")
+                filterDialog.open()
         }
     }
 

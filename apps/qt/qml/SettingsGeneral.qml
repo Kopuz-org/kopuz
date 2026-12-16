@@ -174,25 +174,20 @@ SettingsPane {
         SettingRow {
             title: pane.update.available ? qsTr("Version %1 is available").arg(pane.update.available.version)
                 : pane.update.downloading ? qsTr("Downloading %1").arg(pane.update.downloading.version)
-                : pane.update.ready !== undefined ? qsTr("Ready to install")
+                : pane.update.ready !== undefined ? Api.t("update_restarting")
                 : pane.update.failed ? qsTr("Couldn't update to %1").arg(pane.update.failed.version)
                 : qsTr("Up to date")
             subtitle: qsTr("Kopuz checks its releases on GitHub.")
             TextButton {
                 visible: !!pane.update.available && pane.update.available.installable
                 text: Api.t("plugin_install")
-                onClicked: Api.call("InstallUpdate", {})
+                onClicked: Store.installUpdate()
             }
             TextButton {
-                visible: !!pane.update.available && !pane.update.available.installable
+                visible: !!pane.update.available?.releaseUrl
                 kind: "tonal"
-                text: qsTr("Get It")
+                text: Api.t("view_release")
                 onClicked: Qt.openUrlExternally(pane.update.available.releaseUrl)
-            }
-            TextButton {
-                visible: pane.update.ready !== undefined
-                text: qsTr("Restart to Update")
-                onClicked: Api.call("InstallUpdate", {})
             }
             TextButton {
                 visible: !pane.update.available && pane.update.ready === undefined && !pane.update.downloading

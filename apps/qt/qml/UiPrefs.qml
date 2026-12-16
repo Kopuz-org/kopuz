@@ -6,7 +6,7 @@ QtObject {
     readonly property var defaults: ({
         themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
-        start: "home", railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
+        start: "home", tipsClosed: false, railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
         pins: true, playlists: true, playlistCovers: false,
         playerSize: "normal", playerCover: "medium", shuffle: true, repeat: true, volume: true,
         queue: true, lyrics: true, favorite: true, quality: false, miniFrameless: false, miniHidesMain: true,

@@ -5,7 +5,7 @@ ColumnLayout {
     id: tray
     spacing: 8
 
-    readonly property var running: Object.keys(Store.jobs).map(id => Store.jobs[id]).filter(job => !job.automatic)
+    readonly property var running: Object.keys(Store.jobs).map(id => Store.jobs[id]).filter(job => !job.automatic && job.kind !== "JOB_KIND_SCAN")
 
     function title(kind) {
         switch (kind) {
@@ -69,7 +69,7 @@ ColumnLayout {
                         icon: "close"
                         size: 30
                         tip: Api.t("stop")
-                        onClicked: Api.call("CancelJob", { id: card.modelData.id }, () => Store.raise(Api.t("job_stopped")))
+                        onClicked: Store.stopJob(card.modelData.id)
                     }
                 }
                 LinearProgress {

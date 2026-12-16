@@ -12,6 +12,7 @@ QtObject {
     property string phase: ""
     property int attempt: 0
     property int retries: 0
+    function pid() { return 4123 }
     function retry() { ++retries }
     property string base: ""
     property bool connected: false
