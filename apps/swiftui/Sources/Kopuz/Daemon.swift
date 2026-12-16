@@ -645,13 +645,23 @@ final class Daemon {
     }
 
     func add(_ tracks: [Track], to playlist: Playlist) {
+        add(keys: tracks.map(\.key), to: playlist)
+    }
+
+    func add(keys: [String], to playlist: Playlist) {
+        var existing = Set(playlist.trackKeys)
+        let additions = keys.filter { existing.insert($0).inserted }
+        guard !additions.isEmpty else {
+            raise(.init(level: .info, text: fluent("playlist_already_holds", ["playlist": playlist.name])))
+            return
+        }
         Task {
             if await perform({ try await $0.addPlaylistTracks(.with {
                 $0.id = playlist.id
-                $0.keys = tracks.map(\.key)
+                $0.keys = additions
             }) }) != nil {
                 raise(.init(level: .info, text: fluent("playlist_tracks_added", [
-                    "count": "\(tracks.count)", "playlist": playlist.name,
+                    "count": "\(additions.count)", "playlist": playlist.name,
                 ])))
             }
             await loadPlaylists()

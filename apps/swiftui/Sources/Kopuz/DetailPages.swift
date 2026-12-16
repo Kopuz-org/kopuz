@@ -274,6 +274,7 @@ struct AlbumPage: View {
                         } shuffle: {
                             Playback.shared.play(.album(id), shuffle: true)
                         }
+                        if deletable { SelectAllSongs() }
                         MoreActionsMenu { AlbumMenu(id: id, title: album?.title ?? title, tracks: tracks, playback: false) }
                     }
                 }
@@ -292,6 +293,9 @@ struct AlbumPage: View {
                     .padding(.top, 34)
             }
             .padding(.bottom, 24)
+        }
+        .trackSelection(deletable ? tracks : nil, deletable: deletable) { index in
+            if let tracks { Playback.shared.play(row: index, of: tracks, from: .album(id)) }
         }
         .navigationTitle(album?.title ?? title)
         .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
@@ -332,7 +336,7 @@ struct AlbumPage: View {
                     .padding(.horizontal, 28)
                     .padding(.top, group.disc == groups.first?.disc ? 0 : 18)
                     .padding(.bottom, 4)
-                TrackRows(tracks: group.indices.map { tracks[$0] }, numbered: true, showsAlbum: false, separators: true, deletable: deletable) {
+                TrackRows(tracks: group.indices.map { tracks[$0] }, positions: group.indices, numbered: true, showsAlbum: false, separators: true, deletable: deletable) {
                     Playback.shared.play(row: group.indices[$0], of: tracks, from: .album(id))
                 }
                 .padding(.horizontal, 18)
@@ -431,6 +435,9 @@ struct ArtistPage: View {
             .padding(.bottom, 24)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
+        .trackSelection(tracks, deletable: true) { index in
+            if let tracks { Playback.shared.play(row: index, of: tracks, from: .artist(key)) }
+        }
         .navigationTitle(artist?.name ?? name)
         .task(id: "\(key)-\(daemon.activeSource?.id ?? "")") {
             // The source's own profile of the artist carries its subscribe ref, mix and page.
@@ -493,7 +500,7 @@ struct ArtistPage: View {
                 ForEach(0..<columns, id: \.self) { column in
                     let start = column * perColumn
                     let slice = Array(shown.dropFirst(start).prefix(perColumn))
-                    TrackRows(tracks: slice, showsAlbum: columns == 1, deletable: true) {
+                    TrackRows(tracks: slice, offset: start, showsAlbum: columns == 1, deletable: true) {
                         Playback.shared.play(row: start + $0, of: tracks, from: .artist(key))
                     }
                     .frame(maxWidth: .infinity, alignment: .top)
@@ -524,16 +531,17 @@ struct PlaylistPage: View {
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
 
-    private func remove(at row: Int) {
-        guard positions.indices.contains(row) else { return }
-        let index = positions[row]
-        Task {
-            _ = await daemon.perform { [id] in try await $0.removePlaylistTrack(.with {
-                $0.id = id
-                $0.index = UInt32(index)
-            }) }
-            await daemon.loadPlaylists()
-        }
+    private func remove(at rows: IndexSet) {
+        guard let playlist, let tracks, rows.allSatisfy({ row in
+            positions.indices.contains(row) && playlist.trackKeys.indices.contains(positions[row])
+                && tracks.indices.contains(row) && playlist.trackKeys[positions[row]] == tracks[row].key
+        }) else { return }
+        let indexes = rows.map { positions[$0] }
+        Task { await daemon.removeRows(indexes, from: playlist) }
+    }
+
+    private var reorder: ((Int, Int) -> Void)? {
+        daemon.capabilities.playlists == .reorder ? { move(from: $0, to: $1) } : nil
     }
 
     private func move(from row: Int, to target: Int) {
@@ -568,6 +576,7 @@ struct PlaylistPage: View {
                             Playback.shared.play(.playlist(id), shuffle: true)
                         }
                         .disabled(tracks?.isEmpty ?? true)
+                        SelectAllSongs()
                         if let playlist {
                             MoreActionsMenu {
                                 PlaylistActions(playlist: playlist, tracks: tracks, playback: false)
@@ -588,7 +597,7 @@ struct PlaylistPage: View {
                         tracks: tracks,
                         playlistID: id,
                         remove: editable ? { remove(at: $0) } : nil,
-                        move: daemon.capabilities.playlists == .reorder ? { move(from: $0, to: $1) } : nil,
+                        move: reorder,
                         deletable: true
                     ) {
                         Playback.shared.play(row: $0, of: tracks, from: .playlist(id))
@@ -598,6 +607,9 @@ struct PlaylistPage: View {
                 .padding(.top, 26)
             }
             .padding(.bottom, 24)
+        }
+        .trackSelection(tracks, remove: editable ? { remove(at: $0) } : nil, move: reorder) { index in
+            if let tracks { Playback.shared.play(row: index, of: tracks, from: .playlist(id)) }
         }
         .navigationTitle(playlist?.name ?? "")
         .task(id: daemon.capabilities.sync ? id : nil) {
@@ -773,6 +785,76 @@ extension Daemon {
                 }) }
             }
             await loadPlaylists()
+        }
+    }
+}
+
+extension Daemon {
+    func removeRows(_ indexes: [Int], from playlist: Playlist) async {
+        let id = playlist.id
+        guard !indexes.isEmpty, indexes.allSatisfy({ playlist.trackKeys.indices.contains($0) }) else { return }
+        let removed = indexes.map { playlist.trackKeys[$0] }
+        let canReorder = capabilities.playlists == .reorder
+        for index in indexes.reversed() {
+            guard await perform({ try await $0.removePlaylistTrack(.with {
+                $0.id = id
+                $0.index = UInt32(index)
+            }) }) != nil else {
+                await loadPlaylists()
+                return
+            }
+        }
+        await loadPlaylists()
+        let remaining = playlists.first { $0.id == id }?.trackKeys
+        raise(.init(level: .info, text: String(localized: "Removed \(counted(indexes.count, "song")) from \(playlist.name)")) { [weak self] in
+            guard let self else { return }
+            Task {
+                guard let current = self.playlists.first(where: { $0.id == id }) else { return }
+                guard await self.perform({ try await $0.addPlaylistTracks(.with {
+                    $0.id = id
+                    $0.keys = removed
+                }) }) != nil else { return }
+                await self.loadPlaylists()
+                // A server can deduplicate additions or change the order independently.
+                guard canReorder, current.trackKeys == remaining,
+                      self.playlists.first(where: { $0.id == id })?.trackKeys == current.trackKeys + removed else { return }
+                for (offset, index) in indexes.enumerated() {
+                    let from = current.trackKeys.count + offset
+                    if from == index { continue }
+                    guard await self.perform({ try await $0.reorderPlaylist(.with {
+                        $0.id = id
+                        $0.from = UInt32(from)
+                        $0.to = UInt32(index)
+                    }) }) != nil else { break }
+                }
+                await self.loadPlaylists()
+            }
+        })
+    }
+}
+
+struct PlaylistDrop: ViewModifier {
+    let id: String?
+    let index: Int
+    let move: ((Int, Int) -> Void)?
+    @State private var targeted = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let id, let move {
+            content
+                .overlay(alignment: .top) {
+                    if targeted { Rectangle().fill(.tint).frame(height: 2) }
+                }
+                .dropDestination(for: SongDragPayload.self) { items, point in
+                    guard let item = items.first, item.playlistID == id, let from = item.row,
+                          item.keys.count == 1 else { return false }
+                    let insertion = index + (point.y >= 24 ? 1 : 0)
+                    let to = insertion > from ? insertion - 1 : insertion
+                    if from != to { move(from, to) }
+                    return true
+                } isTargeted: { targeted = $0 }
+        } else {
+            content
         }
     }
 }

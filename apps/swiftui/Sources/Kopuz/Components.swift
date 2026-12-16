@@ -10,6 +10,9 @@ struct TrackRows: View {
     private var shell: Shell { .shared }
     let tracks: [Track]
     var playlistID: String?
+    var positions: [Int]?
+    var offset = 0
+    @Environment(\.trackPicking) private var picking
     @State private var queuedRow: Int?
 
     private struct QueueKey: Equatable {
@@ -32,7 +35,7 @@ struct TrackRows: View {
     /// Hairlines between rows, inset from the number or cover column, as Music draws album lists.
     var separators = false
     /// Set inside a playlist the source lets you edit, to offer removing a song from it.
-    var remove: ((Int) -> Void)?
+    var remove: ((IndexSet) -> Void)?
     /// Set inside a playlist the source reorders: move the song at the first index to the second.
     var move: ((Int, Int) -> Void)?
     /// Offer deleting the songs' files, where the page's source deletes from disk.
@@ -43,6 +46,7 @@ struct TrackRows: View {
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                let position = positions?[index] ?? offset + index
                 TrackRow(
                     track: track,
                     index: index,
@@ -51,10 +55,15 @@ struct TrackRows: View {
                     showsAlbum: showsAlbum,
                     separator: separators && index < tracks.count - 1,
                     edits: edits(index),
+                    picking: picking,
+                    position: position,
+                    playlistID: playlistID,
+                    move: move,
                     oneClick: oneClick
                 ) {
                     play(index)
                 }
+                .id(position)
             }
         }
         .task(id: queueKey) {
@@ -72,7 +81,7 @@ struct TrackRows: View {
         RowEdits(
             moveUp: move.flatMap { move in index > 0 ? { move(index, index - 1) } : nil },
             moveDown: move.flatMap { move in index + 1 < tracks.count ? { move(index, index + 1) } : nil },
-            remove: remove.map { remove in { remove(index) } },
+            remove: remove.map { remove in { remove(IndexSet(integer: index)) } },
             delete: deletable
         )
     }
@@ -88,6 +97,27 @@ struct TrackRow: View {
     var showsAlbum = true
     var separator = false
     var edits = RowEdits()
+    var picking: TrackPicking?
+    var position = 0
+    var playlistID: String?
+    var move: ((Int, Int) -> Void)?
+    private var selected: Bool { picking?.selection.picked.contains(position) == true }
+
+    private var drag: SongDragPayload {
+        SongDragPayload(keys: selected ? picking?.selected.map(\.key) ?? [] : [track.key],
+                        playlistID: playlistID, row: position)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if selected, let picking {
+            let songs = picking.selected
+            TrackMenu(tracks: songs, play: { daemon.play(tracks: songs) },
+                      edits: RowEdits(remove: picking.remove, delete: edits.delete))
+        } else {
+            TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+        }
+    }
+
     /// The catalog item the row stands for, when a source's listing handed one.
     var catalog: CatalogItem?
     /// Play on one click, for a row that stands alone on a shelf rather than in a list to pick from.
@@ -138,7 +168,7 @@ struct TrackRow: View {
             Group {
                 if hovering {
                     Menu {
-                        TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+                        actions
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.body.weight(.semibold))
@@ -159,7 +189,7 @@ struct TrackRow: View {
         .padding(.vertical, 6)
         .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hovering ? colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
+                .fill(selected ? AnyShapeStyle(Color.accentColor.opacity(0.18)) : hovering ? colors["raised"].map(AnyShapeStyle.init) ?? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
         }
         .overlay(alignment: .bottom) {
             if separator && !hovering {
@@ -173,9 +203,21 @@ struct TrackRow: View {
         .contentShape(.rect)
         .scrollQuietHover($hovering)
         .onDisappear { hovering = false }
+        .overlay {
+            if picking?.selection.cursor == position {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(.tint, lineWidth: 1.5)
+            }
+        }
         .onTapGesture(count: oneClick ? 1 : 2, perform: play)
-        .draggable(track.key)
-        .contextMenu { TrackMenu(track: track, play: play, edits: edits, catalog: catalog) }
+        .simultaneousGesture(TapGesture().onEnded { picking?.click(position) })
+        .draggable(drag) {
+            let count = selected ? picking?.selected.count ?? 1 : 1
+            Text(count > 1 ? "\(track.title) +\(count - 1)" : track.title)
+                .lineLimit(1).padding(8).glassCapsule()
+        }
+        .modifier(PlaylistDrop(id: playlistID, index: position, move: move))
+        .contextMenu { actions }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Play", play)
     }
@@ -213,7 +255,11 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var leading: some View {
-        if numbered {
+        if let picking, !picking.selection.picked.isEmpty {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(.tint)
+                .accessibilityLabel(selected ? "Selected" : "Not Selected")
+        } else if numbered {
             if hovering || current || loading {
                 indicator(onCover: false)
             } else {
@@ -232,7 +278,7 @@ struct TrackRow: View {
                 .cover(Self.leadingWidth, radius: 5)
                 .overlay { indicator(onCover: true) }
                 .pictureMenu(track.hasArtwork ? track.artwork : nil, name: "\(track.artist) - \(track.title)") {
-                    TrackMenu(track: track, play: play, edits: edits, catalog: catalog)
+                    actions
                 }
         }
     }
@@ -449,7 +495,7 @@ private struct SongDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         if let key {
-            content.draggable(key)
+            content.draggable(SongDragPayload(keys: [key]))
         } else {
             content
         }

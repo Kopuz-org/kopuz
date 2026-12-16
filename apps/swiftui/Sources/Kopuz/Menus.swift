@@ -42,6 +42,7 @@ struct TrackMenu: View {
         let one = tracks.count == 1 ? tracks.first : nil
         let keys = tracks.map(\.key)
         if !tracks.isEmpty {
+            if tracks.count > 1 { Text("\(tracks[0].title) +\(tracks.count - 1)") }
             if let play {
                 Button("Play", systemImage: "play", action: play)
             }
@@ -175,7 +176,10 @@ struct AddToPlaylistMenu: View {
     var body: some View {
         Menu(title, systemImage: "text.badge.plus") {
             Button("New Playlist…", systemImage: "plus") {
-                Task { shell.prompt = .newPlaylist(await tracks()) }
+                Task {
+                    let picked = await tracks()
+                    if !picked.isEmpty { shell.prompt = .newPlaylist(picked) }
+                }
             }
             if !daemon.playlists.isEmpty { Divider() }
             ForEach(daemon.playlists, id: \.id) { playlist in

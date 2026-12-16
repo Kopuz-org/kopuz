@@ -1,0 +1,288 @@
+import KopuzProto
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Positions distinguish repeated occurrences of a song in one playlist.
+struct RowSelection: Equatable {
+    private(set) var picked = IndexSet()
+    private var anchor: Int?
+    private var base = IndexSet()
+    var cursor: Int?
+
+    mutating func clear() {
+        picked = []
+        anchor = nil
+        base = []
+    }
+
+    mutating func selectAll(_ count: Int) {
+        clear()
+        picked = IndexSet(integersIn: 0..<count)
+        cursor = cursor ?? picked.first
+    }
+
+    mutating func pick(_ index: Int, extending: Bool) {
+        cursor = index
+        if extending, let anchor, !picked.isEmpty {
+            picked = base
+            picked.insert(integersIn: min(anchor, index)...max(anchor, index))
+        } else {
+            if picked.contains(index) { picked.remove(index) } else { picked.insert(index) }
+            anchor = index
+            base = picked
+        }
+    }
+
+    mutating func reconcile<ID: Hashable>(old: [ID], new: [ID]) {
+        guard old != new else { return }
+        let all = !old.isEmpty && picked.count == old.count
+        var occurrences: [ID: Int] = [:]
+        var keep: [ID: Set<Int>] = [:]
+        for (index, id) in old.enumerated() {
+            if picked.contains(index) { keep[id, default: []].insert(occurrences[id, default: 0]) }
+            occurrences[id, default: 0] += 1
+        }
+        clear()
+        if let cursor, !new.indices.contains(cursor) { self.cursor = nil }
+        if all { selectAll(new.count); return }
+        occurrences.removeAll(keepingCapacity: true)
+        for (index, id) in new.enumerated() {
+            if keep[id]?.contains(occurrences[id, default: 0]) == true { picked.insert(index) }
+            occurrences[id, default: 0] += 1
+        }
+    }
+}
+
+struct SongDragPayload: Codable, Transferable {
+    let keys: [String]
+    var playlistID: String?
+    var row: Int?
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "org.kopuz.songs"))
+            .visibility(.ownProcess)
+    }
+}
+
+struct SelectionBar<More: View>: View {
+    let count: Int
+    var delete: (() -> Void)?
+    let clear: () -> Void
+    let resolve: () async throws -> [Track]
+    @ViewBuilder var more: More
+    @State private var busy = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("\(count) selected").monospacedDigit().lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                actions.fixedSize()
+                actions.labelStyle(.iconOnly)
+            }
+            .disabled(busy)
+            if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Menu("More", systemImage: "ellipsis") { more }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .labelStyle(.iconOnly)
+                    .fixedSize()
+                    .help("More")
+            }
+            Button("Clear Selection", systemImage: "xmark.circle.fill", action: clear)
+                .labelStyle(.iconOnly)
+                .help("Clear Selection")
+                .disabled(busy)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassCapsule()
+        .padding(8)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                Task { await run { Daemon.shared.enqueue($0, next: true) } }
+            }.help("Play Next")
+            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                Task { await run { Daemon.shared.enqueue($0, next: false) } }
+            }.help("Add to Queue")
+            if Daemon.shared.capabilities.playlists != .none {
+                AddToPlaylistMenu {
+                    var picked: [Track] = []
+                    await run { picked = $0 }
+                    return picked
+                }
+                .fixedSize()
+                .help("Add to Playlist")
+            }
+            if let delete {
+                Button("Delete…", systemImage: "trash", role: .destructive, action: delete)
+                    .help("Delete from Disk…")
+            }
+        }
+    }
+
+    private func run(_ action: ([Track]) -> Void) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let tracks = try await resolve()
+            guard !tracks.isEmpty, !Task.isCancelled else { return }
+            action(tracks)
+            clear()
+        } catch {
+            if !Task.isCancelled { Daemon.shared.raise(Notice(level: .error, text: Daemon.describe(error))) }
+        }
+    }
+}
+
+struct TrackPicking {
+    let selection: RowSelection
+    let selected: [Track]
+    let click: (Int) -> Void
+    let selectAll: () -> Void
+    let clear: () -> Void
+    var remove: (() -> Void)?
+}
+
+extension EnvironmentValues {
+    @Entry var trackPicking: TrackPicking?
+}
+
+struct SelectAllSongs: View {
+    @Environment(\.trackPicking) private var picking
+    var body: some View {
+        if let picking {
+            Button("Select All", systemImage: "checkmark.circle", action: picking.selectAll)
+                .buttonStyle(ActionButtonStyle(circle: true))
+                .labelStyle(.iconOnly)
+                .help("Select All")
+        }
+    }
+}
+
+extension View {
+    func trackSelection(_ tracks: [Track]?, deletable: Bool = false,
+                        remove: ((IndexSet) -> Void)? = nil, move: ((Int, Int) -> Void)? = nil,
+                        play: @escaping (Int) -> Void) -> some View {
+        modifier(TrackSelection(tracks: tracks ?? [], deletable: deletable, remove: remove, move: move, play: play))
+    }
+}
+
+private struct TrackSelection: ViewModifier {
+    let tracks: [Track]
+    let deletable: Bool
+    var remove: ((IndexSet) -> Void)?
+    var move: ((Int, Int) -> Void)?
+    let play: (Int) -> Void
+    @State private var selection = RowSelection()
+    @FocusState private var focused: Bool
+    private var daemon: Daemon { .shared }
+
+    private func songs(_ indexes: IndexSet) -> [Track] {
+        indexes.compactMap { tracks.indices.contains($0) ? tracks[$0] : nil }
+    }
+
+    private func selectAll() {
+        focused = true
+        selection.selectAll(tracks.count)
+    }
+
+    private func click(_ index: Int) {
+        focused = true
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) || !selection.picked.isEmpty {
+            selection.pick(index, extending: flags.contains(.shift))
+        } else {
+            selection.cursor = index
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let picked = songs(selection.picked)
+        let removal = remove.map { remove in
+            { remove(selection.picked); selection.clear() }
+        }
+        let picking = TrackPicking(selection: selection, selected: picked, click: click,
+                                   selectAll: selectAll, clear: { selection.clear() }, remove: removal)
+        ScrollViewReader { proxy in
+            content
+                .environment(\.trackPicking, tracks.isEmpty ? nil : picking)
+                .focusable(!tracks.isEmpty)
+                .focusEffectDisabled()
+                .focused($focused)
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    handle(press) { proxy.scrollTo($0) }
+                }
+                .onChange(of: tracks) { old, new in
+                    selection.reconcile(old: old.map(\.key), new: new.map(\.key))
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !picked.isEmpty {
+                        SelectionBar(count: picked.count, delete: deletable && daemon.capabilities.deleteFromDisk
+                                     ? { daemon.confirmDelete(picked); selection.clear() } : nil,
+                                     clear: { selection.clear() }, resolve: { picked }) {
+                            TrackMenu(tracks: picked, play: { daemon.play(tracks: picked) },
+                                      edits: RowEdits(remove: removal, delete: deletable))
+                        }
+                    }
+                }
+        }
+    }
+
+    private func handle(_ press: KeyPress, scroll: (Int) -> Void) -> KeyPress.Result {
+        guard !tracks.isEmpty else { return .ignored }
+        let flags = press.modifiers
+        let index = selection.cursor ?? 0
+        let indexes = selection.picked.isEmpty ? IndexSet(integer: index) : selection.picked
+        let command = flags.contains(.command) || flags.contains(.control)
+        switch press.key {
+        case .escape where !selection.picked.isEmpty:
+            selection.clear()
+        case "a" where command:
+            selectAll()
+        case .upArrow, .downArrow:
+            guard !command else { return .ignored }
+            let step = press.key == .downArrow ? 1 : -1
+            let target = selection.cursor == nil ? 0 : min(max(index + step, 0), tracks.count - 1)
+            if flags.contains(.option) {
+                guard let move, selection.cursor != nil, indexes.count == 1, target != index else { return .ignored }
+                selection.clear()
+                move(index, target)
+            } else if flags.contains(.shift) {
+                if selection.picked.isEmpty { selection.pick(index, extending: false) }
+                selection.pick(target, extending: true)
+            }
+            selection.cursor = target
+            scroll(target)
+            return .handled
+        case .return:
+            if command || flags.contains(.shift) {
+                daemon.enqueue(songs(indexes), next: !command)
+                selection.clear()
+            } else if selection.picked.isEmpty {
+                play(index)
+            } else {
+                selection.pick(index, extending: false)
+            }
+        case "d" where command:
+            let keys = Set(songs(indexes).map(\.key))
+            let favorite = !keys.allSatisfy { daemon.isFavorite($0) }
+            for key in keys { daemon.setFavorite(key, favorite) }
+            selection.clear()
+        case .delete, .deleteForward:
+            if let remove { remove(indexes) }
+            else if deletable && daemon.capabilities.deleteFromDisk { daemon.confirmDelete(songs(indexes)) }
+            else { return .ignored }
+            selection.clear()
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+}

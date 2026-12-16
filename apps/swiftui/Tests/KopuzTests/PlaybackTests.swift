@@ -397,3 +397,29 @@ import SwiftUI
     #expect(Kopuz_V1_OutputKind.builtIn.symbol == "hifispeaker")
     #expect(Kopuz_V1_OutputKind.unspecified.symbol == "hifispeaker")
 }
+
+@Test func selectionReplacesOnlyTheExtendedRange() {
+    var selection = RowSelection()
+    selection.pick(0, extending: false)
+    selection.pick(3, extending: false)
+    selection.pick(7, extending: true)
+    #expect(Array(selection.picked) == [0, 3, 4, 5, 6, 7])
+    selection.pick(5, extending: true)
+    #expect(Array(selection.picked) == [0, 3, 4, 5])
+    selection.pick(1, extending: true)
+    #expect(Array(selection.picked) == [0, 1, 2, 3])
+    selection.clear()
+    #expect(selection.picked.isEmpty)
+    #expect(selection.cursor == 1)
+}
+
+@Test func selectionRetainsOccurrencesWhenAPlaylistRefreshes() {
+    var selection = RowSelection()
+    selection.pick(2, extending: false)
+    selection.pick(3, extending: false)
+    selection.reconcile(old: ["a", "b", "a", "c"], new: ["a", "a", "b"])
+    #expect(Array(selection.picked) == [1])
+    selection.selectAll(3)
+    selection.reconcile(old: ["a", "a", "b"], new: ["a", "a", "b", "c"])
+    #expect(selection.picked.count == 4)
+}

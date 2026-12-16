@@ -309,6 +309,9 @@ struct GenrePage: View {
             }
             .padding(.bottom, 24)
         }
+        .trackSelection(tracks) { row in
+            if let tracks { Playback.shared.play(row: row, of: tracks, from: .genre(genre)) }
+        }
         .navigationTitle(genre)
         .task(id: genre) {
             guard let api = daemon.api else { return }

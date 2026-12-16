@@ -17,7 +17,8 @@ private func eventually(_ condition: () async throws -> Bool) async throws {
 
 @Test(.enabled(if: binary != nil)) @MainActor
 func localLibraryRoundTrip() async throws {
-    let root = URL(fileURLWithPath: "/tmp/kopuz-\(UUID().uuidString)")
+    let base = ProcessInfo.processInfo.environment["KOPUZ_TEST_ROOT"] ?? "/tmp"
+    let root = URL(fileURLWithPath: base).appendingPathComponent(String(UUID().uuidString.prefix(12)))
     let music = root.appendingPathComponent("Music")
     let socket = root.appendingPathComponent("test.sock").path
     try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
@@ -114,6 +115,23 @@ func localLibraryRoundTrip() async throws {
         if case .stopped = player.state.intent.kind { return player.position() == 0 }
         return false
     }
+
+    for name in ["Second", "Third", "Fourth"] {
+        try silentWave().write(to: music.appendingPathComponent("\(name).wav"))
+    }
+    _ = try await api.startJob(.with { $0.kind = .scan })
+    try await eventually { try await api.getTracks(.init()).total == 4 }
+    let songs = try await api.getTracks(.init()).items
+    let original = try #require(player.playlists.first { $0.id == result.id })
+    player.add(songs, to: original)
+    try await eventually { player.playlists.first { $0.id == result.id }?.trackKeys.count == 4 }
+    let playlist = try #require(player.playlists.first { $0.id == result.id })
+    let originalOrder = playlist.trackKeys
+    await player.removeRows([0, 2], from: playlist)
+    #expect(player.playlists.first { $0.id == result.id }?.trackKeys == [originalOrder[1], originalOrder[3]])
+    let undo = try #require(player.notice?.undo)
+    undo()
+    try await eventually { player.playlists.first { $0.id == result.id }?.trackKeys == originalOrder }
 }
 
 private func silentWave() -> Data {

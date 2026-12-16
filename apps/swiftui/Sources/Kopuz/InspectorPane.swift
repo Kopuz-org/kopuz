@@ -125,8 +125,8 @@ struct QueuePane<Header: View>: View {
                 }
                 .onMove { from, to in move(upcoming, from: from, to: to) }
                 .onDelete { offsets in remove(offsets.map { upcoming[$0].index }) }
-                .dropDestination(for: String.self) { keys, offset in
-                    insert(keys, at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
+                .dropDestination(for: SongDragPayload.self) { songs, offset in
+                    insert(songs.flatMap(\.keys), at: offset < upcoming.count ? upcoming[offset].index : (upcoming.last?.index ?? position) + 1)
                 }
             }
         }
@@ -152,7 +152,8 @@ struct QueuePane<Header: View>: View {
             if let index = indexes.first { daemon.jump(to: index) }
         }
         .onDeleteCommand { remove(Array(selection)) }
-        .dropDestination(for: String.self) { keys, _ in
+        .dropDestination(for: SongDragPayload.self) { songs, _ in
+            let keys = songs.flatMap(\.keys)
             insert(keys, at: (upcoming.last?.index ?? position) + 1)
             return !keys.isEmpty
         }

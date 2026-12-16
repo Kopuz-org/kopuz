@@ -189,7 +189,7 @@ struct SongsTable: View {
                 .width(44)
             } rows: {
                 ForEach(rows) { track in
-                    TableRow(track).draggable(track.id)
+                    TableRow(track).draggable(SongDragPayload(keys: [track.id]))
                 }
             }
             .contextMenu(forSelectionType: String.self) { keys in

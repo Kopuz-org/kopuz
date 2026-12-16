@@ -440,6 +440,7 @@ private struct SidebarIcon: View {
 private struct PlaylistRow: View {
     private var daemon: Daemon { .shared }
     let playlist: Playlist
+    @State private var targeted = false
 
     var body: some View {
         Label {
@@ -474,13 +475,12 @@ private struct PlaylistRow: View {
         .themedSelection(.playlist(playlist.id))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
-        .dropDestination(for: String.self) { keys, _ in
-            Task {
-                guard let found = await daemon.perform({ try await $0.getTracksByKeys(.with { $0.keys = keys }) }) else { return }
-                daemon.add(found.items, to: playlist)
-            }
+        .background(targeted ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 5))
+        .dropDestination(for: SongDragPayload.self) { songs, _ in
+            guard daemon.capabilities.playlists != .none else { return false }
+            daemon.add(keys: songs.flatMap(\.keys), to: playlist)
             return true
-        }
+        } isTargeted: { targeted = $0 && daemon.capabilities.playlists != .none }
     }
 
     private var ref: Kopuz_V1_ArtworkRef? {
