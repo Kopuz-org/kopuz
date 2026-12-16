@@ -88,6 +88,8 @@ struct DetailHeader<Byline: View, Actions: View>: View {
     var coverMenu: AnyView?
     /// The suggested file name for Save Image, without its extension.
     var pictureName = ""
+    /// Run by a click on the cover, where the subject's artwork can be replaced.
+    var onCover: (() -> Void)?
     @ViewBuilder var byline: Byline
     @ViewBuilder var actions: Actions
     @State private var large = false
@@ -97,6 +99,7 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         HStack(alignment: .bottom, spacing: large ? 30 : 22) {
             HeaderCover(artwork: artwork, mosaic: mosaic, symbol: symbol, hq: true)
                 .cover(radius: 10)
+                .modifier(HeaderCoverAction(action: onCover))
                 .modifier(HeaderCoverMenu(menu: coverMenu, artwork: artwork, name: pictureName))
                 .containerRelativeFrame(.horizontal) { width, _ in headerCoverSize(width) }
                 .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
@@ -136,6 +139,21 @@ struct DetailHeader<Byline: View, Actions: View>: View {
         .onGeometryChange(for: Bool.self) { headerCoverSize($0.size.width) >= 230 } action: { large = $0 }
         .background(alignment: .top) {
             HeaderWash(artwork: artwork, mosaic: mosaic, symbol: symbol)
+        }
+    }
+}
+
+private struct HeaderCoverAction: ViewModifier {
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            Button(action: action) { content }
+                .buttonStyle(.plain)
+                .help(fluent("mac_choose_artwork") + "…")
+                .accessibilityLabel(fluent("mac_choose_artwork") + "…")
+        } else {
+            content
         }
     }
 }
@@ -830,6 +848,7 @@ struct PlaylistPage: View {
     /// playlist no longer resolves to a song.
     @State private var positions: [Int] = []
     @State private var error: String?
+    @State private var narrow = false
 
     private var playlist: Playlist? { daemon.playlists.first { $0.id == id } }
     private var editable: Bool { daemon.capabilities.playlists != .none }
@@ -860,15 +879,44 @@ struct PlaylistPage: View {
         }
     }
 
+    private func refresh() async {
+        _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
+    }
+
     var body: some View {
+        Group {
+            if let playlist {
+                page(playlist)
+            } else {
+                PlaylistCatalogGap(missing: fluent("playlist_not_found"), symbol: "music.note.list")
+            }
+        }
+        .navigationTitle(playlist?.name ?? "")
+        .task(id: daemon.capabilities.sync ? id : nil) {
+            guard daemon.capabilities.sync else { return }
+            await refresh()
+        }
+    }
+
+    /// Listed keys that resolve to no song can be a server playlist the library has not caught
+    /// up with, so a syncing source offers to ask for it again.
+    private func refreshAction(_ playlist: Playlist) -> (title: String, perform: () -> Void)? {
+        guard !playlist.trackKeys.isEmpty, daemon.capabilities.sync else { return nil }
+        return (fluent("refresh"), { Task { await refresh(); await daemon.loadPlaylists() } })
+    }
+
+    private func page(_ playlist: Playlist) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 DetailHeader(
-                    title: playlist?.name ?? "",
-                    artwork: playlist?.hasArtwork == true ? playlist?.artwork : nil,
+                    title: playlist.name,
+                    artwork: playlist.hasArtwork ? playlist.artwork : nil,
                     mosaic: distinctCovers(tracks ?? []),
                     symbol: "music.note.list",
-                    facts: tracks.map(songsAndLength) ?? ""
+                    facts: tracks.map(songsAndLength) ?? "",
+                    coverMenu: AnyView(PlaylistActions(playlist: playlist, tracks: tracks)),
+                    pictureName: playlist.name,
+                    onCover: editable ? { ArtworkActions.choose(for: .with { $0.playlist = playlist.id }) } : nil
                 ) {
                     EmptyView()
                 } actions: {
@@ -880,10 +928,8 @@ struct PlaylistPage: View {
                         }
                         .disabled(tracks?.isEmpty ?? true)
                         SelectAllSongs()
-                        if let playlist {
-                            MoreActionsMenu {
-                                PlaylistActions(playlist: playlist, tracks: tracks, playback: false)
-                            }
+                        MoreActionsMenu {
+                            PlaylistActions(playlist: playlist, tracks: tracks, playback: false)
                         }
                     }
                 }
@@ -891,19 +937,26 @@ struct PlaylistPage: View {
                     value: tracks,
                     error: error,
                     isEmpty: \.isEmpty,
-                    empty: (Strings.label("playlist_empty", "This Playlist Is Empty"), "music.note.list"),
-                    emptyDescription: editable
-                        ? fluent("mac_add_songs_from_their_menu_or")
-                        : fluent("mac_songs_added_to_this_playlist_appear_here")
+                    empty: playlist.trackKeys.isEmpty
+                        ? (fluent("playlist_empty"), "music.note.list")
+                        : (fluent("playlist_tracks_unavailable"), "music.note.list"),
+                    emptyDescription: playlist.trackKeys.isEmpty
+                        ? (editable ? fluent("playlist_empty_detail") : fluent("mac_songs_added_to_this_playlist_appear_here"))
+                        : fluent("playlist_tracks_unavailable_detail"),
+                    emptyAction: refreshAction(playlist)
                 ) { tracks in
-                    TrackRows(
-                        tracks: tracks,
-                        playlistID: id,
-                        remove: editable ? { remove(at: $0) } : nil,
-                        move: reorder,
-                        deletable: true
-                    ) {
-                        Playback.shared.play(row: $0, of: tracks, from: .playlist(id))
+                    VStack(spacing: 0) {
+                        if !narrow { TrackColumnHeader(numbered: !Preferences.shared.window.showRowImages) }
+                        TrackRows(
+                            tracks: tracks,
+                            playlistID: id,
+                            showsAlbum: !narrow,
+                            remove: editable ? { remove(at: $0) } : nil,
+                            move: reorder,
+                            deletable: true
+                        ) {
+                            Playback.shared.play(row: $0, of: tracks, from: .playlist(id))
+                        }
                     }
                     .padding(.horizontal, 18)
                 }
@@ -911,17 +964,13 @@ struct PlaylistPage: View {
             }
             .padding(.bottom, 24)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { narrow = $0 }
         .trackSelection(tracks, remove: editable ? { remove(at: $0) } : nil, move: reorder) { index in
             if let tracks { Playback.shared.play(row: index, of: tracks, from: .playlist(id)) }
         }
-        .navigationTitle(playlist?.name ?? "")
-        .task(id: daemon.capabilities.sync ? id : nil) {
-            guard daemon.capabilities.sync else { return }
-            _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
-        }
         .retryableLoad(id: playlist) {
-            guard let api = daemon.api, let playlist else { return }
             do {
+                guard let api = daemon.api else { return }
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items
                 guard !Task.isCancelled else { return }
                 let byKey = Dictionary(resolved.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
@@ -932,9 +981,65 @@ struct PlaylistPage: View {
                 tracks = found.map(\.1)
                 error = nil
             } catch {
-                if tracks == nil { self.error = String(describing: error) }
+                if tracks == nil, !Daemon.cancelled(error) { self.error = Daemon.describe(error) }
             }
         }
+    }
+}
+
+/// A playlist or folder page whose subject is not in the catalog: still loading, the catalog
+/// could not be read, or it was read and the subject is gone.
+struct PlaylistCatalogGap: View {
+    private var daemon: Daemon { .shared }
+    let missing: String
+    let symbol: String
+    var action: (title: String, perform: () -> Void)?
+
+    var body: some View {
+        Group {
+            if let failure = daemon.playlistsFailure, !daemon.playlistsLoaded {
+                ContentUnavailableView {
+                    Label(fluent("library_read_failed"), systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(failure).textSelection(.enabled)
+                } actions: {
+                    Button(Strings.label("retry_now", "Retry Now")) { Task { await daemon.loadPlaylists() } }
+                }
+            } else if daemon.playlistsLoaded {
+                ContentUnavailableView {
+                    Label(missing, systemImage: symbol)
+                } actions: {
+                    if let action { Button(action.title, action: action.perform) }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The labels over a playlist's rows, lined up with `TrackRow`'s columns.
+struct TrackColumnHeader: View {
+    var numbered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(numbered ? "#" : "").frame(width: TrackRow.leadingWidth)
+            Text(fluent("title")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(fluent("album")).frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "clock")
+                .accessibilityLabel(fluent("duration"))
+                .help(fluent("duration"))
+                .frame(minWidth: 22 + 12 + 40, alignment: .trailing)
+            Color.clear.frame(width: 22, height: 1)
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1115,7 +1220,9 @@ extension Daemon {
         }
         await loadPlaylists()
         let remaining = playlists.first { $0.id == id }?.trackKeys
-        raise(.init(level: .info, text: fluent("mac_removed_arg1_from_arg2", ["v1": counted(indexes.count, .song), "v2": playlist.name])) { [weak self] in
+        let removedText = indexes.count == 1 ? fluent("track_removed_from_playlist")
+            : fluent("tracks_removed_from_playlist", ["count": "\(indexes.count)"])
+        raise(.init(level: .info, text: removedText) { [weak self] in
             guard let self else { return }
             Task {
                 guard let current = self.playlists.first(where: { $0.id == id }) else { return }

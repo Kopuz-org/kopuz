@@ -590,20 +590,8 @@ struct PlaylistNamePrompt: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let prefix = url.path.hasSuffix("/") ? url.path : url.path + "/"
         dismiss()
-        Task {
-            guard let api = daemon.api else { return }
-            do {
-                let songs = try await readAll { page in
-                    let result = try await api.getFolderTracks(.with { $0.prefix = prefix; $0.page = page })
-                    return (result.items, result.total)
-                }
-                daemon.createPlaylist(url.lastPathComponent, with: songs)
-            } catch {
-                daemon.raise(.failure(error))
-            }
-        }
+        Task { await daemon.createPlaylist(fromFolder: url) }
     }
 
     private var isNew: Bool {

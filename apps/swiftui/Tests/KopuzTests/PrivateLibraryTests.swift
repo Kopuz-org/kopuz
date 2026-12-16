@@ -298,3 +298,52 @@ extension PrivateLibraryTests {
         }
     }
 }
+
+extension PrivateLibraryTests {
+    @Test func addFolderMakesAPlaylistOfEverySongUnderIt() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        let trip = library.music.appending(path: "Road Trip")
+        try FileManager.default.createDirectory(at: trip, withIntermediateDirectories: true)
+        for name in ["One", "Two"] {
+            try taggedWave(title: name, artist: "Alba Rivers", album: "Trip", genre: "Jazz")
+                .write(to: trip.appending(path: "\(name).wav"))
+        }
+        let api = try await library.start()
+        _ = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        await library.player.createPlaylist(fromFolder: trip)
+        try await eventually {
+            await library.player.loadPlaylists()
+            return library.player.playlists.contains { $0.name == "Road Trip" && $0.trackKeys.count == 2 }
+        }
+        #expect(library.player.playlistsLoaded)
+    }
+
+    @Test func removingPlaylistRowsSaysSoAndUndoPutsThemBack() async throws {
+        let library = PrivateLibrary()
+        defer { library.close() }
+        try FileManager.default.createDirectory(at: library.music, withIntermediateDirectories: true)
+        for name in ["One", "Two", "Three"] {
+            try taggedWave(title: name, artist: "Breakwater", album: "Rows", genre: "Jazz")
+                .write(to: library.music.appending(path: "\(name).wav"))
+        }
+        let api = try await library.start()
+        _ = try await library.addMusic()
+        let job = try await api.startJob(.with { $0.kind = .scan })
+        try await eventually { library.player.finishedJobs.contains { $0.id == job.jobID && $0.success } }
+        let keys = Dictionary(try await api.getTracks(.init()).items.map { ($0.title, $0.key) }, uniquingKeysWith: { first, _ in first })
+        let ordered = try ["One", "Two", "Three"].map { try #require(keys[$0]) }
+        let id = try await api.createPlaylist(.with { $0.name = "Rows"; $0.keys = ordered }).id
+        await library.player.loadPlaylists()
+        let playlist = try #require(library.player.playlists.first { $0.id == id })
+        try #require(library.player.capabilities.playlists == .reorder)
+        await library.player.removeRows([1], from: playlist)
+        #expect(library.player.playlists.first { $0.id == id }?.trackKeys == [ordered[0], ordered[2]])
+        let notice = try #require(library.player.notices.visible.last { $0.text == fluent("track_removed_from_playlist") })
+        let undo = try #require(notice.undo)
+        undo()
+        try await eventually { library.player.playlists.first { $0.id == id }?.trackKeys == ordered }
+    }
+}

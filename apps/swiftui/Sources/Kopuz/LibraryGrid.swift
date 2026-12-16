@@ -79,29 +79,31 @@ struct LibraryCard: Identifiable {
                           inside: Kopuz_V1_PlaylistFolderInfo?, filter: LibraryFilter,
                           sort: GridOrder, descending: Bool, server: Bool, downloads: Set<String>) -> [Self] {
         let catalog = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // Folders lead whichever way the order runs; a source without folders lists none.
+        func precedes(_ a: (name: String, count: Int), _ b: (name: String, count: Int)) -> Bool {
+            if sort == .songs, a.count != b.count { return descending ? a.count > b.count : a.count < b.count }
+            return a.name.localizedStandardCompare(b.name) == (descending ? .orderedDescending : .orderedAscending)
+        }
         var cards: [Self] = []
         let entries: [Playlist]
         if let inside {
             entries = inside.playlistIds.compactMap { catalog[$0] }.filter { filter.matches($0.name) }
         } else {
-            for folder in folders where filter.matches(folder.name) {
+            let shown = server ? [] : folders
+            for folder in shown.filter({ filter.matches($0.name) })
+                .sorted(by: { precedes(($0.name, $0.playlistIds.count), ($1.name, $1.playlistIds.count)) }) {
                 let first = folder.playlistIds.first.flatMap { catalog[$0] }
                 cards.append(Self(title: folder.name, subtitle: counted(folder.playlistIds.count, .playlist),
                                   artwork: first?.hasArtwork == true ? first?.artwork : nil,
                                   route: .playlistFolder(folder.id), target: nil, folder: folder))
             }
-            let filed = Set(folders.flatMap(\.playlistIds))
+            let filed = Set(shown.flatMap(\.playlistIds))
             entries = all.filter { filter.matches($0.name) && (!filter.search.isEmpty || !filed.contains($0.id)) }
-                .sorted { a, b in
-                    if sort == .songs, a.trackKeys.count != b.trackKeys.count {
-                        return descending ? a.trackKeys.count > b.trackKeys.count : a.trackKeys.count < b.trackKeys.count
-                    }
-                    return a.name.localizedStandardCompare(b.name) == (descending ? .orderedDescending : .orderedAscending)
-                }
+                .sorted { precedes(($0.name, $0.trackKeys.count), ($1.name, $1.trackKeys.count)) }
         }
         for playlist in entries {
             let count = counted(playlist.trackKeys.count, .song)
-            cards.append(Self(title: playlist.name, subtitle: server ? fluent("mac_server_playlist_arg1", ["v1": "\(count)"]) : count,
+            cards.append(Self(title: playlist.name, subtitle: server ? fluent("server_playlist_detail", ["detail": count]) : count,
                               artwork: playlist.hasArtwork ? playlist.artwork : nil,
                               route: .playlist(playlist.id), target: .playlist(playlist.id), playlist: playlist,
                               downloaded: playlist.trackKeys.count(where: { downloads.contains($0) })))
@@ -179,6 +181,7 @@ struct LibraryGridPage: View {
     }
 
     private var folder: Kopuz_V1_PlaylistFolderInfo? { daemon.folders.first { $0.id == folderID } }
+    private var folderMissing: Bool { folderID != nil && folder == nil }
     private var title: String { folderID == nil ? fluent(facet.rawValue) : (folder?.name ?? fluent("pinned_folder")) }
     private var columns: Int { list ? 1 : gridColumns }
 
@@ -200,22 +203,22 @@ struct LibraryGridPage: View {
         ScrollViewReader { proxy in
             VStack(spacing: 0) {
                 header
-                LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
-                controls(proxy)
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                    .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
-                if let error {
+                if !folderMissing {
+                    LibraryFilterBar(filter: filterBinding, scope: facet == .albums ? .albums : .names)
+                    controls(proxy)
+                        .frame(minWidth: 0, maxWidth: .infinity)
+                        .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { compactControls = $0 }
+                }
+                if folderMissing {
+                    PlaylistCatalogGap(missing: fluent("playlist_folder_missing"), symbol: "folder",
+                                       action: (fluent("playlists"), { Shell.shared.select(.playlists) }))
+                } else if let error {
                     ContentUnavailableView {
                         Label(fluent("library_read_failed"), systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: { Button(fluent("retry")) { retry += 1 } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let cards {
-                    if folderID != nil && folder == nil {
-                        ContentUnavailableView {
-                            Label(fluent("mac_folder_not_found"), systemImage: "folder.badge.questionmark")
-                        } actions: { Button(fluent("playlists")) { Shell.shared.select(.playlists) } }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if cards.isEmpty {
+                    if cards.isEmpty {
                         if folder != nil, !filter.narrowed {
                             ContentUnavailableView(fluent("mac_empty_folder"), systemImage: "folder", description: Text(fluent("mac_use_move_to_folder_in_a_playlist_s_menu")))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -344,6 +347,7 @@ struct LibraryGridPage: View {
             max(1, Int((proxy.size.width - 56 + 18) / CGFloat(size + 18)))
         } action: { gridColumns = $0 }
         .focusable().focusEffectDisabled().focused($focused)
+        .onCommand(#selector(NSText.selectAll(_:))) { selection.selectAll(cards.count) }
         .onKeyPress(phases: [.down, .repeat]) { key in handle(key, cards: cards, proxy: proxy) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !selected.isEmpty {
@@ -402,10 +406,7 @@ struct LibraryGridPage: View {
 
     private func activate(_ card: LibraryCard, index: Int, flags: NSEvent.ModifierFlags) {
         focused = true
-        if flags.contains(.command) || !selection.picked.isEmpty {
-            selection.pick(index, extending: flags.contains(.shift))
-        } else {
-            selection.cursor = index
+        if selection.click(index, command: flags.contains(.command), shift: flags.contains(.shift)) {
             Shell.shared.open(card.route)
         }
     }

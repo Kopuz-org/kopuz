@@ -132,7 +132,7 @@ struct TrackRow: View {
     private var current: Bool { inPlayingList && daemon.track?.key == track.key }
     private var reduceMotion: Bool { Preferences.shared.window.reduceAnimations || accessibilityReduceMotion }
     /// The number column and the cover share one width so both kinds of list line up.
-    private static let leadingWidth: CGFloat = 36
+    static let leadingWidth: CGFloat = 36
 
     var body: some View {
         HStack(spacing: 12) {
@@ -161,7 +161,8 @@ struct TrackRow: View {
                 Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(.secondary)
                     .accessibilityLabel(fluent("library_chip_downloaded")).help(fluent("library_chip_downloaded"))
             }
-            Group {
+            // A ZStack keeps its frame while empty, so the columns stay put as the pointer moves.
+            ZStack {
                 if hovering || daemon.isFavorite(track.key) {
                     FavoriteButton(key: track.key, favorite: daemon.isFavorite(track.key))
                         .buttonStyle(.plain)
@@ -174,7 +175,7 @@ struct TrackRow: View {
                 .frame(minWidth: 40, alignment: .trailing)
             // Built only under the pointer: a Menu is an AppKit popup button holding the whole
             // TrackMenu, and making one for every row that scrolls in stalls the scroll.
-            Group {
+            ZStack {
                 if hovering {
                     Menu {
                         actions

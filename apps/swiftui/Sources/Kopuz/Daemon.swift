@@ -77,6 +77,10 @@ final class Daemon {
     private(set) var sources: [Source] = []
     private(set) var playlists: [Playlist] = []
     private(set) var folders: [Kopuz_V1_PlaylistFolderInfo] = []
+    /// Whether the playlist catalog was read once, so a playlist missing from it is known gone.
+    private(set) var playlistsLoaded = false
+    /// Why the playlist catalog could not be read, until a read succeeds.
+    private(set) var playlistsFailure: String?
     /// Bumped per table when the daemon says its rows changed, so pages reload with `.task(id:)`.
     private(set) var generations: [Kopuz_V1_Table: Int] = [:]
     private(set) var queueRevision: UInt64 = 0
@@ -522,9 +526,16 @@ final class Daemon {
     }
 
     func loadPlaylists() async {
-        guard let api, let answer = try? await api.getPlaylists(.init()) else { return }
-        playlists = answer.playlists
-        folders = answer.folders
+        guard let api else { return }
+        do {
+            let answer = try await api.getPlaylists(.init())
+            playlists = answer.playlists
+            folders = answer.folders
+            playlistsLoaded = true
+            playlistsFailure = nil
+        } catch {
+            if !Self.cancelled(error) { playlistsFailure = Self.describe(error) }
+        }
     }
 
     nonisolated static func bundledDaemon(in directory: URL) -> URL? {
@@ -841,6 +852,21 @@ final class Daemon {
                 $0.keys = tracks.map(\.key)
             }) }
             await loadPlaylists()
+        }
+    }
+
+    /// A playlist named after `folder`, holding every song under it.
+    func createPlaylist(fromFolder folder: URL) async {
+        guard let api else { return }
+        let prefix = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+        do {
+            let songs = try await readAll { page in
+                let result = try await api.getFolderTracks(.with { $0.prefix = prefix; $0.page = page })
+                return (result.items, result.total)
+            }
+            createPlaylist(folder.lastPathComponent, with: songs)
+        } catch {
+            raise(.failure(error))
         }
     }
 
