@@ -636,14 +636,13 @@ private struct JamSection: View {
             } header: {
                 Text("Jam Queue (\(room.playback.queue.count))")
             }
-        }
-        Color.clear.frame(height: 0)
-            .task(id: hub.room?.roomID) {
+            .task(id: room.roomID) {
                 while !Task.isCancelled, hub.room != nil {
                     try? await Task.sleep(for: .seconds(3))
                     await hub.loadJam()
                 }
             }
+        }
     }
 
     private func jump(to index: Int) {
