@@ -62,6 +62,8 @@ ListView {
     property int serial: 0
     property bool done: false
     property string failure: ""
+    property bool inlineEmpty: false
+    property alias headerInset: edgeBar.headerInset
     property string emptyIcon: "note"
     property string emptyTitle: Api.t("catalog_page_empty")
     property string emptyDetail: ""
@@ -207,7 +209,7 @@ ListView {
     EmptyState {
         parent: list
         anchors.centerIn: parent
-        visible: list.rows.length === 0 && !list.loading && (list.done || list.failure !== "")
+        visible: !list.inlineEmpty && list.rows.length === 0 && !list.loading && (list.done || list.failure !== "")
         error: list.failure !== ""
         icon: list.emptyIcon
         title: list.failure !== "" ? qsTr("Couldn't load this") : list.emptyTitle

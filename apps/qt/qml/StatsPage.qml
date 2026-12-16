@@ -1,190 +1,279 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
-ScrollPage {
+PagedList {
     id: page
     property int days: 30
     property var stats: null
-
-    readonly property int stamp: Store.generation("TABLE_RECENTS")
-    onStampChanged: load()
+    property int readId: 0
+    property string problem: ""
+    property bool reading: false
+    property bool expanded: (Window.window?.height || height) >= Theme.listeningRoom
+    readonly property int recent: Store.generation("TABLE_RECENTS")
+    readonly property string barTitle: Api.t("listening_logs")
+    readonly property bool ranked: !!stats?.plays
+    readonly property var bars: buckets(stats?.days || [], days, Math.floor(Date.now() / 86400000))
+    readonly property var filter: table.sort.local ? ({}) : table.sort
+    onRecentChanged: load()
     onDaysChanged: load()
     Component.onCompleted: load()
 
     function load() {
-        const asked = days
-        Api.call("GetListeningStats", asked > 0 ? { days: asked } : {}, reply => {
-            if (asked === page.days)
-                page.stats = reply
+        const mine = ++readId
+        reading = true
+        problem = ""
+        Api.call("GetListeningStats", days > 0 ? { days } : {}, reply => {
+            if (!page || mine !== page.readId) return
+            page.stats = reply
+            page.reading = false
+        }, error => {
+            if (!page || mine !== page.readId) return
+            page.stats = null
+            page.reading = false
+            page.problem = error.message || Api.t("library_read_failed")
         })
     }
 
-    PageHeader {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        title: qsTr("Listening")
-        Segmented {
-            Layout.preferredWidth: 480
-            options: [
-                { value: 1, label: Api.t("listening_day") },
-                { value: 7, label: Api.t("listening_week") },
-                { value: 30, label: Api.t("listening_month") },
-                { value: 365, label: Api.t("listening_year") },
-                { value: 0, label: Api.t("listening_all_time") }
-            ]
-            value: page.days
-            onChosen: value => page.days = value
+    function buckets(rows, span, today) {
+        const start = span ? today - span + 1 : rows.reduce((first, row) => Math.min(first, row.day), today)
+        const length = today - start + 1
+        const step = Math.ceil(length / 60)
+        const bins = Array.from({length:Math.ceil(length / step)}, (_, index) =>
+            ({ day:start + index * step, last:Math.min(today, start + (index + 1) * step - 1), plays:0 }))
+        for (const row of rows) {
+            if (row.day >= start && row.day <= today)
+                bins[Math.floor((row.day - start) / step)].plays += row.plays || 0
         }
+        return bins
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !!page.stats && page.stats.plays > 0
-        spacing: 12
-        Figure { icon: "play"; label: Api.t("plays"); value: page.stats ? String(page.stats.plays) : "" }
-        Figure { icon: "timer"; label: qsTr("Listening time"); value: page.stats ? Api.duration(page.stats.seconds || 0) : "" }
-        Figure { icon: "person"; label: Api.t("artists"); value: page.stats ? String((page.stats.artists || []).length) : "" }
+    function elapsed(seconds) {
+        return seconds < 3600 ? Api.t("listening_minutes", {count: Math.floor(seconds / 60)})
+            : Api.t("listening_hours", {hours:(seconds / 3600).toLocaleString(Qt.locale(), "f", 1)})
     }
 
-    Rectangle {
-        id: chart
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        implicitHeight: 220
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
-        visible: !!page.stats && (page.stats.days || []).length > 1
-        readonly property var bars: page.stats ? page.stats.days || [] : []
-        readonly property int peak: Math.max(1, ...bars.map(day => day.plays || 0))
-        property int hovered: -1
+    inlineEmpty: true
+    leftMargin: Theme.spacing.large
+    rightMargin: leftMargin
+    call: "GetTracks"
+    request: ({ filter: page.filter })
+    items: reply => reply.items || []
+    stamp: Store.generation("TABLE_TRACKS") + recent
+    table: TrackTable {
+        facet: "stats"
+        sort: Nav.librarySort.stats || { sort:"TRACK_SORT_PLAY_COUNT", reverse:false }
+        available: page.width - page.leftMargin - page.rightMargin
+        selection: page.selection
+        rows: page.loadedRows
+        initial: ["title", "artist", "album", "genre", "durationMs", "plays"]
+        initialOrder: initial
+    }
+    delegate: TrackRow {
+        id: song
+        required property int index
+        required property var modelData
+        position: index
+        track: modelData
+        width: page.table.available
+        table: page.table
+        selection: page.selection
+        onPlay: page.whole ? Store.playTracks(page.rows, index, false) : Store.play({ filter:page.filter }, index)
+        onMenu: (x, y) => Nav.menu(Nav.trackMenu(modelData, () => song.play()), song, x, y)
+    }
 
-        AppText {
-            x: 20
-            y: 16
-            text: qsTr("Plays per day")
-            color: Theme.m3onSurfaceVariant
-            font.pixelSize: Theme.font.smaller
-            font.weight: Font.DemiBold
+    header: ColumnLayout {
+        width: page.table.available
+        // ListView keeps the first track in place when stats arrive above it.
+        property real previousHeight: 0
+        onHeightChanged: {
+            if (!page.moving && page.contentY <= -previousHeight)
+                Qt.callLater(page.positionViewAtBeginning)
+            previousHeight = height
         }
-        AppText {
-            anchors.right: parent.right
-            anchors.rightMargin: 20
-            y: 16
-            visible: chart.hovered >= 0
-            text: chart.hovered >= 0 && chart.hovered < chart.bars.length
-                ? new Date(chart.bars[chart.hovered].day * 86400000).toLocaleDateString(Qt.locale(), Locale.ShortFormat) + "  ·  " + Api.plural(qsTr("%1 play"), qsTr("%1 plays"), chart.bars[chart.hovered].plays || 0)
-                : ""
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.smaller
-        }
-        Row {
-            id: columns
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.margins: 20
-            anchors.topMargin: 48
-            height: parent.height - 68
-            readonly property real slot: width / Math.max(1, chart.bars.length)
-            Repeater {
-                model: chart.bars
-                delegate: Item {
-                    id: bar
-                    required property var modelData
-                    required property int index
-                    width: columns.slot
-                    height: columns.height
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: Math.max(2, Math.min(28, columns.slot * 0.62))
-                        height: (bar.modelData.plays || 0) > 0 ? Math.max(4, parent.height * bar.modelData.plays / chart.peak) : 0
-                        radius: Math.min(width / 2, 6)
-                        color: chart.hovered === bar.index ? Theme.tertiary : Theme.primary
-                        Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.defaultSpatial } }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onContainsMouseChanged: chart.hovered = containsMouse ? bar.index : (chart.hovered === bar.index ? -1 : chart.hovered)
-                    }
+        spacing: Theme.spacing.larger
+        PageHeader {
+            Layout.topMargin: Theme.spacing.large
+            Layout.fillWidth: true
+            title: page.barTitle
+            IconButton {
+                objectName: "foldStats"
+                icon: "expand_more"
+                rotation: page.expanded ? 180 : 0
+                tip: Api.t(page.expanded ? "listening_hide_stats" : "listening_show_stats")
+                onClicked: {
+                    page.expanded = !page.expanded
+                    Qt.callLater(page.positionViewAtBeginning)
                 }
             }
         }
-    }
-
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.leftMargin: Theme.spacing.extraLarge
-        Layout.rightMargin: Theme.spacing.extraLarge
-        visible: !!page.stats && page.stats.plays > 0
-        spacing: 12
-        Ranking { title: Api.t("listening_top_tracks"); rows: page.stats ? (page.stats.tracks || []).slice(0, 10).map(row => ({ name: row.title, detail: row.artist, plays: row.plays })) : [] }
-        Ranking { title: Api.t("listening_top_artists"); rows: page.stats ? (page.stats.artists || []).slice(0, 10) : [] }
-        Ranking { title: Api.t("listening_top_albums"); rows: page.stats ? (page.stats.albums || []).slice(0, 10) : [] }
-    }
-
-    ColumnLayout {
-        Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: 60
-        visible: !!page.stats && !(page.stats.plays > 0)
-        spacing: 8
-        Icon { Layout.alignment: Qt.AlignHCenter; name: "stats"; size: 48; color: Theme.m3onSurfaceVariant }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.large
+            Segmented {
+                Layout.fillWidth: true
+                Layout.maximumWidth: Theme.minimumPageWidth
+                options: [
+                    { value: 1, label: Api.t("listening_day") },
+                    { value: 7, label: Api.t("listening_week") },
+                    { value: 30, label: Api.t("listening_month") },
+                    { value: 365, label: Api.t("listening_year") },
+                    { value: 0, label: Api.t("listening_all_time") }
+                ]
+                value: page.days
+                onChosen: value => page.days = value
+            }
+            Item { Layout.fillWidth: true; visible: !page.compactTotals }
+            AppText {
+                visible: !page.compactTotals && !page.reading
+                text: page.totals
+                font.weight: Font.DemiBold
+                color: Theme.m3onSurface
+            }
+            Loading { visible: page.reading }
+        }
         AppText {
-            Layout.alignment: Qt.AlignHCenter
-            text: qsTr("Nothing played yet")
+            Layout.fillWidth: true
+            visible: page.compactTotals && !!page.totals && !page.reading
+            text: page.totals
             color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
             font.weight: Font.DemiBold
+        }
+        RowLayout {
+            visible: !!page.problem
+            Layout.fillWidth: true
+            AppText {
+                Layout.fillWidth: true
+                text: page.problem
+                color: Theme.error
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                Accessible.role: Accessible.AlertMessage
+            }
+            TextButton {
+                objectName: "retryStats"
+                text: Api.t("update_retry")
+                kind: "tonal"
+                onClicked: page.load()
+            }
+        }
+        AppText {
+            Layout.fillWidth: true
+            visible: page.expanded && !!page.stats && !page.ranked
+            text: Api.t("listening_nothing_yet")
+            color: Theme.m3onSurfaceVariant
+            wrapMode: Text.Wrap
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            visible: page.expanded && page.ranked
+            columns: page.compactTotals ? 2 : 3
+            rowSpacing: Theme.spacing.normal
+            columnSpacing: Theme.spacing.normal
+            opacity: page.reading ? 0.55 : 1
+            Rectangle {
+                id: chart
+                objectName: "playChart"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredWidth: Theme.minimumPageWidth
+                Layout.minimumHeight: Theme.font.title * 6
+                Layout.columnSpan: page.compactTotals ? 2 : 1
+                visible: page.days !== 1 && page.bars.length > 1
+                radius: Theme.rounding.large
+                color: Theme.surfaceContainerLow
+                readonly property int peak: page.bars.reduce((max, bin) => Math.max(max, bin.plays), 1)
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: Theme.spacing.larger
+                    spacing: Theme.spacing.normal
+                    AppText {
+                        text: Api.t("plays")
+                        color: Theme.primaryText
+                        font.weight: Font.DemiBold
+                    }
+                    Row {
+                        id: columns
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Repeater {
+                            model: page.bars
+                            delegate: Item {
+                                id: bar
+                                required property var modelData
+                                width: columns.width / Math.max(1, page.bars.length)
+                                height: columns.height
+                                function date(day) {
+                                    const local = new Date(day * 86400000)
+                                    return new Date(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
+                                }
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: date(modelData.day) + (modelData.last === modelData.day ? "" : " – " + date(modelData.last))
+                                    + "  ·  " + Api.t("home_plays", {count:modelData.plays})
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: Math.min(Theme.spacing.extraLarge, parent.width * 0.65)
+                                    height: Math.max(Theme.unit / 2, parent.height * bar.modelData.plays / chart.peak)
+                                    radius: Math.min(width, height) / 2
+                                    color: hover.hovered ? Theme.tertiary : bar.modelData.plays ? Theme.primary : Theme.outline
+                                    Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }
+                                }
+                                HoverHandler { id: hover }
+                                Tooltip { shown: hover.hovered; text: bar.Accessible.name }
+                            }
+                        }
+                    }
+                }
+            }
+            Ranking { title: Api.t("listening_top_artists"); rows: page.stats?.artists || [] }
+            Ranking { title: Api.t("listening_top_albums"); rows: page.stats?.albums || [] }
+        }
+        AppText {
+            Layout.fillWidth: true
+            visible: page.table.order === "plays" && page.table.descending
+            text: Api.t("most_played_tracks")
+            color: Theme.m3onSurfaceVariant
+        }
+        Item { Layout.preferredHeight: heading.height; visible: heading.visible }
+        EmptyState {
+            Layout.alignment: Qt.AlignHCenter
+            visible: !page.count && !page.loading && (page.done || !!page.failure)
+            title: page.failure || Api.t("no_tracks_found")
+            error: !!page.failure
+            onAction: page.reset()
         }
     }
 
-    Loading {
-        Layout.alignment: Qt.AlignHCenter
-        visible: !page.stats
-    }
-
-    component Figure: Rectangle {
-        id: figure
-        property string icon
-        property string label
-        property string value
-        Layout.fillWidth: true
-        implicitHeight: 104
-        radius: Theme.rounding.large
-        color: Theme.surfaceContainerLow
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 20
-            spacing: 6
-            RowLayout {
-                spacing: 8
-                Icon { name: figure.icon; size: 18; color: Theme.primary }
-                AppText { text: figure.label; color: Theme.m3onSurfaceVariant; font.pixelSize: Theme.font.normal }
-            }
-            AppText {
-                Layout.fillWidth: true
-                text: figure.value
-                color: Theme.m3onSurface
-                font.pixelSize: 30
-                font.weight: Font.Bold
-                elide: Text.ElideRight
-            }
+    readonly property bool compactTotals: width < Theme.wideContent
+    readonly property string totals: stats ? Api.t("home_plays", {count:stats.plays || 0}) + "  ·  " + elapsed(stats.seconds || 0) : ""
+    headerInset: heading.visible && heading.y <= 0 ? heading.height : 0
+    Rectangle {
+        id: heading
+        parent: page
+        z: 1
+        x: page.leftMargin
+        y: Math.max(0, (page.headerItem?.y || 0) + (page.headerItem?.height || 0) - page.contentY - height)
+        width: page.table.available
+        height: page.table.end
+        visible: page.count && !page.table.stacked
+        color: page.scrollEdges.headerTone
+        radius: Theme.rounding.normal
+        TableHeader {
+            width: parent.width
+            table: page.table
         }
     }
 
     component Ranking: Rectangle {
         id: ranking
-        property string title
-        property var rows: []
+        required property string title
+        required property var rows
         Layout.fillWidth: true
-        Layout.alignment: Qt.AlignTop
-        Layout.preferredWidth: 1
-        implicitHeight: list.implicitHeight + 32
+        Layout.fillHeight: true
+        Layout.preferredWidth: Theme.minimumPageWidth * 0.6
+        implicitHeight: list.implicitHeight + Theme.spacing.larger * 2
         radius: Theme.rounding.large
         color: Theme.surfaceContainerLow
         ColumnLayout {
@@ -192,53 +281,31 @@ ScrollPage {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: 16
-            spacing: 10
+            anchors.margins: Theme.spacing.larger
+            spacing: Theme.spacing.small
             AppText {
+                Layout.fillWidth: true
                 text: ranking.title
                 color: Theme.primaryText
-                font.pixelSize: Theme.font.normal
                 font.weight: Font.DemiBold
+                elide: Text.ElideRight
             }
             Repeater {
-                model: ranking.rows
+                model: ranking.rows.slice(0, 5)
                 delegate: RowLayout {
                     id: entry
                     required property var modelData
-                    required property int index
                     Layout.fillWidth: true
-                    spacing: 10
                     AppText {
-                        Layout.preferredWidth: 22
-                        horizontalAlignment: Text.AlignRight
-                        text: entry.index + 1
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.normal
-                        font.weight: Font.DemiBold
-                    }
-                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 0
-                        AppText {
-                            Layout.fillWidth: true
-                            text: entry.modelData.name
-                            color: Theme.m3onSurface
-                            font.pixelSize: Theme.font.normal
-                            elide: Text.ElideRight
-                        }
-                        AppText {
-                            Layout.fillWidth: true
-                            visible: !!entry.modelData.detail
-                            text: entry.modelData.detail || ""
-                            color: Theme.m3onSurfaceVariant
-                            font.pixelSize: Theme.font.smaller
-                            elide: Text.ElideRight
-                        }
+                        text: entry.modelData.name
+                        color: Theme.m3onSurface
+                        elide: Text.ElideRight
                     }
                     AppText {
-                        text: entry.modelData.plays
+                        text: entry.modelData.plays || 0
                         color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.smaller
+                        font.features: { "tnum": 1 }
                     }
                 }
             }

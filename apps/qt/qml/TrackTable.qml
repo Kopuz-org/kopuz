@@ -8,6 +8,7 @@ QtObject {
     property var selection: null
     property bool fixed: false
     property var initial: ["title", "artist", "album", "durationMs"]
+    property var initialOrder: []
     property var sort: Nav.librarySort[facet] || ({})
     property var stats: ({})
     property var albums: ({})
@@ -29,7 +30,7 @@ QtObject {
     readonly property bool whole: !!group || !!sort.local
     readonly property var visibleFields: (layout.fields || initial).filter(key => labels[key])
     readonly property var ordered: {
-        const ids = (layout.order || []).filter(key => labels[key])
+        const ids = (layout.order || initialOrder).filter(key => labels[key])
         return [...new Set(ids.concat(Object.keys(labels)))]
     }
     readonly property bool stacked: available < 520
@@ -101,6 +102,8 @@ QtObject {
         for (const field of ["genre", "format", "khz", "bitDepth", "bitrate", "plays", "rating", "album", "artist"]) {
             if (room() >= 0)
                 break
+            if (facet === "stats" && field === "plays")
+                continue
             shown = shown.filter(id => id !== field)
         }
         const weight = id => layout.widths?.[id] ? 0 : id === "title" ? 2 : ["artist", "album", "genre"].includes(id) ? 1 : 0

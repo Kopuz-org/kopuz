@@ -364,7 +364,9 @@ Item {
     // Leave room for the cover, title and actions in a detail header.
     readonly property real minimumPageWidth: 560
     readonly property real catalogCoverSize: 300
-    readonly property real albumSplitWidth: 840
+    readonly property real wideContent: 840
+    readonly property real albumSplitWidth: wideContent
+    readonly property real listeningRoom: 820
     readonly property real albumSplitHeight: 760
     readonly property real paneRadius: corner(material ? 24 : 0)
     readonly property real paneGap: material ? spacing.smaller : unit
