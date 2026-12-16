@@ -54,18 +54,28 @@ TestCase {
         tryCompare(Daemon, "trayMenu", "")
         window.hide()
     }
-    function test_reopen_data() { return test_menu_data() }
+    function test_reopen_data() {
+        const rows = []
+        for (const { tag } of test_menu_data()) {
+            rows.push({tag:tag + "-system", style:tag, extended:false})
+            if (Qt.ExpandedClientAreaHint !== undefined && Qt.NoTitleBarBackgroundHint !== undefined)
+                rows.push({tag:tag + "-extended", style:tag, extended:true})
+        }
+        return rows
+    }
     function test_reopen(data) {
-        Theme.forced = data.tag
-        const window = createTemporaryObject(main, test, {desktopHints:{macTitlebar:true}})
+        Theme.forced = data.style
+        const window = createTemporaryObject(main, test, {desktopHints:{macTitlebar:data.extended}})
         findChild(window, "systemTray").useNative = true
         compare(window.minimumWidth, 720)
         compare(window.minimumHeight, 480)
         compare(window.width, 1350)
         compare(window.height, 800)
-        compare(window.trafficLights, 80)
-        verify(window.flags & Qt.ExpandedClientAreaHint)
-        verify(window.flags & Qt.NoTitleBarBackgroundHint)
+        compare(window.trafficLights, data.extended ? 80 : 0)
+        if (data.extended) {
+            verify(window.flags & Qt.ExpandedClientAreaHint)
+            verify(window.flags & Qt.NoTitleBarBackgroundHint)
+        }
         window.showFullScreen()
         tryCompare(window, "trafficLights", 0)
         window.showNormal()
