@@ -133,24 +133,8 @@ struct SettingsView: View {
                                 .background(.windowBackground)
                         }
                     }
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                                TextField("Search Settings", text: $selection.query).textFieldStyle(.plain)
-                                if !selection.query.isEmpty {
-                                    Button("Clear Search", systemImage: "xmark.circle.fill") { selection.query = "" }
-                                        .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(7).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
-                            if let locks = preferences.view?.locks, !locks.isEmpty {
-                                ManagedSettings(locks: locks)
-                            }
-                        }
-                        .padding(.horizontal, 20).padding(.vertical, 10)
-                        .background(.windowBackground)
-                    }
+                    .searchable(text: $selection.query, prompt: "Search Settings")
+                    .environment(\.settingsLocks, preferences.view?.locks ?? [])
             }
         }
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
@@ -181,33 +165,26 @@ struct SettingsView: View {
     }
 }
 
-@available(macOS 26.0, *)
-private struct SettingsGlassButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 32)
-            .contentShape(.capsule)
-            .glassEffect(.regular.interactive(enabled), in: .capsule)
-            .opacity(enabled ? 1 : 0.5)
-    }
+private extension EnvironmentValues {
+    @Entry var settingsLocks: [Kopuz_V1_SettingLock] = []
 }
 
 struct GroupedSettingsForm<Content: View>: View {
+    @Environment(\.settingsLocks) private var locks
     @ViewBuilder var content: Content
 
     var body: some View {
         Form {
             if #available(macOS 26.0, *) {
-                content.buttonStyle(SettingsGlassButtonStyle())
+                content.buttonStyle(.glass)
             } else {
                 content
             }
         }
         .formStyle(.grouped)
+        .playingPaneEdges(fade: 22) {
+            if !locks.isEmpty { ManagedSettings(locks: locks).padding(.top, 8) }
+        }
     }
 }
 

@@ -159,7 +159,7 @@ struct SettingResults: View {
         if matches.isEmpty {
             ContentUnavailableView.search(text: query)
         } else {
-            List {
+            GroupedSettingsForm {
                 ForEach(groups.keys.sorted(), id: \.self) { tab in
                     Section(tab.capitalized) {
                         ForEach(groups[tab] ?? []) { entry in

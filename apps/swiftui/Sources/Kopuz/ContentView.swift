@@ -251,7 +251,6 @@ struct Sidebar: View {
     var separate = false
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
-    @Environment(\.themeColors) private var colors
     private var layout: SidebarLayout { .shared }
     @Environment(\.openSettings) private var openSettings
 
@@ -288,8 +287,8 @@ struct Sidebar: View {
                 openSettings()
             }
         }
-        .background(Reselection(themed: colors["accent"] != nil))
-        .scrollIndicators(.never, axes: .vertical)
+        .background(Reselection())
+        .contentMargins(.trailing, 5, for: .scrollIndicators)
         .bottomBar { SidebarStatus() }
     }
 
@@ -298,7 +297,6 @@ struct Sidebar: View {
             Label { Text(destination.title) } icon: { SidebarIcon(symbol: destination.symbol) }
                 .lineLimit(1)
                 .tag(destination)
-                .themedSelection(destination)
         }
     }
 
@@ -488,35 +486,11 @@ private struct InspectorToggle: View {
 /// SwiftUI gesture on the row is not told about it; the window's mouse-down is the one place that
 /// sees it. Sits behind the sidebar to know its bounds and passes every event on.
 private struct Reselection: NSViewRepresentable {
-    /// A theme draws the selected row itself, in its accent: the table's own highlight is the
-    /// system accent color, which nothing in SwiftUI or AppKit lets one app change.
-    let themed: Bool
-
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ probe: Probe, context: Context) {
-        probe.themed = themed
-        DispatchQueue.main.async { probe.styleTable() }
-    }
+    func updateNSView(_ probe: Probe, context: Context) {}
 
     final class Probe: NSView {
         private var monitor: Any?
-        var themed = false
-        private var native: NSTableView.SelectionHighlightStyle?
-
-        func styleTable() {
-            guard let window, let root = window.contentView?.superview else { return }
-            let frame = convert(bounds, to: nil)
-            var stack: [NSView] = [root]
-            while let view = stack.popLast() {
-                if let table = view as? NSTableView, table.convert(table.visibleRect, to: nil).intersects(frame) {
-                    if native == nil { native = table.selectionHighlightStyle }
-                    let style = themed ? .none : native ?? .sourceList
-                    if table.selectionHighlightStyle != style { table.selectionHighlightStyle = style }
-                    return
-                }
-                stack.append(contentsOf: view.subviews)
-            }
-        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -525,7 +499,6 @@ private struct Reselection: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
             guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in self?.styleTable() }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .otherMouseDown]) { [weak self] event in
                 let handled = MainActor.assumeIsolated {
                     guard let self, event.window === self.window else { return false }
@@ -558,48 +531,10 @@ private struct Reselection: NSViewRepresentable {
 
 /// A sidebar glyph fitted to one box, so wide symbols such as the theatre masks line up with
 /// the rest instead of drawing at their natural, larger width.
-extension EnvironmentValues {
-    /// The label color of a sidebar row a theme draws as selected.
-    @Entry var themedSelection: Color? = nil
-}
-
-private extension View {
-    func themedSelection(_ destination: Destination) -> some View {
-        modifier(ThemedSelection(destination: destination))
-    }
-}
-
-/// The selected row in the theme's accent with a white label, as the system draws it in its own
-/// accent, and in the system's quiet grey while the window is not the active one.
-private struct ThemedSelection: ViewModifier {
-    let destination: Destination
-    @Environment(\.themeColors) private var colors
-    @Environment(\.appearsActive) private var active
-
-    func body(content: Content) -> some View {
-        if let accent = colors["accent"], Shell.shared.section == destination {
-            let pill = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            if active {
-                let label: Color = ThemeColors.scheme(accent) == .light ? .black : .white
-                content
-                    .fontWeight(.semibold)
-                    .foregroundStyle(label)
-                    .environment(\.themedSelection, label)
-                    .listRowBackground(pill.fill(accent).padding(.horizontal, 10))
-            } else {
-                content.listRowBackground(pill.fill(.primary.opacity(0.1)).padding(.horizontal, 10))
-            }
-        } else {
-            content
-        }
-    }
-}
-
 private struct SidebarIcon: View {
     let symbol: String
     @Environment(\.themeColors) private var colors
     @Environment(\.backgroundProminence) private var prominence
-    @Environment(\.themedSelection) private var selected
 
     var body: some View {
         let icon = Image(systemName: symbol)
@@ -609,9 +544,7 @@ private struct SidebarIcon: View {
             .frame(width: 20, height: 18)
         // A sidebar icon takes the system accent whatever the window's tint is, so a theme
         // colors it here, except on the selected row, where the system's own color reads.
-        if let selected {
-            icon.foregroundStyle(selected)
-        } else if let accent = colors["accent"], prominence == .standard {
+        if let accent = colors["accent"], prominence == .standard {
             icon.foregroundStyle(accent)
         } else {
             icon
@@ -658,7 +591,6 @@ private struct PlaylistRow: View {
             }
         }
         .tag(Destination.playlist(playlist.id))
-        .themedSelection(.playlist(playlist.id))
         .help(playlist.name)
         .contextMenu { PlaylistActions(playlist: playlist) }
         .background(targeted ? Color.accentColor.opacity(0.2) : .clear, in: .rect(cornerRadius: 5))

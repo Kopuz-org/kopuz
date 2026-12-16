@@ -38,6 +38,48 @@ struct LibraryFilter: Equatable, Codable {
     }
 }
 
+/// The library filter shares a window with a toolbar search of a different scope.
+private struct LibrarySearch: NSViewRepresentable {
+    @Binding var text: String
+    let focus: Bool
+
+    final class Field: NSSearchField {
+        var query: Binding<String> = .constant("")
+        var focus = false
+
+        @objc func filter() {
+            if stringValue != query.wrappedValue { query.wrappedValue = stringValue }
+        }
+
+        // AX sets the field's value without delivering its editing action.
+        override func setAccessibilityValue(_ value: Any?) {
+            super.setAccessibilityValue(value)
+            if let value = value as? String { query.wrappedValue = value }
+        }
+    }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.placeholderString = String(localized: "Filter")
+        field.setAccessibilityLabel(String(localized: "Filter"))
+        field.focus = focus
+        field.target = field
+        field.action = #selector(Field.filter)
+        field.sendsSearchStringImmediately = true
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        field.query = $text
+        if field.stringValue != text { field.stringValue = text }
+        if field.focus != focus {
+            field.focus = focus
+            field.window?.makeFirstResponder(field)
+        }
+    }
+}
+
 struct LibraryFilterBar: View {
     enum Scope { case songs, favorites, albums, names }
     @Binding var filter: LibraryFilter
@@ -45,22 +87,12 @@ struct LibraryFilterBar: View {
     @State private var text = ""
     @State private var genres: [String] = []
     @State private var decades: [UInt32] = []
-    @FocusState private var focused: Bool
     private var daemon: Daemon { .shared }
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("Filter", text: $text, prompt: Text("Filter"))
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
+            LibrarySearch(text: $text, focus: Shell.shared.focusFilter)
                 .frame(minWidth: 100, maxWidth: 260)
-                .overlay(alignment: .trailing) {
-                    if !text.isEmpty {
-                        Button("Clear Filter Text", systemImage: "xmark.circle.fill") { text = "" }
-                            .labelStyle(.iconOnly).buttonStyle(.plain)
-                            .foregroundStyle(.secondary).padding(.trailing, 6)
-                    }
-                }
             if scope != .names {
                 ViewThatFits(in: .horizontal) {
                     filters.fixedSize()
@@ -68,7 +100,7 @@ struct LibraryFilterBar: View {
                         .labelStyle(.iconOnly).fixedSize()
                 }
             }
-            if filter.narrowed || !text.isEmpty {
+            if filter.favorites || filter.downloaded || !filter.genre.isEmpty || filter.decade > 0 {
                 Button("Clear") { text = ""; filter = .init() }
             }
             Spacer(minLength: 0)
@@ -76,7 +108,6 @@ struct LibraryFilterBar: View {
         .padding(.horizontal, 28)
         .padding(.vertical, 6)
         .onChange(of: filter.search, initial: true) { _, value in text = value }
-        .onChange(of: Shell.shared.focusFilter) { focused = true }
         .task(id: text) {
             let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard query != filter.search else { return }

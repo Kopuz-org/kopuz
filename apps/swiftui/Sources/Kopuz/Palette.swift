@@ -157,9 +157,7 @@ struct PaletteView: View {
             VStack(spacing: 0) {
                 field(items)
                 if !items.isEmpty || !query.isEmpty {
-                    Divider()
                     list(items)
-                    Divider()
                     footer
                 }
             }
@@ -185,20 +183,16 @@ struct PaletteView: View {
 
     private func field(_ items: [PaletteItem]) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.title2)
-                .foregroundStyle(.secondary)
             if let drill {
                 Button("Back", systemImage: "chevron.backward") { leaveDrill() }
                     .labelStyle(.iconOnly).buttonStyle(.plain)
                 Text(drill.name).lineLimit(1).font(.headline)
             } else if let section = parsed.section {
-                Text(section.title).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(.tint.opacity(0.15), in: .capsule)
+                Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
             TextField("Search or type a command", text: drill == nil ? $query : $actionFilter)
-                .textFieldStyle(.plain)
-                .font(.title2)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.large)
                 .focused($focused)
                 .onSubmit { activate(items) }
                 .onKeyPress(.downArrow) {
@@ -235,52 +229,52 @@ struct PaletteView: View {
 
     private func list(_ items: [PaletteItem]) -> some View {
         let selectedID = selected(items)?.id
+        let groups = sections(items)
         return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(sections(items), id: \.section) { (group: Rows) in
-                        HStack {
-                            if group.section == .current, let name = daemon.track?.title {
-                                Text("Current Song: \(name)").lineLimit(1)
-                            } else {
-                                Text(group.section.title)
-                            }
-                            if group.section == .songs, searching {
-                                ProgressView().controlSize(.small)
-                            }
+            List(selection: Binding(get: { selectedID }, set: { selection = $0 })) {
+                ForEach(groups, id: \.section) { (group: Rows) in
+                    HStack {
+                        if group.section == .current, let name = daemon.track?.title {
+                            Text("Current Song: \(name)").lineLimit(1)
+                        } else {
+                            Text(group.section.title)
                         }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-                        .padding(.bottom, 4)
-                        ForEach(group.rows) { item in
-                            HStack(spacing: 0) {
-                                Button { run(item) } label: { row(item, selected: item.id == selectedID) }
-                                    .buttonStyle(.plain)
-                                if let target = item.target {
-                                    Button("Actions for \(target.name)", systemImage: "chevron.forward") { enter(target) }
-                                        .buttonStyle(.borderless).labelStyle(.iconOnly)
-                                        .help("Show Actions (Tab)").padding(.trailing, 16)
-                                }
-                            }
-                            .disabled(item.inactive)
-                            .opacity(item.inactive ? 0.45 : 1)
-                            .id(item.id)
-                            .onHover { if $0 && !item.inactive { selection = item.id } }
+                        if group.section == .songs, searching {
+                            ProgressView().controlSize(.small)
                         }
                     }
-                    if items.isEmpty {
-                        Text(searching ? "Searching…" : "No Results")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .selectionDisabled()
+                    ForEach(group.rows) { item in
+                        HStack(spacing: 0) {
+                            Button { run(item) } label: { row(item) }
+                                .buttonStyle(.plain)
+                            if let target = item.target {
+                                Button("Actions for \(target.name)", systemImage: "chevron.forward") { enter(target) }
+                                    .buttonStyle(.borderless).labelStyle(.iconOnly)
+                                    .help("Show Actions (Tab)").padding(.trailing, 16)
+                            }
+                        }
+                        .disabled(item.inactive)
+                        .opacity(item.inactive ? 0.45 : 1)
+                        .tag(item.id)
+                        .id(item.id)
+                        .onHover { if $0 && !item.inactive { selection = item.id } }
                     }
                 }
-                .padding(.bottom, 8)
+                if items.isEmpty {
+                    Text(searching ? "Searching…" : "No Results")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                }
             }
-            .frame(maxHeight: 400)
-            .fixedSize(horizontal: false, vertical: true)
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .playingPaneEdges(fade: 16)
+            .frame(height: min(400, CGFloat(max(1, items.count)) * 48 + CGFloat(groups.count) * 32 + 32))
             .onChange(of: selectedID) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
@@ -302,7 +296,7 @@ struct PaletteView: View {
         return order.filter { seen.insert($0).inserted }.map { Rows(section: $0, rows: grouped[$0] ?? []) }
     }
 
-    private func row(_ item: PaletteItem, selected: Bool) -> some View {
+    private func row(_ item: PaletteItem) -> some View {
         HStack(spacing: 12) {
             Group {
                 if let artwork = item.artwork {
@@ -311,7 +305,7 @@ struct PaletteView: View {
                 } else {
                     Image(systemName: item.symbol)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                 }
             }
@@ -321,7 +315,7 @@ struct PaletteView: View {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -329,21 +323,13 @@ struct PaletteView: View {
             if let shortcut = item.shortcut {
                 Text(shortcut)
                     .font(.callout.monospaced())
-                    .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.tertiary))
-            }
-        }
-        .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background {
-            if selected {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.tint)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 10)
+        .padding(.vertical, 3)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var footer: some View {
