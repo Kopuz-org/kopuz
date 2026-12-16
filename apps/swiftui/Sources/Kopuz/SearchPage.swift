@@ -7,8 +7,12 @@ struct SearchPage: View {
     let query: String
     @State private var filter: String?
     @State private var results: Kopuz_V1_SearchResults?
-    @State private var error: String?
     @State private var loadingMore = false
+    /// A page of more results failed; scrolling stops asking until Retry.
+    @State private var moreFailed = false
+    /// A newer query is in flight while the previous results stay up.
+    @State private var pending = false
+    @State private var position = ScrollPosition(edge: .top)
     @State private var allSongs = false
     private enum Columns { case single, double, withAlbum }
     @State private var columns: Columns = .single
@@ -18,9 +22,14 @@ struct SearchPage: View {
             VStack(alignment: .leading, spacing: 34) {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(fluent("search"))
-                            .font(.largeTitle.bold())
-                            .accessibilityAddTraits(.isHeader)
+                        HStack(spacing: 10) {
+                            Text(fluent("search"))
+                                .font(.largeTitle.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            if pending, results != nil || failure != nil {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                         Text(fluent("mac_results_for_named_arg1", ["v1": "\(query)"]))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -41,38 +50,73 @@ struct SearchPage: View {
                         .shelfOverflow()
                     }
                 }
-                if let results, isEmpty(results) {
-                    ContentUnavailableView.search(text: query)
+                Group {
+                    if let failure, catalog {
+                        CatalogRecovery(failure: failure) { retry += 1 }
+                            .frame(maxWidth: .infinity, minHeight: 320)
+                    } else if let results, isEmpty(results) {
+                        ContentUnavailableView {
+                            Label(fluent("no_results_found", ["query": query]), systemImage: "magnifyingglass")
+                        } description: {
+                            Text(fluent("discover_no_results_hint"))
+                        }
                         .frame(maxWidth: .infinity, minHeight: 320)
-                } else {
-                    Loadable(value: results, error: error) { results in
-                        sections(results)
+                    } else if results == nil, failure == nil, catalog {
+                        CatalogPlaceholder()
+                    } else {
+                        Loadable(value: results, error: failure?.message, failure: { (fluent("discover_read_failed", ["error": $0]), nil) }) { results in
+                            sections(results)
+                        }
                     }
                 }
+                // The held results answer the previous query, so they dim and take no clicks.
+                .opacity(pending && results != nil ? 0.4 : 1)
+                .allowsHitTesting(!pending)
             }
             .padding(.bottom, 24)
             .onGeometryChange(for: Columns.self) { proxy in
                 proxy.size.width >= 1300 ? .withAlbum : proxy.size.width >= 1000 ? .double : .single
             } action: { columns = $0 }
         }
+        .scrollPosition($position)
         .navigationTitle(fluent("search"))
-        .retryableLoad(id: "\(query)-\(filter ?? "")") {
+        .retryableLoad(id: "\(query)-\(filter ?? "")-\(retry)") {
+            pending = true
+            defer { if !Task.isCancelled { pending = false } }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let api = daemon.api else { return }
             do {
                 let filter = filter
-                results = try await api.search(.with {
+                let answer = try await api.search(.with {
                     $0.query = query
                     if let filter { $0.filter = filter }
                 })
+                guard !Task.isCancelled else { return }
+                if query != shownQuery || filter != shownFilter { position.scrollTo(edge: .top) }
+                results = answer
+                shownQuery = query
+                shownFilter = filter
                 allSongs = false
-                error = nil
+                moreFailed = false
+                failure = nil
             } catch {
-                if !Task.isCancelled { self.error = Daemon.describe(error) }
+                if !Task.isCancelled {
+                    failure = CatalogFailure(error)
+                    results = nil
+                }
             }
         }
         .onChange(of: daemon.activeSource?.id) { filter = nil }
+        .environment(\.showSearchFilter, catalog ? { filter = $0 } : nil)
     }
+
+    @State private var failure: CatalogFailure?
+    @State private var retry = 0
+    @State private var shownQuery: String?
+    @State private var shownFilter: String?
+
+    /// A source with search filters searches its own catalog.
+    private var catalog: Bool { !daemon.capabilities.searchFilters.isEmpty }
 
     private func isEmpty(_ results: Kopuz_V1_SearchResults) -> Bool {
         results.tracks.isEmpty && results.albums.isEmpty && results.shelves.isEmpty && playlists.isEmpty
@@ -187,14 +231,20 @@ struct SearchPage: View {
             CatalogShelfView(shelf: shelf, searching: true)
         }
         if results.hasContinuation {
-            HStack {
-                Spacer()
-                if loadingMore {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button(fluent("mac_load_more"), action: more)
+            if moreFailed {
+                ContentUnavailableView {
+                    Label(fluent("discover_more_failed"), systemImage: "exclamationmark.triangle")
+                } actions: {
+                    Button(Strings.label("retry_now", "Retry Now"), action: more)
                 }
-                Spacer()
+            } else {
+                // Asks for the next page as the end of the results scrolls into view.
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(fluent("discover_more_loading")).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .onAppear(perform: more)
             }
         }
     }
@@ -273,23 +323,34 @@ struct SearchPage: View {
     }
 
     private func more() {
-        guard let current = results, current.hasContinuation else { return }
+        guard !loadingMore, let current = results, current.hasContinuation, let api = daemon.api else { return }
         loadingMore = true
+        moreFailed = false
         let (query, filter, token) = (query, filter, current.continuation)
         Task {
-            if let page = await daemon.perform({ try await $0.search(.with {
-                $0.query = query
-                if let filter { $0.filter = filter }
-                $0.continuation = token
-            }) }) {
+            defer { loadingMore = false }
+            do {
+                let page = try await api.search(.with {
+                    $0.query = query
+                    if let filter { $0.filter = filter }
+                    $0.continuation = token
+                })
+                guard results?.continuation == token, shownFilter == filter else { return }
                 var merged = current
                 merged.tracks += page.tracks
                 merged.albums += page.albums
-                merged.shelves += page.shelves
+                // A continuation answers with one shelf, which continues the last one held.
+                if let next = page.shelves.first, !merged.shelves.isEmpty {
+                    merged.shelves[merged.shelves.count - 1].items += next.items
+                    merged.shelves += page.shelves.dropFirst()
+                } else {
+                    merged.shelves += page.shelves
+                }
                 if page.hasContinuation { merged.continuation = page.continuation } else { merged.clearContinuation() }
                 results = merged
+            } catch {
+                if results?.continuation == token { moreFailed = true }
             }
-            loadingMore = false
         }
     }
 }

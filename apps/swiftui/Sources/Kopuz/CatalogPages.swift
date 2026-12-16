@@ -26,6 +26,11 @@ struct CatalogShelfView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Switches a catalog search to the filter that lists every result of one kind.
+    @Entry var showSearchFilter: ((String) -> Void)?
+}
+
 private struct ShelfContent: View {
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
@@ -199,7 +204,13 @@ private struct ShelfContent: View {
         }
     }
 
+    @Environment(\.showSearchFilter) private var showSearchFilter
+
     private var more: (() -> Void)? {
+        if searching, shelf.hasSearchFilter, let showSearchFilter {
+            let filter = shelf.searchFilter
+            return { showSearchFilter(filter) }
+        }
         guard shelf.hasMoreRef, !shelf.moreRef.isEmpty, shelf.moreKind != .podcast else { return nil }
         return {
             let kind: Kopuz_V1_CatalogItemKind = switch shelf.moreKind {
