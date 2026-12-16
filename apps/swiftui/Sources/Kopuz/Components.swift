@@ -484,7 +484,7 @@ struct RowCard: View {
         .scrollQuietHover($hovering, animation: reduceMotion ? nil : .snappy(duration: 0.16))
         .onDisappear { hovering = false }
         .modifier(TileMenu(menu: menu))
-        .modifier(SongDrag(key: drag))
+        .modifier(SongDrag(key: drag, title: title))
         .accessibilityAction(named: fluent("play")) { Playback.shared.press(target, start: play) }
         .help(title)
     }
@@ -492,10 +492,13 @@ struct RowCard: View {
 
 private struct SongDrag: ViewModifier {
     let key: String?
+    let title: String
 
     func body(content: Content) -> some View {
         if let key {
-            content.draggable(SongDragPayload(keys: [key]))
+            content.draggable(SongDragPayload(keys: [key])) {
+                Text(title).lineLimit(1).padding(8).glassCapsule()
+            }
         } else {
             content
         }
@@ -618,6 +621,16 @@ final class ShelfPaging {
         forward = next.offset < next.end - 1
     }
 
+    /// The tile the arrow keys move focus to; the row ends stop it.
+    static func rove(from index: Int?, _ direction: MoveCommandDirection, count: Int) -> Int? {
+        guard let index, count > 0 else { return index }
+        switch direction {
+        case .left: return max(0, index - 1)
+        case .right: return min(count - 1, index + 1)
+        default: return index
+        }
+    }
+
     func target(_ direction: CGFloat) -> CGFloat {
         let step = max(120, metrics.visible - metrics.leading - metrics.trailing)
         return min(metrics.end, max(0, metrics.offset + direction * step)) - metrics.leading
@@ -637,6 +650,7 @@ struct Shelf<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var position = ScrollPosition(edge: .leading)
     @State private var paging = ShelfPaging()
+    @FocusState private var focusedTile: Int?
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -651,8 +665,15 @@ struct Shelf<Content: View>: View {
             }
             .padding(.horizontal, Self.margin)
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
-                    content
+                Group(subviews: content) { tiles in
+                    LazyHStack(alignment: .top, spacing: fullScreen ? shelfSpacing(width: paging.width, tile: tileWidth) : 18) {
+                        ForEach(Array(zip(tiles.indices, tiles)), id: \.1.id) { index, tile in
+                            tile.focused($focusedTile, equals: index)
+                        }
+                    }
+                    .onMoveCommand { direction in
+                        focusedTile = ShelfPaging.rove(from: focusedTile, direction, count: tiles.count)
+                    }
                 }
                 .padding(.bottom, 6)
             }
@@ -1006,6 +1027,8 @@ struct Loadable<Value, Content: View>: View {
     var empty: (title: String, symbol: String) = (fluent("mac_nothing_here"), "music.note")
     var emptyDescription: String?
     var emptyAction: (title: String, perform: () -> Void)?
+    /// The failed state's title and detail for the read's error.
+    var failure: (String) -> (title: String, detail: String?) = { (fluent("library_read_failed"), $0) }
     @Environment(\.retryLoad) private var retry
     @ViewBuilder var content: (Value) -> Content
 
@@ -1024,10 +1047,11 @@ struct Loadable<Value, Content: View>: View {
                 content(value)
             }
         } else if let error {
+            let failed = failure(error)
             ContentUnavailableView {
-                Label(fluent("mac_couldn_t_load"), systemImage: "exclamationmark.triangle")
+                Label(failed.title, systemImage: "exclamationmark.triangle")
             } description: {
-                Text(error).textSelection(.enabled)
+                if let detail = failed.detail { Text(detail).textSelection(.enabled) }
             } actions: {
                 if let retry { Button(Strings.label("retry_now", "Retry Now")) { retry.wrappedValue += 1 } }
             }
