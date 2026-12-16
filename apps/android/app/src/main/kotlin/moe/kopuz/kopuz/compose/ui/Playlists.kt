@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.IconButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,6 +144,9 @@ fun PlaylistScreen(
     val library by viewModel.library.collectAsStateWithLifecycle()
     val editable = capabilities.playlists != PlaylistCapability.PLAYLIST_CAPABILITY_NONE
     val reorderable = capabilities.playlists == PlaylistCapability.PLAYLIST_CAPABILITY_REORDER
+    LaunchedEffect(playlist.id, capabilities.sync) {
+        if (capabilities.sync) viewModel.attempt { refreshPlaylist(playlist.id) }
+    }
     val rows = actions.copy(
         removeAt = if (editable) { { viewModel.removeFromPlaylist(playlist, it) } } else actions.removeAt,
         move = if (reorderable) {
