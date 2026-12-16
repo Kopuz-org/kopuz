@@ -13,6 +13,7 @@ QtObject {
     property bool connected: false
     signal received(string json)
     function t(key, args) { return key }
+    function exportImage(bytes, path) { return true }
     function setLanguage(language) {}
     function languages() { return '[["en","English"]]' }
 }

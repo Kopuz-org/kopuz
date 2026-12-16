@@ -536,6 +536,28 @@ QtObject {
         return entries
     }
 
+    function imageMenu(artwork) {
+        if (!artwork?.target) return []
+        function exportImage(path) {
+            const xhr = new XMLHttpRequest()
+            xhr.open("GET", Api.art(artwork, true))
+            xhr.responseType = "arraybuffer"
+            xhr.onreadystatechange = () => {
+                if (xhr.readyState !== XMLHttpRequest.DONE) return
+                if (xhr.status === 200 && Daemon.exportImage(xhr.response, path))
+                    Store.raise(Api.t(path ? "image_saved" : "image_copied"))
+                else
+                    Store.raise(Api.t(path ? "image_save_failed" : "image_copy_failed",
+                        { error: xhr.statusText || Api.t("library_read_failed") }), "NOTICE_LEVEL_ERROR")
+            }
+            xhr.send()
+        }
+        return [{ divider: true }, { label: Api.t("copy_image"), icon: "copy", action: () => exportImage("") },
+            { label: Api.t("save_image"), icon: "download", action: () => nav.fileRequested({
+                title: Api.t("save_image"), nameFilters: ["PNG (*.png)"], name: "cover.png", save: true, done: exportImage
+            }) }]
+    }
+
     function playbackMenu() {
         const left = Store.sleepArmed && !Store.sleepEndOfTrack ? Math.max(1, Math.ceil((Store.sleepAt - Date.now()) / 60000)) : 0
         return [

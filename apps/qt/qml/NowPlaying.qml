@@ -16,7 +16,6 @@ Rectangle {
         onWheel: wheel => wheel.accepted = true
     }
 
-    Playhead { id: playhead }
 
     readonly property string preferredTab: UiPrefs.values.sheetTab
     property string side: preferredTab
@@ -228,80 +227,18 @@ Rectangle {
                     color: Theme.m3onSurfaceVariant
                     elide: Text.ElideRight
                 }
-                WavySlider {
-                    label: Api.t("seek_position")
+                SeekRow {
                     visible: !player.useBar
-                    Layout.fillWidth: true
-                    Layout.topMargin: 10
-                    hit: 33.6
-                    value: playhead.fraction
-                    wavy: Store.playing
-                    disabled: !Store.track || Store.durationMs <= 0 || Store.track.seekable === false
-                    onMoved: value => playhead.scrub = value * Store.durationMs
-                    onCommitted: value => {
-                        Store.seek(value * Store.durationMs)
-                        playhead.release()
-                    }
-                    onCanceled: playhead.release()
-                }
-                RowLayout {
-                    visible: !player.useBar
-                    Layout.fillWidth: true
-                    AppText {
-                        text: Api.clock(playhead.shown)
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.smaller
-                        font.features: { "tnum": 1 }
-                    }
-                    Item { Layout.fillWidth: true }
-                    AppText {
-                        text: "-" + Api.clock(Math.max(0, Store.durationMs - playhead.shown))
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.smaller
-                        font.features: { "tnum": 1 }
-                    }
+                    remaining: true
+                    Layout.topMargin: Theme.spacing.smaller
+                    hit: Theme.spacing.extraLarge
                 }
             }
 
-            RowLayout {
-                Layout.alignment: Qt.AlignHCenter
+            Transport {
+                large: true
                 visible: !player.useBar
-                Layout.bottomMargin: 8
-                spacing: 16
-                IconButton {
-                    tip: Api.t("shuffle")
-                    icon: "shuffle"
-                    size: 44
-                    toggle: true
-                    checked: Store.shuffle
-                    onClicked: Store.toggleShuffle()
-                }
-                IconButton {
-                    tip: qsTr("Previous")
-                    icon: "previous"
-                    kind: "tonal"
-                    size: 56
-                    onClicked: Store.previous()
-                }
-                PlayBlob {
-                    size: 64
-                    disabled: !Store.track
-                }
-                IconButton {
-                    tip: qsTr("Next")
-                    icon: "next"
-                    kind: "tonal"
-                    size: 56
-                    onClicked: Store.next()
-                }
-                IconButton {
-                    tip: qsTr("Repeat")
-                    icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
-                    size: 44
-                    toggle: true
-                    checked: Store.loop !== "LOOP_MODE_NONE"
-                    onClicked: Store.cycleLoop()
-                }
+                Layout.bottomMargin: Theme.spacing.small
             }
         }
 

@@ -1,13 +1,40 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
 
 Rectangle {
-    color: Theme.chrome
     id: bar
-    implicitHeight: UiPrefs.barHeight
-    readonly property bool narrow: width < 940
+    color: Theme.chrome
+    implicitHeight: UiPrefs.playerHeight(width)
+    readonly property real factor: UiPrefs.barScale
+    readonly property bool stacked: width < 820
+    readonly property real buttonSize: Math.round((Theme.material ? Theme.spacing.large * 2 : Theme.spacing.larger * 2) * factor)
+    readonly property real edge: Theme.spacing.larger * factor
+    readonly property real gap: Theme.unit * factor
+    readonly property real stride: buttonSize + gap
+    readonly property real level: Theme.font.normal * 7 * factor
+    readonly property bool wantsQueue: UiPrefs.values.queue || Nav.paneOpen("queue")
+    readonly property bool wantsLyrics: UiPrefs.values.lyrics || Nav.paneOpen("lyrics")
+    readonly property bool plugins: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
+    readonly property bool quick: integration.list.length > 0
+    readonly property int fixed: 2 + Number(Store.connected) + Number(plugins) + Number(quick) + Number(UiPrefs.values.volume)
+    readonly property real sideRoom: stacked ? width - 2 * edge - infoMin : (width - centerWidth) / 2 - 2 * edge
+    readonly property real infoMin: UiPrefs.coverSize + buttonSize + Theme.font.normal * 8 * factor
+    readonly property real centerWidth: Math.max(transport.implicitWidth, Math.min(width * 0.36, Theme.font.normal * 44))
+    readonly property real spare: sideRoom - fixed * stride
+    readonly property bool showLyrics: wantsLyrics && spare >= (1 + Number(wantsQueue)) * stride + (UiPrefs.values.volume ? level + gap : 0)
+    readonly property bool showLevel: UiPrefs.values.volume && spare >= Number(wantsQueue) * stride + level + gap
+    readonly property bool showQueue: wantsQueue && spare >= stride
 
-    Playhead { id: playhead }
+    function menu() {
+        const entries = Nav.playbackMenu()
+        if (wantsQueue && !showQueue)
+            entries.push({ label: Api.t("up_next"), icon: "queue", checked: Nav.paneOpen("queue"), action: () => Nav.togglePane("queue") })
+        if (wantsLyrics && !showLyrics)
+            entries.push({ label: Api.t("lyrics"), icon: "lyrics", checked: Nav.paneOpen("lyrics"), action: () => Nav.togglePane("lyrics") })
+        return Store.track ? entries.concat([{ divider: true }], Nav.trackMenu(Store.track)) : entries
+    }
 
     Rectangle {
         visible: !Theme.material
@@ -15,257 +42,141 @@ Rectangle {
         height: 1
         color: Theme.outlineVariant
     }
-
     CoverGlow {}
 
+    PlayerInfo {
+        id: info
+        objectName: "playerInfo"
+        x: bar.edge
+        y: utilities.y + (utilities.height - height) / 2
+        width: Math.max(0, (bar.stacked ? utilities.x : center.x) - x - bar.edge)
+        height: implicitHeight
+        factor: bar.factor
+        buttonSize: bar.buttonSize
+    }
+
+    Item {
+        id: center
+        objectName: "playerCenter"
+        x: bar.stacked ? bar.edge : Math.round((bar.width - width) / 2)
+        y: bar.stacked ? Theme.unit : Math.round((bar.height - height) / 2)
+        width: bar.stacked ? bar.width - bar.edge * 2 : bar.centerWidth
+        height: bar.stacked ? transport.height : transport.height + seek.height + bar.gap
+
+        Transport {
+            id: transport
+            x: bar.stacked ? 0 : (center.width - width) / 2
+            factor: bar.factor
+        }
+        SeekRow {
+            id: seek
+            factor: bar.factor
+            x: bar.stacked ? transport.width + bar.edge : 0
+            y: bar.stacked ? (center.height - height) / 2 : transport.height + bar.gap
+            width: center.width - x
+        }
+    }
+
     RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 18
-        spacing: bar.narrow ? 8 : 18
-
-        RowLayout {
-            Layout.fillWidth: false
-            Layout.preferredWidth: bar.narrow ? Math.floor(bar.width * 0.29) : 300
-            Layout.minimumWidth: 160
-            Layout.maximumWidth: 320
-            spacing: bar.narrow ? 8 : 14
-
-            Cover {
-                Layout.preferredWidth: bar.narrow ? Math.min(48, UiPrefs.coverSize) : UiPrefs.coverSize
-                Layout.preferredHeight: Layout.preferredWidth
-                artwork: Store.track ? Store.track.artwork || null : null
-                radius: Theme.material ? 12 : 6
-
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Nav.nowPlaying = true
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
-
-                AppText {
-                    Layout.fillWidth: true
-                    text: Store.track ? Store.track.title : qsTr("Not playing")
-                    color: Theme.m3onSurface
-                    font.pixelSize: Theme.font.larger
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-                AppText {
-                    Layout.fillWidth: true
-                    visible: !!Store.track
-                    text: Store.track ? Store.track.artist : ""
-                    color: artistArea.containsMouse ? Theme.primary : Theme.m3onSurfaceVariant
-                    font.pixelSize: Theme.font.normal
-                    font.underline: artistArea.containsMouse
-                    elide: Text.ElideRight
-                    MouseArea {
-                        id: artistArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Nav.openArtistOf(Store.track)
-                    }
-                }
-                AppText {
-                    Layout.fillWidth: true
-                    visible: UiPrefs.values.quality && !!text
-                    text: UiPrefs.quality
-                    color: Theme.primary
-                    font.pixelSize: Theme.font.small
-                    elide: Text.ElideRight
-                }
-            }
-
-            IconButton {
-                visible: UiPrefs.values.favorite && !!Store.track
-                icon: Store.track && Store.isFavorite(Store.track.key) ? "favorite" : "favorite_border"
-                iconColor: Store.track && Store.isFavorite(Store.track.key) ? Theme.tertiary : Theme.m3onSurfaceVariant
-                size: 36
-                tip: qsTr("Favorite")
-                onClicked: Store.setFavorite(Store.track.key, !Store.isFavorite(Store.track.key))
-            }
+        id: utilities
+        objectName: "playerUtilities"
+        x: bar.width - width - bar.edge
+        y: bar.stacked ? center.y + center.height : 0
+        height: bar.height - y
+        spacing: bar.gap
+        IconButton {
+            id: devices
+            visible: Store.connected
+            icon: Nav.outputIcon(Store.output?.kind || "")
+            iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
+            size: bar.buttonSize
+            tip: Nav.outputTip()
+            onClicked: Nav.openOutputMenu(devices)
         }
-
-        Item {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 224
-            Layout.fillHeight: true
-
-            ColumnLayout {
-                anchors.centerIn: parent
-                width: Math.min(620, parent.width)
-                spacing: 0
-
-                RowLayout {
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: Theme.material ? 3 : 10
-
-                    IconButton {
-                        visible: UiPrefs.values.shuffle
-                        connected: Theme.material
-                        first: true
-                        icon: "shuffle"
-                        size: Theme.material ? 40 : 36
-                        toggle: true
-                        checked: Store.shuffle
-                        tip: Api.t("shuffle")
-                        disabled: !Store.track
-                        onClicked: Store.toggleShuffle()
-                    }
-                    IconButton {
-                        tip: qsTr("Previous")
-                        connected: Theme.material
-                        first: !UiPrefs.values.shuffle
-                        last: true
-                        icon: "previous"
-                        size: 40
-                        kind: "standard"
-                        disabled: !Store.track
-                        onClicked: Store.previous()
-                    }
-                    PlayBlob {
-                        size: Theme.material ? 40 : 36
-                        disabled: !Store.track
-                    }
-                    IconButton {
-                        tip: qsTr("Next")
-                        connected: Theme.material
-                        first: true
-                        last: !UiPrefs.values.repeat
-                        icon: "next"
-                        size: 40
-                        kind: "standard"
-                        disabled: !Store.track
-                        onClicked: Store.next()
-                    }
-                    IconButton {
-                        visible: UiPrefs.values.repeat
-                        connected: Theme.material
-                        last: true
-                        icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
-                        size: Theme.material ? 40 : 36
-                        toggle: true
-                        checked: Store.loop === "LOOP_MODE_QUEUE" || Store.loop === "LOOP_MODE_TRACK"
-                        tip: qsTr("Repeat")
-                        disabled: !Store.track
-                        onClicked: Store.cycleLoop()
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    AppText {
-                        text: Api.clock(playhead.shown)
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.small
-                        font.features: { "tnum": 1 }
-                        Layout.preferredWidth: Math.max(36, implicitWidth)
-                        horizontalAlignment: Text.AlignRight
-                    }
-                    WavySlider {
-                        label: Api.t("seek_position")
-                        Layout.fillWidth: true
-                        hit: 22
-                        value: playhead.fraction
-                        wavy: Store.playing
-                        disabled: !Store.track || Store.durationMs <= 0 || Store.track.seekable === false
-                        onMoved: value => playhead.scrub = value * Store.durationMs
-                        onCommitted: value => {
-                            Store.seek(value * Store.durationMs)
-                            playhead.release()
-                        }
-                        onCanceled: playhead.release()
-                    }
-                    AppText {
-                        text: Api.clock(Store.durationMs)
-                        color: Theme.m3onSurfaceVariant
-                        font.pixelSize: Theme.font.small
-                        font.features: { "tnum": 1 }
-                        Layout.preferredWidth: Math.max(36, implicitWidth)
-                    }
-                }
-            }
+        IconButton {
+            visible: bar.plugins
+            icon: "extension"
+            size: bar.buttonSize
+            toggle: true
+            checked: Nav.pane === "panels"
+            tip: Api.t("plugins")
+            onClicked: Nav.togglePane("panels")
         }
-
-        RowLayout {
-            Layout.fillWidth: false
-            Layout.preferredWidth: Math.max(implicitWidth, bar.narrow ? 0 : 308)
-            Layout.minimumWidth: implicitWidth
-            Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-            spacing: bar.narrow ? 2 : 4
-
-            Item { Layout.fillWidth: true }
-
-            IconButton {
-                id: devices
-                visible: Store.connected
-                icon: Nav.outputIcon(Store.output ? Store.output.kind : "")
-                iconColor: Store.external || (Store.output && !Store.output.systemDefault) ? Theme.primary : Theme.m3onSurfaceVariant
-                size: bar.narrow ? 32 : 38
-                tip: Nav.outputTip()
-                onClicked: Nav.openOutputMenu(devices)
-            }
-            IconButton {
-                visible: Plugins.panelsFor("PANEL_PLACE_NOW_PLAYING").length > 0
-                icon: "extension"
-                size: bar.narrow ? 32 : 38
-                toggle: true
-                checked: Nav.pane === "panels"
-                tip: Api.t("plugins")
-                onClicked: Nav.togglePane("panels")
-            }
-            IconButton {
-                visible: UiPrefs.values.lyrics || Nav.paneOpen("lyrics")
-                connected: Theme.material && UiPrefs.values.queue
-                first: true
-                icon: "lyrics"
-                size: bar.narrow ? 32 : 38
-                toggle: true
-                checked: Nav.paneOpen("lyrics")
-                tip: Api.t("lyrics")
-                onClicked: Nav.togglePane("lyrics")
-            }
-            IconButton {
-                visible: UiPrefs.values.queue || Nav.paneOpen("queue")
-                connected: Theme.material && UiPrefs.values.lyrics
-                last: true
-                icon: "queue"
-                size: bar.narrow ? 32 : 38
-                toggle: true
-                checked: Nav.paneOpen("queue")
-                tip: qsTr("Up next")
-                onClicked: Nav.togglePane("queue")
-            }
-            IconButton {
-                id: extras
-                visible: !!Store.track
-                icon: "more"
-                size: bar.narrow ? 32 : 38
-                tip: qsTr("More")
-                onClicked: Nav.menu(Nav.playbackMenu().concat([{ divider: true }], Nav.trackMenu(Store.track)), extras, 0, 0)
-            }
-            IconButton {
-                visible: UiPrefs.values.volume
-                icon: Store.muted || Store.volume === 0 ? "volume_off" : Store.volume < 0.5 ? "volume_low" : "volume"
-                size: bar.narrow ? 32 : 38
-                tip: Store.muted ? Api.t("unmute") : Api.t("toggle_mute")
-                onClicked: Store.toggleMute()
-            }
-            Slider {
-                label: Api.t("volume")
-                visible: UiPrefs.values.volume
-                Layout.preferredWidth: bar.narrow ? 56 : 96
-                value: Store.muted ? 0 : Store.volume
-                onMoved: value => Store.setVolume(value)
-                onCommitted: value => Store.setVolume(value)
+        IconButton {
+            id: quickButton
+            objectName: "quickButton"
+            visible: bar.quick
+            icon: "tune"
+            size: bar.buttonSize
+            toggle: true
+            checked: popover.visible
+            tip: Api.t("integration_controls")
+            onClicked: popover.open()
+        }
+        IconButton {
+            visible: bar.showLyrics
+            connected: Theme.material && bar.showQueue
+            first: true
+            icon: "lyrics"
+            size: bar.buttonSize
+            toggle: true
+            checked: Nav.paneOpen("lyrics")
+            tip: Api.t("lyrics")
+            onClicked: Nav.togglePane("lyrics")
+        }
+        IconButton {
+            visible: bar.showQueue
+            connected: Theme.material && bar.showLyrics
+            last: true
+            icon: "queue"
+            size: bar.buttonSize
+            toggle: true
+            checked: Nav.paneOpen("queue")
+            tip: Api.t("up_next")
+            onClicked: Nav.togglePane("queue")
+        }
+        VolumeControl {
+            visible: UiPrefs.values.volume
+            buttonSize: bar.buttonSize
+            sliderWidth: bar.level
+            folded: !bar.showLevel
+        }
+        IconButton {
+            id: extras
+            icon: "more_horiz"
+            size: bar.buttonSize
+            tip: Api.t("playback_extras")
+            onClicked: Nav.menu(bar.menu(), extras, 0, 0)
+        }
+        IconButton {
+            icon: "open_full"
+            size: bar.buttonSize
+            tip: Api.t("now_playing")
+            onClicked: Nav.nowPlaying = !Nav.nowPlaying
+        }
+    }
+    Controls.Popup {
+        id: popover
+        objectName: "quickControls"
+        parent: quickButton
+        x: quickButton.width - width
+        y: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP" ? quickButton.height + bar.edge : -height - bar.edge
+        focus: true
+        width: Math.min(bar.width - bar.edge * 2, Theme.font.normal * 34)
+        height: Math.min((Controls.Overlay.overlay?.height || bar.height * 5) * 0.6, integration.implicitHeight + padding * 2)
+        margins: bar.edge
+        padding: Theme.spacing.larger
+        onOpened: Nav.openPopups++
+        onClosed: Nav.openPopups--
+        background: Rectangle { radius: Theme.rounding.large; color: Theme.surfaceContainerHigh }
+        contentItem: ScrollPage {
+            scrollEdges.surface: Theme.surfaceContainerHigh
+            topPadding: 0
+            IntegrationPanels {
+                id: integration
+                objectName: "quickPanel"
+                quick: true
+                onListChanged: if (!list.length) popover.close()
             }
         }
     }

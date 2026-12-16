@@ -133,7 +133,7 @@ ColumnLayout {
                                 TextButton {
                                     kind: "tonal"
                                     text: block.modelData.action.label
-                                    onClicked: Plugins.run({ plugin: card.modelData.panel.plugin, id: block.modelData.action.action }, {
+                                    onClicked: Plugins.runPanel(card.modelData.panel.plugin, block.modelData.action.action, {
                                         tracks: panels.target.trackKey ? [panels.target.trackKey] : [],
                                         album: panels.target.albumId,
                                         artist: panels.target.artistKey

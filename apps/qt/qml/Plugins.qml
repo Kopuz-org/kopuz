@@ -34,6 +34,15 @@ Item {
         })))
     }
 
+    function runPanel(plugin, id, target) {
+        const action = actions.find(item => item.plugin === plugin && item.id === id)
+        if (!action) {
+            console.warn("Panel action unavailable", plugin, id)
+            return
+        }
+        run(action, target)
+    }
+
     function run(action, target, input) {
         if (action.ask && input === undefined) {
             askRequested(action, target)

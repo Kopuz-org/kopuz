@@ -1,20 +1,35 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 
 ColumnLayout {
     id: panels
+    property bool quick: false
+    property bool reading: false
     property var list: []
+    function quickGroups(all) {
+        return all.map(panel => Object.assign({}, panel, { sections: (panel.sections || []).map(section =>
+            Object.assign({}, section, { controls: (section.controls || []).filter(control => control.quick) })
+        ).filter(section => section.controls.length) })).filter(panel => panel.sections.length)
+    }
     Layout.fillWidth: true
     spacing: 20
 
     Component.onCompleted: load()
     function load() {
-        Api.call("GetIntegrationPanels", {}, reply => panels.list = reply.panels || [], () => {})
+        if (reading || !Store.connected) return
+        reading = true
+        Api.call("GetIntegrationPanels", {}, reply => {
+            panels.reading = false
+            const groups = panels.quick ? panels.quickGroups(reply.panels || []) : reply.panels || []
+            if (JSON.stringify(groups) !== JSON.stringify(panels.list))
+                panels.list = groups
+        }, () => panels.reading = false)
     }
     Timer {
-        interval: 5000
+        interval: panels.quick ? (panels.visible ? 200 : 2000) : 5000
         repeat: true
-        running: panels.visible && panels.list.length > 0
+        running: Store.connected && (panels.quick || panels.visible)
         onTriggered: panels.load()
     }
 
@@ -23,28 +38,31 @@ ColumnLayout {
     }
 
     Repeater {
-        model: panels.list
+        model: panels.list.length
         delegate: ColumnLayout {
             id: panel
-            required property var modelData
+            required property int index
+            readonly property var modelData: panels.list[index] || ({})
             Layout.fillWidth: true
             spacing: 12
 
             Repeater {
-                model: panel.modelData.sections || []
+                model: panel.modelData.sections?.length || 0
                 delegate: SettingsCard {
                     id: section
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: panel.modelData.sections?.[index] || ({})
                     title: Api.text(panel.modelData.name) + (modelData.title ? " · " + modelData.title : "")
 
                     Repeater {
-                        model: section.modelData.controls || []
+                        model: section.modelData.controls?.length || 0
                         delegate: Loader {
-                            required property var modelData
+                            id: field
+                            required property int index
                             Layout.fillWidth: true
-                            property var control: modelData
+                            readonly property var entry: section.modelData.controls?.[index] || ({ label: "", text: "", kind: {} })
                             sourceComponent: {
-                                switch (modelData.kind ? modelData.kind.tag : "") {
+                                switch (field.entry.kind ? field.entry.kind.tag : "") {
                                 case "PANEL_CONTROL_TAG_METER": return meter
                                 case "PANEL_CONTROL_TAG_BUTTON": return button
                                 case "PANEL_CONTROL_TAG_TOGGLE": return toggle
@@ -57,58 +75,65 @@ ColumnLayout {
                             Component {
                                 id: statusRow
                                 SettingRow {
-                                    title: control.label
-                                    subtitle: control.text || ""
+                                    title: field.entry.label
+                                    subtitle: field.entry.text || ""
                                 }
                             }
                             Component {
                                 id: meter
                                 SettingRow {
-                                    title: control.label
+                                    title: field.entry.label
                                     LinearProgress {
-                                        Layout.preferredWidth: 200
-                                        value: Math.max(0, Math.min(1, control.value || 0))
+                                        id: level
+                                        Layout.preferredWidth: Theme.font.normal * 8
+                                        value: Math.max(0, Math.min(1, field.entry.value || 0))
+                                    }
+                                    AppText {
+                                        Layout.preferredWidth: Theme.font.normal * 3
+                                        text: Math.round(level.value * 100) + "%"
+                                        color: Theme.m3onSurfaceVariant
+                                        horizontalAlignment: Text.AlignRight
                                     }
                                 }
                             }
                             Component {
                                 id: button
                                 SettingRow {
-                                    title: control.text || ""
+                                    title: field.entry.text || ""
                                     TextButton {
                                         kind: "tonal"
-                                        text: control.label
-                                        onClicked: panels.act(panel.modelData, section.modelData, control)
+                                        text: field.entry.label
+                                        onClicked: panels.act(panel.modelData, section.modelData, field.entry)
                                     }
                                 }
                             }
                             Component {
                                 id: toggle
                                 SettingSwitch {
-                                    title: control.label
-                                    subtitle: control.text || ""
-                                    value: (control.value || 0) > 0.5
-                                    onToggled: value => panels.act(panel.modelData, section.modelData, control, value ? 1 : 0)
+                                    title: field.entry.label
+                                    subtitle: field.entry.text || ""
+                                    value: (field.entry.value || 0) > 0.5
+                                    onToggled: value => panels.act(panel.modelData, section.modelData, field.entry, value ? 1 : 0)
                                 }
                             }
                             Component {
                                 id: slider
                                 SettingSlider {
-                                    title: control.label
-                                    from: control.kind.min || 0
-                                    to: control.kind.max || 1
-                                    step: control.kind.step || 0.01
-                                    value: control.value || 0
-                                    onCommitted: value => panels.act(panel.modelData, section.modelData, control, value)
+                                    title: field.entry.label
+                                    from: field.entry.kind.min || 0
+                                    to: field.entry.kind.max || 1
+                                    step: field.entry.kind.step || 0.01
+                                    value: field.entry.value || 0
+                                    onCommitted: value => panels.act(panel.modelData, section.modelData, field.entry, value)
                                 }
                             }
                             Component {
                                 id: choice
                                 SettingChoice {
-                                    title: control.label
-                                    value: control.text
-                                    options: (control.kind.options || []).map(option => ({ value: option.value, label: Api.text(option.label) }))
-                                    onChosen: value => panels.act(panel.modelData, section.modelData, control, 0, value)
+                                    title: field.entry.label
+                                    value: field.entry.text
+                                    options: (field.entry.kind.options || []).map(option => ({ value: option.value, label: Api.text(option.label) }))
+                                    onChosen: value => panels.act(panel.modelData, section.modelData, field.entry, 0, value)
                                 }
                             }
                         }

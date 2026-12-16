@@ -83,10 +83,10 @@ SettingsPane {
             title: qsTr("Volume step")
             subtitle: qsTr("How far one notch of the scroll wheel moves the volume.")
             setting: "volumeScrollStep"
-            from: 0.01
+            from: 0
             to: 0.2
             step: 0.01
-            value: Store.config.volumeScrollStep || 0.05
+            value: Store.volumeStep
             format: value => Math.round(value * 100) + "%"
             onCommitted: value => Store.setConfig("volumeScrollStep", value)
         }

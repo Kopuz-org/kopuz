@@ -33,7 +33,7 @@ ApplicationWindow {
     readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen
     readonly property bool framelessDrag: Desktop.titlebar !== "system" && Desktop.frame !== "off" && visibility !== Window.FullScreen
     readonly property bool topPlayer: Store.config.playerBarPosition === "PLAYER_BAR_POSITION_TOP"
-    readonly property int playerHeight: Theme.material ? UiPrefs.barHeight : 96
+    readonly property int playerHeight: UiPrefs.playerHeight(width / uiScale)
     readonly property real uiScale: Math.min(width / 760, height / 560, UiPrefs.values.scale / 100)
     readonly property real floatingInset: Nav.nowPlaying ? 0 : Math.ceil(Math.max(
         picked.visible ? picked.height + picked.anchors.bottomMargin - bottomInset : 0,
@@ -628,7 +628,7 @@ ApplicationWindow {
             Layout.preferredHeight: window.playerHeight
             Layout.column: 0
             Layout.row: window.topPlayer ? 1 : 2
-            source: Theme.material ? "PlayerBar.qml" : "KopuzPlayerBar.qml"
+            source: "PlayerBar.qml"
         }
     }
 

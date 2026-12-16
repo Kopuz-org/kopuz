@@ -7,6 +7,8 @@ QtObject {
     readonly property real shown: scrub >= 0 ? scrub : ms
     readonly property real fraction: Store.durationMs > 0 ? shown / Store.durationMs : 0
 
+    Component.onCompleted: snap()
+
     function release() {
         if (scrub >= 0)
             settle.restart()

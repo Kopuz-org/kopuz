@@ -444,7 +444,7 @@ Item {
                     modelData: parent.modelData
                     position: parent.index
                     selection: albumGrid.selection
-                    playing: Store.queueContext.album?.id === modelData.id
+                    playing: Store.playingAlbum(modelData.id)
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     asRow: albumGrid.asRow
@@ -485,7 +485,7 @@ Item {
                     id: artistTile
                     position: parent.index
                     selection: artistGrid.selection
-                    playing: Store.queueContext.artistKey === modelData.key
+                    playing: Store.playingArtist(modelData.key)
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: parent.width - 18
                     asRow: artistGrid.asRow

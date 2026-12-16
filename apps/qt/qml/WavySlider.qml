@@ -6,7 +6,10 @@ Item {
     property real value: 0
     property bool wavy: false
     property bool disabled: false
-    property bool stepWheel: false
+    readonly property bool hovered: area.containsMouse
+    readonly property real hoverFraction: area.at(area.mouseX)
+    property var ranges: []
+    property bool scanning: false
     property color active: classic ? Theme.m3onSurface : Theme.primary
     property color inactive: classic ? Theme.alpha(Theme.m3onSurface, 0.16) : Theme.secondaryContainer
     property real hit: 24
@@ -17,7 +20,8 @@ Item {
     signal committed(real value)
     signal canceled
 
-    activeFocusOnTab: !disabled
+    activeFocusOnTab: true
+    enabled: !disabled
     Accessible.role: Accessible.Slider
     Accessible.name: label
     Accessible.focusable: !disabled
@@ -33,7 +37,7 @@ Item {
         committed(bounded)
     }
 
-    Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0
+    Keys.onShortcutOverride: event => event.accepted = event.modifiers === Qt.NoModifier && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0
     Keys.onPressed: event => {
         if (slider.disabled || event.modifiers !== Qt.NoModifier)
             return
@@ -43,6 +47,10 @@ Item {
             next = now - keyStep
         else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up)
             next = now + keyStep
+        else if (event.key === Qt.Key_PageUp)
+            next = now + keyStep * 10
+        else if (event.key === Qt.Key_PageDown)
+            next = now - keyStep * 10
         else if (event.key === Qt.Key_Home)
             next = 0
         else if (event.key === Qt.Key_End)
@@ -169,6 +177,37 @@ Item {
         }
     }
 
+    Repeater {
+        model: slider.ranges
+        delegate: Rectangle {
+            required property var modelData
+            anchors.verticalCenter: parent.verticalCenter
+            x: Math.max(slider.restStart, modelData.start * slider.width)
+            width: Math.max(0, modelData.end * slider.width - x)
+            height: slider.track
+            radius: height / 2
+            color: Theme.alpha(slider.active, 0.4)
+        }
+    }
+    Rectangle {
+        id: scan
+        anchors.verticalCenter: parent.verticalCenter
+        visible: slider.scanning
+        width: slider.width / 4
+        height: slider.track
+        radius: height / 2
+        color: slider.active
+        property real progress: 0.5
+        x: progress * (slider.width - width)
+        z: 1
+        SequentialAnimation on progress {
+            running: scan.visible && Theme.spatial
+            loops: Animation.Infinite
+            NumberAnimation { from: 0; to: 1; duration: Theme.anim.large * 3; easing.type: Easing.InOutSine }
+            NumberAnimation { from: 1; to: 0; duration: Theme.anim.large * 3; easing.type: Easing.InOutSine }
+        }
+    }
+
     Rectangle {
         visible: slider.classic && !slider.disabled && (area.containsMouse || area.pressed || slider.activeFocus)
         width: 12
@@ -182,7 +221,7 @@ Item {
 
     Rectangle {
         id: handle
-        visible: !slider.classic
+        visible: !slider.classic && !slider.scanning
         width: area.pressed ? 2.5 : 4
         height: area.pressed ? slider.handleHeight + 3 : slider.handleHeight
         x: slider.handleX - width / 2
@@ -219,13 +258,5 @@ Item {
         }
         onReleased: mouse => slider.committed(at(mouse.x))
         onCanceled: slider.canceled()
-        onWheel: wheel => {
-            if (!slider.stepWheel) {
-                wheel.accepted = false
-                return
-            }
-            const step = Store.config.volumeScrollStep || 0.05
-            slider.adjust(slider.value + Math.sign(wheel.angleDelta.y) * step)
-        }
     }
 }

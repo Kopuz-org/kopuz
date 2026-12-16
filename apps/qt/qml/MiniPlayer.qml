@@ -30,7 +30,6 @@ Window {
         onPressed: mini.startSystemMove()
     }
 
-    Playhead { id: playhead }
 
     Rectangle {
         anchors.fill: parent
@@ -110,7 +109,7 @@ Window {
                 }
                 IconButton { icon: "next"; size: 36; onClicked: Store.next() }
                 IconButton {
-                    tip: qsTr("Repeat")
+                    tip: Store.repeatLabel
                     icon: Store.loop === "LOOP_MODE_TRACK" ? "repeat_one" : "repeat"
                     size: 32
                     toggle: true
@@ -119,19 +118,7 @@ Window {
                 }
             }
 
-            WavySlider {
-                label: Api.t("seek_position")
-                Layout.fillWidth: true
-                active: Theme.primary
-                disabled: !Store.track || Store.durationMs <= 0 || Store.track.seekable === false
-                value: playhead.fraction
-                onMoved: value => playhead.scrub = value * Store.durationMs
-                onCommitted: value => {
-                    Store.seek(value * Store.durationMs)
-                    playhead.release()
-                }
-                onCanceled: playhead.release()
-            }
+            SeekRow { clocks: false }
         }
     }
 }

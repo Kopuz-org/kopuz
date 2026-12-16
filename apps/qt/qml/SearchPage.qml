@@ -293,7 +293,7 @@ ScrollPage {
             visible: page.albums.length > 0
             title: Api.t("albums")
             model: page.albums.slice(0, 16)
-            delegate: AlbumTile { playing: Store.queueContext.album?.id === modelData.id }
+            delegate: AlbumTile {}
         }
         Shelf {
             Layout.fillWidth: true
@@ -306,7 +306,7 @@ ScrollPage {
                 title: modelData.name
                 round: true
                 icon: "person"
-                playing: Store.queueContext.artistKey === modelData.key
+                playing: Store.playingArtist(modelData.key)
                 onOpen: Nav.openArtist(modelData.key, modelData.name)
                 onPlay: Store.play({ artistKey: modelData.key })
                 onMenu: (x, y) => Nav.menu(Nav.artistMenu(modelData), artist, x, y)

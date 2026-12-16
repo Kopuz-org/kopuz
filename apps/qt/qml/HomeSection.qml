@@ -256,6 +256,7 @@ ColumnLayout {
                             asRow: true
                             round: true
                             tintTitle: true
+                            playing: Store.playingArtist(row.modelData.key)
                             playable: false
                             icon: "person"
                             onOpen: Nav.openArtist(row.modelData.key, title)

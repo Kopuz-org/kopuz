@@ -15,7 +15,7 @@ Tile {
     playable: !!modelData.track || album || playlist
     playing: modelData.track ? modelData.track.key === Store.track?.key
         : !!modelData.id && (Store.catalogPlaying === modelData.id
-            || (album && Store.queueContext.album?.id === modelData.id)
+            || (album && Store.playingAlbum(modelData.id)) || (round && Store.playingArtist(modelData.id))
             || (playlist && Store.queueContext.playlist?.id === modelData.id))
     Timer {
         interval: 250

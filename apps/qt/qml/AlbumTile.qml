@@ -4,6 +4,7 @@ Tile {
     id: tile
     required property var modelData
     width: 176
+    playing: Store.playingAlbum(modelData.id)
     title: modelData.title
     subtitle: modelData.artist
     artwork: modelData.artwork || null

@@ -9,6 +9,15 @@ Item {
     readonly property bool connected: Daemon.connected
     property var track: null
     property bool playing: false
+    property int toggleSerial: 0
+    property bool opening: false
+    property var playbackToken: null
+    property var buffered: []
+    readonly property bool canSeek: !!track && !opening && durationMs > 0 && track.seekable !== false
+    readonly property string shuffleLabel: Api.t(shuffle ? "shuffle_on" : "shuffle_off")
+    readonly property string repeatLabel: Api.t(loop === "LOOP_MODE_QUEUE" ? "repeat_queue"
+        : loop === "LOOP_MODE_TRACK" ? "repeat_track" : "repeat_off")
+    readonly property real volumeStep: config.volumeScrollStep ?? 0.05
     property bool external: false
     property real volume: 1
     property bool muted: false
@@ -88,6 +97,9 @@ Item {
         return generations[table] || 0
     }
 
+    function playingAlbum(id) { return !!id && track?.albumId === id }
+    function playingArtist(key) { return !!key && !!track?.credits?.some(credit => credit.key === key) }
+
     function isFavorite(key) {
         return favorites[key] === true
     }
@@ -135,6 +147,9 @@ Item {
     function handle(event) {
         if (event.playerState) {
             show(event.playerState)
+        } else if (event.buffered) {
+            if (playbackToken !== null && event.buffered.token === playbackToken)
+                buffered = event.buffered.ranges || []
         } else if (event.position) {
             anchorMs = event.position.positionMs || 0
             anchorAt = event.position.atMs || 0
@@ -194,10 +209,13 @@ Item {
         anchorPlaying = !!anchor.playing
         if ((state.external !== undefined) !== external)
             external = state.external !== undefined
-        const row = state.row || null
+        opening = !!state.intent?.loading
+        playbackToken = state.intent?.loading?.token ?? state.intent?.committed?.token ?? null
+        buffered = state.buffered || []
+        const row = state.fading?.row || state.row || null
         if (JSON.stringify(row) !== JSON.stringify(track))
             track = row
-        const now = state.phase === "PHASE_PLAYING" || (state.intent && state.intent.loading !== undefined)
+        const now = state.phase === "PHASE_PLAYING" || opening
         if (now !== playing)
             playing = now
         if (state.volume !== volume)
@@ -369,17 +387,33 @@ Item {
         : track.counterpart.version === "TRACK_VERSION_VIDEO" ? "TRACK_VERSION_SONG" : "TRACK_VERSION_VIDEO"
     function setVersion(version) { Api.call("SetVersion", { version: version }) }
 
-    function toggle() { Api.call("Toggle", {}) }
+    function toggle() {
+        const serial = ++toggleSerial
+        const was = playing
+        const previous = track?.key
+        playing = !was
+        Api.call("Toggle", {}, null, error => {
+            if (store.toggleSerial === serial && store.track?.key === previous) {
+                store.playing = was
+                Api.call("GetPlayerState", {}, state => {
+                    if (store.toggleSerial === serial && store.track?.key === previous)
+                        store.show(state)
+                }, () => {})
+            }
+            store.raise(error.message, "NOTICE_LEVEL_ERROR")
+        })
+    }
     function next() { Api.call("Next", {}) }
     function previous() { Api.call("Previous", {}) }
 
     function seek(ms) {
-        anchorMs = Math.max(0, ms)
+        anchorMs = Math.max(0, durationMs > 0 ? Math.min(durationMs, ms) : ms)
         anchorAt = Date.now() + clockOffset
-        Api.call("Seek", { positionMs: Math.round(Math.max(0, ms)) })
+        Api.call("Seek", { positionMs: Math.round(anchorMs) })
     }
 
     function setVolume(value) {
+        muted = false
         volume = Math.max(0, Math.min(1, value))
         Api.call("SetVolume", { volume: volume })
     }

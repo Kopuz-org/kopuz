@@ -1,7 +1,10 @@
 #include "open_requests.h"
 
 #include <QtCore/QEvent>
+#include <QtCore/QSaveFile>
 #include <QtCore/QTranslator>
+#include <QtGui/QClipboard>
+#include <QtGui/QImage>
 #include <QtGui/QFontInfo>
 #include <QtGui/QIcon>
 #include <QtQml/QQmlApplicationEngine>
@@ -76,6 +79,20 @@ public:
 };
 
 } // namespace
+
+extern "C" bool kopuz_export_image(const unsigned char *data, size_t size,
+                                   const char *path, size_t len)
+{
+    const auto image = QImage::fromData(QByteArrayView(reinterpret_cast<const char *>(data), size));
+    if (image.isNull())
+        return false;
+    if (!len) {
+        QApplication::clipboard()->setImage(image);
+        return true;
+    }
+    QSaveFile file(QString::fromUtf8(path, len));
+    return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit();
+}
 
 extern "C" void kopuz_retranslate()
 {

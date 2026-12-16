@@ -1,7 +1,7 @@
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtThread, Threading as _};
-use cxx_qt_lib::QString;
+use cxx_qt_lib::{QByteArray, QString};
 use futures_util::StreamExt as _;
 
 use crate::link::{Link, link, to_json};
@@ -10,6 +10,8 @@ use crate::link::{Link, link, to_json};
 pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
+        include!("cxx-qt-lib/qbytearray.h");
+        type QByteArray = cxx_qt_lib::QByteArray;
         type QString = cxx_qt_lib::QString;
     }
 
@@ -63,6 +65,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "writeText"]
         fn write_text(self: &Daemon, path: &QString, text: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "exportImage"]
+        fn export_image(self: &Daemon, bytes: &QByteArray, path: &QString) -> bool;
 
         #[qinvokable]
         #[cxx_name = "readBase64"]
@@ -216,6 +222,21 @@ impl qobject::Daemon {
                 QString::default()
             }
         }
+    }
+
+    fn export_image(&self, bytes: &QByteArray, path: &QString) -> bool {
+        unsafe extern "C" {
+            fn kopuz_export_image(
+                data: *const u8,
+                size: usize,
+                path: *const u8,
+                len: usize,
+            ) -> bool;
+        }
+        let bytes = bytes.as_slice();
+        let path = path.to_string();
+        // Both slices live across the synchronous Qt call on the GUI thread.
+        unsafe { kopuz_export_image(bytes.as_ptr(), bytes.len(), path.as_ptr(), path.len()) }
     }
 
     fn read_base64(&self, path: &QString) -> QString {

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
 Item {
@@ -35,12 +36,19 @@ Item {
         }
     }
 
-    Icon {
-        anchors.centerIn: parent
-        name: Store.playing ? "pause" : "play"
-        size: blob.size * 0.46
-        color: blob.ink
-        scale: Theme.spatial && area.pressed ? 0.96 : 1
-        Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
+    Tooltip { shown: area.containsMouse; text: area.label }
+    Repeater {
+        model: ["play", "pause"]
+        delegate: Icon {
+            required property string modelData
+            anchors.centerIn: parent
+            name: modelData
+            size: blob.size * 0.46
+            color: blob.ink
+            opacity: Store.playing === (modelData === "pause") ? 1 : 0
+            scale: Theme.spatial && area.pressed ? 0.96 : 1
+            Behavior on opacity { NumberAnimation { duration: Theme.anim.small } }
+            Behavior on scale { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
+        }
     }
 }

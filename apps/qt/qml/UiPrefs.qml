@@ -57,8 +57,12 @@ QtObject {
     readonly property bool compact: values.density === "compact" || (values.density === "system" && Desktop.compact)
     readonly property bool table: values.view === "table"
     readonly property int tileWidth: values.tileSize === "small" ? 156 : values.tileSize === "large" ? 256 : 196
-    readonly property int barHeight: values.playerSize === "small" ? 76 : values.playerSize === "large" ? 112 : 92
-    readonly property int coverSize: Math.min(barHeight - 8, values.playerCover === "small" ? 44 : values.playerCover === "large" ? 80 : 64)
+    readonly property real barScale: values.playerSize === "small" ? 0.85 : values.playerSize === "large" ? 1.2 : 1
+    readonly property int barHeight: Math.ceil(Math.max(92, Theme.font.normal * 5 + Theme.spacing.small) * barScale)
+    readonly property int coverSize: Math.round((values.playerCover === "small" ? 40 : values.playerCover === "large" ? 72 : 56) * barScale)
+    function playerHeight(width) {
+        return barHeight + (width < 820 ? Math.ceil(Theme.spacing.large * 2.5 * barScale) : 0)
+    }
     readonly property int pageLimit: values.pageWidth === "standard" ? 1100 : values.pageWidth === "wide" ? 1440 : 100000
     readonly property string quality: {
         const track = Store.track

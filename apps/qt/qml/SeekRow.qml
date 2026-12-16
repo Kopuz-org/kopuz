@@ -1,0 +1,93 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+
+RowLayout {
+    id: row
+    property bool clocks: true
+    property bool remaining: false
+    property real factor: 1
+    property real hit: Theme.spacing.large * factor
+    readonly property real reading: playhead.shown
+    readonly property string trailing: remaining && Store.durationMs > 0
+        ? "-" + Api.clock(Store.durationMs - reading) : Api.clock(Store.durationMs)
+    Layout.fillWidth: true
+    spacing: Theme.spacing.small * factor
+    Playhead { id: playhead }
+    TextMetrics {
+        id: metrics
+        font: elapsed.font
+        text: Store.durationMs >= 3600000 ? "-88:88:88" : "-88:88"
+    }
+    function visualRanges(ranges, played) {
+        const merged = []
+        for (const range of ranges) {
+            if (!(range.total > 0)) continue
+            const start = Math.min(1, Math.max(0, (range.start || 0) / range.total))
+            const end = Math.min(1, Math.max(start, (range.end || 0) / range.total))
+            if (start === end) continue
+            const last = merged[merged.length - 1]
+            if (last && start - last.end <= 0.0075)
+                last.end = Math.max(last.end, end)
+            else
+                merged.push({ start, end })
+        }
+        const next = merged.find(range => range.end >= played && range.start <= played + 0.05)
+        if (next && next.start > played) next.start = played
+        return merged
+    }
+
+    AppText {
+        id: elapsed
+        visible: row.clocks
+        Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
+        horizontalAlignment: Text.AlignRight
+        text: Api.clock(row.reading)
+        color: Theme.m3onSurfaceVariant
+        font.pixelSize: Math.round(Theme.font.small * row.factor)
+        font.features: { "tnum": 1 }
+    }
+    WavySlider {
+        id: seek
+        objectName: "seekSlider"
+        Layout.fillWidth: true
+        Layout.minimumWidth: Theme.spacing.extraLarge
+        label: Api.t("seek_position")
+        hit: row.hit
+        value: playhead.fraction
+        active: Theme.primary
+        wavy: Store.playing
+        disabled: !Store.canSeek
+        scanning: Store.opening
+        keyStep: Store.durationMs > 0 ? Math.min(1, 5000 / Store.durationMs) : 0
+        ranges: row.visualRanges(Store.buffered, shown)
+        onMoved: value => playhead.scrub = value * Store.durationMs
+        onCommitted: value => {
+            Store.seek(value * Store.durationMs)
+            playhead.release()
+        }
+        onCanceled: playhead.release()
+        Tooltip {
+            delay: 0
+            x: Math.round(seek.hoverFraction * seek.width - width / 2)
+            shown: seek.hovered && !seek.disabled
+            text: Api.clock(seek.hoverFraction * Store.durationMs)
+        }
+    }
+    AppText {
+        visible: row.clocks
+        Layout.preferredWidth: Math.ceil(metrics.advanceWidth)
+        Layout.fillHeight: true
+        verticalAlignment: Text.AlignVCenter
+        text: row.trailing
+        color: Theme.m3onSurfaceVariant
+        font: elapsed.font
+        StateLayer {
+            objectName: "toggleRemaining"
+            disabled: Store.durationMs <= 0
+            label: row.trailing
+            radius: Theme.rounding.small
+            onActivated: row.remaining = !row.remaining
+        }
+    }
+}
