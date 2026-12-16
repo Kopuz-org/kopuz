@@ -48,6 +48,8 @@ struct SettingEntry: Identifiable, Sendable {
     }
 
     static let entries: [SettingEntry] = [
+        .init("general", "scale", "Interface size", "Adjust text, controls and list row height."),
+        .init("general", "similar", "Show similar artists", "Suggest related artists on artist pages."),
         .init("general", "setup", "Run Setup Again", "Choose a language, add music and configure playback, services and privacy."),
         .init("general", "start", "Start page", "Open a specific library page when Kopuz launches."),
         .init("general", "width", "Page width", "Standard, wide or full width."),

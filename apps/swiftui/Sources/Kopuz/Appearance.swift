@@ -266,6 +266,7 @@ struct AppAppearance: ViewModifier {
         let foreground = contrast == .increased ? WindowTheme() : theme
         content
             .modifier(AppLanguage())
+            .modifier(InterfaceScale())
             .preferredColorScheme(theme.scheme)
             .background(theme.colors["bg"] ?? Color(nsColor: .windowBackgroundColor))
             .environment(\.windowTheme, foreground)

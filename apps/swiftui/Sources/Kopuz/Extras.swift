@@ -189,6 +189,13 @@ extension Daemon {
 }
 
 extension Kopuz_V1_OutputKind {
+    var wireless: Bool {
+        switch self {
+        case .airPlay, .bluetooth, .cast, .network: true
+        default: false
+        }
+    }
+
     /// How a menu draws an output of this kind.
     var symbol: String {
         switch self {
@@ -217,32 +224,35 @@ struct AudioOutputMenu: View {
     @State private var receivers: [Kopuz_V1_ExternalDevice] = []
     @State private var open = false
     @State private var outputError: String?
+    @State private var receiverError: String?
+    @State private var retry = 0
+    @State private var loadingOutputs = false
+    @State private var loadingReceivers = false
+    @State private var selecting = false
 
     private struct Discovery: Equatable {
         let connected: Bool
         let source: String
+        let retry: Int
     }
 
     static let soundSettings = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")
 
     var body: some View {
-        let discovery = discovery
-        Button {
-            if !open { receivers = [] }
-            open.toggle()
-        } label: {
-            label
-        }
+        if daemon.output != nil || daemon.external != nil {
+            let discovery = discovery
+            Button { open.toggle() } label: { label }
             .buttonStyle(.plain)
             .help(help)
             .accessibilityLabel("Audio Output")
-            .accessibilityValue(daemon.output?.name ?? "")
+            .accessibilityValue(deviceName ?? "")
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 PopoverContent { outputList }
                 .padding(16)
                 .frame(width: 344)
                 .task(id: discovery) { await discover(discovery) }
             }
+        }
     }
 
     private var outputList: some View {
@@ -250,6 +260,7 @@ struct AudioOutputMenu: View {
             Text("Audio Output")
                 .font(.subheadline.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
+            if loadingOutputs { ProgressView("Finding outputs…").controlSize(.small) }
             VStack(alignment: .leading, spacing: 2) {
                 let route = outputs.first(where: \.isDefault)
                 let current = daemon.output.flatMap { $0.systemDefault ? $0 : nil }
@@ -270,35 +281,35 @@ struct AudioOutputMenu: View {
                     .foregroundStyle(.secondary)
             }
             if let outputError {
-                Text(outputError)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                failure(outputError)
             }
             let available = receivers.filter { receiver in
                 receiver.hasOutput
                     ? !receiver.hasPicker || AirPlayPicker.available
                     : daemon.deviceSource != nil
             }
-            if !available.isEmpty || playingAway {
+            if !available.isEmpty || playingAway || loadingReceivers || receiverError != nil {
                 Divider()
                 Text("Play On")
                     .font(.subheadline.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
+                AudioOutputRow(title: "This Mac", symbol: "laptopcomputer", selected: !playingAway) {
+                    if playingAway { select(nil, source: source) }
+                }
+                .disabled(selecting)
+                if loadingReceivers { ProgressView("Finding devices…").controlSize(.small) }
+                if let receiverError { failure(receiverError) }
                 ForEach(available, id: \.id) { receiver in
                     AudioOutputRow(
                         title: receiver.name,
                         symbol: receiver.hasOutput ? receiver.output.symbol : "hifispeaker",
+                        detail: receiver.kind,
                         selected: receiver.active
                     ) {
                         play(on: receiver)
                     }
                 }
-                if playingAway {
-                    AudioOutputRow(title: "This Mac", symbol: "laptopcomputer") {
-                        open = false
-                        select(nil, source: source)
-                    }
-                }
+                .disabled(selecting)
             }
             if let url = Self.soundSettings {
                 Divider()
@@ -326,9 +337,20 @@ struct AudioOutputMenu: View {
         }
     }
 
-    private var away: Kopuz_V1_OutputRoute? {
-        daemon.output.flatMap { $0.kind == .airPlay || $0.kind == .cast ? $0 : nil }
+    private func failure(_ text: String) -> some View {
+        HStack {
+            Text(text).font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            Button("Retry") { retry += 1 }.controlSize(.small)
+        }
     }
+
+    private var deviceName: String? {
+        if let external = daemon.external { return external.hasDevice ? external.device : external.kind }
+        return daemon.output?.name
+    }
+
+    private var wireless: Bool { daemon.external != nil || daemon.output?.kind.wireless == true }
 
     private var playingAway: Bool {
         daemon.external != nil
@@ -338,22 +360,22 @@ struct AudioOutputMenu: View {
 
     private var label: some View {
         HStack(spacing: 4) {
-            Image(systemName: daemon.external != nil ? "hifispeaker.fill" : away?.kind == .cast ? Kopuz_V1_OutputKind.cast.symbol : "airplayaudio")
-            if named, let away {
-                Text(away.name)
+            Image(systemName: daemon.external != nil ? "hifispeaker.fill" : daemon.output?.kind.symbol ?? "hifispeaker")
+            if named, wireless, let deviceName {
+                Text(deviceName)
                     .font(.caption)
                     .lineLimit(1)
                     .frame(maxWidth: 110)
                     .fixedSize()
             }
         }
-        .foregroundStyle(away != nil || daemon.external != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(idle))
+        .foregroundStyle(wireless ? AnyShapeStyle(.tint) : AnyShapeStyle(idle))
         .frame(minWidth: 30, minHeight: height)
         .contentShape(.rect)
     }
 
     private var help: String {
-        if let output = daemon.output { return "Playing on \(output.name)" }
+        if let deviceName { return "Playing on \(deviceName)" }
         return "Audio Output"
     }
 
@@ -362,7 +384,7 @@ struct AudioOutputMenu: View {
     }
 
     private var discovery: Discovery {
-        Discovery(connected: daemon.connected, source: source)
+        Discovery(connected: daemon.connected, source: source, retry: retry)
     }
 
     private func isCurrent(_ request: Discovery) -> Bool {
@@ -372,6 +394,10 @@ struct AudioOutputMenu: View {
     private func discover(_ request: Discovery) async {
         guard isCurrent(request) else { return }
         receivers = []
+        receiverError = nil
+        outputError = nil
+        loadingOutputs = request.connected
+        loadingReceivers = request.connected
         guard request.connected, let api = daemon.api else {
             outputs = []
             outputError = String(localized: "Connecting to Kopuz…")
@@ -387,6 +413,7 @@ struct AudioOutputMenu: View {
     }
 
     private func loadOutputs(_ api: KopuzClient, request: Discovery) async {
+        defer { if isCurrent(request) { loadingOutputs = false } }
         do {
             let devices = try await api.getOutputDevices(.init()).devices
             guard isCurrent(request) else { return }
@@ -400,15 +427,22 @@ struct AudioOutputMenu: View {
     }
 
     private func loadReceivers(_ api: KopuzClient, request: Discovery) async {
-        let found = try? await api.getExternalDevices(.with { $0.sourceID = request.source }).devices
-        guard isCurrent(request) else { return }
-        if let found { receivers = found }
+        defer { if isCurrent(request) { loadingReceivers = false } }
+        do {
+            let found = try await api.getExternalDevices(.with { $0.sourceID = request.source }).devices
+            guard isCurrent(request) else { return }
+            receiverError = nil
+            receivers = found
+        } catch {
+            guard isCurrent(request), !Daemon.cancelled(error) else { return }
+            receiverError = Daemon.describe(error)
+        }
     }
 
     private func play(on target: Kopuz_V1_ExternalDevice) {
         let sourceID = source
-        open = false
         guard target.hasPicker else { return select(target.id, source: sourceID) }
+        open = false
         AirPlayPicker.show(context: target.picker, isCurrent: { daemon.connected && source == sourceID }) { opened in
             if opened {
                 select(target.id, source: sourceID)
@@ -420,11 +454,15 @@ struct AudioOutputMenu: View {
 
     private func select(_ device: String?, source: String) {
         AirPlayPicker.cancelPending()
+        guard !selecting else { return }
+        selecting = true
         Task {
-            _ = await daemon.perform { try await $0.selectExternalDevice(.with {
+            defer { selecting = false }
+            guard await daemon.perform({ try await $0.selectExternalDevice(.with {
                 $0.sourceID = source
                 if let device { $0.deviceID = device }
-            }) }
+            }) }) != nil, open, self.source == source else { return }
+            retry += 1
         }
     }
 }
@@ -433,10 +471,9 @@ struct AudioOutputMenu: View {
 private struct AudioOutputRow: View {
     let title: String
     let symbol: String
+    var detail: String?
     var selected = false
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
@@ -444,8 +481,12 @@ private struct AudioOutputRow: View {
                 Image(systemName: symbol)
                     .frame(width: 20)
                     .foregroundStyle(.secondary)
-                Text(title)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).lineLimit(2)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer(minLength: 4)
                 if selected {
                     Image(systemName: "checkmark")
@@ -457,10 +498,9 @@ private struct AudioOutputRow: View {
             .padding(.horizontal, 6)
             .frame(minHeight: 28)
             .contentShape(.rect)
-            .background(hovered && enabled ? Color.primary.opacity(0.08) : Color.clear, in: .rect(cornerRadius: 6))
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .buttonStyle(.borderless)
+        .tint(.primary)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -532,6 +572,7 @@ enum AirPlayPicker {
 
 /// An artist's biography and the artists like them, where the source knows them.
 struct ArtistAboutView: View {
+    @WindowSetting("artists.similar") private var showSimilar = true
     private var daemon: Daemon { .shared }
     private var shell: Shell { .shared }
     let key: String
@@ -562,7 +603,7 @@ struct ArtistAboutView: View {
                 .padding(.horizontal, 28)
             }
             let others = similar.isEmpty ? (about?.similar ?? []) : similar
-            if !others.isEmpty {
+            if showSimilar, !others.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     SectionHeading(title: "Similar Artists")
                         .padding(.horizontal, 28)
@@ -582,6 +623,9 @@ struct ArtistAboutView: View {
             if daemon.capabilities.artistInfo {
                 about = (try? await api.getArtistInfo(.with { $0.key = key }))?.about
             }
+        }
+        .task(id: showSimilar ? name : nil) {
+            guard showSimilar, let api = daemon.api else { similar = []; return }
             similar = (try? await api.getSimilarArtists(.with { $0.name = name }))?.artists ?? []
         }
     }

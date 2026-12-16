@@ -139,6 +139,7 @@ struct SettingsView: View {
                     .environment(\.settingsLocks, preferences.view?.locks ?? [])
             }
         }
+        .modifier(InterfaceScale())
         .task(id: "\(daemon.connected)-\(daemon.configRevision)") { await preferences.load() }
     }
 
@@ -261,6 +262,7 @@ private struct GeneralSettings: View {
     var body: some View {
         SettingsForm {
             RunSetupButton().settingTarget("setup")
+            InterfacePreferences()
             SidebarSettings()
             PlayerBarSettings()
             NowPlayingSettings()
@@ -545,11 +547,13 @@ private struct PlaybackSettings: View {
                         Button("Retry") { retry += 1 }
                     }
                 }
-                Toggle(isOn: preferences.binding(\.exclusiveOutput) { .exclusiveOutput($0) }) {
-                    Text("Exclusive access")
-                    Text("Take the device for Kopuz alone, so nothing else mixes into the signal.")
+                if config.exclusiveOutput || devices.contains(where: { $0.exclusive && $0.id == config.outputDevice }) {
+                    Toggle(isOn: preferences.binding(\.exclusiveOutput) { .exclusiveOutput($0) }) {
+                        Text("Exclusive access")
+                        Text("Take the device for Kopuz alone, so nothing else mixes into the signal.")
+                    }
+                    .setting(.exclusiveOutput)
                 }
-                .setting(.exclusiveOutput)
                 Picker("Sample rate", selection: preferences.binding(\.sampleRateMode) { .sampleRateMode($0) }) {
                     Text("Follow the system").tag(Kopuz_V1_SampleRateMode.system)
                     Text("Match each track").tag(Kopuz_V1_SampleRateMode.source)
