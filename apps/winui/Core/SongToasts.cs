@@ -56,10 +56,13 @@ internal static class SongToasts
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException) { }
     }
 
+    private static int _generation;
+
     public static async Task ShowAsync(TrackInfo track, bool windowActive)
     {
         if (track.Key == _lastKey) return;
         _lastKey = track.Key;
+        var generation = ++_generation;
         if (windowActive || !Enabled || !_registered) return;
         var builder = new AppNotificationBuilder()
             .AddText(track.Title)
@@ -71,6 +74,8 @@ internal static class SongToasts
         try
         {
             await Task.WhenAny(AppNotificationManager.Default.RemoveByTagAndGroupAsync("now-playing", "kopuz").AsTask(), Task.Delay(500));
+            // A newer track's call may have shown while this one waited; it must not be replaced by an older one.
+            if (generation != _generation) return;
             AppNotificationManager.Default.Show(builder.BuildNotification());
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.COMException or AggregateException)

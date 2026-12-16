@@ -12,17 +12,24 @@ internal static class SponsorBlock
     private static string? _trackKey;
     private static List<SponsorSegments.Types.Segment> _segments = [];
     private static readonly HashSet<ulong> Skipped = [];
+    /// <summary>Segments whose seek is in flight, so a tick does not send it twice before the first lands.</summary>
+    private static readonly HashSet<ulong> Pending = [];
     private static CancellationTokenSource? _fetch;
+    private static bool? _enabled;
 
+    private static bool ReadFlag()
+    {
+        try { return File.ReadAllText(FlagPath).Trim() == "on"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>Read from disk once; after that the session's choice holds even when saving it failed.</summary>
     public static bool Enabled
     {
-        get
-        {
-            try { return File.ReadAllText(FlagPath).Trim() == "on"; }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
-        }
+        get => _enabled ??= ReadFlag();
         set
         {
+            _enabled = value;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FlagPath)!);
@@ -30,11 +37,15 @@ internal static class SponsorBlock
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                Session.Notify("Kopuz couldn't save the SponsorBlock choice; it holds until you close the app.", Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning);
             }
             if (!value)
             {
+                // A fetch still in flight would bring the segments back.
+                _fetch?.Cancel();
                 _segments = [];
                 Skipped.Clear();
+                Pending.Clear();
             }
             else if (Session.Daemon.Track is { } track)
             {
@@ -50,6 +61,7 @@ internal static class SponsorBlock
         _fetch = null;
         _segments = [];
         Skipped.Clear();
+        Pending.Clear();
         _trackKey = track?.Key;
         if (!Enabled || track is null || !Session.Daemon.Connected) return;
 
@@ -58,7 +70,7 @@ internal static class SponsorBlock
         try
         {
             var result = await Session.Daemon.Api.GetSponsorSegmentsAsync(new TrackRef { Key = track.Key }, cancellationToken: cts.Token);
-            if (!cts.IsCancellationRequested && _trackKey == track.Key)
+            if (!cts.IsCancellationRequested && Enabled && _trackKey == track.Key)
                 _segments = result.Items.OrderBy(s => s.StartMs).ToList();
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
@@ -79,12 +91,21 @@ internal static class SponsorBlock
         foreach (var seg in _segments)
         {
             if (seg.EndMs <= seg.StartMs + 250) continue;
-            if (pos >= seg.StartMs && pos + 250 < seg.EndMs && Skipped.Add(seg.StartMs))
+            if (pos >= seg.StartMs && pos + 250 < seg.EndMs && !Skipped.Contains(seg.StartMs) && Pending.Add(seg.StartMs))
             {
-                daemon.Seek(seg.EndMs);
-                Session.Notify("Skipped non-music segment");
+                _ = SkipAsync(daemon, seg, _trackKey);
                 return;
             }
         }
+    }
+
+    /// <summary>Records and announces a skip only once the seek lands; a failed one is retried on a later tick.</summary>
+    private static async Task SkipAsync(Daemon daemon, SponsorSegments.Types.Segment seg, string? trackKey)
+    {
+        var landed = await daemon.TrySeekAsync(seg.EndMs);
+        if (trackKey != _trackKey || !Pending.Remove(seg.StartMs)) return;
+        if (!landed) return;
+        Skipped.Add(seg.StartMs);
+        Session.Notify("Skipped non-music segment");
     }
 }

@@ -189,6 +189,25 @@ internal static class Session
         if (error.StatusCode != StatusCode.Cancelled) Notify(error.Status.Detail, InfoBarSeverity.Error);
     }
 
+    /// <summary>Applies one config edit, reporting a refusal (a pinned or invalid setting) or a failure as a notice;
+    /// true only when the daemon applied it. A successful RPC can still carry a refusal.</summary>
+    public static async Task<bool> Edit(ConfigEdit edit)
+    {
+        try
+        {
+            var report = await Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: Lifetime);
+            var refused = report.Outcomes.FirstOrDefault(outcome => outcome.OutcomeCase != EditOutcome.OutcomeOneofCase.Applied);
+            if (refused is null) return true;
+            Notify(refused.Invalid?.Reason ?? "That setting is managed elsewhere and can't change here.", InfoBarSeverity.Warning);
+            return false;
+        }
+        catch (RpcException error)
+        {
+            Error(error);
+            return false;
+        }
+    }
+
     /// <summary>Runs a daemon call, reporting its failure as a notice; false when it failed.</summary>
     public static async Task<bool> Try(Func<CancellationToken, Task> call)
     {

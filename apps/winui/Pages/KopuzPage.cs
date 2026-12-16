@@ -79,8 +79,7 @@ public class KopuzPage : Page
         _visit?.Cancel();
         _visit?.Dispose();
         _visit = null;
-        _load?.Cancel();
-        _load = null;
+        DropLoad();
     }
 
     private void OnDaemonChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -101,9 +100,18 @@ public class KopuzPage : Page
         if (ReloadsOnPlaylists) Reload();
     }
 
-    protected void Reload()
+    /// <summary>Cancel and release the current load. Its feed may still be paging with its token, so this happens only
+    /// when the load is replaced or the page is left, never when the first page returns.</summary>
+    private void DropLoad()
     {
         _load?.Cancel();
+        _load?.Dispose();
+        _load = null;
+    }
+
+    protected void Reload()
+    {
+        DropLoad();
         if (!Session.Daemon.Connected)
         {
             ShowDisconnected();
@@ -136,8 +144,7 @@ public class KopuzPage : Page
         }
         finally
         {
-            if (ReferenceEquals(_load, load)) _load = null;
-            load.Dispose();
+            if (load.IsCancellationRequested && ReferenceEquals(_load, load)) DropLoad();
         }
     }
 

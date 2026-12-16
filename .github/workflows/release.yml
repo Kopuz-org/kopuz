@@ -328,11 +328,12 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           ASSET: ${{ steps.version.outputs.asset }}
+          FLAVOR: ${{ steps.version.outputs.flavor }}
         run: |
           $numeric = $env:VERSION -replace '-.*$', ''
           $publish = Join-Path $PWD 'apps\winui\bin\publish\win-x64'
           $daemon = Join-Path $PWD 'target\release'
-          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" -o $publish -nodeReuse:false
+          dotnet publish apps/winui/Kopuz.WinUI.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 "-p:Version=$numeric" "-p:KopuzFlavor=$env:FLAVOR" -o $publish -nodeReuse:false
           if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
@@ -340,7 +341,8 @@ jobs:
           if (!(Test-Path $makensis)) { throw "makensis not found" }
 
           $out = Join-Path $PWD "dist\$($env:ASSET)-WinUI_$($env:VERSION)_x64-setup.exe"
-          & $makensis -V2 "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
+          $channel = if ($env:FLAVOR -eq 'nightly') { '-DNIGHTLY' } else { '-DSTABLE' }
+          & $makensis -V2 $channel "-DVERSION=$env:VERSION" "-DVI_VERSION=$numeric.0" "-DPUBLISH=$publish" "-DDAEMON=$daemon" "-DOUTFILE=$out" apps/winui/installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
       - name: Create Windows checksums

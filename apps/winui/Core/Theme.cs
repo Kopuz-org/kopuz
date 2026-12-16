@@ -166,6 +166,9 @@ internal static class Theme
     private static bool _dark;
     private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
 
+    /// <summary>Whether Windows High Contrast is on, in which case the system colours replace every palette.</summary>
+    public static bool HighContrast => Accessibility.HighContrast;
+
     /// <summary>A theme brush as the window shows it: system resources in High Contrast, else the look's override or active theme dictionary.</summary>
     public static Brush Brush(string key)
     {

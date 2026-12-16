@@ -81,8 +81,13 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     private static SecurityIdentifier? User { get; } = WindowsIdentity.GetCurrent().User;
 
-    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for the stable flavor.</summary>
+    /// <summary>kopuzd's pipe for this user, as <c>proto::pipe::default_name</c> names it for this build's flavor,
+    /// so a nightly build never reaches the stable daemon.</summary>
+#if KOPUZ_NIGHTLY
+    public static string PipeName { get; } = $"kopuz-nightly-{User?.Value}";
+#else
     public static string PipeName { get; } = $"kopuz-{User?.Value}";
+#endif
 
     public bool Connected
     {
@@ -145,6 +150,21 @@ public sealed class Daemon : INotifyPropertyChanged, IDisposable
 
     internal void Seek(ulong milliseconds) => Send(token =>
         _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync);
+
+    /// <summary>A seek whose caller needs to know it landed; false when the daemon refused or could not be reached.</summary>
+    internal async Task<bool> TrySeekAsync(ulong milliseconds)
+    {
+        var token = _stop.Token;
+        try
+        {
+            await _client.SeekAsync(new Seek { PositionMs = milliseconds }, cancellationToken: token).ResponseAsync;
+            return true;
+        }
+        catch (Exception error) when (error is RpcException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
 
     internal void SetVolume(float volume) => Send(token =>
         _client.SetVolumeAsync(new SetVolume { Volume = volume }, cancellationToken: token).ResponseAsync);

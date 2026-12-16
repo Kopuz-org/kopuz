@@ -108,7 +108,7 @@ public sealed partial class NowPlayingView : UserControl
         ArtistText.Text = track?.Artist ?? "";
         AlbumText.Text = track?.Album ?? "";
         ArtistLink.IsEnabled = track?.Credits.Any(credit => credit.HasKey) == true;
-        AlbumLink.Visibility = track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AlbumLink.Visibility = !_ambient && track?.Album.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         AlbumLink.IsEnabled = track?.AlbumId.Length > 0;
         QualityText.Text = Quality(track);
         var key = Art.For(track);
@@ -122,6 +122,8 @@ public sealed partial class NowPlayingView : UserControl
     {
         var key = Session.Daemon.Track?.Key;
         var count = await PluginPanels.PopulateAsync(PluginsHost, PanelPlace.NowPlaying, key is not null ? new RenderPluginPanelRequest { TrackKey = key } : null);
+        // A newer track's load owns the host and the tab now.
+        if (count == PluginPanels.Superseded) return;
         PluginsTab.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (count == 0 && _side == "Plugins")
         {

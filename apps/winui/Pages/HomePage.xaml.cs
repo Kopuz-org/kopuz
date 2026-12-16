@@ -167,6 +167,9 @@ public sealed partial class HomePage : KopuzPage
     }
 
     /// <summary>The newest album played, large, with its cover washed behind it.</summary>
+    /// <summary>Secondary text on the hero's fixed dark backdrop, whatever the app theme.</summary>
+    private static readonly SolidColorBrush HeroSecondary = new(Windows.UI.Color.FromArgb(200, 255, 255, 255));
+
     private static UIElement Hero(TrackInfo track)
     {
         var height = HomeSections.HeroHeight;
@@ -198,9 +201,9 @@ public sealed partial class HomePage : KopuzPage
             Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
+                new TextBlock { Text = "Featured album", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = HeroSecondary },
                 heading,
-                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush") },
+                new TextBlock { Text = $"by {track.Artist}", Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"], FontWeight = Microsoft.UI.Text.FontWeights.Normal, Foreground = HeroSecondary },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), Children = { start, open } },
             },
         };

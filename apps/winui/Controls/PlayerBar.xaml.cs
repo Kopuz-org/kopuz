@@ -123,8 +123,10 @@ public sealed partial class PlayerBar : UserControl
         try
         {
             var outputsTask = Session.Daemon.Api.GetOutputDevicesAsync(new GetOutputDevicesRequest(), cancellationToken: Session.Lifetime).ResponseAsync;
-            Task<ExternalDeviceList>? externalTask = Session.Source is { Authenticated: true } src && Session.Capabilities.ExternalDevices
-                ? Session.Daemon.Api.GetExternalDevicesAsync(new ExternalDevicesRequest { SourceId = src.Id }, cancellationToken: Session.Lifetime).ResponseAsync
+            // Device ids belong to the source they were listed for, so the section stays bound to it.
+            var listedFor = Session.Source is { Authenticated: true } src && Session.Capabilities.ExternalDevices ? src.Id : null;
+            Task<ExternalDeviceList>? externalTask = listedFor is not null
+                ? Session.Daemon.Api.GetExternalDevicesAsync(new ExternalDevicesRequest { SourceId = listedFor }, cancellationToken: Session.Lifetime).ResponseAsync
                 : null;
 
             var outputs = await outputsTask;
@@ -138,13 +140,18 @@ public sealed partial class PlayerBar : UserControl
             DevicesMenu.Items.Clear();
             var activeRoute = Session.Daemon.State?.Output;
             var configuredDevice = Session.Config?.HasOutputDevice == true ? Session.Config.OutputDevice : null;
+            if (listedFor is not null && Session.Source?.Id != listedFor) external = null;
+            // Playing on a target rather than one of this machine's outputs.
+            var elsewhere = external?.Devices.Any(device => device.Active) == true
+                || activeRoute is { SystemDefault: false } route && outputs.Devices.All(dev => dev.Id != route.Id);
+            var homeSource = external is not null ? listedFor : Session.Source?.Id;
             var sysDefault = new RadioMenuFlyoutItem
             {
                 Text = "System default",
                 GroupName = "output",
                 IsChecked = string.IsNullOrEmpty(configuredDevice) && (activeRoute is null || activeRoute.SystemDefault),
             };
-            sysDefault.Click += (_, _) => _ = SelectOutputAsync(null);
+            sysDefault.Click += (_, _) => _ = SelectOutputAsync(null, configuredDevice, elsewhere, homeSource);
             DevicesMenu.Items.Add(sysDefault);
             foreach (var dev in outputs.Devices)
             {
@@ -155,15 +162,15 @@ public sealed partial class PlayerBar : UserControl
                     IsChecked = !string.IsNullOrEmpty(configuredDevice) ? configuredDevice == dev.Id : activeRoute?.Id == dev.Id && !activeRoute.SystemDefault,
                     Icon = new FontIcon { Glyph = OutputGlyph(dev.Kind) },
                 };
-                item.Click += (_, _) => _ = SelectOutputAsync(dev.Id);
+                item.Click += (_, _) => _ = SelectOutputAsync(dev.Id, configuredDevice, elsewhere, homeSource);
                 DevicesMenu.Items.Add(item);
             }
 
-            if (external is not null && Session.Source is { } source)
+            if (external is not null && listedFor is { } sourceId)
             {
                 DevicesMenu.Items.Add(new MenuFlyoutSeparator());
                 var here = new RadioMenuFlyoutItem { Text = "This PC", GroupName = "target", IsChecked = external.Devices.All(device => !device.Active) };
-                here.Click += (_, _) => _ = SelectDeviceAsync(source.Id, null);
+                here.Click += (_, _) => _ = SelectDeviceAsync(sourceId, null);
                 DevicesMenu.Items.Add(here);
                 foreach (var device in external.Devices)
                 {
@@ -174,7 +181,7 @@ public sealed partial class PlayerBar : UserControl
                         IsChecked = device.Active,
                         Icon = device.HasOutput ? new FontIcon { Glyph = OutputGlyph(device.Output) } : null,
                     };
-                    item.Click += (_, _) => _ = SelectDeviceAsync(source.Id, device.Id);
+                    item.Click += (_, _) => _ = SelectDeviceAsync(sourceId, device.Id);
                     DevicesMenu.Items.Add(item);
                 }
             }
@@ -185,11 +192,21 @@ public sealed partial class PlayerBar : UserControl
         }
     }
 
-    private static async Task SelectOutputAsync(string? deviceId)
+    /// <summary>A changed output brings playback home once the edit lands; an unchanged one reaches no one, so a
+    /// target is left by name instead, as the GPUI app does.</summary>
+    private static async Task SelectOutputAsync(string? deviceId, string? configured, bool elsewhere, string? source)
     {
-        var edit = new ConfigEdit { OutputDevice = new OptionalString() };
-        if (!string.IsNullOrEmpty(deviceId)) edit.OutputDevice.Value = deviceId;
-        await Session.Try(token => Session.Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit } }, cancellationToken: token).ResponseAsync);
+        var changed = (deviceId ?? "") != (configured ?? "");
+        if (changed)
+        {
+            var edit = new ConfigEdit { OutputDevice = new OptionalString() };
+            if (!string.IsNullOrEmpty(deviceId)) edit.OutputDevice.Value = deviceId;
+            if (!await Session.Edit(edit)) return;
+        }
+        else if (elsewhere && source is not null)
+        {
+            await SelectDeviceAsync(source, null);
+        }
     }
 
     private static async Task SelectDeviceAsync(string source, string? device)

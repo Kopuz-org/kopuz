@@ -220,7 +220,8 @@ public sealed partial class MainWindow : Window
         var bar = AppWindow.TitleBar;
         var immersive = NowPlayingHost.Visibility == Visibility.Visible || MiniPlayer.Visibility == Visibility.Visible;
         bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Colors.Transparent;
-        if (!immersive && _look == Look.Windows)
+        // The default glyphs follow the OS theme, so keep them only while the app does too.
+        if (!immersive && _look == Look.Windows && _theme == ElementTheme.Default)
         {
             bar.ButtonForegroundColor = bar.ButtonInactiveForegroundColor = null;
             bar.ButtonHoverBackgroundColor = bar.ButtonHoverForegroundColor = null;
@@ -291,6 +292,7 @@ public sealed partial class MainWindow : Window
             global::Kopuz.Theme.Current = value;
             global::Kopuz.Theme.SaveLook(value);
             ApplyTheme();
+            _ = RefreshDynamicThemeAsync();
         }
     }
 
@@ -323,7 +325,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var palette = await global::Kopuz.Theme.ExtractTrackPaletteAsync(Daemon.Track, mode, cts.Token);
-            if (!cts.IsCancellationRequested && palette is not null)
+            if (!cts.IsCancellationRequested)
             {
                 Palette.Live = palette;
                 ApplyTheme(force: true);
@@ -363,11 +365,12 @@ public sealed partial class MainWindow : Window
                 ElementTheme.Light => false,
                 _ => Palette.Luminance(_colors.GetColorValue(UIColorType.Background)) < 0.5,
             };
-            var key = $"{palette?.Name}|{palette?.GetHashCode()}|{dark}|{requested}";
+            var highContrast = global::Kopuz.Theme.HighContrast;
+            var key = $"{palette?.Name}|{palette?.GetHashCode()}|{dark}|{requested}|{highContrast}";
             if (!force && key == _appliedKey) return;
             _appliedKey = key;
             global::Kopuz.Theme.Fill(Root.Resources, palette, dark);
-            if (palette is null)
+            if (palette is null && !highContrast)
             {
                 if (SystemBackdrop is not Microsoft.UI.Xaml.Media.MicaBackdrop)
                     SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base };
@@ -376,7 +379,10 @@ public sealed partial class MainWindow : Window
             {
                 SystemBackdrop = null;
             }
-            Root.Background = palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
+            // High Contrast drops the palette's foregrounds, so its background must go too or system text lands on it.
+            Root.Background = highContrast
+                ? global::Kopuz.Theme.Brush("ApplicationPageBackgroundThemeBrush")
+                : palette is null ? null : new Microsoft.UI.Xaml.Media.SolidColorBrush(Palette.Parse(palette.Bg));
             // Theme resources re-resolve only on a theme change, so flip through the other theme.
             Root.RequestedTheme = dark ? ElementTheme.Light : ElementTheme.Dark;
             Root.RequestedTheme = requested;
@@ -538,7 +544,12 @@ public sealed partial class MainWindow : Window
 
     private void OnDaemonChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName is nameof(Daemon.Connected)) UpdateConnection();
+        if (args.PropertyName is nameof(Daemon.Connected))
+        {
+            UpdateConnection();
+            // The track can arrive before the connection is up, when its load was refused; retry it now.
+            if (Daemon.Connected) _ = SponsorBlock.LoadAsync(Daemon.Track);
+        }
         if (args.PropertyName is nameof(Daemon.CommandError) && Daemon.CommandError.Length > 0)
             ShowNotice(Daemon.CommandError, InfoBarSeverity.Error);
     }

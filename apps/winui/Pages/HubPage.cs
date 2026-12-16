@@ -271,18 +271,29 @@ public sealed partial class HubPage : KopuzPage
         var keyStack = new StackPanel { Spacing = 8 };
         keyStack.Children.Add(new TextBlock
         {
-            Text = key?.Present == true ? $"Account key ready ({key.Fingerprint})" : "No encryption key on this device yet.",
+            Text = key is null ? "Account key status unavailable." : key.Present ? $"Account key ready ({key.Fingerprint})" : "No encryption key on this device yet.",
             TextWrapping = TextWrapping.Wrap,
             Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
         });
         var keyBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        if (key?.Present != true)
+        if (key is null)
+        {
+            // Unknown is not absent: offering creation here would hit an existing key.
+            var retry = new Button { Content = "Retry" };
+            retry.Click += (_, _) => Reload();
+            keyBtns.Children.Add(retry);
+        }
+        else if (!key.Present)
         {
             var create = new Button { Content = "Create key" };
             create.Click += async (_, _) =>
             {
+                // A second request in flight would replace the first key.
+                create.IsEnabled = false;
                 if (await Session.Try(t => Session.Daemon.Api.CreateHubAccountKeyAsync(new CreateHubAccountKeyRequest(), cancellationToken: t).ResponseAsync))
                     Reload();
+                else
+                    create.IsEnabled = true;
             };
             keyBtns.Children.Add(create);
         }
@@ -343,7 +354,17 @@ public sealed partial class HubPage : KopuzPage
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         var toggle = new ToggleSwitch { IsOn = initial, OnContent = "On", OffContent = "Off" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, label);
-        toggle.Toggled += (_, _) => _ = Session.Try(t => Session.Daemon.Api.EditConfigAsync(new EditConfigRequest { Edits = { edit(toggle.IsOn) } }, cancellationToken: t).ResponseAsync);
+        var reverting = false;
+        toggle.Toggled += async (_, _) =>
+        {
+            if (reverting) return;
+            var wanted = toggle.IsOn;
+            if (await Session.Edit(edit(wanted))) return;
+            // Refused or failed: the daemon kept the old value, so show it again.
+            reverting = true;
+            toggle.IsOn = !wanted;
+            reverting = false;
+        };
         Grid.SetColumn(toggle, 1);
         row.Children.Add(toggle);
         return row;

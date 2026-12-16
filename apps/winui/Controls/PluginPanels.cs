@@ -8,14 +8,46 @@ namespace Kopuz.Controls;
 /// <summary>Renders daemon plugin panels (Album / Artist / NowPlaying) and live integration panels.</summary>
 internal static class PluginPanels
 {
+    /// <summary>The load that currently owns each host; an older load stops touching the host once a newer one starts.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Panel, object> Owners = new();
+
+    /// <summary>What <see cref="PopulateAsync"/> returns when a newer load took the host over.</summary>
+    public const int Superseded = -1;
+
+    /// <summary>Secondary text on the Now Playing host, which is always dark whatever the app theme.</summary>
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush DarkSecondary = new(Windows.UI.Color.FromArgb(200, 255, 255, 255));
+
+    private static RunPluginActionRequest ActionRequest(string plugin, string action, RenderPluginPanelRequest template)
+    {
+        var request = new RunPluginActionRequest { Plugin = plugin, Id = action };
+        switch (template.TargetCase)
+        {
+            case RenderPluginPanelRequest.TargetOneofCase.AlbumId:
+                request.AlbumId = template.AlbumId;
+                break;
+            case RenderPluginPanelRequest.TargetOneofCase.ArtistKey:
+                request.ArtistKey = template.ArtistKey;
+                break;
+            case RenderPluginPanelRequest.TargetOneofCase.TrackKey:
+                request.TrackKeys.Add(template.TrackKey);
+                break;
+        }
+        return request;
+    }
+
     public static async Task<int> PopulateAsync(Panel host, PanelPlace place, RenderPluginPanelRequest? template, CancellationToken token = default)
     {
+        var owner = new object();
+        Owners.AddOrUpdate(host, owner);
+        bool Current() => Owners.TryGetValue(host, out var now) && ReferenceEquals(now, owner);
         host.Children.Clear();
         if (template is null || !Session.Daemon.Connected) return 0;
         var cancel = token == default ? Session.Lifetime : token;
+        var secondary = place == PanelPlace.NowPlaying ? DarkSecondary : global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush");
         try
         {
             var list = await Session.Daemon.Api.GetPluginPanelsAsync(new GetPluginPanelsRequest(), cancellationToken: cancel);
+            if (!Current()) return Superseded;
             var matching = list.Panels.Where(p => p.Places.Contains(place)).ToList();
             var rendered = 0;
             foreach (var panel in matching)
@@ -30,8 +62,10 @@ internal static class PluginPanels
                 }
                 catch (RpcException)
                 {
+                    if (!Current()) return Superseded;
                     continue;
                 }
+                if (!Current()) return Superseded;
                 if (blocks.Blocks.Count == 0) continue;
 
                 var body = new StackPanel { Spacing = 8 };
@@ -57,7 +91,7 @@ internal static class PluginPanels
                             {
                                 Text = block.Text,
                                 TextWrapping = TextWrapping.Wrap,
-                                Foreground = global::Kopuz.Theme.Brush("TextFillColorSecondaryBrush"),
+                                Foreground = secondary,
                             });
                             break;
                         case PanelBlock.KindOneofCase.Tracks when block.Tracks.Keys.Count > 0:
@@ -76,15 +110,15 @@ internal static class PluginPanels
                             break;
                         case PanelBlock.KindOneofCase.Action:
                             var btn = new Button { Content = block.Action.Label };
-                            var pluginId = panel.Plugin;
-                            var actionId = block.Action.Action;
+                            // The action runs on what the panel shows; without a target the daemon takes it for a palette action.
+                            var action = ActionRequest(panel.Plugin, block.Action.Action, template);
                             btn.Click += async (_, _) =>
                             {
                                 btn.IsEnabled = false;
                                 try
                                 {
                                     var answer = await Session.Daemon.Api.RunPluginActionAsync(
-                                        new RunPluginActionRequest { Plugin = pluginId, Id = actionId },
+                                        action.Clone(),
                                         cancellationToken: Session.Lifetime);
                                     if (!string.IsNullOrEmpty(answer.Message))
                                         Session.Notify(answer.Message);
@@ -113,16 +147,55 @@ internal static class PluginPanels
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
-            return 0;
+            return Current() ? 0 : Superseded;
         }
     }
 
+    /// <summary>Fills <paramref name="host"/> with the live integration panels and keeps them current for the visit
+    /// <paramref name="token"/> spans: after each action, and on a timer while nothing in them has focus.</summary>
     public static async Task PopulateIntegrationsAsync(Panel host, CancellationToken token)
     {
+        await RenderIntegrationsAsync(host, token);
+        _ = KeepFreshAsync(host, token);
+    }
+
+    private static async Task KeepFreshAsync(Panel host, CancellationToken token)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
+                // Re-rendering under the pointer or keyboard would drop a drag or an open list.
+                if (host.XamlRoot is not { } root || HasFocusWithin(host, root)) continue;
+                await RenderIntegrationsAsync(host, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static bool HasFocusWithin(DependencyObject host, XamlRoot root)
+    {
+        for (var node = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; node is not null;
+             node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, host)) return true;
+        return false;
+    }
+
+    private static async Task RenderIntegrationsAsync(Panel host, CancellationToken token)
+    {
         if (!Session.Daemon.Connected) return;
+        var owner = new object();
+        Owners.AddOrUpdate(host, owner);
         try
         {
             var list = await Session.Daemon.Api.GetIntegrationPanelsAsync(new GetIntegrationPanelsRequest(), cancellationToken: token);
+            if (token.IsCancellationRequested || !Owners.TryGetValue(host, out var now) || !ReferenceEquals(now, owner)) return;
+            // ActOnIntegration returns no panel, so an action re-reads them all.
+            void Refresh() => _ = RenderIntegrationsAsync(host, token);
+            var cards = new List<UIElement>();
             foreach (var panel in list.Panels)
             {
                 var panelBody = new StackPanel { Spacing = 10 };
@@ -144,22 +217,24 @@ internal static class PluginPanels
                     }
                     foreach (var ctrl in section.Controls)
                     {
-                        panelBody.Children.Add(RenderIntegrationControl(panel.Id, section.Key, ctrl));
+                        panelBody.Children.Add(RenderIntegrationControl(panel.Id, section.Key, ctrl, Refresh));
                     }
                 }
-                host.Children.Add(new Border
+                cards.Add(new Border
                 {
                     Style = (Style)Application.Current.Resources["Card"],
                     Child = panelBody,
                 });
             }
+            host.Children.Clear();
+            foreach (var card in cards) host.Children.Add(card);
         }
         catch (Exception error) when (error is RpcException or OperationCanceledException)
         {
         }
     }
 
-    private static UIElement RenderIntegrationControl(string panelId, string sectionKey, PanelControl ctrl)
+    private static UIElement RenderIntegrationControl(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -182,10 +257,10 @@ internal static class PluginPanels
                 Value = ctrl.Value,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-            PanelControlTag.Button => MakeIntegrationButton(panelId, sectionKey, ctrl),
-            PanelControlTag.Toggle => MakeIntegrationToggle(panelId, sectionKey, ctrl),
-            PanelControlTag.Slider => MakeIntegrationSlider(panelId, sectionKey, ctrl),
-            PanelControlTag.Choice => MakeIntegrationChoice(panelId, sectionKey, ctrl),
+            PanelControlTag.Button => MakeIntegrationButton(panelId, sectionKey, ctrl, refresh),
+            PanelControlTag.Toggle => MakeIntegrationToggle(panelId, sectionKey, ctrl, refresh),
+            PanelControlTag.Slider => MakeIntegrationSlider(panelId, sectionKey, ctrl, refresh),
+            PanelControlTag.Choice => MakeIntegrationChoice(panelId, sectionKey, ctrl, refresh),
             _ => null,
         };
         if (input is not null)
@@ -196,29 +271,34 @@ internal static class PluginPanels
         return row;
     }
 
-    private static Button MakeIntegrationButton(string panelId, string sectionKey, PanelControl ctrl)
+    private static Button MakeIntegrationButton(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var btn = new Button { Content = string.IsNullOrEmpty(ctrl.Text) ? ctrl.Label : ctrl.Text };
         btn.Click += async (_, _) =>
         {
             btn.IsEnabled = false;
-            await Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
-                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key }, cancellationToken: t).ResponseAsync);
+            if (await Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
+                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key }, cancellationToken: t).ResponseAsync))
+                refresh();
             btn.IsEnabled = true;
         };
         return btn;
     }
 
-    private static ToggleSwitch MakeIntegrationToggle(string panelId, string sectionKey, PanelControl ctrl)
+    private static ToggleSwitch MakeIntegrationToggle(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var toggle = new ToggleSwitch { IsOn = ctrl.Value >= 0.5f, OnContent = "On", OffContent = "Off" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(toggle, ctrl.Label);
-        toggle.Toggled += (_, _) => _ = Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
-            new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Value = toggle.IsOn ? 1f : 0f }, cancellationToken: t).ResponseAsync);
+        toggle.Toggled += async (_, _) =>
+        {
+            await Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
+                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Value = toggle.IsOn ? 1f : 0f }, cancellationToken: t).ResponseAsync);
+            refresh();
+        };
         return toggle;
     }
 
-    private static Slider MakeIntegrationSlider(string panelId, string sectionKey, PanelControl ctrl)
+    private static Slider MakeIntegrationSlider(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var slider = new Slider
         {
@@ -231,21 +311,24 @@ internal static class PluginPanels
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, ctrl.Label);
         slider.ValueChanged += (_, args) => _ = Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
             new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Value = (float)args.NewValue }, cancellationToken: t).ResponseAsync);
+        // Refreshing on every step would rebuild the slider under the drag, so wait until it is let go.
+        slider.LostFocus += (_, _) => refresh();
         return slider;
     }
 
-    private static ComboBox MakeIntegrationChoice(string panelId, string sectionKey, PanelControl ctrl)
+    private static ComboBox MakeIntegrationChoice(string panelId, string sectionKey, PanelControl ctrl, Action refresh)
     {
         var box = new ComboBox { MinWidth = 160 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, ctrl.Label);
         foreach (var opt in ctrl.Kind.Options)
             box.Items.Add(new ComboBoxItem { Content = WireText.Render(opt.Label, opt.Value), Tag = opt.Value });
         box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == ctrl.Text);
-        box.SelectionChanged += (_, _) =>
+        box.SelectionChanged += async (_, _) =>
         {
-            if (box.SelectedItem is ComboBoxItem { Tag: string value })
-                _ = Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
-                    new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Text = value }, cancellationToken: t).ResponseAsync);
+            if (box.SelectedItem is not ComboBoxItem { Tag: string value }) return;
+            await Session.Try(t => Session.Daemon.Api.ActOnIntegrationAsync(
+                new ActOnIntegrationRequest { Id = panelId, Section = sectionKey, Control = ctrl.Key, Text = value }, cancellationToken: t).ResponseAsync);
+            refresh();
         };
         return box;
     }

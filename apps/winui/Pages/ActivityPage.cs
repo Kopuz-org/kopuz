@@ -238,7 +238,8 @@ public sealed partial class ActivityPage : KopuzPage
                     VerticalAlignment = VerticalAlignment.Bottom,
                     Fill = global::Kopuz.Theme.Brush("AccentFillColorDefaultBrush"),
                 };
-                var date = DateTimeOffset.FromUnixTimeSeconds(day.Day).ToLocalTime().ToString("MMM d");
+                // The daemon buckets plays by UTC day number, not Unix seconds.
+                var date = DateTimeOffset.UnixEpoch.AddDays(day.Day).ToString("MMM d");
                 ToolTipService.SetToolTip(bar, $"{date}: {Format.Count(day.Plays, "play")}");
                 Grid.SetColumn(bar, i);
                 chart.Children.Add(bar);

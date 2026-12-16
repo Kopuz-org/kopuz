@@ -21,15 +21,21 @@ RequestExecutionLevel user
   !define OUTFILE "Kopuz-WinUI-${VERSION}-x64-setup.exe"
 !endif
 
-!define NAME "Kopuz WinUI"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+; Nightly installs beside stable, under its own name, folder, shortcuts and uninstall entry.
+!ifdef NIGHTLY
+  !define NAME "Kopuz WinUI Nightly"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUINightly"
+!else
+  !define NAME "Kopuz WinUI"
+  !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KopuzWinUI"
+!endif
 
 !include "MUI2.nsh"
 !include "x64.nsh"
 
 Name "${NAME}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\Kopuz WinUI"
+InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${NAME} ${VERSION}"
 

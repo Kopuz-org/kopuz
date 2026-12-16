@@ -548,11 +548,14 @@ public sealed partial class SettingsPage : KopuzPage
             bands.Children.Add(column);
         }
         _body.Children.Add(new Border { Style = Res("Card"), CornerRadius = new CornerRadius(4), Child = bands });
+        // A managed equalizer stays locked even while it is on: its preset would still send a live preview.
+        var eqLocked = _view?.Locks.Any(entry => entry.Key == SettingKey.Equalizer) == true;
         void Gate()
         {
-            preset.IsEnabled = enabled.IsOn;
-            preamp.IsEnabled = enabled.IsOn;
-            foreach (var bandSlider in sliders) bandSlider.IsEnabled = enabled.IsOn;
+            var open = !eqLocked && enabled.IsOn;
+            preset.IsEnabled = open;
+            preamp.IsEnabled = open;
+            foreach (var bandSlider in sliders) bandSlider.IsEnabled = open;
         }
         enabled.Toggled += (_, _) =>
         {

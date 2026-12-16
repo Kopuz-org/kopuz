@@ -57,11 +57,14 @@ internal static class WireText
         var raw = string.IsNullOrWhiteSpace(configured) || configured.Equals("auto", StringComparison.OrdinalIgnoreCase)
             ? CultureInfo.CurrentUICulture.Name
             : configured.Trim();
+        if (raw.Equals("el", StringComparison.OrdinalIgnoreCase)) raw = "gr";
         if (HasLocale(raw)) return raw;
         var dash = raw.IndexOf('-');
         if (dash > 0)
         {
             var baseLang = raw[..dash];
+            // Greek ships as `gr`, a country code, as the shared resolver maps it.
+            if (baseLang.Equals("el", StringComparison.OrdinalIgnoreCase)) baseLang = "gr";
             if (HasLocale(baseLang)) return baseLang;
         }
         return "en";

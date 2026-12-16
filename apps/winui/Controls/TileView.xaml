@@ -8,9 +8,14 @@
     <StackPanel x:Name="Root" Spacing="8" Padding="6" Background="Transparent"
                 PointerEntered="OnPointerEntered" PointerExited="OnPointerExited" ContextRequested="OnContextRequested">
         <Grid x:Name="CoverHost">
+            <!-- The fill is a style setter, not a local value, so ClearValue after a wash tile brings it back. -->
             <Border x:Name="CoverFrame" CornerRadius="{StaticResource CoverRadius}"
-                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+                    </Style>
+                </Border.Style>
                 <Grid>
                     <FontIcon x:Name="Placeholder" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                     <TextBlock x:Name="WashTitle" Visibility="Collapsed" Margin="14" VerticalAlignment="Bottom"
