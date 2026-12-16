@@ -852,6 +852,33 @@ import SwiftUI
     #expect(PaletteQuery("Live @ home").text == "Live @ home")
 }
 
+@Test @MainActor func paletteActivationFollowsTheClickedResultAcrossUpdates() throws {
+    let track = Track.with { $0.key = "dtmf"; $0.title = "DTMF" }
+    let live = Track.with { $0.key = "dtmf-live"; $0.title = "DTMF Live" }
+    let song = PaletteItem.song(track, queue: [live, track])
+    let setting = PaletteItem.setting(SettingEntry("appearance", "liveThemePath", "Live theme",
+                                                  "Reload a theme file when it changes."))
+    var actions: [String] = []
+    let command = PaletteItem(id: "play", section: .commands, title: "Play") { actions.append("play") }
+    let previous = [setting, command]
+    let updated = [song, command, setting]
+    #expect(PaletteItem.selected(nil, in: previous, defaultToFirst: false) == nil)
+    #expect(PaletteItem.selected(song.id, in: previous, defaultToFirst: true) == nil)
+    #expect(setting.searchTerms(matching: "dtmf").allSatisfy { PaletteView.score($0, "dtmf") == nil })
+    for clicked in [song, setting, command] {
+        let item = try #require(PaletteItem.selected(clicked.id, in: updated, defaultToFirst: false))
+        item.action.activate { chosen, queue in
+            #expect(queue.map(\.key) == ["dtmf-live", "dtmf"])
+            actions.append(chosen.key)
+        } open: { entry in
+            actions.append(entry.tab)
+        } showTab: { _ in
+            Issue.record("Unexpected tab activation")
+        }
+    }
+    #expect(actions == ["dtmf", "appearance", "play"])
+}
+
 @Test @MainActor func paletteHistorySeparatesCommandsAndSearchesAndHonorsOptOut() throws {
     let name = "KopuzPaletteTests.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
