@@ -6,10 +6,8 @@ struct SearchPage: View {
     private var shell: Shell { .shared }
     let query: String
     @State private var filter: String?
-    @State private var results: Kopuz_V1_SearchResults?
-    @State private var loadingMore = false
-    /// A page of more results failed; scrolling stops asking until Retry.
-    @State private var moreFailed = false
+    @State private var pages = SearchPages()
+    private var results: Kopuz_V1_SearchResults? { pages.results }
     /// A newer query is in flight while the previous results stay up.
     @State private var pending = false
     @State private var position = ScrollPosition(edge: .top)
@@ -93,16 +91,21 @@ struct SearchPage: View {
                 })
                 guard !Task.isCancelled else { return }
                 if query != shownQuery || filter != shownFilter { position.scrollTo(edge: .top) }
-                results = answer
+                pages.show(answer) { token in
+                    try await api.search(.with {
+                        $0.query = query
+                        if let filter { $0.filter = filter }
+                        $0.continuation = token
+                    })
+                }
                 shownQuery = query
                 shownFilter = filter
                 allSongs = false
-                moreFailed = false
                 failure = nil
             } catch {
                 if !Task.isCancelled {
                     failure = CatalogFailure(error)
-                    results = nil
+                    pages.show(nil)
                 }
             }
         }
@@ -231,20 +234,22 @@ struct SearchPage: View {
             CatalogShelfView(shelf: shelf, searching: true)
         }
         if results.hasContinuation {
-            if moreFailed {
+            if pages.failed {
                 ContentUnavailableView {
                     Label(fluent("discover_more_failed"), systemImage: "exclamationmark.triangle")
                 } actions: {
-                    Button(Strings.label("retry_now", "Retry Now"), action: more)
+                    Button(Strings.label("retry_now", "Retry Now")) { pages.retry() }
                 }
             } else {
-                // Asks for the next page as the end of the results scrolls into view.
+                // The stack is not lazy, so onAppear would fire once on insertion. Visibility in
+                // the scroll view asks for each next page while this row stays on screen.
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(fluent("discover_more_loading")).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
-                .onAppear(perform: more)
+                .onScrollVisibilityChange(threshold: 0.01) { pages.visible = $0 }
+                .onDisappear { pages.visible = false }
             }
         }
     }
@@ -321,37 +326,75 @@ struct SearchPage: View {
         .glassButton(prominent: selected)
         .buttonBorderShape(.capsule)
     }
+}
+
+/// The pages of one search: the first answer, then each continuation while the loading row at
+/// the end is on screen.
+@MainActor @Observable
+final class SearchPages {
+    private(set) var results: Kopuz_V1_SearchResults?
+    private(set) var loading = false
+    /// A page failed; scrolling stops asking until Retry.
+    private(set) var failed = false
+    var visible = false {
+        didSet { if visible { more() } }
+    }
+    @ObservationIgnored private var fetch: ((String) async throws -> Kopuz_V1_SearchResults)?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var request: Task<Void, Never>?
+
+    /// Replaces what is shown with a new search's first answer.
+    func show(_ first: Kopuz_V1_SearchResults?, fetch: ((String) async throws -> Kopuz_V1_SearchResults)? = nil) {
+        generation += 1
+        request?.cancel()
+        request = nil
+        results = first
+        self.fetch = fetch
+        loading = false
+        failed = false
+        if visible { more() }
+    }
+
+    func retry() {
+        failed = false
+        more()
+    }
 
     private func more() {
-        guard !loadingMore, let current = results, current.hasContinuation, let api = daemon.api else { return }
-        loadingMore = true
-        moreFailed = false
-        let (query, filter, token) = (query, filter, current.continuation)
-        Task {
-            defer { loadingMore = false }
+        guard !loading, !failed, let current = results, current.hasContinuation, let fetch else { return }
+        loading = true
+        let (token, generation) = (current.continuation, generation)
+        request = Task {
+            let page: Kopuz_V1_SearchResults
             do {
-                let page = try await api.search(.with {
-                    $0.query = query
-                    if let filter { $0.filter = filter }
-                    $0.continuation = token
-                })
-                guard results?.continuation == token, shownFilter == filter else { return }
-                var merged = current
-                merged.tracks += page.tracks
-                merged.albums += page.albums
-                // A continuation answers with one shelf, which continues the last one held.
-                if let next = page.shelves.first, !merged.shelves.isEmpty {
-                    merged.shelves[merged.shelves.count - 1].items += next.items
-                    merged.shelves += page.shelves.dropFirst()
-                } else {
-                    merged.shelves += page.shelves
-                }
-                if page.hasContinuation { merged.continuation = page.continuation } else { merged.clearContinuation() }
-                results = merged
+                page = try await fetch(token)
             } catch {
-                if results?.continuation == token { moreFailed = true }
+                guard generation == self.generation else { return }
+                loading = false
+                failed = true
+                return
             }
+            guard generation == self.generation else { return }
+            results = Self.merge(current, page)
+            loading = false
+            // The row is still on screen when a page is short, so it never reappears to ask.
+            if visible { more() }
         }
+    }
+
+    static func merge(_ current: Kopuz_V1_SearchResults, _ page: Kopuz_V1_SearchResults) -> Kopuz_V1_SearchResults {
+        var merged = current
+        merged.tracks += page.tracks
+        merged.albums += page.albums
+        // A continuation answers with one shelf, which continues the last one held.
+        if let next = page.shelves.first, !merged.shelves.isEmpty {
+            merged.shelves[merged.shelves.count - 1].items += next.items
+            merged.shelves += page.shelves.dropFirst()
+        } else {
+            merged.shelves += page.shelves
+        }
+        if page.hasContinuation { merged.continuation = page.continuation } else { merged.clearContinuation() }
+        return merged
     }
 }
 

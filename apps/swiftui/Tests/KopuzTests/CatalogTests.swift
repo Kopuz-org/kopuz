@@ -80,3 +80,50 @@ import Testing
     }
     #expect(!CatalogCache.canTryAlbum(after: CancellationError()))
 }
+
+@Test @MainActor func searchKeepsPagingWhileTheLoadingRowStaysOnScreen() async throws {
+    func page(_ n: Int, last: Int) -> Kopuz_V1_SearchResults {
+        .with {
+            $0.tracks = [.with { $0.key = "t\(n)" }]
+            if n < last { $0.continuation = "c\(n)" }
+        }
+    }
+    var asked: [String] = []
+    let pages = SearchPages()
+    pages.show(page(1, last: 5)) { token in
+        asked.append(token)
+        return page(Int(token.dropFirst())! + 1, last: 5)
+    }
+    #expect(asked.isEmpty)
+    pages.visible = true
+    for _ in 0..<50 where pages.results?.hasContinuation == true {
+        await pages.request?.value
+    }
+    #expect(asked == ["c1", "c2", "c3", "c4"])
+    #expect(pages.results?.tracks.map(\.key) == ["t1", "t2", "t3", "t4", "t5"])
+    #expect(pages.loading == false)
+
+    // A failed page waits for Retry, and a page answering an older search is dropped.
+    var fail = true
+    pages.show(page(1, last: 3)) { token in
+        if fail { throw RPCError(code: .unavailable, message: "down") }
+        return page(Int(token.dropFirst())! + 1, last: 3)
+    }
+    await pages.request?.value
+    #expect(pages.failed)
+    #expect(pages.results?.tracks.count == 1)
+    fail = false
+    pages.retry()
+    for _ in 0..<50 where pages.results?.hasContinuation == true {
+        await pages.request?.value
+    }
+    #expect(pages.results?.tracks.map(\.key) == ["t1", "t2", "t3"])
+
+    pages.visible = false
+    pages.show(page(1, last: 4)) { _ in page(9, last: 9) }
+    pages.visible = true
+    let stale = pages.request
+    pages.show(.with { $0.tracks = [.with { $0.key = "new" }] })
+    await stale?.value
+    #expect(pages.results?.tracks.map(\.key) == ["new"])
+}
