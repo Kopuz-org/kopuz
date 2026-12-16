@@ -200,6 +200,7 @@ struct PaletteView: View {
     private var daemon: Daemon { .shared }
     var shell = Shell.shared
     var palette = Palette.shared
+    @Environment(\.themeColors) private var colors
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
@@ -230,7 +231,7 @@ struct PaletteView: View {
                 }
             }
             .frame(width: 640)
-            .glassPanel(radius: 22)
+            .glassPanel(radius: 22, tint: (colors["bg"] ?? Color(nsColor: .windowBackgroundColor)).opacity(0.52))
             .padding(.top, 32)
         }
         .task(id: "\(retry):\(query)") { await search() }
@@ -249,7 +250,7 @@ struct PaletteView: View {
                     .labelStyle(.iconOnly).buttonStyle(.plain)
                 Text(drill.name).lineLimit(1).font(.headline)
             } else if let section = parsed.section {
-                Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+                Text(section.title).font(.callout.weight(.medium)).foregroundStyle(.primary.opacity(0.78))
             }
             SearchField(text: drill == nil ? $query : $actionFilter, focus: focus,
                         prompt: String(localized: "Search or type a command"), borderless: true) { selector in
@@ -292,7 +293,7 @@ struct PaletteView: View {
                         }
                     }
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.78))
                     .listRowInsets(Self.insets)
                     .listRowSeparator(.hidden)
                     .selectionDisabled()
@@ -316,7 +317,7 @@ struct PaletteView: View {
                 }
                 if items.isEmpty {
                     Text(searching ? "Searching…" : "No Results")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.78))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 }
@@ -325,7 +326,7 @@ struct PaletteView: View {
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 28)
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .playingPaneEdges(fade: 22, topInset: 0)
+            .playingPaneEdges(bottom: 12, fade: 22, topInset: 0)
             .frame(height: listHeight(items, headers: groups.count))
             .onChange(of: selectedID) { _, id in
                 if let id { proxy.scrollTo(id) }
@@ -336,10 +337,10 @@ struct PaletteView: View {
     private static let insets = EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10)
 
     private func listHeight(_ items: [PaletteItem], headers: Int) -> CGFloat {
-        var height: CGFloat = 40 + CGFloat(headers) * 28
+        var height: CGFloat = 52 + CGFloat(headers) * 28
         for item in items {
             height += item.subtitle?.isEmpty == false ? 36 : 28
-            if height >= 360 { return 360 }
+            if height >= 420 { return 420 }
         }
         return max(96, height)
     }
@@ -368,7 +369,7 @@ struct PaletteView: View {
                 } else {
                     Image(systemName: item.symbol)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.78))
                         .frame(width: 24, height: 24)
                 }
             }
@@ -378,7 +379,7 @@ struct PaletteView: View {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary.opacity(0.78))
                         .lineLimit(1)
                 }
             }
@@ -386,7 +387,7 @@ struct PaletteView: View {
             if let shortcut = item.shortcut {
                 Text(shortcut)
                     .font(.callout.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.78))
             }
         }
         .frame(minHeight: 26)
@@ -406,9 +407,9 @@ struct PaletteView: View {
         }
         .labelStyle(.titleAndIcon)
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary.opacity(0.78))
         .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .padding(.top, 8)
         .padding(.bottom, 14)
     }
 

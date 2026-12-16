@@ -237,37 +237,44 @@ private struct BarCover: View {
     private var size: CGFloat { CGFloat(cover) }
     let track: Track?
     @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let open = track != nil
-        Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
-            .aspectRatio(1, contentMode: .fit)
-            .frame(width: size, height: size)
-            .overlay {
-                if open && hovering {
-                    ZStack {
-                        Color.black.opacity(0.35)
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+        let reveal = open && (hovering || focused)
+        Button {
+            Shell.shared.fullPlayer = true
+        } label: {
+            Artwork(ref: track?.hasArtwork == true ? track?.artwork : nil)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(width: size, height: size)
+                .overlay {
+                    if reveal {
+                        ZStack {
+                            Color.black.opacity(0.35)
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                        .transition(.opacity)
                     }
-                    .transition(.opacity)
                 }
-            }
-            .barCover()
-            .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
-            .onTapGesture { if open { Shell.shared.fullPlayer.toggle() } }
-            .onHover { hovering = $0 }
-            .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
-                if let track { TrackMenu(track: track, play: nil) }
-            }
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .help(open ? "Open Full Player" : "Not Playing")
-            .accessibilityElement()
-            .accessibilityHidden(!open)
-            .accessibilityLabel("Open full player")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if open { Shell.shared.fullPlayer = true } }
+                .barCover()
+                .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(!open)
+        .focusable(open)
+        .focused($focused)
+        .onHover { hovering = $0 }
+        .pictureMenu(track?.hasArtwork == true ? track?.artwork : nil, name: track.map { "\($0.artist) - \($0.title)" } ?? "") {
+            if let track { TrackMenu(track: track, play: nil) }
+        }
+        .animation(reduceMotion || Preferences.shared.window.reduceAnimations ? nil : .easeOut(duration: 0.12), value: reveal)
+        .help(open ? "Open Full Player" : "Not Playing")
+        .accessibilityHidden(!open)
+        .accessibilityLabel("Open full player")
     }
 }
 
@@ -663,9 +670,9 @@ extension View {
 
     /// Liquid Glass where the system has it, a material panel before that.
     @ViewBuilder
-    func glassPanel(radius: CGFloat) -> some View {
+    func glassPanel(radius: CGFloat, tint: Color? = nil) -> some View {
         if #available(macOS 26.0, *) {
-            glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+            glassEffect(.regular.themed(tint), in: .rect(cornerRadius: radius, style: .continuous))
         } else {
             background(.bar, in: .rect(cornerRadius: radius, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
@@ -738,6 +745,7 @@ private struct PlayerBarSpacing: ViewModifier {
         let inset = PlayerBar.clearance + PlayerBar.height * (size.scale - 1)
         if #available(macOS 26.0, *) {
             content.scrollEdgeEffectStyle(.soft, for: .vertical)
+                .safeAreaPadding(.bottom, top ? 28 : 0)
                 .safeAreaBar(edge: top ? .top : .bottom, spacing: 0) {
                     Color.clear.frame(height: inset).allowsHitTesting(false).accessibilityHidden(true)
                 }
