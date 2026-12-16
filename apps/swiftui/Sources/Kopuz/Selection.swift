@@ -150,7 +150,7 @@ struct SelectionBar<More: View>: View {
             }
             if let delete {
                 Button(fluent("delete") + "…", systemImage: "trash", role: .destructive, action: delete)
-                    .help(fluent("delete_from_disk") + "…")
+                    .help(Daemon.shared.capabilities.deleteTitle + "…")
             }
         }
     }
@@ -254,7 +254,7 @@ private struct TrackSelection: ViewModifier {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !picked.isEmpty {
-                        SelectionBar(count: picked.count, delete: deletable && daemon.capabilities.deleteFromDisk
+                        SelectionBar(count: picked.count, delete: deletable
                                      ? { daemon.confirmDelete(picked); selection.clear() } : nil,
                                      clear: { selection.clear() }, resolve: { picked }) {
                             TrackMenu(tracks: picked, play: { daemon.play(tracks: picked) },
@@ -320,7 +320,7 @@ private struct TrackSelection: ViewModifier {
                     guard await alert.confirmed() else { return }
                     remove(indexes)
                 }
-            } else if deletable && daemon.capabilities.deleteFromDisk {
+            } else if deletable {
                 daemon.confirmDelete(songs(indexes))
             } else { return .ignored }
             selection.clear()

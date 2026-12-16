@@ -98,7 +98,7 @@ struct TrackMenu: View {
                 }
             }
             if capabilities.ripAudio {
-                Button(fluent("mac_save_audio_to") + "…", systemImage: "square.and.arrow.down") { daemon.ripAudio(keys) }
+                Button(fluent("cd_rip_flac") + "…", systemImage: "opticaldisc") { daemon.ripAudio(keys) }
             }
             if hub.room != nil {
                 Button(fluent("mac_add_to_jam"), systemImage: "person.2.wave.2") { hub.enqueue(keys) }
@@ -130,7 +130,7 @@ struct TrackMenu: View {
                 }
             }
             let history = catalog.map { CatalogHistoryItem.offered($0) } ?? false
-            let deletes = edits.delete && capabilities.deleteFromDisk
+            let deletes = edits.delete
             if edits.remove != nil || history || deletes {
                 Divider()
                 if let remove = edits.remove {
@@ -140,7 +140,8 @@ struct TrackMenu: View {
                     CatalogHistoryItem(item: catalog)
                 }
                 if deletes {
-                    Button(fluent("delete_from_disk") + "…", systemImage: "trash", role: .destructive) {
+                    Button(capabilities.deleteTitle + "…",
+                           systemImage: "trash", role: .destructive) {
                         daemon.confirmDelete(tracks)
                     }
                 }
@@ -313,7 +314,7 @@ struct AlbumMenu: View {
             }
         }
         if capabilities.ripAudio {
-            Button(fluent("mac_save_audio_to") + "…", systemImage: "square.and.arrow.down") {
+            Button(fluent("cd_rip_flac") + "…", systemImage: "opticaldisc") {
                 Task { daemon.ripAudio(await songs().map(\.key)) }
             }
             .disabled(tracks?.isEmpty == true)
@@ -440,7 +441,9 @@ struct FolderMenu: View {
         let id = folder.id
         Task {
             guard await alert.confirmed() else { return }
-            _ = await daemon.perform { try await $0.deletePlaylistFolder(.with { $0.id = id }) }
+            guard await daemon.perform({ try await $0.deletePlaylistFolder(.with { $0.id = id }) }) != nil else { return }
+            let shell = Shell.shared
+            if let open = shell.path.firstIndex(of: .playlistFolder(id)) { shell.path = Array(shell.path.prefix(open)) }
             await daemon.loadPlaylists()
         }
     }
@@ -489,15 +492,16 @@ extension Daemon {
         }
     }
 
-    /// Ask, then delete the songs' files; a single song is named, several are counted.
+    /// Ask, then delete the songs' files, or drop them from the library where the source cannot
+    /// delete files.
     func confirmDelete(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
+        let fromDisk = capabilities.deleteFromDisk
         let alert = NSAlert()
-        alert.messageText = tracks.count == 1
-            ? fluent("mac_delete_named_arg1_from_disk_question", ["v1": tracks[0].title])
-            : fluent("mac_delete_arg1_from_disk_question", ["v1": counted(tracks.count, .song)])
-        alert.informativeText = fluent("mac_this_can_t_be_undone")
-        alert.addButton(withTitle: fluent("delete"))
+        alert.messageText = capabilities.deleteTitle
+        alert.informativeText = fluent(fromDisk ? "delete_tracks_disk_body" : "delete_tracks_library_body",
+                                       ["count": String(tracks.count), "name": tracks[0].title])
+        alert.addButton(withTitle: fluent(fromDisk ? "delete" : "remove"))
         alert.addButton(withTitle: fluent("cancel"))
         alert.buttons.first?.hasDestructiveAction = true
         let keys = tracks.map(\.key)
@@ -505,7 +509,7 @@ extension Daemon {
             guard await alert.confirmed() else { return }
             _ = await perform { try await $0.deleteTracks(.with {
                 $0.keys = keys
-                $0.fromDisk = true
+                $0.fromDisk = fromDisk
             }) }
         }
     }
@@ -534,4 +538,10 @@ extension Daemon {
             if done != nil, case .album(let shown, _)? = shell.path.last, shown == id { shell.path.removeLast() }
         }
     }
+}
+
+extension Kopuz_V1_SourceCapabilities {
+    /// What deleting a song does here: its files go where the source can delete them, otherwise
+    /// only the library entry.
+    var deleteTitle: String { fluent(deleteFromDisk ? "delete_from_disk" : "remove_from_library") }
 }

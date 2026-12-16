@@ -105,7 +105,7 @@ enum PaletteTarget {
             }
             add("share", fluent("mac_copy_link"), "link") { daemon.copyTrackLink(key) }
             add("info", fluent("mac_get_info"), "info.circle") { TagSheets.shared.sheet = .info(track) }
-            if caps.deleteFromDisk { add("delete", fluent("delete_from_disk") + "…", "trash") { daemon.confirmDelete([track]) } }
+            add("delete", caps.deleteTitle + "…", "trash") { daemon.confirmDelete([track]) }
             plugins(.track, tracks: [key])
         case .album(let id, let title):
             add("play", fluent("play"), "play.fill") { Playback.shared.play(.album(id)) }
