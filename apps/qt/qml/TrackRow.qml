@@ -8,7 +8,8 @@ Item {
     property bool first: position === 0
     property bool last: ListView.view ? position === ListView.view.count - 1 : false
     property TrackTable table: null
-    readonly property bool hovered: area.containsMouse
+    readonly property bool hovered: area.containsMouse || keyed || activeFocus
+    readonly property bool showPlay: hovered || playArea.containsMouse
     property bool numbered: false
     property bool showsAlbum: true
     property bool indexed: !Theme.material && !numbered
@@ -41,6 +42,8 @@ Item {
 
     signal play
     signal menu(real x, real y)
+    readonly property string pictureName: Nav.pictureName(track.title, track.artist)
+    property var menuCover: null
 
     property bool markCurrent: true
     readonly property bool current: markCurrent && Store.track !== null && Store.track.key === track.key
@@ -99,7 +102,9 @@ Item {
                     }
                     if (row.selection && !row.selected)
                         row.selection.clear()
+                    row.menuCover = cells.item ? cells.item.thumbnail() : thumbnail
                     row.menu(mouse.x, mouse.y)
+                    row.menuCover = null
                 } else if ((!row.selection || !row.selection.click(row.position, mouse.modifiers))
                            && mouse.source === Qt.MouseEventSynthesizedByQt) {
                     row.play()
@@ -148,6 +153,8 @@ Item {
             Layout.preferredHeight: UiPrefs.compact ? 34 : 40
 
             Cover {
+                id: thumbnail
+                objectName: "rowThumbnail"
                 anchors.fill: parent
                 visible: !row.numbered && Store.config.showRowImages !== false
                 artwork: row.track.artwork || null
@@ -156,7 +163,7 @@ Item {
 
             AppText {
                 anchors.centerIn: parent
-                visible: row.numbered && !(area.containsMouse || playArea.containsMouse) && !row.current
+                visible: row.numbered && !row.showPlay && !row.current
                 text: row.track.trackNumber || row.position + 1
                 color: row.detail
                 font.pixelSize: Theme.font.normal
@@ -167,16 +174,17 @@ Item {
                 anchors.fill: parent
                 radius: row.numbered ? width / 2 : Math.max(0, Theme.rounding.small - 2)
                 color: row.numbered ? "transparent" : Theme.alpha(Theme.scrim, 0.45)
-                visible: area.containsMouse || playArea.containsMouse || row.current
+                objectName: "playOverlay"
+                visible: row.showPlay || row.current
 
                 Equalizer {
                     anchors.centerIn: parent
-                    visible: row.current && Store.playing && !(area.containsMouse || playArea.containsMouse)
+                    visible: row.current && Store.playing && !row.showPlay
                     color: row.numbered ? Theme.primaryText : "white"
                 }
                 Icon {
                     anchors.centerIn: parent
-                    visible: area.containsMouse || playArea.containsMouse || !Store.playing
+                    visible: row.showPlay || !Store.playing
                     name: "play"
                     size: 20
                     color: row.numbered ? Theme.primaryText : "white"
@@ -252,11 +260,15 @@ Item {
         }
 
         IconButton {
+            objectName: "trackActions"
             icon: "more"
             size: Theme.spacing.extraLarge
             tip: Api.t("palette_hint_actions")
             opacity: row.hovered || containsMouse || focused ? 1 : 0
-            onClicked: row.menu(x, y + height)
+            onClicked: {
+                const at = mapToItem(row, 0, height)
+                row.menu(at.x, at.y)
+            }
         }
         AppText {
             Layout.preferredWidth: 48

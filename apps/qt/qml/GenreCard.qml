@@ -14,7 +14,7 @@ Rectangle {
         Nav.menu([
             { label: Api.t("play"), icon: "play", action: () => Store.play({ genre: { name: card.genre } }) },
             { label: Api.t("shuffle"), icon: "shuffle", action: () => Store.play({ genre: { name: card.genre } }, null, true) }
-        ], card, x, y)
+        ], card, x, y, art, card.genre)
     }
 
     Cover {

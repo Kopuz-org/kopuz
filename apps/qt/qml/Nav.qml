@@ -387,9 +387,17 @@ QtObject {
             Store.raise(notice)
     }
 
-    function menu(entries, item, x, y) {
+    function menu(entries, item, x, y, cover = item.menuCover, name = item.pictureName) {
         menuPoint = item.mapToItem(null, x, y)
-        menuRequested(entries, menuPoint)
+        if (cover?.ready && cover.visible && cover.opacity > 0) {
+            const point = cover.mapFromItem(item, x, y)
+            const radius = Math.min(cover.radius, cover.width / 2, cover.height / 2)
+            const dx = Math.max(0, radius - Math.min(point.x, cover.width - point.x))
+            const dy = Math.max(0, radius - Math.min(point.y, cover.height - point.y))
+            if (cover.contains(point) && dx * dx + dy * dy <= radius * radius)
+                entries = entries.concat(imageMenu(cover.artwork, name, !entries.length))
+        }
+        if (entries.length) menuRequested(entries, menuPoint)
     }
 
     function catalogEntries(actions) {
@@ -577,7 +585,22 @@ QtObject {
         return entries
     }
 
-    function imageMenu(artwork) {
+    function pictureName(title, artist = "") {
+        return [artist, title].map(value => value?.trim()).filter(Boolean).join(" - ")
+    }
+    function imageFileName(name) {
+        const cleaned = (name || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "").trim()
+        let stem = ""
+        let bytes = 0
+        for (const letter of cleaned) {
+            bytes += encodeURIComponent(letter).replace(/%../g, ".").length
+            if (bytes > 200) break
+            stem += letter
+        }
+        return (stem.replace(/[.\s]+$/, "") || "artwork") + ".png"
+    }
+
+    function imageMenu(artwork, name, standalone = false) {
         if (!artwork?.target) return []
         function exportImage(path) {
             const xhr = new XMLHttpRequest()
@@ -593,9 +616,9 @@ QtObject {
             }
             xhr.send()
         }
-        return [{ divider: true }, { label: Api.t("copy_image"), icon: "copy", action: () => exportImage("") },
+        return [...(standalone ? [] : [{ divider: true }]), { label: Api.t("copy_image"), icon: "copy", action: () => exportImage("") },
             { label: Api.t("save_image"), icon: "download", action: () => nav.fileRequested({
-                title: Api.t("save_image"), nameFilters: ["PNG (*.png)"], name: "cover.png", save: true, done: exportImage
+                title: Api.t("save_image"), nameFilters: ["PNG (*.png)"], name: imageFileName(name), save: true, done: exportImage
             }) }]
     }
 

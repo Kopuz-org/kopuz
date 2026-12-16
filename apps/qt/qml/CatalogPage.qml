@@ -149,6 +149,7 @@ ScrollPage {
 
     Hero {
         id: hero
+        coverMenu: () => options.entries
         visible: !!page.detail && !page.titleOnly
         enabled: !page.loading && !page.failure
         opacity: enabled ? 1 : 0.5

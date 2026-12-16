@@ -32,10 +32,16 @@ Row {
             onClicked: cells.row.picking ? cells.row.selection.click(cells.row.position, Qt.ControlModifier) : cells.row.play()
         }
     }
+    function thumbnail() {
+        const at = table.columns.findIndex(column => column.id === "title")
+        return at >= 0 ? columns.itemAt(at)?.art : null
+    }
     Repeater {
+        id: columns
         model: cells.table.columns
         delegate: RowLayout {
             id: cell
+            readonly property alias art: cover
             required property var modelData
             readonly property string field: modelData.id
             readonly property bool title: field === "title"
@@ -49,6 +55,8 @@ Row {
                 Layout.preferredHeight: cells.height - Theme.spacing.larger
                 Layout.preferredWidth: Layout.preferredHeight
                 Cover {
+                    id: cover
+                    objectName: "rowThumbnail"
                     anchors.fill: parent
                     artwork: cells.track.artwork || null
                 }
@@ -120,6 +128,7 @@ Row {
     }
     IconButton {
         anchors.verticalCenter: parent.verticalCenter
+        objectName: "trackActions"
         size: cells.table.end
         icon: "more"
         opacity: cells.hovered || focused || containsMouse ? 1 : 0

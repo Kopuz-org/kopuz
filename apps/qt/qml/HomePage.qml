@@ -81,7 +81,7 @@ ScrollPage {
         radius: Theme.rounding.large
         color: Theme.surfaceContainerLow
         function menu(x, y) {
-            if (Store.track) Nav.menu(Nav.trackMenu(Store.track, () => Store.toggle()), resume, x, y)
+            if (Store.track) Nav.menu(Nav.trackMenu(Store.track, () => Store.toggle()), resume, x, y, resumeArt, Nav.pictureName(Store.track.title, Store.track.artist))
         }
         StateLayer {
             label: Api.t("home_continue") + " " + (Store.track?.title || "")
@@ -99,6 +99,7 @@ ScrollPage {
             anchors.margins: Theme.spacing.large
             spacing: Theme.spacing.large
             Cover {
+                id: resumeArt
                 Layout.preferredWidth: Math.min(Theme.spacing.extraLarge * 4, info.width / 4)
                 Layout.preferredHeight: Layout.preferredWidth
                 artwork: Store.track?.artwork || null

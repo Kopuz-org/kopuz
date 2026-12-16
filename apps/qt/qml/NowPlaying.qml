@@ -152,6 +152,7 @@ Rectangle {
                         radius: Theme.rounding.extraLarge
                     }
                     Cover {
+                        id: currentArt
                         anchors.fill: parent
                         opacity: player.reveal
                         artwork: player.song?.artwork || null
@@ -162,7 +163,7 @@ Rectangle {
                         anchors.fill: parent
                         acceptedButtons: Qt.RightButton
                         enabled: !!player.song
-                        onClicked: mouse => Nav.menu(Nav.trackMenu(player.song).concat(Nav.imageMenu(player.song.artwork)), art, mouse.x, mouse.y)
+                        onClicked: mouse => Nav.menu(Nav.trackMenu(player.song), art, mouse.x, mouse.y, currentArt, Nav.pictureName(player.song.title, player.song.artist))
                     }
                 }
             }
@@ -190,6 +191,12 @@ Rectangle {
                     objectName: "sheetTitle"
                     opacity: player.reveal
                     text: player.song?.title || Api.t("nothing_playing")
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: !!player.song
+                        acceptedButtons: Qt.RightButton
+                        onClicked: mouse => Nav.menu(Nav.trackMenu(player.song), title, mouse.x, mouse.y)
+                    }
                 }
             }
             RowLayout {

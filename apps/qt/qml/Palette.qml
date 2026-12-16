@@ -547,8 +547,9 @@ Popup {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onClicked: mouse => {
                         if (mouse.button === Qt.RightButton && row.menu) {
+                            const point = mapToItem(item, mouse.x, mouse.y)
+                            Nav.menu(row.menu(), item, point.x, point.y, resultArt, Nav.pictureName(row.label, row.detail))
                             box.close()
-                            Nav.menu(row.menu(), item, mouse.x, mouse.y)
                         } else if (mouse.button === Qt.LeftButton)
                             box.activate(row)
                     }
@@ -567,6 +568,7 @@ Popup {
                     Layout.preferredWidth: 30
                     Layout.preferredHeight: 30
                     Cover {
+                        id: resultArt
                         anchors.fill: parent
                         visible: !!row.art
                         artwork: row.art || null

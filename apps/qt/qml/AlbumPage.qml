@@ -110,6 +110,7 @@ ScrollPage {
         kicker: Api.t("album")
         openSubtitle: page.album?.artistKey ? () => Nav.openArtist(page.album.artistKey, page.album.artist) : null
         pickCover: Store.capabilities.editTags ? () => Nav.pickArtwork({ album: page.albumId }) : null
+        clearCover: Store.capabilities.editTags ? () => Nav.removeArtwork({ album: page.albumId }) : null
         coverMenu: () => Nav.albumMenu(page.album || { id: page.albumId })
         title: page.album ? page.album.title : page.title
         subtitle: page.album ? page.album.artist : ""

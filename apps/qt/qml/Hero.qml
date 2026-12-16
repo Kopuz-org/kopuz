@@ -11,6 +11,7 @@ Item {
     property string detail
     property var pickCover: null
     property var coverMenu: null
+    property var clearCover: null
     property var openSubtitle: null
     property string coverTip: Api.t("choose_image")
     property bool round: false
@@ -68,6 +69,7 @@ Item {
         spacing: 28
 
         Cover {
+            id: picture
             Layout.preferredWidth: 232
             Layout.preferredHeight: 232
             Layout.alignment: Qt.AlignBottom
@@ -94,12 +96,24 @@ Item {
                 }
                 onMenuRequested: (x, y) => {
                     if (hero.coverMenu)
-                        Nav.menu(hero.coverMenu(), coverAction, x, y)
+                        Nav.menu(hero.coverMenu(), coverAction, x, y, picture, Nav.pictureName(hero.title, hero.icon === "album" ? hero.subtitle : ""))
                 }
                 Tooltip {
                     text: hero.coverTip
                     shown: !!hero.pickCover && (coverAction.containsMouse || coverAction.activeFocus)
                 }
+            }
+            IconButton {
+                objectName: "removeArtwork"
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: Theme.spacing.small
+                visible: picture.ready && !!hero.clearCover
+                opacity: coverAction.containsMouse || coverAction.activeFocus || focused || containsMouse ? 1 : 0
+                kind: "tonal"
+                tip: Api.t("remove_cover")
+                icon: "delete"
+                onClicked: hero.clearCover()
             }
         }
 

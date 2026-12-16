@@ -14,7 +14,9 @@ Item {
     property int position: -1
     property bool playing: false
     property bool tintTitle: false
-    readonly property bool focusedCard: !!ListView.view && ListView.view.activeFocus && ListView.isCurrentItem
+    readonly property bool focusedCard: activeFocus || rowArea.activeFocus
+        || (!!ListView.view && ListView.view.activeFocus && ListView.isCurrentItem)
+        || (!!GridView.view && GridView.view.activeFocus && GridView.isCurrentItem)
     readonly property bool selected: !!selection && position >= 0 && !!selection.rows[position]
         && selection.has(selection.idFor(selection.rows[position]))
 
@@ -34,6 +36,8 @@ Item {
     signal open
     signal play
     signal menu(real x, real y)
+    readonly property string pictureName: Nav.pictureName(title, !round && (icon === "album" || icon === "note") ? subtitle : "")
+    property var menuCover: null
 
     implicitWidth: 168
     implicitHeight: asRow ? (UiPrefs.compact ? 48 : 64) : width + 54
@@ -74,6 +78,7 @@ Item {
 
     Cover {
         id: cover
+        objectName: "tileThumbnail"
         visible: tile.showArt
         y: tile.asRow ? 6 : 0
         width: tile.asRow ? tile.height - 12 : tile.width
@@ -98,9 +103,12 @@ Item {
             cursorShape: Qt.PointingHandCursor
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton)
-                    tile.menu(mouse.x, mouse.y)
-                else
+                if (mouse.button === Qt.RightButton) {
+                    const point = area.mapToItem(tile, mouse.x, mouse.y)
+                    tile.menuCover = cover
+                    tile.menu(point.x, point.y)
+                    tile.menuCover = null
+                } else
                     tile.activate(mouse.modifiers)
             }
         }

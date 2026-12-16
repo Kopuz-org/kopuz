@@ -30,7 +30,7 @@ Item {
         Store.setFavorites(tracks.map(track => track.key), target)
     }
     function menu(x, y, onArtwork = false) {
-        if (album) Nav.menu(Nav.albumMenu(album).concat(onArtwork && artwork.ready ? Nav.imageMenu(album.artwork) : []), hero, x, y)
+        if (album) Nav.menu(Nav.albumMenu(album), hero, x, y, onArtwork ? artwork : null, Nav.pictureName(album.title, album.artist))
     }
 
     PaneCorners {

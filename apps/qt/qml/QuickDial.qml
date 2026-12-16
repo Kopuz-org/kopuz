@@ -105,7 +105,7 @@ ColumnLayout {
                         else if (modelData.kind === "catalog")
                             entries = Nav.catalogMenu(modelData.item)
                         if (entries.length > 0)
-                            Nav.menu(entries, tile, x, y)
+                            Nav.menu(entries, tile, x, y, art, tile.modelData.title)
                     }
 
                     Cover {

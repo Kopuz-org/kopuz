@@ -209,6 +209,7 @@ PaneSurface {
                         anchors.rightMargin: anchors.leftMargin
                         spacing: Theme.material ? Theme.spacing.normal : Theme.spacing.smaller
                         Cover {
+                            id: art
                             visible: !!row.art
                             Layout.alignment: Qt.AlignHCenter
                             Layout.preferredHeight: Theme.spacing.extraLarge
@@ -265,7 +266,7 @@ PaneSurface {
                         }
                         onClicked: mouse => {
                             if (mouse.button === Qt.RightButton)
-                                Nav.menu(Store.rowMenu(row.modelData), cell, mouse.x, mouse.y)
+                                Nav.menu(Store.rowMenu(row.modelData), cell, mouse.x, mouse.y, art, row.title)
                         }
                         onActivated: panel.openRow(row.modelData)
                         Tooltip { shown: (panel.collapsed || !Theme.material) && hover.containsMouse; text: row.title + " · " + row.detail }

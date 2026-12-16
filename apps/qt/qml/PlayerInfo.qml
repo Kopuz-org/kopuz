@@ -29,7 +29,7 @@ RowLayout {
         onFinished: info.leaving = null
     }
     function menu(item, x, y) {
-        if (song) Nav.menu(Nav.trackMenu(song).concat(Nav.imageMenu(song.artwork)), item, x, y)
+        if (song) Nav.menu(Nav.trackMenu(song), item, x, y, item === expand ? artwork : null, Nav.pictureName(song.title, song.artist))
     }
     spacing: Theme.spacing.normal * factor
 
@@ -42,6 +42,7 @@ RowLayout {
             artwork: info.leaving?.artwork || null
         }
         Cover {
+            id: artwork
             anchors.fill: parent
             opacity: info.reveal
             artwork: info.song?.artwork || null

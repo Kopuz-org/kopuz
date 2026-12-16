@@ -37,7 +37,7 @@ Item {
             onActivated: row.pane.play(row.position)
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton)
-                    Nav.menu(row.pane.options(row.position), row, mouse.x, mouse.y)
+                    Nav.menu(row.pane.options(row.position), surface, mouse.x, mouse.y, art, Nav.pictureName(row.track.title, row.track.artist))
             }
         }
         RowLayout {
@@ -66,6 +66,7 @@ Item {
                 }
             }
             Cover {
+                id: art
                 visible: Store.config.showRowImages !== false
                 Layout.preferredWidth: row.height - Theme.spacing.larger
                 Layout.preferredHeight: Layout.preferredWidth
