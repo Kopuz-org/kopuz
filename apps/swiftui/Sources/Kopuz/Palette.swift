@@ -239,7 +239,7 @@ struct PaletteView: View {
                 footer(showActions: selected(items)?.target != nil)
             }
             .frame(width: 640)
-            .glassPanel(radius: 22, tint: (colors["bg"] ?? Color(nsColor: .windowBackgroundColor)).opacity(0.52))
+            .glassPanel(radius: 22, tint: (colors["bg"] ?? Color(nsColor: .windowBackgroundColor)).opacity(0.78))
             .padding(.top, 32)
         }
         .task(id: "\(Strings.selected):\(retry):\(query)") { await search() }
