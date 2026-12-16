@@ -855,7 +855,6 @@ private struct StatusBanners: View {
         .font(.callout)
         .controlSize(.small)
         .frame(maxWidth: .infinity)
-        .background(.bar)
     }
 
     @ViewBuilder private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {

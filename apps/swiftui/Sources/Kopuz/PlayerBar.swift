@@ -728,6 +728,7 @@ extension View {
 private struct PageToolbar: ViewModifier {
     @State private var scrolled = false
     @State private var tableScrolled = false
+    @Environment(\.themeColors) private var colors
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -747,6 +748,7 @@ private struct PageToolbar: ViewModifier {
                 // AppKit recomputes the window's drag region on every frame of a table scroll,
                 // walking each row's hosting views, which doubles the cost of the scroll. The
                 // table's pinned header already covers the rows under it, so nothing shows.
+                .toolbarBackground(colors["bg"] ?? Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
                 .toolbarBackgroundVisibility(tableScrolled ? .automatic : .hidden, for: .windowToolbar)
                 .onPreferenceChange(TableScrolled.self) { tableScrolled = $0 }
         } else {
