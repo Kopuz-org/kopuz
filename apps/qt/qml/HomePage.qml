@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 ScrollPage {
     id: homePage
+    scrollEdges.sideInset: Theme.spacing.extraLarge
     property bool editing: false
     readonly property HomeData library: HomeData {}
     property var positions: new Map()

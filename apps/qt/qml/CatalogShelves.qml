@@ -143,7 +143,7 @@ ColumnLayout {
                             height: parent.height / 2
                             width: Theme.unit
                             radius: width / 2
-                            color: modelData.accent || Theme.primary
+                            color: modelData.accent || Theme.primaryIndicator
                         }
                     }
                 }

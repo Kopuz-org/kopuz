@@ -49,6 +49,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [build-dependencies]
+qt-build-utils = "0.10"
 cxx-qt-build = { version = "0.10", features = ["link_qt_object_files"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

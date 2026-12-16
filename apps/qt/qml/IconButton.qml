@@ -116,6 +116,6 @@ Item {
         width: 4
         height: 4
         radius: 2
-        color: Theme.primary
+        color: Theme.primaryIndicator
     }
 }

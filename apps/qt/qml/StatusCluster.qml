@@ -5,6 +5,7 @@ import QtQuick.Layouts
 GridLayout {
     id: cluster
     property bool vertical: false
+    property bool compact: false
     columns: vertical ? 1 : 3
     rowSpacing: Theme.unit
     columnSpacing: Theme.unit
@@ -19,7 +20,7 @@ GridLayout {
         implicitHeight: number.implicitHeight + Theme.unit / 2
         implicitWidth: Math.max(implicitHeight, number.implicitWidth + Theme.unit)
         radius: height / 2
-        color: alert ? Theme.error : Theme.primary
+        color: alert ? Theme.errorFill : Theme.primary
         anchors.right: parent.right
         anchors.top: alert ? undefined : parent.top
         anchors.bottom: alert ? parent.bottom : undefined
@@ -34,6 +35,7 @@ GridLayout {
     }
     IconButton {
         id: jobs
+        visible: !cluster.compact
         objectName: "openActivity"
         size: Theme.toolbarButton
         icon: "sync"
@@ -42,6 +44,8 @@ GridLayout {
         Count { count: cluster.running }
     }
     IconButton {
+        visible: !cluster.compact
+        id: downloads
         objectName: "openDownloads"
         size: Theme.toolbarButton
         icon: "download"
@@ -55,12 +59,34 @@ GridLayout {
     }
     IconButton {
         id: bell
+        visible: !cluster.compact
         objectName: "openNotifications"
         size: Theme.toolbarButton
         icon: "notifications"
         tip: Api.t("notifications") + (Store.unreadNotices ? " (" + Store.unreadNotices + ")" : "")
         onClicked: Nav.menu(Nav.noticesMenu(), bell, 0, bell.height + Theme.unit)
         Count { count: Store.unreadNotices }
+    }
+    IconButton {
+        id: primaryMenu
+        visible: cluster.compact
+        objectName: "primaryMenu"
+        icon: Nav.effectivePosition === "left" ? "more" : "menu"
+        tip: Api.t("more_options")
+        size: Theme.toolbarButton
+        Count { count: Store.unreadNotices + cluster.pending + cluster.running }
+        Count { count: cluster.failed; alert: true }
+        onClicked: {
+            const entries = [
+                { label: jobs.tip, icon: jobs.icon, action: () => activity.show(primaryMenu) },
+                { label: downloads.tip, icon: downloads.icon, action: () => Nav.go("downloads") },
+                { label: bell.tip, icon: bell.icon, submenu: true, action: () => Nav.submenu(Nav.noticesMenu()) }
+            ]
+            if (!UiPrefs.values.hiddenNav.includes("stats"))
+                entries.push({ label: qsTr("Listening"), icon: "stats", action: () => Nav.go("stats") })
+            entries.push({ divider: true }, { label: Api.t("settings"), icon: "settings", action: () => Nav.go("settings") })
+            Nav.menu(entries, primaryMenu, 0, height + Theme.unit)
+        }
     }
     JobsTray { id: activity }
 }

@@ -20,7 +20,7 @@ QtObject {
         || (gnome && portal["enable-animations"] === false)
     readonly property bool persistentScrollbars: gnome && portal["overlay-scrolling"] !== undefined
         ? !portal["overlay-scrolling"] : !!hints.alwaysShowScrollbars
-    readonly property string family: gnomeFont ? gnomeFont[1] : hints.family || Qt.application.font.family
+    readonly property string family: gnomeFont ? gnomeFont[1].replace(/(?:\s+(?:(?:ultra|extra|semi|demi)?(?:bold|light|condensed|expanded)|regular|normal|medium|thin|heavy|black|italic|oblique))+$|,$/i, "") : hints.family || Qt.application.font.family
     readonly property real pixels: gnomeFont && Number(gnomeFont[2]) > 0
         ? Math.round(Number(gnomeFont[2]) * scale * (hints.dpi > 0 ? hints.dpi : 96) / 72)
         : hints.pixels > 0 ? hints.pixels : 14
@@ -57,6 +57,9 @@ QtObject {
     readonly property string buttonLayout: portal["button-layout"] || "appmenu:close"
     readonly property string doubleClick: gnome ? portal["action-double-click-titlebar"] || "toggle-maximize" : "toggle-maximize"
 
+    readonly property string rightClick: gnome ? portal["action-right-click-titlebar"] || "menu" : "menu"
+    readonly property string middleClick: gnome ? portal["action-middle-click-titlebar"] || "none" : "none"
+
     function decoration(session, hyprland) {
         const names = session.toLowerCase().split(":")
         if (hyprland || names.some(name => ["hyprland", "sway", "i3", "niri", "river", "bspwm", "awesome", "dwl",
@@ -73,5 +76,10 @@ QtObject {
         : Store.config.titlebarMode === "TITLEBAR_MODE_OFF" ? "off" : "custom"
 
     // Qt has no generic corner-radius metric. Use a desktop convention unless Hyprland supplies one.
-    readonly property int radius: frame === "off" ? -1 : frame === "custom" ? 10 : 6
+    function shadowMargin(custom, visibility, tiled, compactWindow) {
+        return custom && hints.waylandFrame && !tiled && !compactWindow && visibility === Window.Windowed ? 24 : 0
+    }
+
+    readonly property int windowRadius: gnome ? 15 : radius
+    readonly property int radius: gnome ? 12 : plasma ? 5 : -1
 }

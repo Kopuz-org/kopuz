@@ -4,7 +4,7 @@ import QtQuick.Shapes
 Item {
     id: loading
     property real size: 48
-    property color color: Theme.primary
+    property color color: Theme.primaryIndicator
 
     Accessible.role: Accessible.ProgressBar
     Accessible.name: qsTr("Loading")

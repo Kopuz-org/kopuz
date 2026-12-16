@@ -284,7 +284,7 @@ Item {
                     spacing: 12
                     Icon {
                         name: entry.modelData.section.icon
-                        color: entry.selected ? Theme.m3onSecondaryContainer : Theme.primary
+                        color: entry.selected ? Theme.m3onSecondaryContainer : Theme.primaryIndicator
                         size: 20
                     }
                     ColumnLayout {

@@ -16,7 +16,7 @@ Rectangle {
     radius: Theme.material ? height / 2 : Theme.rounding.small
     color: Theme.material ? (input.activeFocus ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh) : Theme.surfaceContainerLow
     border.width: Theme.material ? (input.activeFocus ? 2 : 0) : 1
-    border.color: Theme.material ? Theme.primary : input.activeFocus ? Theme.alpha(Theme.primary, 0.7) : Theme.outlineVariant
+    border.color: Theme.material || input.activeFocus ? Theme.primaryIndicator : Theme.outlineVariant
     Behavior on color { ColorAnimation { duration: Theme.anim.small } }
 
     RowLayout {

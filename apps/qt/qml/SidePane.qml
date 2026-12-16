@@ -76,7 +76,7 @@ PaneSlot {
             width: drag.containsMouse || drag.pressed ? 6 : 4
             height: drag.pressed ? 64 : drag.containsMouse ? 48 : 36
             radius: width / 2
-            color: drag.containsMouse || drag.pressed ? Theme.primary : Theme.outlineVariant
+            color: drag.containsMouse || drag.pressed ? Theme.primaryIndicator : Theme.outlineVariant
             Behavior on height { NumberAnimation { duration: Theme.anim.small } }
         }
     }

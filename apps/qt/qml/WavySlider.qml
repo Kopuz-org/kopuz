@@ -10,7 +10,7 @@ Item {
     readonly property real hoverFraction: area.at(area.mouseX)
     property var ranges: []
     property bool scanning: false
-    property color active: classic ? Theme.m3onSurface : Theme.primary
+    property color active: classic ? Theme.m3onSurface : Theme.primaryIndicator
     property color inactive: classic ? Theme.alpha(Theme.m3onSurface, 0.16) : Theme.secondaryContainer
     property real hit: 24
 

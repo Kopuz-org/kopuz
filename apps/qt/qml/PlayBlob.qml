@@ -4,8 +4,8 @@ import QtQuick
 Item {
     id: blob
     property real size: 56
-    property color fill: Theme.material ? Theme.primary : Theme.m3onSurface
-    property color ink: Theme.material ? Theme.m3onPrimary : Theme.surface
+    property color fill: Theme.material || Theme.system ? Theme.primary : Theme.m3onSurface
+    property color ink: Theme.material || Theme.system ? Theme.m3onPrimary : Theme.surface
     property bool disabled: false
 
     readonly property real wide: Store.playing && Theme.material ? size * 1.25 : size
@@ -22,8 +22,6 @@ Item {
         height: blob.size
         radius: blob.corner
         color: blob.fill
-        border.width: Theme.contrast(blob.fill, Theme.chrome) < 3 ? 1 : 0
-        border.color: Theme.primaryIndicator
 
         Behavior on width { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
         Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }

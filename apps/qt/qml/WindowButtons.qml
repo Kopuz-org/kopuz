@@ -2,14 +2,13 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import QtCore
 
 RowLayout {
     id: group
     required property int side
     required property var host
-    readonly property var buttons: Desktop.windowButtons(Desktop.buttonLayout, side)
-    visible: host.customTitle && Desktop.gnome && buttons.length > 0
+    readonly property var buttons: Desktop.windowButtons(Desktop.plasma ? ":minimize,maximize,close" : Desktop.buttonLayout, side)
+    visible: host.customTitle && (Desktop.gnome || Desktop.plasma) && buttons.length > 0
     Layout.leftMargin: side === 0 ? 8 : 4
     Layout.rightMargin: side === 1 ? 8 : 4
     spacing: 4
@@ -26,21 +25,15 @@ RowLayout {
             display: AbstractButton.IconOnly
             text: modelData === "close" ? qsTr("Close") : modelData === "minimize" ? qsTr("Minimize")
                 : restore ? qsTr("Restore") : qsTr("Maximize")
-            // The gtk3 platform theme can return an empty icon for a symbolic name.
-            readonly property string symbol: "window-" + (restore ? "restore" : modelData) + "-symbolic"
-            icon.source: Desktop.hints.svgIcons ? StandardPaths.locate(StandardPaths.GenericDataLocation,
-                "icons/Adwaita/symbolic/ui/" + symbol + ".svg", StandardPaths.LocateFile) : ""
+            readonly property string actionName: restore ? "restore" : modelData
+            readonly property string symbol: "window-" + actionName + (Desktop.plasma ? "" : "-symbolic")
+            readonly property bool themed: !!Desktop.hints.windowIcons?.includes(symbol)
+            readonly property bool closeHover: modelData === "close" && (hovered || down)
+            icon.name: themed ? symbol : ""
+            icon.source: themed ? "" : "../assets/adwaita/window-" + actionName + "-symbolic.png"
             icon.width: 16
             icon.height: 16
-            icon.color: Theme.m3onSurface
-            Icon {
-                objectName: "windowFallback"
-                anchors.centerIn: parent
-                visible: !control.icon.source.toString()
-                size: 16
-                name: control.modelData === "close" ? "close" : control.modelData === "minimize" ? "remove"
-                    : control.restore ? "unfold" : "open_full"
-            }
+            icon.color: closeHover ? Theme.m3onError : Theme.m3onSurface
             padding: 0
             ToolTip.text: text
             ToolTip.visible: hovered
@@ -51,7 +44,8 @@ RowLayout {
                     width: 24
                     height: width
                     radius: width / 2
-                    color: Theme.alpha(Theme.m3onSurface, control.down ? 0.21 : control.hovered ? 0.15 : 0.09)
+                    color: control.closeHover ? Theme.errorFill
+                        : Theme.alpha(Theme.m3onSurface, control.down ? 0.21 : control.hovered ? 0.15 : Desktop.plasma ? 0 : 0.09)
                     border.width: control.visualFocus ? 2 : 0
                     border.color: Theme.primaryIndicator
                 }

@@ -138,14 +138,14 @@ Row {
                     x: parent.width / 2 + grip.delta
                     height: parent.height * 0.6
                     width: Math.max(1, Theme.unit / 4)
-                    color: grip.containsMouse || grip.pressed ? Theme.primary : Theme.outlineVariant
+                    color: grip.containsMouse || grip.pressed ? Theme.primaryIndicator : Theme.outlineVariant
                 }
             }
             Rectangle {
                 visible: header.target === cell.field
                 height: parent.height
                 width: Theme.unit / 2
-                color: Theme.primary
+                color: Theme.primaryIndicator
             }
         }
     }

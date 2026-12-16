@@ -1,44 +1,52 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
+import QtQuick.Controls as Controls
+import QtQuick.Controls.Material as M3
 
-Rectangle {
-    id: button
+Item {
+    id: menuButton
     property string text
-    signal clicked
+    signal clicked()
 
-    implicitWidth: Math.min(280, Math.max(140, label.implicitWidth + 56))
-    implicitHeight: 40
-    radius: Theme.material ? Theme.rounding.small : Theme.rounding.large
-    color: area.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
-    border.width: 1
-    border.color: Theme.outlineVariant
-    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
-
-    StateLayer {
-        id: area
-        radius: button.radius
-        label: button.text
-        role: Accessible.ComboBox
-        onActivated: button.clicked()
+    implicitWidth: Math.min(280, Math.max(140, loader.item?.implicitWidth ?? 0))
+    implicitHeight: Math.max(Theme.toolbarButton, loader.item?.implicitHeight ?? 0)
+    Loader {
+        id: loader
+        anchors.fill: parent
+        sourceComponent: Theme.material ? expressive : desktop
     }
 
-    RowLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 14
+    Component {
+        id: desktop
+        Controls.Button {
+            palette.button: Theme.surfaceContainerHigh
+            palette.buttonText: Theme.m3onSurface
+            palette.highlight: Theme.primaryIndicator
+            text: menuButton.text
+            rightPadding: 32
+            onClicked: menuButton.clicked()
+            Arrow {}
+        }
+    }
+    Component {
+        id: expressive
+        M3.Button {
+            text: menuButton.text
+            rightPadding: 32
+            font.capitalization: Font.MixedCase
+            M3.Material.theme: Theme.dark ? M3.Material.Dark : M3.Material.Light
+            M3.Material.background: Theme.surfaceContainerHigh
+            M3.Material.foreground: Theme.m3onSurface
+            onClicked: menuButton.clicked()
+            Arrow {}
+        }
+    }
+    component Arrow: Icon {
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right
         anchors.rightMargin: 8
-        spacing: 6
-        AppText {
-            id: label
-            Layout.fillWidth: true
-            text: button.text
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.normal
-            elide: Text.ElideRight
-        }
-        Icon {
-            name: "expand_more"
-            size: 20
-            color: Theme.m3onSurfaceVariant
-        }
+        name: "expand_more"
+        size: 18
+        color: Theme.m3onSurfaceVariant
     }
 }

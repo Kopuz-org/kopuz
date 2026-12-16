@@ -165,7 +165,7 @@ Dialog {
             anchors.fill: parent
             layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
             ShapePath {
-                strokeColor: drop.containsDrag ? Theme.primary : Theme.outline
+                strokeColor: drop.containsDrag ? Theme.primaryIndicator : Theme.outline
                 strokeStyle: ShapePath.DashLine
                 strokeWidth: Theme.unit / 3
                 dashPattern: [3, 3]
@@ -246,7 +246,7 @@ Dialog {
             Icon {
                 name: row.reason ? "error" : row.status === "done" ? "check" : "note"
                 size: Theme.spacing.large
-                color: row.reason ? Theme.error : row.status === "done" ? Theme.primary : Theme.m3onSurfaceVariant
+                color: row.reason ? Theme.error : row.status === "done" ? Theme.primaryIndicator : Theme.m3onSurfaceVariant
             }
             ColumnLayout {
                 Layout.fillWidth: true

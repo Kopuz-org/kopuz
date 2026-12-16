@@ -5,6 +5,10 @@ Item {
     anchors.fill: parent
     function windowMenu(x, y) {
         const host = grip.Window.window
+        if (Desktop.hints.waylandFrame) {
+            host.windowMenuRequested()
+            return
+        }
         Nav.menu([
             { label: qsTr("Minimize"), action: () => host.showMinimized() },
             { label: host.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize"),
@@ -14,21 +18,22 @@ Item {
         ], grip, x, y)
     }
 
-    TapHandler {
-        onDoubleTapped: point => {
-            const host = grip.Window.window
-            switch (Desktop.doubleClick) {
-            case "none": break
-            case "minimize": host.showMinimized(); break
-            case "lower": host.lower(); break
-            case "menu": grip.windowMenu(point.position.x, point.position.y); break
-            default: host.toggleMaximized()
-            }
+    function act(action, point) {
+        const host = grip.Window.window
+        switch (action) {
+        case "toggle-maximize": host.toggleMaximized(); break
+        case "minimize": host.showMinimized(); break
+        case "lower": if (!host.wayland) host.lower(); break
+        case "menu": grip.windowMenu(point.position.x, point.position.y); break
         }
     }
     TapHandler {
-        acceptedButtons: Qt.RightButton
-        onTapped: point => grip.windowMenu(point.position.x, point.position.y)
+        onDoubleTapped: point => grip.act(Desktop.doubleClick, point)
+    }
+    TapHandler {
+        acceptedButtons: Qt.RightButton | Qt.MiddleButton
+        onPressedChanged: if (pressed)
+            grip.act(point.pressedButtons & Qt.MiddleButton ? Desktop.middleClick : Desktop.rightClick, point)
     }
     DragHandler {
         target: null

@@ -11,8 +11,8 @@ Item {
     readonly property bool liked: tracks.length > 0 && tracks.every(track => Store.isFavorite(track.key))
     readonly property bool compact: width < Theme.font.normal * 34
     readonly property color ink: Theme.readable(Theme.m3onSurface, Theme.scrim, 18)
-    readonly property color playFill: Theme.material ? Theme.readable(Theme.primary, Theme.scrim, 3) : ink
-    readonly property color playInk: Theme.readable(Theme.material ? Theme.m3onPrimary : Theme.scrim, playFill)
+    readonly property color playFill: Theme.material || Theme.system ? Theme.readable(Theme.primary, Theme.scrim, 3) : ink
+    readonly property color playInk: Theme.readable(Theme.material || Theme.system ? Theme.m3onPrimary : Theme.scrim, playFill)
     implicitHeight: grip.pressed ? grip.preview : UiPrefs.values.homeHeroHeight
     Layout.fillWidth: true
     Layout.leftMargin: Theme.spacing.extraLarge
@@ -160,7 +160,7 @@ Item {
             width: Theme.spacing.extraLarge * 2
             height: Theme.unit
             radius: height / 2
-            color: grip.pressed ? Theme.primary : hero.ink
+            color: grip.pressed ? Theme.primaryIndicator : hero.ink
         }
     }
 }

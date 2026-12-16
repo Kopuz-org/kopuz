@@ -3,12 +3,11 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 Rectangle {
-    property ScrollEdges contentEdges: null
-    color: contentEdges ? contentEdges.headerTone : Theme.surface
-    Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
     id: bar
+    color: Theme.surface
     property bool dragWindow: false
-    implicitHeight: 64
+    readonly property bool integrated: Desktop.gnome && Desktop.titlebar === "custom"
+    implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : 64
 
     WindowDrag { visible: bar.dragWindow }
 
@@ -38,7 +37,7 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         PanelToggle {}
-        StatusCluster {}
+        StatusCluster { compact: bar.integrated }
         OfflineChip { compact: bar.width < 1060 }
         SourceButton {
             visible: Store.config.showSourceToggle !== false
@@ -46,6 +45,7 @@ Rectangle {
             railOnly: bar.width < 900
         }
         IconButton {
+            visible: !bar.integrated
             icon: "settings"
             tip: Commands.tip("app.settings", Api.t("settings"))
             onClicked: Nav.go("settings")

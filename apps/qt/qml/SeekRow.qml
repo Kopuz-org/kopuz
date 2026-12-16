@@ -55,7 +55,7 @@ RowLayout {
         label: Api.t("seek_position")
         hit: row.hit
         value: playhead.fraction
-        active: Theme.primary
+        active: Theme.primaryIndicator
         wavy: Store.playing
         disabled: !Store.canSeek
         scanning: Store.opening

@@ -44,7 +44,7 @@ Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
                 spacing: Theme.spacing.normal
-                Icon { name: modelData.icon; size: Theme.font.large; color: Theme.primary }
+                Icon { name: modelData.icon; size: Theme.font.large; color: Theme.primaryIndicator }
                 AppText {
                     Layout.fillWidth: true
                     color: Theme.m3onSurface

@@ -11,11 +11,14 @@ ApplicationWindow {
     property var desktopHints: ({})
     Binding { target: Desktop; property: "hints"; value: window.desktopHints }
     readonly property bool wayland: Qt.platform.pluginName.startsWith("wayland")
+    signal windowMenuRequested()
+    readonly property string iconTheme: Desktop.portal["icon-theme"] || ""
+    property bool tiled: false
     readonly property bool transparentFrame: Desktop.gnome && wayland && Desktop.titlebar === "custom"
-    readonly property int shadowMargin: transparentFrame && !compactWindow.active && visibility === Window.Windowed ? 24 : 0
+    readonly property int shadowMargin: Desktop.shadowMargin(transparentFrame, visibility, tiled, compactWindow.active)
     readonly property int inputInset: Math.max(0, shadowMargin - 6)
-    width: 1280 + 2 * shadowMargin
-    height: 820 + 2 * shadowMargin
+    width: 1280
+    height: 820
     minimumWidth: compactWindow.active ? compactWindow.item?.implicitWidth ?? 380 : 760 + 2 * shadowMargin
     minimumHeight: compactWindow.active ? compactWindow.item?.implicitHeight ?? 148 : 560 + 2 * shadowMargin
     visible: true
@@ -54,16 +57,20 @@ ApplicationWindow {
     flags: Qt.Window | (Desktop.titlebar !== "system" ? Qt.FramelessWindowHint : 0)
     font.family: Theme.interfaceFont
 
-    // Qt 6.8 leaves KWin's server frame attached when only the window flags change.
+    // A mapped Wayland surface can retain its previous decoration after a flags change.
+    property bool remapPending: false
     Connections {
         target: Desktop
         function onTitlebarChanged() {
-            if (window.wayland && Desktop.plasma && window.visible)
+            if (window.wayland && (Desktop.plasma || Desktop.gnome) && window.visible) {
+                window.remapPending = true
                 Qt.callLater(window.remapFrame)
+            }
         }
     }
     function remapFrame() {
-        if (visibility === Window.Windowed || visibility === Window.Maximized) {
+        if (remapPending && (visibility === Window.Windowed || visibility === Window.Maximized)) {
+            remapPending = false
             const maximized = visibility === Window.Maximized
             hide()
             if (maximized)
@@ -271,11 +278,13 @@ ApplicationWindow {
         enabled: Store.connected && !window.setupOpen && !window.popupOpen && !commandPalette.opened
         onActivated: window.toggleLibrary()
     }
+    readonly property bool hasLibraryRows: (UiPrefs.values.pins && Store.pins.length > 0)
+        || (UiPrefs.values.playlists && Store.panelEntries.length > 0)
     readonly property bool libraryVisible: librarySlot.open || libraryPopup.visible
     function toggleLibrary() {
         if (libraryPopup.visible)
             libraryPopup.close()
-        else if (!contentArea.fitsLibrary)
+        else if (!hasLibraryRows || !contentArea.fitsLibrary)
             libraryPopup.open()
         else
             UiPrefs.set("panel", !UiPrefs.values.panel)
@@ -332,7 +341,7 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: scene
         visible: window.shadowMargin > 0
-        radius: Desktop.radius
+        radius: Desktop.windowRadius
         color: Theme.shadow
         layer.enabled: visible
         layer.effect: MultiEffect {
@@ -363,12 +372,22 @@ ApplicationWindow {
     RoundedMask {
         id: windowMask
         parent: scene
-        radius: Desktop.radius
+        radius: Desktop.windowRadius
         layer.enabled: window.shadowMargin > 0
     }
 
+    Rectangle {
+        anchors.fill: scene
+        visible: window.shadowMargin > 0
+        z: 49
+        radius: Desktop.windowRadius
+        color: "transparent"
+        border.width: 1
+        border.color: Theme.alpha(Theme.m3onSurface, 0.15)
+    }
+
     Repeater {
-        model: !compactWindow.active && window.framelessDrag && window.visibility === Window.Windowed
+        model: !window.tiled && !compactWindow.active && window.framelessDrag && window.visibility === Window.Windowed
             ? [Qt.LeftEdge, Qt.TopEdge, Qt.RightEdge, Qt.BottomEdge, Qt.LeftEdge | Qt.TopEdge,
                Qt.RightEdge | Qt.TopEdge, Qt.LeftEdge | Qt.BottomEdge, Qt.RightEdge | Qt.BottomEdge] : []
         delegate: MouseArea {
@@ -389,8 +408,19 @@ ApplicationWindow {
         }
     }
 
+    Rectangle {
+        id: headerBackground
+        parent: scene
+        visible: toolbar.visible && Nav.hasBar
+        width: scene.width
+        height: toolbar.height * window.uiScale
+        color: Theme.material ? stack.currentItem?.scrollEdges?.headerTone ?? Theme.surface : Theme.surface
+        Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
+    }
+
     GridLayout {
         id: frame
+        z: 1
         enabled: Store.connected && !window.setupOpen
         parent: scene
         width: parent.width / window.uiScale
@@ -402,6 +432,7 @@ ApplicationWindow {
         columns: 1
 
         RowLayout {
+            id: toolbar
             z: 1
             Layout.fillWidth: true
             Layout.row: 0
@@ -412,6 +443,7 @@ ApplicationWindow {
             WindowButtons { id: leftButtons; side: 0; host: window }
             TopBar {
                 objectName: "kopuzToolbar"
+                color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: Nav.hasBar && (!Theme.material || Nav.position === "top")
@@ -421,7 +453,7 @@ ApplicationWindow {
             }
             MaterialTopBar {
                 objectName: "materialToolbar"
-                contentEdges: stack.currentItem?.scrollEdges ?? null
+                color: headerBackground.color
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: Theme.material && Nav.position === "left" && Nav.hasBar
@@ -452,7 +484,7 @@ ApplicationWindow {
             WindowButtons { id: rightButtons; side: 1; host: window }
             RowLayout {
                 id: controls
-                visible: window.customTitle && !Desktop.gnome
+                visible: window.customTitle && !Desktop.gnome && !Desktop.plasma
                 Layout.rightMargin: 8
                 spacing: 4
                 IconButton { icon: "remove"; size: 32; tip: qsTr("Minimize"); onClicked: window.showMinimized() }
@@ -492,7 +524,7 @@ ApplicationWindow {
             readonly property real dockSize: !Nav.pane ? 0 : Nav.pane === "lyrics" ? UiPrefs.values.lyricsWidth : UiPrefs.values.queueWidth
             readonly property real room: frame.width - (dockSize ? dockSize + Theme.paneGap : 0) - Theme.minimumPageWidth - inset * 2
             readonly property bool fitsLibrary: playlists.desired + (merged ? 0 : Theme.paneGap + (rail.visible ? rail.implicitWidth : 0)) <= room
-            onFitsLibraryChanged: if (fitsLibrary && libraryPopup.visible) libraryPopup.close()
+            onFitsLibraryChanged: if (fitsLibrary && window.hasLibraryRows && libraryPopup.visible) libraryPopup.close()
             readonly property real navWidth: librarySlot.visible && merged ? playlists.desired
                 : Theme.material ? rail.implicitWidth : sidebar.implicitWidth
             rowSpacing: 0
@@ -521,7 +553,8 @@ ApplicationWindow {
             }
             PaneSlot {
                 id: librarySlot
-                open: UiPrefs.values.panel && (UiPrefs.values.pins || UiPrefs.values.playlists)
+                onOpenChanged: if (open && libraryPopup.visible) libraryPopup.close()
+                open: UiPrefs.values.panel && window.hasLibraryRows
                     && (playlists.resizing || contentArea.fitsLibrary)
                 resizing: playlists.resizing || contentArea.merged
                 span: playlists.desired + (contentArea.merged ? 0 : Theme.paneGap)
@@ -773,8 +806,8 @@ ApplicationWindow {
         const screenWidth = Screen.desktopAvailableWidth || 1920
         const screenHeight = Screen.desktopAvailableHeight || 1080
         if (saved.width > 0 && saved.height > 0) {
-            width = Math.max(minimumWidth, Math.min(saved.width, screenWidth))
-            height = Math.max(minimumHeight, Math.min(saved.height, screenHeight))
+            width = Math.max(minimumWidth, Math.min(saved.width, screenWidth) + 2 * shadowMargin)
+            height = Math.max(minimumHeight, Math.min(saved.height, screenHeight) + 2 * shadowMargin)
         }
         if (saved.x !== undefined && saved.y !== undefined && saved.x < screenWidth - 80 && saved.y < screenHeight - 80) {
             x = Math.max(0, saved.x)
@@ -784,10 +817,10 @@ ApplicationWindow {
             showMaximized()
     }
     function noteGeometry() {
-        if (!geometryRestored || compactWindow.saved)
+        if (!geometryRestored || compactWindow.saved || tiled)
             return
         if (visibility === Window.Windowed)
-            normalGeometry = { x: x, y: y, width: width, height: height }
+            normalGeometry = { x: x, y: y, width: width - 2 * shadowMargin, height: height - 2 * shadowMargin }
         if (visibility === Window.Windowed || visibility === Window.Maximized)
             geometrySave.restart()
     }
@@ -795,7 +828,11 @@ ApplicationWindow {
     onHeightChanged: noteGeometry()
     onXChanged: noteGeometry()
     onYChanged: noteGeometry()
-    onVisibilityChanged: noteGeometry()
+    onVisibilityChanged: {
+        if (remapPending)
+            Qt.callLater(window.remapFrame)
+        noteGeometry()
+    }
     Timer {
         id: geometrySave
         interval: 800

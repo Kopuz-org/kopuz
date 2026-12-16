@@ -42,6 +42,12 @@ The app is its own Cargo workspace, outside the root one, like `apps/kopuz`. It 
 newer with Qt Quick, Qt Quick Controls and Qt Widgets, plus Qt Multimedia at run time for music
 videos; cxx-qt finds Qt through `qmake6` on `PATH`, or `QMAKE`.
 
+On Linux, build with the matching Qt Gui and Wayland Client private headers
+and Wayland development headers for GNOME's window shadow, tiling states
+and compositor window menu. On Debian 13 these come from
+`qt6-base-private-dev`, `qt6-wayland-private-dev` and `libwayland-dev`.
+Without them the integrated header uses a square frame without a shadow.
+
 ```sh
 QMAKE=$(command -v qmake6) cargo run
 ```
@@ -120,7 +126,8 @@ and GNOME settings, and watches kdeglobals for Plasma accent changes.
 
 Select Live theme and choose a file, or let Kopuz look for
 `~/.config/kopuz/matugen.json` then `~/.cache/wal/colors.json` on Linux.
-A sandbox needs read access to the chosen directory. Use a pywal file directly,
+A sandbox needs read access to the chosen directory and, for symlinks,
+the target directory. Use a pywal file directly,
 or run `matugen image wallpaper.png --json hex > ~/.config/kopuz/matugen.json`.
 Material uses the dump's light or dark roles according to Appearance. Kopuz maps
 those roles to its theme colors. Both also accept flat templates, for example

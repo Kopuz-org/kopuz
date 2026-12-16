@@ -18,7 +18,7 @@ Item {
         size: Theme.toolbarButton
         icon: "wifi_off"
         tip: Api.t("offline_mode")
-        iconColor: Theme.primary
+        iconColor: Theme.primaryIndicator
         onClicked: control.show()
     }
     Chip {

@@ -114,7 +114,7 @@ ColumnLayout {
                 visible: column.multiDisc && (!entry.index || (column.tracks[entry.index - 1]?.discNumber || 1) !== (entry.modelData.discNumber || 1))
                 Layout.topMargin: Theme.spacing.large
                 Layout.bottomMargin: Theme.spacing.small
-                Icon { name: "album"; color: Theme.primary }
+                Icon { name: "album"; color: Theme.primaryIndicator }
                 AppText {
                     color: Theme.m3onSurface
                     text: Api.t("disc_heading", { number: entry.modelData.discNumber || 1 })

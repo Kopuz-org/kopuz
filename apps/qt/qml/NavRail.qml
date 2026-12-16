@@ -20,8 +20,8 @@ Rectangle {
         id: railLayout
         anchors.fill: parent
         anchors.leftMargin: rail.expanded ? 12 : 6
-        anchors.rightMargin: 2
-        anchors.topMargin: Store.materialTopBar ? 10 : 12
+        anchors.rightMargin: rail.expanded ? 12 : 6
+        anchors.topMargin: Nav.hasBar ? 10 : 12
         anchors.bottomMargin: 12
         spacing: 2
 
@@ -29,21 +29,24 @@ Rectangle {
             objectName: "toggleRail"
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? 8 : 0
-            icon: Store.materialTopBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
+            icon: Nav.hasBar ? (rail.expanded ? "back" : "chevron_right") : "menu"
             tip: rail.expanded ? qsTr("Collapse navigation") : qsTr("Expand navigation")
             size: 44
             onClicked: UiPrefs.set("railExpanded", !rail.expanded)
         }
 
         SearchTrigger {
-            visible: !Store.materialTopBar
+            visible: !Nav.hasBar
             Layout.fillWidth: rail.expanded
             Layout.preferredWidth: rail.expanded ? implicitWidth : implicitHeight
             Layout.alignment: Qt.AlignHCenter
         }
         Flickable {
             id: scroller
-            Controls.ScrollBar.vertical: ThemedScrollBar { surface: rail.color }
+            Controls.ScrollBar.vertical: ThemedScrollBar {
+                id: indicator
+                surface: rail.color
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.topMargin: 0
@@ -56,7 +59,7 @@ Rectangle {
 
             Column {
                 id: more
-                width: parent.width
+                width: scroller.width - (indicator.visible ? Theme.spacing.normal : 0)
                 spacing: 2
 
                 RovingStrip {
@@ -89,23 +92,23 @@ Rectangle {
                 }
 
                 HistoryControls {
-                    visible: !Store.materialTopBar
+                    visible: !Nav.hasBar
                     vertical: !rail.expanded
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
                 StatusCluster {
-                    visible: !Store.materialTopBar
+                    visible: !Nav.hasBar
                     vertical: !rail.expanded
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
                 OfflineChip {
-                    visible: Store.offline && !Store.materialTopBar
+                    visible: Store.offline && !Nav.hasBar
                     compact: !rail.expanded
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
                 SourceButton {
                     objectName: "railSource"
-                    visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
+                    visible: !Nav.hasBar && Store.config.showSourceToggle !== false
                     railOnly: !rail.expanded
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: rail.expanded ? more.width : implicitWidth
@@ -143,13 +146,13 @@ Rectangle {
         }
 
         PanelToggle {
-            visible: !Store.materialTopBar && available
+            visible: !Nav.hasBar && available
             Layout.alignment: rail.expanded ? Qt.AlignLeft : Qt.AlignHCenter
             Layout.leftMargin: rail.expanded ? Theme.unit : 0
         }
 
         DrawerItem {
-            visible: !Store.materialTopBar
+            visible: !Nav.hasBar
             Layout.fillWidth: true
             icon: "settings"
             label: Api.t("settings")

@@ -5,6 +5,7 @@ ScrollPage {
     id: pane
     default property alias cards: column.data
     gap: 0
+    scrollEdges.sideInset: Math.max(0, (width - column.width) / 2)
     readonly property bool searching: !!parent?.filtering
 
     function matches(query, section) {

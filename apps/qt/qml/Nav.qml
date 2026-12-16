@@ -75,7 +75,7 @@ QtObject {
     property bool nowPlaying: false
     property string position: Theme.material ? "left" : "top"
     readonly property string effectivePosition: Theme.sectioned ? "left" : position
-    readonly property bool hasBar: effectivePosition === "top" || Store.materialTopBar
+    readonly property bool hasBar: effectivePosition === "top" || Store.materialTopBar || (Desktop.gnome && Desktop.titlebar === "custom")
     readonly property bool railVisible: effectivePosition === "left" && (!hasBar || !sidebarHidden)
     property bool sidebarHidden: false
     readonly property var destinations: UiPrefs.ordered([

@@ -5,7 +5,8 @@ import QtQuick.Layouts
 Rectangle {
     id: bar
     property bool dragWindow: false
-    implicitHeight: Theme.toolbarButton + Theme.spacing.larger
+    readonly property bool integrated: Desktop.gnome && Desktop.titlebar === "custom"
+    implicitHeight: integrated ? Math.max(47, Theme.font.larger + 24) : Theme.toolbarButton + Theme.spacing.larger
     color: Theme.surface
 
     WindowDrag { visible: bar.dragWindow }
@@ -22,7 +23,7 @@ Rectangle {
         .filter(page => !(page.label && page.label.value === "home"))
 
     Rectangle {
-        visible: !(Desktop.gnome && bar.dragWindow)
+        visible: !Theme.material && !(Desktop.gnome && bar.dragWindow)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.rightMargin: bar.parent ? bar.width - bar.parent.width : 0
@@ -87,7 +88,7 @@ Rectangle {
         Item { Layout.fillWidth: true; Layout.minimumWidth: 12 }
 
         IconButton {
-            visible: !bar.sidebar && !UiPrefs.values.hiddenNav.includes("stats")
+            visible: !bar.integrated && !bar.sidebar && !UiPrefs.values.hiddenNav.includes("stats")
             icon: "stats"
             size: 32
             toggle: true
@@ -96,7 +97,7 @@ Rectangle {
             onClicked: Nav.go("stats")
         }
         PanelToggle {}
-        StatusCluster {}
+        StatusCluster { compact: bar.integrated }
         OfflineChip { compact: bar.width < 1160 }
         SourceButton {
             visible: Store.config.showSourceToggle !== false
@@ -105,6 +106,7 @@ Rectangle {
             Layout.leftMargin: 4
         }
         IconButton {
+            visible: !bar.integrated
             icon: "settings"
             size: 32
             toggle: true
@@ -130,7 +132,7 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             radius: Theme.material ? height / 2 : Theme.rounding.small
-            color: tab.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
+            color: tab.selected ? (Theme.material || Theme.system ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
             StateLayer {
                 id: tabArea
                 radius: parent.radius
@@ -151,7 +153,7 @@ Rectangle {
             width: parent.width - 20
             height: 2
             radius: 1
-            color: Theme.m3onSurface
+            color: Theme.system ? Theme.primaryIndicator : Theme.m3onSurface
         }
         RowLayout {
             id: row

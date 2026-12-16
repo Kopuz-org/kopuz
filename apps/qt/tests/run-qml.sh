@@ -15,6 +15,7 @@ awk '
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/Kopuz"
+cp -R assets "$work/"
 cp qml/*.qml tests/Daemon.qml tests/Hyprland.qml "$work/Kopuz/"
 {
     echo 'module Kopuz'

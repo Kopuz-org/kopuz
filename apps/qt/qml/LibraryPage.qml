@@ -247,7 +247,7 @@ Item {
             Layout.fillWidth: true
             Layout.rightMargin: Theme.spacing.extraLarge
             Loading { visible: !!page.syncing; size: Theme.font.large }
-            Icon { visible: !page.syncing && page.total > 0; name: "check"; size: Theme.font.large; color: Theme.primary }
+            Icon { visible: !page.syncing && page.total > 0; name: "check"; size: Theme.font.large; color: Theme.primaryIndicator }
             AppText {
                 Layout.fillWidth: true
                 color: Theme.m3onSurfaceVariant

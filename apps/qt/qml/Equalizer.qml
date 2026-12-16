@@ -2,7 +2,7 @@ import QtQuick
 
 Row {
     id: bars
-    property color color: Theme.primary
+    property color color: Theme.primaryIndicator
     spacing: 2
     height: 14
 

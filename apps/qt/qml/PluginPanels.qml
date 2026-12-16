@@ -79,7 +79,7 @@ ColumnLayout {
 
                 RowLayout {
                     spacing: 8
-                    Icon { name: "extension"; size: 18; color: Theme.primary }
+                    Icon { name: "extension"; size: 18; color: Theme.primaryIndicator }
                     AppText {
                         text: card.modelData.panel.title
                         color: Theme.primaryText

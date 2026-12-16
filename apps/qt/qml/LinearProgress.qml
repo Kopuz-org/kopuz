@@ -13,7 +13,7 @@ Item {
         width: Math.max(0, Math.min(1, bar.value)) * (bar.width - 4)
         height: parent.height
         radius: height / 2
-        color: Theme.primary
+        color: Theme.primaryIndicator
         Behavior on width { NumberAnimation { duration: Theme.anim.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.standard } }
     }
     Rectangle {
@@ -36,7 +36,7 @@ Item {
             width: parent.width * 0.3
             height: parent.height
             radius: height / 2
-            color: Theme.primary
+            color: Theme.primaryIndicator
             property real offset: 0
             x: Theme.spatial ? offset : (bar.width - width) / 2
             NumberAnimation on offset {

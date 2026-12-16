@@ -6,11 +6,14 @@
 #include <QtCore/QSettings>
 #include <QtCore/QStandardPaths>
 #include <QtCore/QTimer>
-#include <QtGui/QImageReader>
 #include <QtGui/QScreen>
 #include <QtGui/QWindow>
 #include <QtQml/QQmlProperty>
 #include <QtQuick/QQuickWindow>
+#if defined(KOPUZ_WAYLAND) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0) && __has_include(<wayland-client.h>)
+#include <QtWaylandClient/private/qwaylandwindow_p.h>
+#define KOPUZ_WAYLAND_FRAME
+#endif
 #endif
 #include <QtCore/QBuffer>
 #include <QtCore/QMimeData>
@@ -40,23 +43,57 @@ public:
     {
         root->installEventFilter(this);
 #ifdef Q_OS_LINUX
+#ifdef KOPUZ_WAYLAND_FRAME
+        auto *window = qobject_cast<QWindow *>(root);
+        if (window && waylandWindow(window)) {
+            auto *menu = new QTimer(window);
+            menu->setSingleShot(true);
+            connect(window, SIGNAL(windowMenuRequested()), menu, SLOT(start()));
+            connect(menu, &QTimer::timeout, window, [window] {
+                auto *platform = waylandWindow(window);
+                if (platform && platform->shellSurface()) {
+                    if (auto *seat = platform->display()->lastInputDevice())
+                        platform->shellSurface()->showWindowMenu(seat);
+                }
+            });
+            if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
+                // Apply the margin after Qt finishes the xdg configure, outside its resize handler.
+                auto *update = new QTimer(window);
+                update->setSingleShot(true);
+                auto resize = [this, window] {
+                    auto *platform = waylandWindow(window);
+                    if (!platform)
+                        return;
+                    const int margin = window->property("shadowMargin").toInt();
+                    if (margin != appliedMargin) {
+                        appliedMargin = margin;
+                        platform->setCustomMargins(QMargins(margin, margin, margin, margin));
+                    }
+                    const int inset = window->property("inputInset").toInt();
+                    const QRect area(QPoint(), window->size());
+                    window->setMask(inset ? QRegion(area.adjusted(inset, inset, -inset, -inset)) : QRegion());
+                };
+                connect(update, &QTimer::timeout, window, resize);
+                QQmlProperty(window, "shadowMargin").connectNotifySignal(update, SLOT(start()));
+                connect(window, &QWindow::widthChanged, update, [update] { update->start(); });
+                connect(window, &QWindow::heightChanged, update, [update] { update->start(); });
+                resize();
+            }
+        }
+#endif
         if (session.split(':').contains("GNOME", Qt::CaseInsensitive)) {
-            auto *window = qobject_cast<QWindow *>(root);
-            if (!window)
-                return;
-            // On Wayland a window mask sets the input region independently of painted pixels.
-            auto *update = new QTimer(window);
-            update->setSingleShot(true);
-            auto resize = [window] {
-                const int inset = window->property("inputInset").toInt();
-                const QRect area(QPoint(), window->size());
-                window->setMask(inset ? QRegion(area.adjusted(inset, inset, -inset, -inset)) : QRegion());
-            };
-            connect(update, &QTimer::timeout, window, resize);
-            QQmlProperty(window, "inputInset").connectNotifySignal(update, SLOT(start()));
-            connect(window, &QWindow::widthChanged, window, resize);
-            connect(window, &QWindow::heightChanged, window, resize);
-            resize();
+            auto *refresh = new QTimer(root);
+            refresh->setSingleShot(true);
+            connect(refresh, &QTimer::timeout, root, [this, root] {
+                const auto theme = root->property("iconTheme").toString();
+                if (theme != QIcon::themeName()) {
+                    QIcon::setThemeName(theme);
+                    root->setProperty("desktopHints", values());
+                }
+            });
+            QQmlProperty(root, "iconTheme").connectNotifySignal(refresh, SLOT(start()));
+            if (!root->property("iconTheme").toString().isEmpty())
+                refresh->start();
         }
         if (!session.split(':').contains("KDE", Qt::CaseInsensitive))
             return;
@@ -120,8 +157,11 @@ public:
                                          && !style->styleHint(QStyle::SH_ScrollBar_Transient)},
             {"animations", style->styleHint(QStyle::SH_Widget_Animation_Duration) != 0},
 #ifdef Q_OS_LINUX
+#ifdef KOPUZ_WAYLAND_FRAME
+            {"waylandFrame", QApplication::platformName().startsWith("wayland")},
+#endif
             {"kdeAccent", kdeAccent},
-            {"svgIcons", svgIcons},
+            {"windowIcons", windowIcons()},
             {"dpi", QApplication::primaryScreen()->logicalDotsPerInch()},
 #endif
             {"session", session}
@@ -131,6 +171,20 @@ public:
     bool eventFilter(QObject *window, QEvent *event) override
     {
         switch (event->type()) {
+#ifdef KOPUZ_WAYLAND_FRAME
+        case QEvent::Expose:
+        case QEvent::Resize:
+        case QEvent::UpdateRequest:
+        case QEvent::WindowStateChange:
+            if (auto *platform = waylandWindow(static_cast<QWindow *>(window))) {
+                const bool tiled = !!platform->toplevelWindowTilingStates();
+                if (tiled != isTiled) {
+                    isTiled = tiled;
+                    window->setProperty("tiled", tiled);
+                }
+            }
+            break;
+#endif
         case QEvent::ApplicationFontChange:
         case QEvent::ApplicationPaletteChange:
         case QEvent::ThemeChange:
@@ -146,8 +200,30 @@ public:
 private:
     const QString session = qEnvironmentVariable("XDG_CURRENT_DESKTOP", qEnvironmentVariable("XDG_SESSION_DESKTOP"));
 #ifdef Q_OS_LINUX
-    const bool svgIcons = session.split(':').contains("GNOME", Qt::CaseInsensitive)
-        && QImageReader::supportedImageFormats().contains("svg");
+#ifdef KOPUZ_WAYLAND_FRAME
+    int appliedMargin = 0;
+    bool isTiled = false;
+    static QtWaylandClient::QWaylandWindow *waylandWindow(QWindow *window)
+    {
+        auto *native = window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
+        return qobject_cast<QtWaylandClient::QWaylandWindow *>(native);
+    }
+#endif
+    QStringList windowIcons() const
+    {
+        const auto desktops = session.split(':');
+        const bool gnome = desktops.contains("GNOME", Qt::CaseInsensitive);
+        QStringList names;
+        if (!gnome && !desktops.contains("KDE", Qt::CaseInsensitive))
+            return names;
+        for (auto action : {"close", "minimize", "maximize", "restore"}) {
+            const QString name = QStringLiteral("window-") + action + (gnome ? "-symbolic" : "");
+            // A platform theme can return a non-null icon even without a working SVG decoder.
+            if (!QIcon::fromTheme(name).pixmap(16).isNull())
+                names << name;
+        }
+        return names;
+    }
     QString kdeAccent;
 #endif
 };

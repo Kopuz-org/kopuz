@@ -103,7 +103,7 @@ ScrollPage {
             subtitle: track?.artist || ""
             busy: modelData.state === "DOWNLOAD_ITEM_DOWNLOADING"
             glyph: modelData.state === "DOWNLOAD_ITEM_FAILED" ? "error" : modelData.state === "done" ? "check" : "timer"
-            glyphColor: glyph === "error" ? Theme.error : glyph === "check" ? Theme.primary : Theme.m3onSurfaceVariant
+            glyphColor: glyph === "error" ? Theme.error : glyph === "check" ? Theme.primaryIndicator : Theme.m3onSurfaceVariant
         }
     }
     Section {
@@ -136,7 +136,7 @@ ScrollPage {
             subtitle: [(modelData.format || "").toUpperCase(),
                 failed ? modelData.error || Api.t("downloader_status_failed") : Api.t("downloader_status_completed")].filter(Boolean).join(" · ")
             glyph: failed ? "error" : "check"
-            glyphColor: failed ? Theme.error : Theme.primary
+            glyphColor: failed ? Theme.error : Theme.primaryIndicator
             TextButton {
                 visible: past.failed
                 kind: "text"

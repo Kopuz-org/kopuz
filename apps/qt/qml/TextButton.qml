@@ -8,12 +8,12 @@ Item {
     property string kind: "filled"
     property bool disabled: false
     property real height_: Theme.material ? 40 : 36
-    property color filledColor: Theme.material ? Theme.primary : Theme.m3onSurface
+    property color filledColor: Theme.material || Theme.system ? Theme.primary : Theme.m3onSurface
     property color textColor: "transparent"
     readonly property color content: {
         if (textColor.a > 0)
             return textColor
-        if (!Theme.material)
+        if (!Theme.material && !Theme.system)
             return kind === "filled" ? Theme.surface : kind === "text" ? Theme.primaryText : Theme.m3onSurface
         return kind === "filled" ? Theme.m3onPrimary : kind === "tonal" ? Theme.m3onSecondaryContainer : Theme.primaryText
     }
@@ -29,7 +29,7 @@ Item {
         anchors.fill: parent
         radius: Theme.corner(area.pressed && Theme.material ? height / 4 : height / 2)
         color: {
-            if (!Theme.material)
+            if (!Theme.material && !Theme.system)
                 return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.alpha(Theme.m3onSurface, 0.1) : "transparent"
             return button.kind === "filled" ? button.filledColor : button.kind === "tonal" ? Theme.secondaryContainer : "transparent"
         }

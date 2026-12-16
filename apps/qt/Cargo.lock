@@ -2020,6 +2020,7 @@ dependencies = [
  "notify-rust",
  "prost",
  "prost-reflect",
+ "qt-build-utils",
  "serde",
  "serde_json",
  "tokio",

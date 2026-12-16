@@ -18,7 +18,7 @@ DropArea {
         anchors.fill: parent
         visible: zone.containsDrag
         radius: Theme.rounding.normal
-        border.color: Theme.primary
+        border.color: Theme.primaryIndicator
         border.width: Theme.unit / 2
         color: Theme.alpha(Theme.primary, 0.12)
     }

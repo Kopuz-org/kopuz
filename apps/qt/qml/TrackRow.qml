@@ -252,7 +252,7 @@ Item {
         IconButton {
             icon: row.favorite ? "favorite" : "favorite_border"
             size: 32
-            iconColor: row.favorite ? (Theme.material ? Theme.tertiary : Theme.primary) : Theme.m3onSurfaceVariant
+            iconColor: row.favorite ? (Theme.material ? Theme.readable(Theme.tertiary, Theme.textGround, 3) : Theme.primaryIndicator) : Theme.m3onSurfaceVariant
             tip: row.favorite ? Api.t("remove_from_favorites") : Api.t("add_to_favorites")
             focusable: true
             opacity: row.favorite || area.containsMouse || containsMouse || focused ? 1 : 0

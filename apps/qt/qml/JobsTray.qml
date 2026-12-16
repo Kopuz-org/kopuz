@@ -76,7 +76,7 @@ Controls.Popup {
                                 visible: job.finished
                                 name: job.modelData.ok ? "check" : "error"
                                 size: Theme.font.normal
-                                color: job.modelData.ok ? Theme.primary : Theme.error
+                                color: job.modelData.ok ? Theme.primaryIndicator : Theme.error
                             }
                             AppText {
                                 Layout.fillWidth: true

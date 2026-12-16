@@ -145,7 +145,7 @@ SettingsPane {
                 radius: chosen ? 20 : 16
                 color: chosen ? Theme.secondaryContainer : Theme.surfaceContainerLow
                 border.width: modelData.active ? 2 : 0
-                border.color: Theme.primary
+                border.color: Theme.primaryIndicator
                 Behavior on radius { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                 Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                 StateLayer {
@@ -159,7 +159,7 @@ SettingsPane {
                     spacing: 12
                     ServiceIcon {
                         source: card.modelData.service ? card.modelData.service.icon : null
-                        color: card.modelData.service && card.modelData.service.accent ? card.modelData.service.accent : Theme.primary
+                        color: card.modelData.service && card.modelData.service.accent ? card.modelData.service.accent : Theme.primaryIndicator
                         size: 26
                     }
                     ColumnLayout {

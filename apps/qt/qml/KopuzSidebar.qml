@@ -50,11 +50,11 @@ Rectangle {
             spacing: 2
 
             HistoryControls {
-                visible: !Store.materialTopBar
+                visible: !Nav.hasBar
                 Layout.alignment: Qt.AlignHCenter
             }
             SearchTrigger {
-                visible: !Store.materialTopBar
+                visible: !Nav.hasBar
                 Layout.fillWidth: true
                 Layout.bottomMargin: Theme.spacing.small
             }
@@ -102,19 +102,19 @@ Rectangle {
                 }
             }
             RowLayout {
-                visible: !Store.materialTopBar
+                visible: !Nav.hasBar
                 Layout.alignment: Qt.AlignHCenter
                 spacing: Theme.unit
                 StatusCluster {}
                 PanelToggle {}
             }
-            OfflineChip { visible: !Store.materialTopBar && Store.offline; Layout.alignment: Qt.AlignHCenter }
+            OfflineChip { visible: !Nav.hasBar && Store.offline; Layout.alignment: Qt.AlignHCenter }
             SourceButton {
-                visible: !Store.materialTopBar && Store.config.showSourceToggle !== false
+                visible: !Nav.hasBar && Store.config.showSourceToggle !== false
                 Layout.fillWidth: true
             }
             Place {
-                visible: !Store.materialTopBar && !Theme.sectioned
+                visible: !Nav.hasBar && !Theme.sectioned
                 label: Api.t("settings")
                 selected: Nav.section === "settings"
                 icon: "settings"
@@ -149,7 +149,7 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             radius: Theme.rounding.normal
-            color: row.selected ? Theme.surfaceContainerHigh : "transparent"
+            color: row.selected ? (Theme.system ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : "transparent"
             StateLayer {
                 id: target
                 focusable: !row.roving

@@ -128,7 +128,7 @@ ScrollPage {
                     Icon {
                         name: "folder"
                         size: 22
-                        color: Theme.primary
+                        color: Theme.primaryIndicator
                     }
                     AppText {
                         Layout.fillWidth: true

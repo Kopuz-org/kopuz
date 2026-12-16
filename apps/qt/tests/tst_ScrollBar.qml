@@ -49,12 +49,14 @@ TestCase {
         return [
             { tag: "kopuz", policy: "kopuz" },
             { tag: "material", policy: "material" },
+            { tag: "materialGnome", desktop: "GNOME", policy: "material" },
+            { tag: "materialPlasma", desktop: "KDE", policy: "material" },
             { tag: "breeze", desktop: "KDE", policy: "breeze" },
             { tag: "adwaita", desktop: "ubuntu:GNOME", policy: "adwaita" }
         ]
     }
     function test_edges(data) {
-        Theme.forced = data.desktop ? "material" : data.tag
+        Theme.forced = data.policy === "material" ? "material" : "kopuz"
         if (data.desktop) {
             UiPrefs.values = Object.assign({}, UiPrefs.defaults, { themeSource: "desktop" })
             Desktop.hints = { session: data.desktop }
@@ -65,6 +67,14 @@ TestCase {
         tryVerify(() => !edges.before && !edges.after)
         page.rows = 1240
         tryVerify(() => !edges.before && edges.after)
+        const top = findChild(edges, "edgeStart")
+        const bottom = findChild(edges, "edgeEnd")
+        verify(!top.visible)
+        compare(bottom.visible, data.policy !== "material")
+        if (data.desktop) {
+            compare(bottom.height, 1)
+            verify(!bottom.gradient)
+        }
         compare(edges.headerTone, Theme.surface)
         page.contentY = 250
         tryVerify(() => edges.before && edges.after)
@@ -76,6 +86,8 @@ TestCase {
         verify(bar.topPadding >= 60 && bar.bottomPadding >= 90)
         page.contentY = page.contentHeight + page.bottomMargin - page.height
         tryVerify(() => edges.before && !edges.after)
+        verify(!bottom.visible)
+        compare(top.visible, data.policy !== "material")
     }
 
     function test_overlay(data) {

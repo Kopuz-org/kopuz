@@ -202,7 +202,7 @@ PaneSurface {
                     readonly property color detail: row.selected ? ink : Theme.m3onSurfaceVariant
                     color: row.selected ? (Theme.material ? Theme.secondaryContainer : Theme.surfaceContainerHigh) : Theme.alpha(Theme.surface, 0)
                     border.width: list.activeFocus && list.currentIndex === row.index ? Theme.unit / 3 : 0
-                    border.color: Theme.primary
+                    border.color: Theme.primaryIndicator
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: panel.collapsed ? 0 : Theme.navInset
@@ -300,7 +300,7 @@ PaneSurface {
             width: parent.width / 2
             height: Theme.spacing.large * 2
             radius: width / 2
-            color: Theme.primary
+            color: Theme.primaryIndicator
         }
         cursorShape: Qt.SplitHCursor
         property real start

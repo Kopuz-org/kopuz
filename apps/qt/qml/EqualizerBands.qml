@@ -80,7 +80,7 @@ Item {
                         y: Math.min(track.middle, track.handleY)
                         height: Math.abs(track.handleY - track.middle)
                         radius: 2
-                        color: Theme.primary
+                        color: Theme.primaryIndicator
                     }
                     Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
@@ -88,7 +88,7 @@ Item {
                         height: area.pressed ? 2.5 : 4
                         radius: height / 2
                         y: track.handleY - height / 2
-                        color: Theme.primary
+                        color: Theme.primaryIndicator
                         Behavior on width { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve.fastSpatial } }
                     }
                     MouseArea {

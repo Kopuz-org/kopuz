@@ -31,6 +31,34 @@ TestCase {
         }
     }
 
+    Component {
+        id: setting
+        Switch {
+            label: "Test setting"
+            property int changes: 0
+            onToggled: value => { ++changes; checked = value }
+        }
+    }
+
+    function test_toggle_data() { return [{tag: "kopuz"}, {tag: "material"}] }
+    function test_toggle(data) {
+        Theme.forced = data.tag
+        const toggle = createTemporaryObject(setting, test)
+        const button = toggle.item
+        compare(button.Accessible.name, toggle.label)
+        mouseClick(button)
+        compare(toggle.changes, 1)
+        verify(toggle.checked && button.checked)
+        button.forceActiveFocus()
+        keyClick(Qt.Key_Space)
+        compare(toggle.changes, 2)
+        verify(!toggle.checked && !button.checked)
+        toggle.checked = true
+        compare(toggle.changes, 2)
+        verify(button.checked)
+        compare(toggle.item, button)
+    }
+
     function test_activation() {
         const area = createTemporaryObject(action, test)
         mouseClick(area, 20, 20, Qt.LeftButton)

@@ -22,7 +22,7 @@ DropArea {
         height: Theme.spacing.smaller
         y: area.after ? area.height - height : 0
         radius: height / 2
-        color: Theme.primary
+        color: Theme.primaryIndicator
         visible: area.containsDrag
     }
 }

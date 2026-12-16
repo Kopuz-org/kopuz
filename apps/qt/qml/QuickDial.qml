@@ -241,7 +241,7 @@ ColumnLayout {
                 width: dial.currentPage === index ? 18 : 6
                 height: 6
                 radius: 3
-                color: dial.currentPage === index ? Theme.primary : Theme.outlineVariant
+                color: dial.currentPage === index ? Theme.primaryIndicator : Theme.outlineVariant
                 Behavior on width { NumberAnimation { duration: Theme.anim.fastSpatial; easing.type: Easing.OutCubic } }
                 Behavior on color { ColorAnimation { duration: Theme.anim.effects } }
                 MouseArea {

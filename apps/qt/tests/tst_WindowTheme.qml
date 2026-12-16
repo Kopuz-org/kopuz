@@ -30,14 +30,33 @@ TestCase {
             compare(close.symbol, "window-close-symbolic")
             compare(maximize.symbol, "window-maximize-symbolic")
             for (const button of [close, minimize, maximize]) {
-                const fallback = findChild(button, "windowFallback")
-                compare(button.icon.source.toString(), "")
-                verify(fallback.svgPath.length > 0)
-                compare(fallback.size, 16)
+                compare(button.icon.name, "")
+                verify(button.icon.source.toString().endsWith("/" + button.symbol + ".png"))
+                compare(button.icon.width, 16)
             }
+            view.desktopHints = { session: "GNOME", windowIcons: [maximize.symbol] }
+            compare(maximize.icon.name, "window-maximize-symbolic")
+            view.desktopHints = { session: "GNOME" }
             Daemon.portal = JSON.stringify({ "button-layout": "close,minimize,maximize:appmenu" })
             compare(findChild(root, "window.maximize").parent, findChild(root, "window.close").parent)
         }
+    }
+
+    function test_header_is_painted() {
+        Daemon.connected = true
+        Daemon.page = "nosetup,nav:top,home"
+        Theme.forced = "kopuz"
+        const view = createTemporaryObject(shell, test, { visible: true })
+        const bar = findChild(view.contentItem, "kopuzToolbar")
+        tryVerify(() => bar.visible && bar.height > 0)
+        waitForRendering(bar)
+        const image = grabImage(view.contentItem)
+        const background = image.pixel(0, 0)
+        for (let y = 8; y < bar.height - 8; y += 2)
+            for (let x = 10; x < bar.width; x += 2)
+                if (Theme.contrast(image.pixel(x, y), background) >= 3)
+                    return
+        fail("The header background covers every control")
     }
 
     function test_surfaces_data() {
@@ -113,6 +132,7 @@ TestCase {
     }
 
     function cleanup() {
+        Daemon.connected = false
         Daemon.portal = ""
         Theme.forced = ""
         Desktop.colorScheme = Qt.binding(() => Qt.styleHints.colorScheme)

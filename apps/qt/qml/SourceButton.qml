@@ -50,7 +50,7 @@ Item {
         anchors.centerIn: parent
         source: button.service ? button.service.icon : null
         size: 22
-        color: button.service && button.service.accent ? button.service.accent : Theme.primary
+        color: button.service && button.service.accent ? button.service.accent : Theme.primaryIndicator
     }
 
     Dot {
@@ -66,7 +66,7 @@ Item {
         spacing: 8
         ServiceIcon {
             source: button.service ? button.service.icon : null
-            color: button.service && button.service.accent ? button.service.accent : Theme.primary
+            color: button.service && button.service.accent ? button.service.accent : Theme.primaryIndicator
             size: 16
         }
         AppText {

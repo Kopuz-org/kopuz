@@ -11,14 +11,9 @@ Item {
     property real barInset: 0
     property real leadingInset: 0
     property real sideInset: 0
-    readonly property string policy: {
-        const session = (Desktop.hints.session || "").toLowerCase().split(":")
-        if (Theme.system && session.includes("kde"))
-            return "breeze"
-        if (Theme.system && session.includes("gnome"))
-            return "adwaita"
-        return Theme.material ? "material" : "kopuz"
-    }
+    readonly property string policy: Theme.material ? "material"
+        : Theme.system && Desktop.plasma ? "breeze"
+        : Theme.system && Desktop.gnome ? "adwaita" : "kopuz"
     readonly property bool before: !!viewport && !(horizontal ? viewport.atXBeginning : viewport.atYBeginning)
     readonly property bool after: !!viewport && !(horizontal ? viewport.atXEnd : viewport.atYEnd)
     readonly property color headerTone: policy !== "material" || !before ? surface
@@ -32,7 +27,8 @@ Item {
     enabled: false
 
     PaneCorners {
-        radius: edges.policy === "material" ? Math.min(Theme.spacing.larger, width / 2, height / 2) : 0
+        radius: edges.policy === "kopuz" ? 0
+            : Math.max(0, Math.min(Theme.rounding.normal, width / 2, height / 2))
         fill: edges.surface
         leading: edges.before
         trailing: edges.after
@@ -41,28 +37,23 @@ Item {
 
     component Undershoot: Rectangle {
         required property bool end
-        readonly property bool shadow: edges.policy === "adwaita"
+        objectName: end ? "edgeEnd" : "edgeStart"
         readonly property bool soften: edges.policy === "kopuz"
         readonly property real depth: soften ? Math.min(Theme.spacing.extraLarge,
-            (edges.horizontal ? edges.width : edges.height) / 4) : shadow ? Theme.spacing.small : 1
-        visible: (soften || shadow || edges.policy === "breeze") && (end ? edges.after : edges.before)
+            (edges.horizontal ? edges.width : edges.height) / 4) : 1
+        visible: edges.policy !== "material" && (end ? edges.after : edges.before)
         width: edges.horizontal ? depth : parent.width
         height: edges.horizontal ? parent.height : depth
         x: end ? parent.width - width : 0
         y: end ? parent.height - height : 0
         rotation: end ? 180 : 0
-        color: Theme.outlineVariant
-        gradient: soften ? fade : shadow ? undershoot : null
+        color: edges.policy === "adwaita" ? Theme.alpha(Theme.m3onSurface, 0.14) : Theme.outlineVariant
+        gradient: soften ? fade : null
         property Gradient fade: Gradient {
             orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
             GradientStop { position: 0; color: edges.surface }
             GradientStop { position: 0.18; color: edges.surface }
             GradientStop { position: 1; color: Theme.alpha(edges.surface, 0) }
-        }
-        property Gradient undershoot: Gradient {
-            orientation: edges.horizontal ? Gradient.Horizontal : Gradient.Vertical
-            GradientStop { position: 0; color: Theme.alpha(Theme.scrim, 0.18) }
-            GradientStop { position: 1; color: Theme.alpha(Theme.scrim, 0) }
         }
     }
 

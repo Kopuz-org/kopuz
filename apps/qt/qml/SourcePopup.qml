@@ -117,7 +117,7 @@ Controls.Popup {
                             anchors.right: parent.right
                             anchors.margins: Theme.spacing.normal
                             spacing: Theme.spacing.normal
-                            ServiceIcon { source: row.modelData.service?.icon || null; size: Theme.spacing.large; color: Theme.primary }
+                            ServiceIcon { source: row.modelData.service?.icon || null; size: Theme.spacing.large; color: Theme.primaryIndicator }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: Theme.unit / 2
@@ -140,7 +140,7 @@ Controls.Popup {
                                 visible: !!row.modelData.active || row.down
                                 name: row.down ? "wifi_off" : "check"
                                 size: Theme.spacing.large
-                                color: row.down ? Theme.m3onSurfaceVariant : Theme.primary
+                                color: row.down ? Theme.m3onSurfaceVariant : Theme.primaryIndicator
                             }
                         }
                     }

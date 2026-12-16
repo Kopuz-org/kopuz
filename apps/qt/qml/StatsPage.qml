@@ -217,7 +217,7 @@ PagedList {
                                     width: Math.min(Theme.spacing.extraLarge, parent.width * 0.65)
                                     height: Math.max(Theme.unit / 2, parent.height * bar.modelData.plays / chart.peak)
                                     radius: Math.min(width, height) / 2
-                                    color: hover.hovered ? Theme.tertiary : bar.modelData.plays ? Theme.primary : Theme.outline
+                                    color: hover.hovered ? Theme.tertiary : bar.modelData.plays ? Theme.primaryIndicator : Theme.outline
                                     Behavior on height { NumberAnimation { duration: Theme.anim.defaultSpatial; easing.type: Easing.OutCubic } }
                                 }
                                 HoverHandler { id: hover }

@@ -131,7 +131,7 @@ TestCase {
         for (const session of ["KDE", "GNOME", "sway", "qtile", "xmonad", "dwm", "herbstluftwm", "leftwm"]) {
             Desktop.hints = { session, pixels: 13, spacing: 5 }
             Theme.forced = "kopuz"
-            const radius = session === "KDE" ? 6 : session === "GNOME" ? 10 : 8
+            const radius = session === "KDE" ? 5 : session === "GNOME" ? 12 : 8
             compare(Theme.rounding.normal, radius)
             compare(Theme.rounding.extraLarge, radius * 2)
             compare(Theme.font.small, 11)
@@ -145,9 +145,10 @@ TestCase {
     }
 
     function test_dark_preference_with_light_palette() {
+        Desktop.hints = { session: "GNOME" }
         const white = Qt.color("white")
         const scheme = Theme.desktopScheme({ window: white, base: white, windowText: Qt.color("black"),
-            accent: Qt.color("#3584e4"), highlightedText: white }, true)
+            highlight: Qt.color("#3584e4"), highlightedText: white }, true)
         compare(scheme.surface, "#222226")
         compare(scheme.surfaceContainerLow, "#2e2e32")
         verify(Theme.contrast(scheme.onSurface, scheme.surfaceContainerHigh) >= 4.5)
@@ -156,6 +157,12 @@ TestCase {
     function test_portal_changes() {
         Desktop.hints = { session: "ubuntu:GNOME", pixels: 14, family: "Test", dpi: 96 }
         UiPrefs.set("themeSource", "desktop")
+        Daemon.portal = JSON.stringify({ "font-name": "Noto Sans Medium Italic 10",
+            "action-right-click-titlebar": "none", "action-middle-click-titlebar": "minimize" })
+        compare(Desktop.family, "Noto Sans")
+        compare(Desktop.windowRadius, 15)
+        compare(Desktop.rightClick, "none")
+        compare(Desktop.middleClick, "minimize")
         Daemon.portal = JSON.stringify({ "gnome-accent": "yellow" })
         compare(Theme.primary, Qt.color("#c88800"))
         Daemon.portal = JSON.stringify({ "gnome-accent": "green" })
@@ -176,19 +183,53 @@ TestCase {
         compare(Theme.interfaceFont, "Noto Sans")
     }
 
-    function test_accessible_accent() {
+    function test_desktop_fallbacks() {
+        for (const session of ["KDE", "GNOME", "sway"]) {
+            Desktop.hints = { session }
+            for (const dark of [true, false]) {
+                const wrong = Qt.color(dark ? "white" : "black")
+                const palette = { window: wrong, base: wrong, windowText: wrong, accent: Qt.color("#3584e4"),
+                    highlight: Qt.color("#3584e4"), highlightedText: Qt.color("white") }
+                const scheme = Theme.desktopScheme(palette, dark)
+                const expected = session === "KDE" ? (dark ? "#31363b" : "#eff0f1")
+                    : session === "GNOME" ? (dark ? "#222226" : "#fafafb")
+                    : Palettes.named[dark ? "default" : "default-light"].bg
+                compare(scheme.surface, expected)
+                verify(Theme.contrast(scheme.onSurface, scheme.surface) >= 4.5)
+            }
+        }
+    }
+
+    function test_accessible_accent_data() { return [{tag: "dark"}, {tag: "light"}] }
+    function test_accessible_accent(data) {
         UiPrefs.set("themeSource", "desktop")
-        UiPrefs.set("appearance", "light")
+        UiPrefs.set("appearance", data.tag)
         for (const style of ["kopuz", "material"]) {
             Theme.forced = style
             for (const accent of ["#3daee9", "#c88800", "#3584e4"]) {
                 Desktop.hints = { session: "KDE", kdeAccent: accent }
                 compare(String(Theme.primary), accent)
                 verify(Theme.contrast(Theme.primaryText, Theme.textGround) >= 4.5)
-                verify(Theme.contrast(Theme.primaryIndicator, Theme.textGround) >= 3)
+                for (const ground of [Theme.surface, Theme.chrome, Theme.surfaceContainerLow, Theme.surfaceContainerHigh,
+                    Theme.surfaceContainerHighest, Theme.textGround])
+                    verify(Theme.contrast(Theme.primaryIndicator, ground) >= 3, Theme.primaryIndicator + " on " + ground)
+                compare(Theme.errorFill, Qt.color("#da4453"))
+                verify(Theme.contrast(Theme.errorFill, Theme.m3onError) >= 4.5)
                 verify(Theme.contrast(Theme.m3onPrimary, Theme.primary) >= 4.5)
             }
         }
+    }
+
+    function test_shadow() {
+        Desktop.hints = { session: "GNOME", waylandFrame: true }
+        compare(Desktop.shadowMargin(true, Window.Windowed, false, false), 24)
+        compare(Desktop.shadowMargin(true, Window.Windowed, true, false), 0)
+        compare(Desktop.shadowMargin(true, Window.Windowed, false, true), 0)
+        compare(Desktop.shadowMargin(false, Window.Windowed, false, false), 0)
+        for (const state of [Window.Maximized, Window.FullScreen])
+            compare(Desktop.shadowMargin(true, state, false, false), 0)
+        Desktop.hints = { session: "GNOME" }
+        compare(Desktop.shadowMargin(true, Window.Windowed, false, false), 0)
     }
 
     function test_frame() {

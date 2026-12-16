@@ -265,7 +265,7 @@ Item {
                     width: parent.width
                     height: Theme.spacing.smaller
                     visible: parent.containsDrag
-                    color: Theme.primary
+                    color: Theme.primaryIndicator
                 }
             }
             EmptyState {

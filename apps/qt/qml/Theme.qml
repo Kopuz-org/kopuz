@@ -205,9 +205,13 @@ Item {
     function desktopScheme(palette, dark) {
         // A portal may supply the preference without a matching platform palette.
         const matched = (palette.window.hslLightness < 0.5) === dark
-        const base = dark
-            ? { bg: "#222226", raised: "#2e2e32", text: "#ffffff", danger: "#ff7b7b" }
-            : Palettes.named["default-light"]
+        const base = Desktop.gnome ? (dark
+            ? { bg: "#222226", raised: "#2e2e32", text: "#ffffff", danger: "#c01c28" }
+            : { bg: "#fafafb", raised: "#ffffff", text: "#2e2e32", danger: "#c01c28" })
+            : Desktop.plasma ? (dark
+                ? { bg: "#31363b", raised: "#1b1e20", text: "#eff0f1", danger: "#da4453" }
+                : { bg: "#eff0f1", raised: "#ffffff", text: "#232629", danger: "#da4453" })
+            : Palettes.named[dark ? "default" : "default-light"]
         const bg = matched ? palette.window : base.bg
         const ink = matched ? palette.windowText : base.text
         const raised = matched && (palette.base.hslLightness < 0.5) === dark ? palette.base : base.raised
@@ -219,7 +223,7 @@ Item {
             surface: mix(bg, ink, 0.55), highlight: accent, "highlight-dark": selection, danger: base.danger
         })
         result.secondaryContainer = selection
-        result.onPrimary = palette.highlightedText
+        result.onPrimary = Desktop.gnome ? "white" : palette.highlightedText
         return result
     }
 
@@ -304,7 +308,8 @@ Item {
     property color primary: !preview && spatial && followsCover && source !== "cover" ? animatedAccent : accent
     readonly property color primaryText: readable(primary, textGround)
     readonly property color primaryIndicator: readable(primary, textGround, 3)
-    property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)
+    property color m3onPrimary: contrast(scheme.onPrimary || "#381e72", primary) >= 4.5
+        ? scheme.onPrimary || "#381e72" : inkOn(primary, { bg: "black" })
     property color primaryContainer: useArtworkAccent ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
     property color secondary: scheme.secondary || "#ccc2dc"
@@ -317,8 +322,9 @@ Item {
     property color m3onTertiaryContainer: readable(scheme.onTertiaryContainer || "#ffd8e4", tertiaryContainer)
     readonly property color warning: readable("#efad42", textGround, 3)
     readonly property color success: readable(surface.hslLightness > 0.5 ? "#2e7d32" : "#7fd37f", textGround)
-    property color error: readable(scheme.error || "#f2b8b5", textGround)
-    property color m3onError: readable(scheme.onError || "#601410", error)
+    readonly property color errorFill: scheme.error || "#f2b8b5"
+    property color error: readable(errorFill, textGround)
+    property color m3onError: readable(scheme.onError || "#601410", errorFill)
     property color errorContainer: scheme.errorContainer || "#8c1d18"
     property color m3onErrorContainer: readable(scheme.onErrorContainer || "#f9dedc", errorContainer)
     readonly property color chrome: material ? surfaceContainer : surface

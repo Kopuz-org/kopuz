@@ -50,6 +50,28 @@ TestCase {
         return [{ tag: "kopuz" }, { tag: "material" }]
     }
 
+    function test_emptyLibrary_data() { return test_supportingPane_data() }
+
+    function test_emptyLibrary(data) {
+        Theme.forced = data.tag
+        Store.playlists = []
+        Daemon.page = "nosetup,settings:general,nav:" + (Theme.material ? "left" : "top")
+        const view = createTemporaryObject(shell, test)
+        const page = findChild(view.contentItem, "pageSurface")
+        const rail = findChild(view.contentItem, "navigationRail")
+        for (const width of [760, 1280, 1600]) {
+            view.width = width
+            verify(!view.libraryVisible)
+            tryVerify(() => page.width >= width - (Theme.material ? rail.width + Theme.paneGap * 2 : 0))
+            view.toggleLibrary()
+            tryVerify(() => findChild(view.contentItem, "libraryPopup").visible)
+            view.toggleLibrary()
+        }
+        Store.playlists = [{ id: "p", name: "Weekend mix" }]
+        tryVerify(() => view.libraryVisible)
+        verify(findChild(view.contentItem, "playlistPanel").visible)
+    }
+
     function test_supportingPane(data) {
         Theme.forced = data.tag
         if (Theme.material) Daemon.page = "nosetup,nav:left,library:songs"

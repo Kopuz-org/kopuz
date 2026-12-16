@@ -113,7 +113,7 @@ ColumnLayout {
         radius: Theme.rounding.extraLarge
         color: Theme.surfaceContainerLow
         border.width: chosen ? 2 : 1
-        border.color: chosen ? Theme.primary : Theme.outlineVariant
+        border.color: chosen ? Theme.primaryIndicator : Theme.outlineVariant
 
         StateLayer {
             radius: card.radius

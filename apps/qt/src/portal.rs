@@ -29,8 +29,14 @@ fn setting(namespace: &str, key: &str, value: &OwnedValue) -> Option<Value> {
                 Value::Null
             }
         }
-        (INTERFACE, "font-name" | "accent-color")
-        | (WM, "button-layout" | "action-double-click-titlebar") => {
+        (INTERFACE, "font-name" | "accent-color" | "icon-theme")
+        | (
+            WM,
+            "button-layout"
+            | "action-double-click-titlebar"
+            | "action-right-click-titlebar"
+            | "action-middle-click-titlebar",
+        ) => {
             json!(<&str>::try_from(value).ok()?)
         }
         (INTERFACE, "enable-animations" | "overlay-scrolling") => {
