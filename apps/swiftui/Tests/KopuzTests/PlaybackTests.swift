@@ -760,3 +760,23 @@ import SwiftUI
     PlaybackMenu.shared.menuNeedsUpdate(menu)
     #expect(menu.items.filter { !$0.isSeparatorItem }.count == 7)
 }
+
+@Test @MainActor func reassignmentRequiresConfirmationAndSurvivesRelaunch() throws {
+    let name = "KopuzShortcutTests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let shortcuts = Shortcuts(defaults: defaults)
+    let key = try #require(shortcuts.combo(.next))
+    #expect(shortcuts.set(.previous, to: key) == .next)
+    #expect(shortcuts.combo(.next) == key)
+    #expect(shortcuts.combo(.previous) == Command.previous.standard)
+    #expect(shortcuts.set(.previous, to: key, reassign: true) == nil)
+    let reopened = Shortcuts(defaults: defaults)
+    #expect(reopened.combo(.next) == nil)
+    #expect(reopened.combo(.previous) == key)
+    #expect(reopened.set(.next, to: Command.next.standard) == .previous)
+    reopened.resetAll()
+    #expect(reopened.combo(.next) == key)
+    #expect(reopened.combo(.previous) == Command.previous.standard)
+    #expect(Set(Command.Group.allCases.flatMap(\.commands)) == Set(Command.allCases))
+}

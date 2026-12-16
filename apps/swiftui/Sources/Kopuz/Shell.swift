@@ -262,6 +262,7 @@ final class Shell {
     var prompt: Prompt?
     /// The full-window Now Playing view, over everything else.
     var fullPlayer = false
+    var showingShortcuts = false
     /// A song whose tags are open for editing.
     var editing: Track?
     /// False while no window of the app can be seen (hidden, minimized or covered), so drifting

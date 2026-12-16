@@ -148,6 +148,7 @@ struct ContentView: View {
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
         // Outside the reduce motion transaction, which would drop it: there Now Playing fades.
         .animation(NowPlayingView.motion(reduced: reduceMotion), value: shell.fullPlayer)
+        .sheet(isPresented: $shell.showingShortcuts) { ShortcutsSheet() }
         .sheet(isPresented: $shell.quickControls) {
             VStack {
                 GroupedSettingsForm { IntegrationControls(quick: true) }

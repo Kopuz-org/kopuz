@@ -9,7 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         if ProcessInfo.processInfo.environment["KOPUZ_BACKGROUND"] != "1" { NSApp.activate() }
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            Self.keepForText(event) || PlayerWindow.escape(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
+            if event.characters == "?", event.window === PlayerWindow.library, event.window?.attachedSheet == nil,
+               !(event.window?.firstResponder is NSText), !Palette.shared.isOpen,
+               event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                Shell.shared.showingShortcuts = true
+                return nil
+            }
+            return Self.keepForText(event) || PlayerWindow.escape(event) || Shell.shared.libraryShortcut(event) || Self.playPause(on: event) ? nil : event
         }
         ScrollActivity.start()
         // All player windows share one subscription, including when the library is closed.
@@ -101,6 +107,12 @@ struct KopuzApp: App {
                             }
                         }
                     }
+                }
+            }
+            CommandGroup(after: .help) {
+                Button("Keyboard Shortcuts…") {
+                    PlayerWindow.showLibrary(openWindow)
+                    shell.showingShortcuts = true
                 }
             }
             CommandGroup(after: .newItem) {

@@ -409,6 +409,9 @@ struct PaletteView: View {
                 }
             }
         }
+        add("shortcuts", String(localized: "Keyboard Shortcuts"), "keyboard", shortcut: "?") {
+            shell.showingShortcuts = true
+        }
         add("fullscreen", String(localized: "Toggle Full Screen"), "arrow.up.left.and.arrow.down.right") {
             PlayerWindow.library?.toggleFullScreen(nil)
         }

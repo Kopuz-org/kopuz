@@ -369,13 +369,13 @@ struct Transport: View {
                     .buttonStyle(BarButton(size: 28, lit: daemon.shuffle))
                     .font(.system(size: 12, weight: .semibold))
                     .accessibilityValue(daemon.shuffle ? "On" : "Off")
-                    .help("Shuffle")
+                    .help(Command.shuffle.tooltip)
                     .padding(.trailing, 2)
             }
             Button("Previous", systemImage: "backward.fill") { daemon.previous() }
                 .buttonStyle(BarButton(size: 30, primary: true))
                 .font(.system(size: 14))
-                .help("Previous")
+                .help(Command.previous.tooltip)
             Button(daemon.playing ? "Pause" : "Play", systemImage: daemon.playing ? "pause.fill" : "play.fill") {
                 daemon.toggle()
             }
@@ -386,14 +386,14 @@ struct Transport: View {
             Button("Next", systemImage: "forward.fill") { daemon.next() }
                 .buttonStyle(BarButton(size: 30, primary: true))
                 .font(.system(size: 14))
-                .help("Next")
+                .help(Command.next.tooltip)
             if modes && loop {
                 Button("Repeat", systemImage: daemon.loop == .track ? "repeat.1" : "repeat") { daemon.cycleLoop() }
                     .buttonStyle(BarButton(size: 28, lit: daemon.loop == .queue || daemon.loop == .track))
                     .font(.system(size: 12, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityValue(daemon.loop == .track ? "One Song" : daemon.loop == .queue ? "All Songs" : "Off")
-                    .help("Repeat")
+                    .help(Command.loop.tooltip)
                     .padding(.leading, 2)
             }
         }
@@ -474,7 +474,7 @@ private struct Extras: View {
         }
             .buttonStyle(BarButton(size: 28, lit: selected))
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .help(pane.title)
+            .help(pane == .queue ? Command.queue.tooltip : pane == .lyrics ? Command.lyrics.tooltip : String(localized: "Plugins"))
     }
 
 

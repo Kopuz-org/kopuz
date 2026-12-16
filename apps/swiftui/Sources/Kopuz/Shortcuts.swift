@@ -98,29 +98,29 @@ enum Command: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    var title: LocalizedStringKey {
+    var title: String {
         switch self {
-        case .next: "Next"
-        case .previous: "Previous"
-        case .seekForward: "Skip Forward 5 Seconds"
-        case .seekBack: "Skip Back 5 Seconds"
-        case .shuffle: "Shuffle"
-        case .loop: "Repeat"
-        case .mute: "Mute"
-        case .volumeUp: "Increase Volume"
-        case .volumeDown: "Decrease Volume"
-        case .currentSong: "Go to Current Song"
-        case .palette: "Command Palette"
-        case .nowPlaying: "Now Playing"
-        case .queue: "Show Up Next"
-        case .lyrics: "Show Lyrics"
-        case .newPlaylist: "New Playlist"
-        case .back: "Back"
-        case .forward: "Forward"
-        case .home: "Go to Home"
-        case .library: "Go to Songs"
-        case .discover: "Go to Discover"
-        case .radio: "Go to Radio"
+        case .next: String(localized: "Next")
+        case .previous: String(localized: "Previous")
+        case .seekForward: String(localized: "Skip Forward 5 Seconds")
+        case .seekBack: String(localized: "Skip Back 5 Seconds")
+        case .shuffle: String(localized: "Shuffle")
+        case .loop: String(localized: "Repeat")
+        case .mute: String(localized: "Mute")
+        case .volumeUp: String(localized: "Increase Volume")
+        case .volumeDown: String(localized: "Decrease Volume")
+        case .currentSong: String(localized: "Go to Current Song")
+        case .palette: String(localized: "Command Palette")
+        case .nowPlaying: String(localized: "Now Playing")
+        case .queue: String(localized: "Show Up Next")
+        case .lyrics: String(localized: "Show Lyrics")
+        case .newPlaylist: String(localized: "New Playlist")
+        case .back: String(localized: "Back")
+        case .forward: String(localized: "Forward")
+        case .home: String(localized: "Go to Home")
+        case .library: String(localized: "Go to Songs")
+        case .discover: String(localized: "Go to Discover")
+        case .radio: String(localized: "Go to Radio")
         }
     }
 
@@ -190,7 +190,13 @@ final class Shortcuts {
     private static let defaultsKey = "shortcuts.custom"
 
     /// Only the commands that differ from their standard key; an empty string is "no key".
-    private var custom: [String: String] = UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: String] ?? [:]
+    private var custom: [String: String]
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        custom = defaults.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:]
+    }
 
     func combo(_ command: Command) -> KeyCombo? {
         guard let stored = custom[command.rawValue] else { return command.standard }
@@ -203,25 +209,21 @@ final class Shortcuts {
 
     func isCustom(_ command: Command) -> Bool { custom[command.rawValue] != nil }
 
-    /// Give `command` this key, taking it from whichever command had it.
-    func set(_ command: Command, to combo: KeyCombo?) {
-        if let combo {
-            for other in Command.allCases where other != command && self.combo(other) == combo {
-                store(other, nil)
-            }
+    /// Return the owner without changing either binding until the user confirms.
+    @discardableResult
+    func set(_ command: Command, to combo: KeyCombo?, reassign: Bool = false) -> Command? {
+        if let combo, let owner = Command.allCases.first(where: { $0 != command && self.combo($0) == combo }) {
+            guard reassign else { return owner }
+            store(owner, nil)
         }
         store(command, combo)
-        UserDefaults.standard.set(custom, forKey: Self.defaultsKey)
-    }
-
-    func reset(_ command: Command) {
-        guard isCustom(command) else { return }
-        set(command, to: command.standard)
+        defaults.set(custom, forKey: Self.defaultsKey)
+        return nil
     }
 
     func resetAll() {
         custom = [:]
-        UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+        defaults.removeObject(forKey: Self.defaultsKey)
     }
 
     private func store(_ command: Command, _ combo: KeyCombo?) {
@@ -237,20 +239,124 @@ extension View {
     }
 }
 
-struct ShortcutsSettings: View {
-    private var shortcuts: Shortcuts { .shared }
+extension Command {
+    enum Group: String, CaseIterable, Identifiable {
+        case playback = "Playback", queue = "Queue", library = "Library", navigation = "Navigation", view = "View", app = "App"
+        var id: Self { self }
+
+        var commands: [Command] { Command.allCases.filter { $0.group == self } }
+
+        var fixed: [(String, String)] {
+            switch self {
+            case .playback: [("Play or Pause", "Space")]
+            case .queue: [("Move Song", "⌥↑ / ⌥↓"), ("Remove Song", "⌫")]
+            case .library: [("Filter", "/"), ("Select All", "⌘A")]
+            case .navigation: [("Next Library View", "⌃⇥")]
+            case .view: [("Mini Player", "⌃M")]
+            case .app: [("Keyboard Shortcuts", "?"), ("Settings", "⌘,")]
+            }
+        }
+    }
+
+    var group: Group {
+        switch self {
+        case .next, .previous, .seekForward, .seekBack, .mute, .volumeUp, .volumeDown: .playback
+        case .shuffle, .loop, .queue: .queue
+        case .newPlaylist, .currentSong: .library
+        case .back, .forward, .home, .library, .discover, .radio: .navigation
+        case .nowPlaying, .lyrics: .view
+        case .palette: .app
+        }
+    }
+
+    @MainActor var tooltip: String {
+        guard let label = Shortcuts.shared.label(self) else { return title }
+        return "\(title) (\(label))"
+    }
+}
+
+struct ShortcutsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Text("Keyboard Shortcuts").font(.title2.bold())
+                Spacer()
+                Button("Edit Shortcuts…") {
+                    dismiss()
+                    UserDefaults.standard.set("shortcuts", forKey: "settings.tab")
+                    openSettings()
+                }
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            ScrollView {
+                HStack(alignment: .top, spacing: 30) {
+                    column([.playback, .queue, .library])
+                    column([.navigation, .view, .app])
+                }
+            }
+        }
+        .padding(22)
+        .frame(width: 720, height: 550)
+        .onExitCommand { dismiss() }
+    }
+
+    private func column(_ groups: [Command.Group]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(groups) { group in
+                Text(LocalizedStringKey(group.rawValue)).font(.headline).padding(.top, 6)
+                Divider()
+                ForEach(group.fixed, id: \.0) { name, key in
+                    row(name, key)
+                }
+                ForEach(group.commands) { command in
+                    if let key = Shortcuts.shared.label(command) { row(command.title, key) }
+                }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ key: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(key).font(.system(.body, design: .rounded).weight(.medium))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(.quaternary, in: .rect(cornerRadius: 5))
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+struct ShortcutsSettings: View {
+    private var shortcuts: Shortcuts { .shared }
+    @State private var filter = ""
+    @State private var recording: Command?
+    @FocusState private var focused: Command?
+
+    var body: some View {
+        let shown = Command.Group.allCases.flatMap(\.commands).filter {
+            filter.isEmpty || $0.title.localizedStandardContains(filter)
+                || $0.group.rawValue.localizedStandardContains(filter)
+                || shortcuts.label($0)?.localizedStandardContains(filter) == true
+        }
         SettingsForm {
-            Section {
-                ForEach(Command.allCases) { command in
-                    LabeledContent {
-                        ShortcutRecorder(command: command)
-                    } label: {
-                        Text(command.title)
+            TextField("Filter Shortcuts", text: $filter)
+            if shown.isEmpty { ContentUnavailableView.search(text: filter) }
+            ForEach(Command.Group.allCases) { group in
+                let rows = shown.filter { $0.group == group }
+                if !rows.isEmpty {
+                    Section(LocalizedStringKey(group.rawValue)) {
+                        ForEach(rows) { command in
+                            LabeledContent(command.title) {
+                                ShortcutRecorder(command: command, focused: $focused, recording: $recording)
+                            }
+                        }
                     }
                 }
-            } footer: {
+            }
+            Section {
                 HStack {
                     Text("Click a shortcut, then press the new keys with Command, Control or Option. Delete removes it and Escape cancels.")
                         .foregroundStyle(.secondary)
@@ -259,6 +365,12 @@ struct ShortcutsSettings: View {
                 }
             }
         }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            guard let focused, let index = shown.firstIndex(of: focused) else { return .ignored }
+            let target = index + (key.key == .downArrow ? 1 : -1)
+            if shown.indices.contains(target) { self.focused = shown[target] }
+            return .handled
+        }
     }
 }
 
@@ -266,12 +378,24 @@ struct ShortcutsSettings: View {
 private struct ShortcutRecorder: View {
     private var shortcuts: Shortcuts { .shared }
     let command: Command
+    var focused: FocusState<Command?>.Binding
+    @Binding var recording: Command?
     @State private var monitor: Any?
+    @State private var conflict: (owner: Command, combo: KeyCombo)?
 
     var body: some View {
         HStack(spacing: 6) {
-            if shortcuts.isCustom(command), monitor == nil {
-                Button("Reset", systemImage: "arrow.uturn.backward") { shortcuts.reset(command) }
+            if let conflict {
+                Text("\(conflict.combo.label) is assigned to \(conflict.owner.title).")
+                    .foregroundStyle(.red)
+                Button("Reassign") {
+                    shortcuts.set(command, to: conflict.combo, reassign: true)
+                    self.conflict = nil
+                }
+                Button("Cancel") { self.conflict = nil }
+            } else if shortcuts.isCustom(command), monitor == nil {
+                Circle().fill(.tint).frame(width: 5, height: 5).accessibilityLabel("Customized")
+                Button("Reset", systemImage: "arrow.uturn.backward") { assign(command.standard) }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Restore the Standard Shortcut")
@@ -283,23 +407,38 @@ private struct ShortcutRecorder: View {
                     .monospacedDigit()
                     .frame(minWidth: 84)
             }
+            .focused(focused, equals: command)
             .foregroundStyle(monitor != nil ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+            if monitor != nil {
+                Button("Clear") { assign(nil); stop() }
+            }
         }
-        .onDisappear(perform: stop)
+        .onChange(of: recording) { if recording != command, monitor != nil { stop() } }
+        .onDisappear { stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+    }
+
+    private func assign(_ combo: KeyCombo?) {
+        conflict = nil
+        if let owner = shortcuts.set(command, to: combo), let combo {
+            conflict = (owner, combo)
+        }
     }
 
     private func record() {
+        conflict = nil
+        recording = command
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chord = !flags.intersection([.command, .control, .option]).isEmpty
             if event.keyCode == 53 {
                 stop()
             } else if event.keyCode == 51, !chord {
-                shortcuts.set(command, to: nil)
+                assign(nil)
                 stop()
             } else if chord, let combo = KeyCombo(event: event) {
                 // A bare key would be taken from every text field, so one is never recorded.
-                shortcuts.set(command, to: combo)
+                assign(combo)
                 stop()
             } else {
                 NSSound.beep()
@@ -311,5 +450,6 @@ private struct ShortcutRecorder: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if recording == command { recording = nil }
     }
 }
