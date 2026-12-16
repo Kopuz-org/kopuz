@@ -83,6 +83,12 @@ func localLibraryRoundTrip() async throws {
     try await eventually { player.folders.contains { $0.id == empty.id && $0.name == "Renamed" } }
     player.setFavorite(track.key, true)
     try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
+    player.setFavorite(track.key, false)
+    try await eventually { player.notices.visible.contains { $0.undo != nil } }
+    let restoreFavorite = try #require(player.notices.visible.last(where: { $0.undo != nil })?.undo)
+    #expect(try await !api.getFavorites(.init()).refs.contains(track.key))
+    restoreFavorite()
+    try await eventually { try await api.getFavorites(.init()).refs.contains(track.key) }
     player.play(.playlist(result.id))
     try await eventually { player.track?.key == track.key }
     try await eventually { player.output != nil }

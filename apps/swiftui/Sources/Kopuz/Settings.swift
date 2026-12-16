@@ -220,6 +220,7 @@ private struct GeneralSettings: View {
 
     var body: some View {
         SettingsForm {
+            NotificationSettings()
             Section("Updates") {
                 Toggle("Check for updates automatically", isOn: preferences.binding(\.autoCheckUpdates) { .autoCheckUpdates($0) })
                     .setting(.autoCheckUpdates)

@@ -171,7 +171,12 @@ struct EmptyLibrary: View {
                 Button("Clear Filters") { filter = .init() }
             }
         } else if daemon.network.offlineMode != .off {
-            ContentUnavailableView("No Offline Music", systemImage: "wifi.slash")
+            ContentUnavailableView {
+                Label("No Downloaded Songs", systemImage: "wifi.slash")
+            } actions: {
+                Button("Turn Off Offline Mode") { daemon.setOffline(false) }
+                    .disabled(daemon.network.internetDown)
+            }
         } else if source?.anonymous == true && (favorites || playlists) {
             ContentUnavailableView(favorites ? "Sign In to See Favorites" : "Sign In to See Playlists", systemImage: "person.crop.circle")
         } else if let source, !source.authenticated || source.anonymous {

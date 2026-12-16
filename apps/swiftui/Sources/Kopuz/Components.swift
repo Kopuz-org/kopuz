@@ -1058,6 +1058,33 @@ extension Daemon {
     }
 }
 
+private extension EnvironmentValues {
+    @Entry var retryLoad: Binding<Int>?
+}
+
+private struct RetryableLoad<ID: Equatable>: ViewModifier {
+    let id: ID
+    let load: @MainActor @Sendable () async -> Void
+    @State private var attempt = 0
+
+    struct Request: Equatable {
+        let id: ID
+        let attempt: Int
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.retryLoad, $attempt)
+            .task(id: Request(id: id, attempt: attempt)) { await load() }
+    }
+}
+
+extension View {
+    func retryableLoad<ID: Equatable>(id: ID, load: @escaping @MainActor @Sendable () async -> Void) -> some View {
+        modifier(RetryableLoad(id: id, load: load))
+    }
+}
+
 /// Loading, failed and empty states shared by every page.
 struct Loadable<Value, Content: View>: View {
     let value: Value?
@@ -1065,6 +1092,8 @@ struct Loadable<Value, Content: View>: View {
     var isEmpty: (Value) -> Bool = { _ in false }
     var empty: (title: LocalizedStringKey, symbol: String) = ("Nothing Here", "music.note")
     var emptyDescription: LocalizedStringKey?
+    var emptyAction: (title: LocalizedStringKey, perform: () -> Void)?
+    @Environment(\.retryLoad) private var retry
     @ViewBuilder var content: (Value) -> Content
 
     var body: some View {
@@ -1074,6 +1103,8 @@ struct Loadable<Value, Content: View>: View {
                     Label(empty.title, systemImage: empty.symbol)
                 } description: {
                     if let emptyDescription { Text(emptyDescription) }
+                } actions: {
+                    if let emptyAction { Button(emptyAction.title, action: emptyAction.perform) }
                 }
                 .modifier(FillsVisibleArea())
             } else {
@@ -1083,7 +1114,9 @@ struct Loadable<Value, Content: View>: View {
             ContentUnavailableView {
                 Label("Couldn't Load", systemImage: "exclamationmark.triangle")
             } description: {
-                Text(error)
+                Text(error).textSelection(.enabled)
+            } actions: {
+                if let retry { Button("Retry Now") { retry.wrappedValue += 1 } }
             }
             .modifier(FillsVisibleArea())
         } else {

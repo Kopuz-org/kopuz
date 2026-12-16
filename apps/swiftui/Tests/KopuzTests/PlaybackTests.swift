@@ -504,3 +504,52 @@ import SwiftUI
     #expect(window.groups[1].title == "1991")
     #expect(window.keys == ["0", "1", "2", "3"])
 }
+
+@Test @MainActor func noticesRememberMutedJobsAndExpireOnlyTransientMessages() throws {
+    let name = "kopuz.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    var history = NoticeHistory()
+    let job = Notice(level: .error, text: "Scan failed", job: .scan)
+    #expect(job.timeout == nil)
+    #expect(job.wanted(in: defaults))
+    defaults.set(true, forKey: "notifications.hideJob.\(Kopuz_V1_JobKind.scan.rawValue)")
+    history.record(job, show: job.wanted(in: defaults))
+    #expect(history.visible.isEmpty)
+    #expect(history.history.first?.text == "Scan failed")
+    history.record(job, show: true)
+    history.record(job, show: true)
+    #expect(history.visible == [job])
+    #expect(history.history.first?.repeats == 3)
+    let undo = Notice(level: .info, text: "Removed") {}
+    #expect(undo.timeout == .seconds(6))
+    history.record(undo, show: true)
+    #expect(history.history.first?.undo == nil)
+    #expect(history.visible.last?.undo != nil)
+    for index in 0..<115 {
+        history.record(.init(level: .warning, text: "Notice \(index)"), show: false)
+    }
+    #expect(history.history.count == 100)
+    #expect(history.history.first?.text == "Notice 114")
+    #expect(history.history.last?.text == "Notice 15")
+    #expect(history.unseen == 100)
+    defaults.set(true, forKey: "notifications.hideErrors")
+    #expect(!Notice(level: .error, text: "Error").wanted(in: defaults))
+    #expect(Notice(level: .info, text: "Info").timeout == .seconds(4))
+    #expect(Daemon.mismatch(0).contains("Update the music service"))
+    #expect(Daemon.mismatch(.max).contains("Update the Kopuz app"))
+}
+
+@Test @MainActor func sharedStatusViewsLayOutInACompactColumn() {
+    _ = NSApplication.shared
+    let content = VStack {
+        NoticeToast(notice: .init(level: .error, text: "Unable to load this album"))
+        Loadable(value: Optional<[Int]>.none, error: "No connection") { _ in EmptyView() }
+            .retryableLoad(id: 1) {}
+        Loadable(value: [Int](), error: nil, isEmpty: \.isEmpty, emptyAction: ("Add Songs", {})) { _ in EmptyView() }
+        NotificationBell()
+    }.frame(width: 420)
+    let host = NSHostingView(rootView: content)
+    #expect(host.fittingSize.width == 420)
+    #expect(host.fittingSize.height > 100)
+}

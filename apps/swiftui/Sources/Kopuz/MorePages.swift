@@ -42,7 +42,7 @@ struct RadioPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Radio")
-        .task(id: daemon.generation(.stations)) { await load() }
+        .retryableLoad(id: daemon.generation(.stations)) { await load() }
         .task(id: query) {
             let text = query.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else {
@@ -209,7 +209,7 @@ struct GenresPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Genres")
-        .task(id: daemon.generation(.tracks)) {
+        .retryableLoad(id: daemon.generation(.tracks)) {
             guard let api = daemon.api else { return }
             do {
                 genres = try await api.getGenres(.init()).genres.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -313,7 +313,7 @@ struct GenrePage: View {
             if let tracks { Playback.shared.play(row: row, of: tracks, from: .genre(genre)) }
         }
         .navigationTitle(genre)
-        .task(id: genre) {
+        .retryableLoad(id: genre) {
             guard let api = daemon.api else { return }
             do {
                 tracks = try await readAll { page in

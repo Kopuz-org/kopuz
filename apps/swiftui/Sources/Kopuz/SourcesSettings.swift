@@ -157,6 +157,7 @@ private struct SourceDetail: View {
     @State private var answers: FormAnswers
     @State private var saving = false
     @State private var signingIn = false
+    @State private var waitingForBrowser = false
     @State private var testing = false
     @State private var report: [String]?
     @State private var browserAvailable = true
@@ -195,6 +196,8 @@ private struct SourceDetail: View {
                     LabeledContent("Account") {
                         if source.authenticated && source.state != .authExpired {
                             Button("Sign Out") { signOut() }
+                        } else if waitingForBrowser {
+                            ProgressView("Waiting for browser…").controlSize(.small)
                         } else {
                             Button("Sign In…") { signIn() }
                                 .disabled(signInKind == .browser && !browserAvailable)
@@ -251,7 +254,9 @@ private struct SourceDetail: View {
         if signInKind == .password {
             signingIn = true
         } else {
+            waitingForBrowser = signInKind == .browser
             Task {
+                defer { waitingForBrowser = false }
                 _ = await daemon.perform { try await $0.authenticateSource(.with { $0.id = source.id }) }
                 await daemon.loadSources()
             }

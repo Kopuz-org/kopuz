@@ -274,7 +274,7 @@ struct CatalogDetailPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle(detail?.title ?? title)
-        .task(id: chip ?? id) { await load() }
+        .retryableLoad(id: chip ?? id) { await load() }
         .sheet(isPresented: $editing) {
             if let detail {
                 PlaylistDetailsSheet(
@@ -742,7 +742,7 @@ struct DiscoverPage: View {
             .padding(.bottom, 24)
         }
         .navigationTitle("Discover")
-        .task(id: daemon.activeSource?.id) { await load() }
+        .retryableLoad(id: daemon.activeSource?.id) { await load() }
         .task(id: daemon.activeSource?.id) { await loadPageRows() }
     }
 

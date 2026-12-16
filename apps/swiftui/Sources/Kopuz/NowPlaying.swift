@@ -737,7 +737,7 @@ struct NoticeToast: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
+            Image(systemName: notice.symbol)
                 .foregroundStyle(tint)
                 .font(.system(size: 14, weight: .semibold))
                 .accessibilityHidden(true)
@@ -747,11 +747,13 @@ struct NoticeToast: View {
             if let undo = notice.undo {
                 Button(fluent("undo")) {
                     undo()
-                    Daemon.shared.notice = nil
+                    Daemon.shared.dismissNotice(notice.id)
                 }
                 .buttonStyle(.link)
                 .padding(.leading, 6)
             }
+            Button("Dismiss", systemImage: "xmark.circle.fill") { Daemon.shared.dismissNotice(notice.id) }
+                .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
         }
         .font(.callout.weight(.medium))
         .padding(.leading, 14)
@@ -761,14 +763,6 @@ struct NoticeToast: View {
         .frame(maxWidth: 520)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.updatesFrequently)
-    }
-
-    private var symbol: String {
-        switch notice.level {
-        case .error: "exclamationmark.octagon.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        default: "info.circle.fill"
-        }
     }
 
     private var tint: AnyShapeStyle {

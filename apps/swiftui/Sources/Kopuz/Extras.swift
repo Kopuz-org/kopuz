@@ -84,7 +84,7 @@ struct FoldersPage: View {
             let read = await Task.detached(priority: .userInitiated) { Self.subfolders(path) }.value
             if !Task.isCancelled { children = read }
         }
-        .task(id: "\(path ?? "")-\(daemon.generation(.tracks))") { await load() }
+        .retryableLoad(id: "\(path ?? "")-\(daemon.generation(.tracks))") { await load() }
         .onChange(of: daemon.activeSource?.id) { path = nil }
     }
 

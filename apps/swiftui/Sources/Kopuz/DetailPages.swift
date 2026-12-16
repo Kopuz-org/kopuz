@@ -298,7 +298,7 @@ struct AlbumPage: View {
             if let tracks { Playback.shared.play(row: index, of: tracks, from: .album(id)) }
         }
         .navigationTitle(album?.title ?? title)
-        .task(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
+        .retryableLoad(id: "\(id)-\(daemon.generation(.tracks))-\(daemon.generation(.albums))") {
             guard let api = daemon.api else { return }
             do {
                 let answer = try await api.getAlbum(.with { $0.id = id })
@@ -449,7 +449,7 @@ struct ArtistPage: View {
                 $0.id = key
             })
         }
-        .task(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))") {
+        .retryableLoad(id: "\(key)-\(daemon.generation(.tracks))-\(daemon.generation(.artists))") {
             guard let api = daemon.api else { return }
             do {
                 async let detail = api.getArtist(.with { $0.key = key })
@@ -616,7 +616,7 @@ struct PlaylistPage: View {
             guard daemon.capabilities.sync else { return }
             _ = await daemon.perform { [id] in try await $0.refreshPlaylist(.with { $0.id = id }) }
         }
-        .task(id: playlist) {
+        .retryableLoad(id: playlist) {
             guard let api = daemon.api, let playlist else { return }
             do {
                 let resolved = try await api.getTracksByKeys(.with { $0.keys = playlist.trackKeys }).items

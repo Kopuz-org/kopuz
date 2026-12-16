@@ -6,6 +6,7 @@ struct ContentView: View {
     private var shell: Shell { .shared }
     @FocusState private var searchFocused: Bool
     @State private var width: CGFloat = 1280
+    @AppStorage("tips.dismissed") private var tipsDismissed = false
     @Environment(\.windowIsFullScreen) private var fullScreen
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
 
@@ -91,6 +92,25 @@ struct ContentView: View {
                 Connecting()
             } else if daemon.sources.isEmpty {
                 Welcome()
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !tipsDismissed, daemon.connected, !daemon.sources.isEmpty, !shell.fullPlayer, !Palette.shared.isOpen {
+                FirstUseTips { tipsDismissed = true }
+                    .padding(.trailing)
+                    .padding(.bottom, PlayerBar.clearance + 12)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if daemon.connected {
+                VStack(spacing: 8) {
+                    ForEach(daemon.notices.visible.suffix(3)) { notice in
+                        NoticeToast(notice: notice)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, shell.fullPlayer ? 16 : PlayerBar.clearance + 4)
             }
         }
         .animation(reduceMotion ? nil : .snappy, value: daemon.notice)
@@ -275,16 +295,9 @@ private struct ShellChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shell = Shell.shared
         content
-            .overlay(alignment: .bottom) {
-                if let notice = Daemon.shared.notice {
-                    NoticeToast(notice: notice)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, PlayerBar.clearance + 4)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onTapGesture { Daemon.shared.notice = nil }
-                }
-            }
+            .safeAreaInset(edge: .top, spacing: 0) { StatusBanners() }
             .toolbar {
+                ToolbarItem(placement: .primaryAction) { NotificationBell() }
                 ToolbarItemGroup(placement: .navigation) {
                     Button("Back", systemImage: "chevron.left") { Command.back.run() }
                         .disabled(shell.path.isEmpty)
@@ -498,7 +511,7 @@ private struct SidebarStatus: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let job = daemon.runningJobs.first {
+            if let job = daemon.runningJobs.first(where: { $0.kind != .scan }) {
                 JobProgressView(job: job)
                     .controlSize(.small)
                     .font(.caption)
@@ -605,6 +618,7 @@ struct SourceMenu: View {
                 Image(systemName: "circle.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(stateColor)
+                    .symbolEffect(.pulse, isActive: daemon.activeSource?.state == .checking && !reduceMotion)
                     .frame(width: 20)
             }
             .contentShape(.rect)
@@ -614,6 +628,8 @@ struct SourceMenu: View {
         .menuIndicator(.hidden)
         .help("Music source")
     }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var stateColor: Color {
         guard let source = daemon.activeSource, source.hasState else { return .secondary }
@@ -627,33 +643,124 @@ struct SourceMenu: View {
     }
 }
 
+private struct FirstUseTips: View {
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Getting Started").font(.headline)
+                Spacer()
+                Button("Dismiss Tips", systemImage: "xmark.circle.fill", action: dismiss)
+                    .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+            }
+            Label {
+                Text("Search or run a command")
+                if let key = Shortcuts.shared.combo(.palette) { Text(key.label).foregroundStyle(.secondary) }
+            } icon: { Image(systemName: "magnifyingglass") }
+            Label("Click the cover to open Now Playing.", systemImage: "music.note")
+            Label("Switch sources at the top of the sidebar.", systemImage: "sidebar.left")
+        }
+        .font(.callout)
+        .padding()
+        .frame(width: 304, alignment: .leading)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+    }
+}
+
+private struct StatusBanners: View {
+    private var daemon: Daemon { .shared }
+    @AppStorage("updates.dismissed") private var dismissed = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switch daemon.update?.state {
+            case .available(let update): offer(update, failed: false)
+            case .failed(let update): offer(update, failed: true)
+            case .downloading(let download):
+                HStack {
+                    Text("Downloading Kopuz \(download.version)…")
+                    ProgressView(value: download.hasTotal ? Double(download.done) : nil, total: max(1, Double(download.total)))
+                        .frame(maxWidth: 140)
+                }.padding(8)
+            case .ready:
+                HStack {
+                    Text("Kopuz is ready to restart.")
+                    Button("Quit to Update") { NSApp.terminate(nil) }
+                }.padding(8)
+            default: EmptyView()
+            }
+            if daemon.network.internetDown {
+                Label("No Internet Connection", systemImage: "wifi.slash").padding(8)
+            }
+            if let job = daemon.runningJobs.first(where: { $0.kind == .scan }) {
+                JobProgressView(job: job).padding(8)
+            }
+            if let error = daemon.playbackError {
+                HStack {
+                    Label(error, systemImage: "exclamationmark.triangle").textSelection(.enabled)
+                    Spacer()
+                    Button("Dismiss", systemImage: "xmark") { daemon.playbackError = nil }.labelStyle(.iconOnly)
+                }.padding(8)
+            }
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
+    @ViewBuilder private func offer(_ update: Kopuz_V1_AvailableUpdate, failed: Bool) -> some View {
+        if Preferences.shared.config.autoCheckUpdates && dismissed != update.version {
+            HStack {
+                Text(failed ? "Couldn’t update to \(update.version)" : "Kopuz \(update.version) is available")
+                Spacer()
+                if update.installable {
+                    Button(failed ? "Retry" : "Install") { daemon.installUpdate() }
+                }
+                if let url = URL(string: update.releaseURL), url.scheme == "https" {
+                    Link("View Release", destination: url)
+                }
+                Button("Dismiss", systemImage: "xmark") { dismissed = update.version }.labelStyle(.iconOnly)
+            }.padding(8)
+        }
+    }
+}
+
 private struct Connecting: View {
     private var daemon: Daemon { .shared }
-    @State private var details = false
+    @State private var delayed = false
+
+    private var title: LocalizedStringKey {
+        if daemon.setupFailed { return "Couldn’t Connect to Kopuz" }
+        if daemon.starting { return "Starting Kopuz" }
+        return daemon.attempts == 0 ? "Connecting to Kopuz" : "Reconnecting to Kopuz (Attempt \(daemon.attempts))"
+    }
 
     var body: some View {
         ContentUnavailableView {
-            Label("Connecting to Kopuz", systemImage: "music.note.house")
+            Label(title, systemImage: "music.note.house")
         } description: {
-            Text("Kopuz is starting its music service. This takes a moment the first time.")
+            if (delayed || daemon.setupFailed) && !daemon.status.isEmpty {
+                Text(daemon.status).textSelection(.enabled).frame(maxWidth: 420)
+            }
         } actions: {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.small)
-                if !daemon.status.isEmpty {
-                    DisclosureGroup("Details", isExpanded: $details) {
-                        Text(daemon.status)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: 420, alignment: .leading)
-                    }
-                    .frame(maxWidth: 420)
+            if daemon.setupFailed {
+                Button("Quit Kopuz") { NSApp.terminate(nil) }
+            } else {
+                ProgressView().controlSize(.small)
+                if delayed && !daemon.starting {
+                    Button("Retry Now") { daemon.retryNow() }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.windowBackground)
+        .background(.regularMaterial)
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { delayed = true }
+        }
     }
 }
 

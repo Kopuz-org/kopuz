@@ -1,0 +1,153 @@
+import KopuzProto
+import SwiftUI
+import UserNotifications
+
+struct NoticeHistory {
+    var history: [Notice] = []
+    var visible: [Notice] = []
+    var unseen = 0
+
+    mutating func record(_ notice: Notice, show: Bool) {
+        var entry = notice
+        entry.undo = nil
+        if let index = history.firstIndex(where: { $0.text == entry.text }) {
+            entry.repeats += history.remove(at: index).repeats
+        }
+        history.insert(entry, at: 0)
+        if history.count > 100 { history.removeLast() }
+        unseen = min(unseen + 1, history.count)
+
+        visible.removeAll { $0.text == notice.text || ($0.song && notice.song) }
+        if show { visible.append(notice) }
+    }
+}
+
+extension Notice {
+    var symbol: String {
+        if song { return "music.note" }
+        switch level {
+        case .error: return "exclamationmark.octagon.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        default: return "info.circle.fill"
+        }
+    }
+
+    var timeout: Duration? {
+        if undo != nil { return .seconds(6) }
+        return level == .error ? nil : .seconds(4)
+    }
+
+    func wanted(in defaults: UserDefaults) -> Bool {
+        if level == .error && defaults.bool(forKey: "notifications.hideErrors") { return false }
+        if let job, defaults.bool(forKey: "notifications.hideJob.\(job.rawValue)") { return false }
+        return true
+    }
+}
+
+private enum TrackNotification: String { case off, app, desktop }
+
+extension Daemon {
+    func announce(_ track: Track) {
+        let choice = TrackNotification(rawValue: UserDefaults.standard.string(forKey: "notifications.track") ?? "") ?? .off
+        guard choice != .off else { return }
+        let notice = Notice(level: .info, text: [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: "\n"), song: true)
+        guard choice == .desktop, Bundle.main.bundleIdentifier != nil else {
+            raise(notice)
+            return
+        }
+        Task {
+            let content = UNMutableNotificationContent()
+            content.title = track.title
+            content.body = track.artist
+            do {
+                try await UNUserNotificationCenter.current().add(.init(identifier: "now-playing", content: content, trigger: nil))
+            } catch { raise(notice) }
+        }
+    }
+}
+
+struct NotificationSettings: View {
+    @AppStorage("notifications.hideErrors") private var hideErrors = false
+    @AppStorage("notifications.track") private var track = TrackNotification.off
+
+    var body: some View {
+        Section("Notifications") {
+            Toggle("Show errors", isOn: Binding(get: { !hideErrors }, set: { hideErrors = !$0 }))
+            Picker("Song changes", selection: $track) {
+                Text("Off").tag(TrackNotification.off)
+                Text("In Kopuz").tag(TrackNotification.app)
+                Text("Desktop").tag(TrackNotification.desktop)
+            }
+            .onChange(of: track) { _, choice in
+                guard choice == .desktop else { return }
+                Task {
+                    guard Bundle.main.bundleIdentifier != nil,
+                          (try? await UNUserNotificationCenter.current().requestAuthorization(options: .alert)) == true else {
+                        if track == .desktop {
+                            track = .app
+                            Daemon.shared.raise(.init(level: .warning, text: "Desktop notifications are unavailable. Song changes will appear in Kopuz."))
+                        }
+                        return
+                    }
+                }
+            }
+            DisclosureGroup("Job notifications") {
+                ForEach(Kopuz_V1_JobKind.allCases.filter { !$0.title.isEmpty }, id: \.self) { kind in
+                    JobNotification(kind: kind)
+                }
+            }
+        }
+    }
+}
+
+private struct JobNotification: View {
+    let kind: Kopuz_V1_JobKind
+    @AppStorage private var hidden: Bool
+
+    init(kind: Kopuz_V1_JobKind) {
+        self.kind = kind
+        _hidden = AppStorage(wrappedValue: false, "notifications.hideJob.\(kind.rawValue)")
+    }
+
+    var body: some View {
+        Toggle(kind.title, isOn: Binding(get: { !hidden }, set: { hidden = !$0 }))
+    }
+}
+
+struct NotificationBell: View {
+    @State private var open = false
+    private var daemon: Daemon { .shared }
+
+    var body: some View {
+        let unseen = daemon.notices.unseen
+        Button("Notifications", systemImage: unseen > 0 ? "bell.badge.fill" : "bell") { open.toggle() }
+            .accessibilityValue(Text("\(unseen) unread"))
+            .help("Notifications")
+            .popover(isPresented: $open) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Notifications").font(.headline)
+                        Spacer()
+                        Button("Clear") { daemon.clearNotices() }.disabled(daemon.notices.history.isEmpty)
+                    }.padding()
+                    Divider()
+                    if daemon.notices.history.isEmpty {
+                        ContentUnavailableView("No Notifications", systemImage: "bell")
+                    } else {
+                        List(daemon.notices.history) { notice in
+                            HStack(alignment: .firstTextBaseline) {
+                                Image(systemName: notice.symbol).accessibilityHidden(true)
+                                Text(notice.text).textSelection(.enabled)
+                                Spacer()
+                                if notice.repeats > 1 { Text("×\(notice.repeats)").foregroundStyle(.secondary) }
+                            }.padding(.vertical, 4)
+                        }
+                    }
+                }
+                .frame(width: 350, height: 360)
+                .onChange(of: unseen, initial: true) { _, _ in
+                    if unseen > 0 { daemon.markSeen() }
+                }
+            }
+    }
+}

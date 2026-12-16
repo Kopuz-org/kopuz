@@ -57,8 +57,13 @@ final class Daemon {
     private(set) var jobs: [String: Kopuz_V1_JobProgress] = [:]
     private(set) var network = Kopuz_V1_NetworkStatus()
     private(set) var update: Kopuz_V1_UpdateStatus?
-    /// The latest notice the daemon raised, shown until it times out or the next one arrives.
-    var notice: Notice?
+    private(set) var notices = NoticeHistory()
+    var notice: Notice? { notices.visible.last }
+    var playbackError: String?
+    private(set) var attempts = 0
+    private(set) var starting = false
+    private(set) var setupFailed = false
+    @ObservationIgnored private var delay: Task<Void, Never>?
 
     @ObservationIgnored private var revision: UInt64?
     @ObservationIgnored private var seekStarted: TimeInterval?
@@ -113,6 +118,7 @@ final class Daemon {
                 transportSecurity: .plaintext
             )
         } catch {
+            setupFailed = true
             status = error.localizedDescription
             return
         }
@@ -140,11 +146,13 @@ final class Daemon {
             do {
                 let info = try await service.getStatus(.init(), options: Self.probe)
                 guard info.protoRevision == Contract.wireRevision else {
-                    status = "kopuzd uses protocol \(info.protoRevision). This app needs \(Contract.wireRevision). Quit the other Kopuz apps and restart with a matching daemon."
-                    try await Task.sleep(for: .seconds(2))
+                    starting = false
+                    status = Self.mismatch(info.protoRevision)
+                    await waitForRetry()
                     continue
                 }
                 status = ""
+                starting = false
                 api = service
                 starts = 0
                 // Subscribe registers the listener before sending its initial Resync.
@@ -155,19 +163,38 @@ final class Daemon {
                 }
                 status = String(localized: "kopuzd closed the connection")
             } catch {
-                status = Self.describe(error)
+                starting = false
+                status = (error as? RPCError)?.code == .deadlineExceeded ? "The music service isn’t answering." : Self.describe(error)
                 if !Task.isCancelled, api == nil, launchIfNeeded, starts < 3,
                    child?.isRunning != true, !Self.socketTaken(socket) {
                     starts += 1
-                    do { child = try Self.startDaemon(socket: socket) }
+                    do {
+                        child = try Self.startDaemon(socket: socket)
+                        starting = true
+                    }
                     catch { status = error.localizedDescription }
                 }
             }
             api = nil
             connected = false
-            try? await Task.sleep(for: .seconds(2))
+            await waitForRetry()
         }
     }
+
+    static func mismatch(_ revision: UInt32) -> String {
+        let target = revision < Contract.wireRevision ? "the music service (kopuzd)" : "the Kopuz app"
+        return "Update \(target). The service uses protocol \(revision) and this app uses \(Contract.wireRevision)."
+    }
+
+    private func waitForRetry() async {
+        attempts += 1
+        let sleep = Task<Void, Never> { try? await Task.sleep(for: .seconds(2)) }
+        delay = sleep
+        await withTaskCancellationHandler { await sleep.value } onCancel: { sleep.cancel() }
+        delay = nil
+    }
+
+    func retryNow() { delay?.cancel() }
 
     func handle(_ event: Kopuz_V1_Event) async throws {
         switch event.kind {
@@ -217,9 +244,10 @@ final class Daemon {
         case .jobFinished(let finished):
             jobs[finished.id] = nil
             stoppingJobs.remove(finished.id)
-            if !finished.ok, !finished.automatic {
-                let failed = fluent("job_failed", ["job": finished.kind.title])
-                raise(.init(level: .error, text: finished.hasError ? "\(failed): \(finished.error.displayMessage)" : failed))
+            if !finished.automatic {
+                let result = fluent(finished.ok ? "job_finished" : "job_failed", ["job": finished.kind.title])
+                let detail = finished.hasError ? "\(result): \(finished.error.displayMessage)" : result
+                raise(.init(level: finished.ok ? .info : .error, text: detail, job: finished.kind))
             }
         case .notice(let notice):
             let text = notice.hasMessage && !notice.message.isEmpty
@@ -246,6 +274,7 @@ final class Daemon {
             }
             await reloadEverything()
             await Pins.shared.load()
+            attempts = 0
             connected = true
         default:
             break
@@ -265,7 +294,8 @@ final class Daemon {
         revision = state.rev
         seekStarted = nil
         if state.hasError, !self.state.hasError || state.error != self.state.error {
-            raise(.init(level: .error, text: state.error.displayMessage))
+            playbackError = state.error.displayMessage
+            notices.record(.init(level: .error, text: state.error.displayMessage), show: false)
         }
         let external = state.hasExternal ? state.external : nil
         if external != self.external { self.external = external }
@@ -278,7 +308,11 @@ final class Daemon {
         let anchor = state.hasPosition ? state.position : .init()
         if anchor != self.anchor { self.anchor = anchor }
         let track = state.hasFading ? state.fading.row : (state.hasRow ? state.row : nil)
-        if track != self.track { self.track = track }
+        if track != self.track {
+            let previous = self.track?.key
+            self.track = track
+            if connected, let track, previous != track.key { announce(track) }
+        }
         sleepTimer = SleepTimer(state)
         var loading = false
         if case .loading = state.intent.kind { loading = true }
@@ -339,13 +373,22 @@ final class Daemon {
         favorites = Set(answer.refs)
     }
 
-    /// Show `notice`, and clear it after a few seconds unless a newer one replaced it.
     func raise(_ notice: Notice) {
-        self.notice = notice
-        Task {
-            try? await Task.sleep(for: .seconds(notice.level == .error || notice.undo != nil ? 8 : 4))
-            if self.notice?.id == notice.id { self.notice = nil }
+        let show = notice.wanted(in: .standard)
+        notices.record(notice, show: show)
+        guard show, let timeout = notice.timeout else { return }
+        let id = notice.id
+        Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            self?.dismissNotice(id)
         }
+    }
+
+    func dismissNotice(_ id: UUID) { notices.visible.removeAll { $0.id == id } }
+    func markSeen() { notices.unseen = 0 }
+    func clearNotices() {
+        notices.history.removeAll()
+        markSeen()
     }
 
     /// Run `call`, and show what went wrong as a notice instead of dropping it.
@@ -375,6 +418,7 @@ final class Daemon {
 
     func loadSources() async {
         guard let api, let answer = try? await api.getSources(.init()) else { return }
+        if activeSource?.id != answer.sources.first(where: \.active)?.id { playbackError = nil }
         sources = answer.sources
     }
 
@@ -512,7 +556,8 @@ final class Daemon {
 
     func setFavorite(_ key: String, _ favorite: Bool) {
         if favorite { favorites.insert(key) } else { favorites.remove(key) }
-        Task {
+        let source = activeSource?.id
+        Task { [self] in
             let done = await perform { try await $0.setFavorite(.with {
                 $0.key = key
                 $0.favorite = favorite
@@ -520,6 +565,11 @@ final class Daemon {
             if done == nil {
                 if favorite { favorites.remove(key) } else { favorites.insert(key) }
                 await loadFavorites()
+            } else if !favorite {
+                raise(.init(level: .info, text: fluent("unfavorited_count", ["count": "1"])) { [weak self] in
+                    guard let self, activeSource?.id == source else { return }
+                    setFavorite(key, true)
+                })
             }
         }
     }
@@ -731,6 +781,9 @@ struct Notice: Identifiable, Equatable {
     let id = UUID()
     var level: Kopuz_V1_NoticeLevel
     var text: String
+    var job: Kopuz_V1_JobKind?
+    var song = false
+    var repeats = 1
     /// Takes back what the notice reports; the toast offers it as a button.
     var undo: (@MainActor () -> Void)?
 

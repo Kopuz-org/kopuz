@@ -53,7 +53,7 @@ struct SearchPage: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         .navigationTitle("Search")
-        .task(id: "\(query)-\(filter ?? "")") {
+        .retryableLoad(id: "\(query)-\(filter ?? "")") {
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let api = daemon.api else { return }
             do {

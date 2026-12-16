@@ -43,8 +43,8 @@ struct HomePage: View {
         }
     }
 
-    private static let cardMinimum: CGFloat = 240
-    private static let cardSpacing: CGFloat = 12
+    nonisolated private static let cardMinimum: CGFloat = 240
+    nonisolated private static let cardSpacing: CGFloat = 12
     private static let cardGrid = [GridItem(.adaptive(minimum: cardMinimum), spacing: cardSpacing)]
     /// How many cards the grid puts in a row, so a section shows whole rows only.
     @State private var cardColumns = 3
@@ -60,7 +60,8 @@ struct HomePage: View {
                         && daemon.playlists.isEmpty && daemon.capabilities.pages.isEmpty
                 },
                 empty: ("Nothing Here Yet", "music.note.house"),
-                emptyDescription: "Albums you add and songs you play show up here."
+                emptyDescription: "Albums you add and songs you play show up here.",
+                emptyAction: ("Browse Songs", { shell.section = .library })
             ) { feed in
                 let spacing: CGFloat = 26
                 VStack(alignment: .leading, spacing: spacing) {
@@ -143,7 +144,7 @@ struct HomePage: View {
             }
         }
         .navigationTitle("Home")
-        .task(id: [daemon.generation(.recents), daemon.generation(.albums)]) { await load() }
+        .retryableLoad(id: [daemon.generation(.recents), daemon.generation(.albums)]) { await load() }
     }
 
     private func cardSection<Cards: View>(
