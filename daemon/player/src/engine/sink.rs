@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::player::PlayerInitError;
@@ -9,12 +11,48 @@ pub struct SinkConfig {
     pub sample_rate: u32,
 }
 
-pub type DataCallback = Box<dyn FnMut(&mut [f32]) + Send + 'static>;
+/// What the callback handed over, excluding any padding after the audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallbackOutput {
+    pub samples: usize,
+    /// The callback replaced its ring without a transition. Drop previously queued audio
+    /// before enqueueing these samples.
+    pub flush: bool,
+    /// The queued track's token when this block reaches the outgoing PCM boundary.
+    pub gapless_boundary: Option<u64>,
+    /// Token of the admitted buffered track supplying this block's PCM.
+    pub gapless_pcm: Option<u64>,
+    /// Discard this tentative handoff's PCM while preserving the previous track's tail.
+    pub cancelled_gapless: Option<u64>,
+    /// The current track reached EOF and its remaining PCM and any fading tail were read.
+    pub eof: bool,
+}
+
+/// An empty buffer applies pending commands without consuming audio.
+pub type DataCallback = Box<dyn FnMut(&mut [f32]) -> CallbackOutput + Send + 'static>;
 
 /// Builds the data callback once the final stream config is known — the device
 /// may not honor the desired rate, and the callback's state (scratch buffers,
 /// EQ) is sized from what was actually opened.
 pub type DataCallbackFactory = Box<dyn FnOnce(SinkConfig) -> DataCallback>;
+
+/// What the output clock could report after a request to stop advancing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreezeResult {
+    Unsupported,
+    Confirmed(Duration),
+    /// The pump exited before acknowledging. This is its last measured latency.
+    Stopped(Duration),
+}
+
+impl FreezeResult {
+    pub(crate) fn latency(self) -> Option<Duration> {
+        match self {
+            Self::Unsupported => None,
+            Self::Confirmed(latency) | Self::Stopped(latency) => Some(latency),
+        }
+    }
+}
 
 /// Minimal seam over the audio backend so the actor's state machine can run
 /// headless in tests. The real implementation is [`CpalSink`].
@@ -35,9 +73,42 @@ pub trait AudioSink: Send {
     fn output_latency_micros(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0))
     }
+    /// Whether a queue with its own playback clock has played its last submitted
+    /// audio. Other sinks use the actor's latency-based estimate.
+    fn output_drained(&self) -> Option<bool> {
+        None
+    }
+    /// A sink feeding ahead must keep a queued track out of its renderer
+    /// until the actor has resolved cancellation of the gapless handoff.
+    fn confirms_gapless_advance(&self) -> bool {
+        false
+    }
+    /// A confirmed gapless boundary this sink's playback clock has reached.
+    fn audible_gapless_token(&self) -> Option<u64> {
+        None
+    }
+    /// Remaining time until the end of the outgoing track during a buffered
+    /// handoff. The ordinary latency can also include the incoming track.
+    fn gapless_tail_latency_micros(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicU64>> {
+        None
+    }
+    /// For an independently advancing playback clock, synchronously stop its
+    /// progress and publish its latest audible token and tail before returning
+    /// the remaining buffered PCM duration. Simpler sinks let the actor stop
+    /// consumption from the callback.
+    fn freeze_for_move(&mut self) -> FreezeResult {
+        FreezeResult::Unsupported
+    }
+
+    #[cfg(test)]
+    fn drain_now(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
     fn play(&mut self) -> Result<(), String>;
     fn pause(&mut self);
     fn close(&mut self);
+    /// Drop audio queued ahead of the speakers, so what the callback hands over next is heard at once.
+    fn flush(&mut self) {}
     /// The device the next `open` lands on, as a cpal device id; `None` is the system default.
     fn set_device(&mut self, _device: Option<String>) {}
     /// Whether the next `open` should hold its device alone.

@@ -17,6 +17,9 @@ music player with GPUI desktop and Compose Android apps. See
   the core through `scripts/build-core.sh` and builds the Compose app; it needs
   the SDK (platform 37.1), NDK 26.3.11579264 and rustup's `aarch64-linux-android`
   target, and runs outside the nix shell. See `apps/android/README.md`.
+- **Experimental SwiftUI frontend (macOS):** `just swiftui test` runs the Swift
+  suite against kopuzd. `just swiftui build` bundles the release daemon in
+  `apps/swiftui/build/Kopuz.app`. See `apps/swiftui/README.md`.
 - **Lint (gate):** `cargo clippy --workspace --all-targets -- -D warnings`. Run it
   in **both** debug and `--release` — some code is `cfg`-gated. Prefix with
   `SQLX_OFFLINE=true` if it tries to reach a live DB.

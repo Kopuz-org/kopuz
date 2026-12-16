@@ -306,39 +306,29 @@ impl MixStart {
 /// ring index it holds from. The worker renders ahead of playback, so a
 /// reading applies only once the callback has played up to its index.
 #[derive(Debug, Default)]
-pub(crate) struct MixDrift(Mutex<DriftLog>);
-
-#[derive(Debug, Default)]
-struct DriftLog {
-    /// `(ring index, drift from there on)`, oldest first.
-    ahead: VecDeque<(u64, i64)>,
-    latest: i64,
-    applied: i64,
-}
+pub(crate) struct MixDrift(Mutex<VecDeque<(u64, i64)>>);
 
 impl MixDrift {
     /// Records `micros` as the drift from ring index `index` on; a reading
     /// that repeats the last one is dropped.
     pub(crate) fn publish(&self, index: u64, micros: i64) {
-        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if micros == log.latest {
-            return;
+        let mut points = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if micros != points.back().map_or(0, |(_, latest)| *latest) {
+            points.push_back((index, micros));
         }
-        log.latest = micros;
-        log.ahead.push_back((index, micros));
     }
 
-    /// The drift in force once `played` ring samples have reached the device.
-    pub(crate) fn at(&self, played: u64) -> i64 {
-        let mut log = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        while let Some(&(index, micros)) = log.ahead.front() {
-            if index > played {
-                break;
-            }
-            log.applied = micros;
-            log.ahead.pop_front();
-        }
-        log.applied
+    /// Drift at this ring index. Keep the last checkpoint before the history
+    /// window so a reading behind the submitted cursor can still resolve it.
+    pub(crate) fn at(&self, played: u64, history: u64) -> i64 {
+        let mut points = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let oldest = played.saturating_sub(history);
+        let forget = points
+            .partition_point(|(index, _)| *index <= oldest)
+            .saturating_sub(1);
+        points.drain(..forget);
+        let applicable = points.partition_point(|(index, _)| *index <= played);
+        applicable.checked_sub(1).map_or(0, |index| points[index].1)
     }
 }
 

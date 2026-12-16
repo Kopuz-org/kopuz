@@ -1,6 +1,8 @@
 # The GPUI frontend (apps/kopuz): `just gpui run`, `just gpui check`, and the rest.
 mod gpui "apps/kopuz/justfile"
 
+mod swiftui "apps/swiftui/justfile"
+
 default:
     @just --list
 
