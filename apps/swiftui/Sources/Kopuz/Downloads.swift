@@ -61,12 +61,14 @@ struct DownloadBatch {
 final class Downloads {
     static let shared = Downloads()
     private(set) var batch = DownloadBatch()
+    private(set) var statusError: String?
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var refreshAgain = false
 
     func clear() {
         request?.cancel()
         request = nil
+        statusError = nil
         batch = DownloadBatch()
     }
 
@@ -83,9 +85,15 @@ final class Downloads {
         request = Task {
             repeat {
                 refreshAgain = false
-                let statuses = try? await api.getDownloadStatuses(.init())
-                guard !Task.isCancelled else { return }
-                if let statuses { batch.update(job: id, statuses: statuses.items) }
+                do {
+                    let statuses = try await api.getDownloadStatuses(.init())
+                    guard !Task.isCancelled else { return }
+                    statusError = nil
+                    batch.update(job: id, statuses: statuses.items)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    statusError = Daemon.describe(error)
+                }
             } while refreshAgain
             request = nil
         }
@@ -95,9 +103,10 @@ final class Downloads {
         request?.cancel()
         request = nil
         guard batch.job == outcome.id, !batch.items.isEmpty else { return false }
+        statusError = nil
         batch.finish(id: outcome.id, success: outcome.success)
         guard !outcome.stopped, !outcome.automatic || !outcome.success else { return true }
-        let message = outcome.success ? batch.summary : "\(batch.summary). \(outcome.message)"
+        let message = outcome.success ? batch.summary : [batch.summary, outcome.message].joined(separator: "\n")
         Daemon.shared.raise(Notice(level: outcome.success ? .info : .error, text: message, job: .download,
                                   actionLabel: fluent("view")) { Shell.shared.select(.downloads) })
         return true
@@ -139,6 +148,21 @@ struct DownloadButton: View {
     }
 }
 
+private struct DownloadStatusError: View {
+    var body: some View {
+        let downloads = Downloads.shared
+        if let message = downloads.statusError, let job = downloads.batch.job {
+            LabeledContent {
+                Button(fluent("retry")) { downloads.refresh(id: job) }
+            } label: {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
 struct DownloadQueue: View {
     let showAll: () -> Void
     @State private var tracks: [String: Track] = [:]
@@ -148,7 +172,8 @@ struct DownloadQueue: View {
         ToolbarPopover(title: fluent("downloader")) {
             Button(fluent("menu_show_all"), action: showAll)
         } rows: {
-            if batch.items.isEmpty {
+            DownloadStatusError()
+            if batch.items.isEmpty, Downloads.shared.statusError == nil {
                 PopoverEmpty(title: fluent("mac_no_active_downloads"), symbol: "arrow.down.circle")
             } else {
                 ForEach(batch.items.prefix(20)) { item in
@@ -226,6 +251,7 @@ struct DownloadsPage: View {
                             .padding(.horizontal, 28)
                     }
                 }
+                DownloadStatusError().padding(.horizontal, 28)
                 if let activeJob { JobProgressView(job: activeJob).padding(.horizontal, 28) }
                 if !batch.items.isEmpty { activeList }
                 else if loaded, activeJob == nil, kept.isEmpty, history.isEmpty {
@@ -276,7 +302,9 @@ struct DownloadsPage: View {
                     Label(failure, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red).textSelection(.enabled)
                 }
-                if let candidates { ScrollView { results(candidates) }.frame(height: 240) }
+                if let candidates {
+                    PopoverContent { results(candidates) }
+                }
                 HStack {
                     Spacer()
                     Button(fluent("cancel"), role: .cancel) { addingURL = false }
@@ -503,12 +531,23 @@ struct ServiceOptionsSheet: View {
     private var daemon: Daemon { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var fields: [FieldSpec] = []
+    @State private var attempt = 0
+    @State private var loading = true
 
     var body: some View {
         VStack(spacing: 0) {
             GroupedSettingsForm {
-                if let error { Text(error).foregroundStyle(.red) }
-                SavedSchemaFields(fields: fields, save: save)
+                if loading {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if let error {
+                    LabeledContent {
+                        Button(fluent("retry")) { attempt += 1 }
+                    } label: {
+                        Text(error).textSelection(.enabled)
+                    }
+                } else {
+                    SavedSchemaFields(fields: fields, save: save)
+                }
             }
             .frame(minHeight: 320)
             HStack {
@@ -519,8 +558,11 @@ struct ServiceOptionsSheet: View {
             .padding(16)
         }
         .frame(width: 480)
-        .task {
-            guard let api = daemon.api else { return }
+        .task(id: attempt) {
+            loading = true
+            error = nil
+            defer { if !Task.isCancelled { loading = false } }
+            guard let api = daemon.api else { error = fluent("daemon_unreachable"); return }
             do {
                 switch kind {
                 case .artwork: fields = try await api.getArtworkSettings(.init()).fields
