@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - "apps/qt/**"
+      - "daemon/**"
+      - "Justfile"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
       - "apps/common/**"
       - "shared/**"
       - ".github/workflows/qt.yml"
@@ -11,6 +16,11 @@ on:
     branches: [master]
     paths:
       - "apps/qt/**"
+      - "daemon/**"
+      - "Justfile"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
       - "apps/common/**"
       - "shared/**"
       - ".github/workflows/qt.yml"
@@ -32,20 +42,28 @@ jobs:
         include:
           - name: linux-x86_64
             os: ubuntu-24.04
+            # Keep Linux on the oldest supported Qt for distribution compatibility.
+            qt: "6.8.*"
           - name: macos-arm64
             os: macos-15
+            # Cocoa needs Qt 6.9 or later for the transparent titlebar.
+            qt: "6.10.3"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install protobuf
+        if: runner.os == 'macOS'
+        run: brew install protobuf
 
       - name: Install system libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libssl-dev
+          sudo apt-get install -y build-essential pkg-config libgl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libssl-dev protobuf-compiler libwayland-dev
 
       - uses: jurplel/install-qt-action@v4
         with:
-          version: "6.8.*"
+          version: ${{ matrix.qt }}
           cache: true
 
       # A runner image can already hold this toolchain without the host std, and install then only adds the listed components.
@@ -63,7 +81,7 @@ jobs:
         run: |
           QMAKE="$(command -v qmake6 || command -v qmake)"
           export QMAKE
-          cargo build --release
+          cargo build --release --locked
 
       - name: Package
         run: |
@@ -75,3 +93,34 @@ jobs:
           name: kopuz-qt-${{ matrix.name }}
           path: dist/*.tar.gz
           if-no-files-found: error
+
+  test:
+    name: Qt Quick and live daemon
+    runs-on: macos-15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP: none
+      CARGO_INCREMENTAL: "0"
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.3"
+          cache: true
+      - name: Install build tools
+        run: |
+          brew install protobuf just
+          rustup toolchain install
+          rustup component add rust-std
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/qt
+      - name: Build kopuzd
+        run: cargo build --release --locked -p kopuz-kopuzd
+      - name: Test offscreen against kopuzd
+        env:
+          KOPUZ_TEST_DAEMON: ${{ github.workspace }}/target/release/kopuzd
+        run: just qt test
