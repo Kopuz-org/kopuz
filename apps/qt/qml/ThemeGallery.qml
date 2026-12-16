@@ -44,7 +44,7 @@ Dialog {
         keyNavigationEnabled: true
         activeFocusOnTab: true
         highlightMoveDuration: 0
-        Controls.ScrollBar.vertical: ThemedScrollBar {}
+        Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
         Keys.onReturnPressed: gallery.choose(currentIndex)
         Keys.onEnterPressed: gallery.choose(currentIndex)
         Keys.onSpacePressed: gallery.choose(currentIndex)

@@ -20,6 +20,22 @@ TestCase {
         Api.waiting = []
         Plugins.actions = []
     }
+    function test_compact_data() { return test_modes_data() }
+    function test_compact(data) {
+        Theme.forced = data.tag
+        const box = createTemporaryObject(palette, test, { height: 410 })
+        box.show(">")
+        tryCompare(box, "opened", true)
+        const list = box.contentItem.children.find(item => item instanceof ListView)
+        const footer = box.contentItem.children[box.contentItem.children.length - 1]
+        tryVerify(() => list.contentHeight > list.height)
+        verify(footer.y + footer.height <= box.contentItem.height)
+        list.positionViewAtEnd()
+        tryCompare(list, "atYEnd", true)
+        verify(list.y + list.height <= footer.y)
+        box.close()
+    }
+
     function test_fuzzy() {
         const box = createTemporaryObject(palette, test)
         verify(box.score("Summer mix", "smx") !== null)

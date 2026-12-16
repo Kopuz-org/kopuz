@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Controls
 
 Item {
     id: page
+    readonly property ScrollEdges scrollEdges: pages.itemAt(categories.indexOf(current))?.item?.scrollEdges ?? null
     property string category: Nav.settings
     onCategoryChanged: Nav.settings = category
 
@@ -69,9 +70,10 @@ Item {
                 font.weight: Font.DemiBold
                 color: Theme.m3onSurface
             }
-            RowLayout {
+            ScrollHeader {
+                edges: page.compact ? page.scrollEdges : navigationPane.item?.scrollEdges ?? null
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Theme.spacing.small
                 TextButton {
                     objectName: "settingsCategories"
                     visible: page.compact
@@ -94,6 +96,7 @@ Item {
             }
 
             Loader {
+                id: navigationPane
                 active: !page.compact
                 visible: active
                 Layout.fillHeight: true
@@ -138,12 +141,13 @@ Item {
         id: navigation
         ListView {
             id: list
+            readonly property alias scrollEdges: indicator.edges
             clip: true
             model: page.entries
             spacing: 3
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
-            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surface }
 
             AppText {
                 visible: list.count === 0

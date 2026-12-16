@@ -99,7 +99,7 @@ Popup {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
         property Wheel wheel: Wheel { flick: scroller }
-        ScrollBar.vertical: ThemedScrollBar {}
+        ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainer }
         focus: true
         Accessible.role: Accessible.PopupMenu
         Keys.onShortcutOverride: event => event.accepted = [Qt.Key_Up, Qt.Key_Down, Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space, Qt.Key_Home, Qt.Key_End, Qt.Key_Right].indexOf(event.key) >= 0

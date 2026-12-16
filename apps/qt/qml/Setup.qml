@@ -34,9 +34,11 @@ Rectangle {
         anchors.margins: 32
         spacing: 0
 
-        RowLayout {
+        ScrollHeader {
+            edges: indicator.edges
             Layout.fillWidth: true
-            spacing: 8
+            horizontalPadding: Theme.spacing.small
+            spacing: Theme.spacing.small
             Repeater {
                 model: setup.steps
                 delegate: Rectangle {
@@ -63,10 +65,11 @@ Rectangle {
             Layout.fillHeight: true
             contentWidth: width
             contentHeight: Math.max(height, body.implicitHeight)
+            bottomMargin: contentHeight > height ? Theme.spacing.normal : 0
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: scroller }
-            Controls.ScrollBar.vertical: ThemedScrollBar {}
+            Controls.ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surface }
 
             Item {
                 width: scroller.width

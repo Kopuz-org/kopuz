@@ -66,20 +66,25 @@ Popup {
             size: 24
             color: Theme.secondary
         }
-        AppText {
+        ScrollHeader {
+            edges: indicator.edges
             Layout.fillWidth: true
             visible: dialog.title.length > 0
-            text: dialog.title
-            color: Theme.m3onSurface
-            font.pixelSize: Theme.font.title
-            font.weight: Font.DemiBold
-            horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
-            wrapMode: Text.Wrap
+            padding: Theme.spacing.small
+            AppText {
+                Layout.fillWidth: true
+                text: dialog.title
+                color: Theme.m3onSurface
+                font.pixelSize: Theme.font.title
+                font.weight: Font.DemiBold
+                horizontalAlignment: dialog.icon.length > 0 ? Text.AlignHCenter : Text.AlignLeft
+                wrapMode: Text.Wrap
+            }
         }
         Flickable {
             id: scroller
             property Wheel wheel: Wheel { flick: scroller }
-            ScrollBar.vertical: ThemedScrollBar {}
+            ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight

@@ -349,11 +349,11 @@ Popup {
     contentItem: ColumnLayout {
         spacing: 0
 
-        RowLayout {
+        ScrollHeader {
+            edges: indicator.edges
             Layout.fillWidth: true
             Layout.preferredHeight: 56
-            Layout.leftMargin: 18
-            Layout.rightMargin: 18
+            horizontalPadding: Theme.spacing.large
             spacing: 12
 
             Icon { name: "search"; size: 22; color: Theme.m3onSurfaceVariant }
@@ -403,11 +403,11 @@ Popup {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
-
         ListView {
             id: list
             Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
             Layout.preferredHeight: Math.min(contentHeight, 460)
             Layout.topMargin: 6
             Layout.bottomMargin: 6
@@ -415,7 +415,7 @@ Popup {
             model: box.rows
             boundsBehavior: Flickable.StopAtBounds
             property Wheel wheel: Wheel { flick: list }
-            ScrollBar.vertical: ThemedScrollBar {}
+            ScrollBar.vertical: ThemedScrollBar { id: indicator; surface: Theme.surfaceContainerHigh }
 
             delegate: Loader {
                 required property var modelData
@@ -424,8 +424,6 @@ Popup {
                 property var row: modelData
             }
         }
-
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.outlineVariant }
 
         RowLayout {
             Layout.fillWidth: true
