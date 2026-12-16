@@ -10,12 +10,13 @@ on a loopback HTTP endpoint guarded by a random token. QML calls any method by n
 `Api.call("GetTracks", { page: { limit: 50 } }, done)`, and the event stream arrives as JSON on
 the `Daemon` singleton. Covers and their Material palettes come from the same endpoint.
 
-There are two looks, picked by the shared `ui_style` setting and offered on the first-run setup
-screen. Kopuz, the default, is the original: the sections as tabs on the top bar or down a sidebar, flat
-panes, the Continue card and Listen now cards on Home, numbered track tables, and the classic
-player bar with its accent seek bar, in the colors of the chosen Kopuz theme. Material 3 Expressive matches
-the GPUI app's Material skin: the navigation drawer, the morphing play button, the wavy slider,
-shape-morphing buttons and the spring curves, with the scheme taken from the playing song's cover.
+Choose a layout in first-run setup or Settings → General. The shared `ui_style`
+setting selects Kopuz, Vaxry or Material 3 Expressive. Kopuz places sections
+along the top or in a sidebar and uses flat panes and a classic player bar.
+Vaxry uses the Kopuz controls with fixed sidebar groups, denser rows and inline
+playback controls. Material 3 Expressive uses a navigation rail, rounded panes,
+a morphing play button and a wavy seek bar. It can draw its colors from the
+playing song's cover.
 
 ## Why cxx-qt and not qtgrpc
 
@@ -76,7 +77,7 @@ a mini player, a tray icon, music videos under the daemon's sound, uploads, play
 pins, theme editing and community themes, and `kopuz://` listen and Jam links on the command line.
 
 For a look at one page without clicking through, pass `--page`, such as `--page library:genres`,
-`--page settings:sources` or `--page home,nowplaying`. `style:kopuz` or `style:material` pins a
+`--page settings:sources` or `--page home,nowplaying`. `style:kopuz`, `style:vaxry` or `style:material` pins a
 look, `nav:top` or `nav:left` the navigation, without touching the setting, `setup` or `setup:<step>` opens the setup screen, and `nosetup`
 keeps it closed.
 
@@ -95,7 +96,13 @@ In Material 3 Expressive, the menu button expands the navigation rail to show
 sources, pinned items and playlists. Open both lyrics and the queue on wide windows.
 Drag a panel divider to change its width or double-click it to restore the default.
 
-Choose a theme source in Settings → General for either style. Follow system uses
+Settings → Marketplace brings plugins and community themes together. Open
+Themes to preview swatches, install and apply a theme, or remove it. In
+Settings → General, open Theme Editor to generate colors from a seed, image
+or cover. Live Preview shows the draft throughout the window. Import and
+export use `.kopuz-theme.json` files.
+
+Choose a theme source in Settings → General for any style. Follow system uses
 the Qt palette, accent, light or dark preference, UI font and spacing. Live theme
 watches the palette directory and keeps the previous colors during incomplete
 writes. If the file cannot be used, the file row explains why. Kopuz themes opens a gallery you can navigate with

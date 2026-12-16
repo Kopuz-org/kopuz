@@ -67,6 +67,18 @@ pub mod qobject {
         fn copper_palette(self: &Daemon) -> QString;
 
         #[qinvokable]
+        #[cxx_name = "themePalette"]
+        fn theme_palette(self: &Daemon, seed: &QString, dark: bool, artwork: bool) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "imageSeed"]
+        fn image_seed(self: &Daemon, path: &QString, request: i32);
+
+        #[qsignal]
+        #[cxx_name = "imageSeedRead"]
+        fn image_seed_read(self: Pin<&mut Daemon>, request: i32, seed: QString);
+
+        #[qinvokable]
         #[cxx_name = "watchPalette"]
         fn watch_palette(self: &Daemon, path: &QString, dark: bool, request: i32);
 
@@ -350,6 +362,24 @@ impl qobject::Daemon {
 
     fn copper_palette(&self) -> QString {
         QString::from(crate::palette::copper())
+    }
+
+    fn theme_palette(&self, seed: &QString, dark: bool, artwork: bool) -> QString {
+        QString::from(crate::palette::editor(&seed.to_string(), dark, artwork).unwrap_or_default())
+    }
+
+    fn image_seed(&self, path: &QString, request: i32) {
+        let Some(link) = link() else { return };
+        let thread = self.qt_thread();
+        let path = path.to_string();
+        link.runtime.spawn_blocking(move || {
+            let seed = crate::palette::file_seed(&path).unwrap_or_default();
+            queue(&thread, move |mut daemon| {
+                daemon
+                    .as_mut()
+                    .image_seed_read(request, QString::from(seed));
+            });
+        });
     }
 
     fn watch_palette(&self, path: &QString, dark: bool, request: i32) {

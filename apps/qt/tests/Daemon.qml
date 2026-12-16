@@ -6,6 +6,14 @@ QtObject {
     function copperPalette() { return '{"light":{"surface":"#fff7f2"},"dark":{"surface":"#1c1510"}}' }
     property int watching: 0
     property bool watchingDark: false
+    property string themeFile: ""
+    function readText(path) { return themeFile }
+    function writeText(path, text) { themeFile = text; return "" }
+    function themePalette(seed, dark, artwork) {
+        return JSON.stringify(Object.assign({},Palettes.named[dark ? "default" : "default-light"],{accent:seed}))
+    }
+    function imageSeed(path, request) { imageSeedRead(request,path === "art" ? "#123456" : "") }
+    signal imageSeedRead(int request, string seed)
     signal paletteRead(int request, string path, string colors, string error)
     function watchPalette(path, dark, request) {
         watching = request

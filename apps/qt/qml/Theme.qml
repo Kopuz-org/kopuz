@@ -154,7 +154,9 @@ Item {
     }
 
     readonly property var copper: JSON.parse(Daemon.copperPalette())
+    property var preview: null
     readonly property var scheme: {
+        if (preview) return kopuzScheme(preview)
         if (source === "cover") {
             if (displayedCover)
                 return displayedCover
@@ -295,11 +297,11 @@ Item {
         ? surface : surfaceContainerHighest
     readonly property color artworkAccent: coverPalette && coverPalette.chroma >= 15
         ? (surface.hslLightness < 0.5 ? coverPalette.dark.primary : coverPalette.light.primary) : "transparent"
-    readonly property bool useArtworkAccent: followsCover && source !== "cover" && artworkAccent.a
+    readonly property bool useArtworkAccent: !preview && followsCover && source !== "cover" && artworkAccent.a
         && contrast(artworkAccent, surface) >= 3
-    readonly property color accent: hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
+    readonly property color accent: preview ? scheme.primary : hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
     property color animatedAccent: accent
-    property color primary: spatial && followsCover && source !== "cover" ? animatedAccent : accent
+    property color primary: !preview && spatial && followsCover && source !== "cover" ? animatedAccent : accent
     readonly property color primaryText: readable(primary, textGround)
     readonly property color primaryIndicator: readable(primary, textGround, 3)
     property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)

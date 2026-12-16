@@ -36,6 +36,7 @@ base64 = "0.22"
 http = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 tower = { version = "0.5", features = ["util"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 material-colors = { version = "0.4", features = ["image"] }
 getrandom = "0.3"
 fluent-bundle = "0.16"
@@ -56,9 +57,6 @@ ksni = { version = "0.3.6", features = ["blocking"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 ksni = { version = "0.3.6", features = ["blocking"] }

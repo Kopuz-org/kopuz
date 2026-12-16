@@ -45,6 +45,17 @@ QtObject {
         inversePrimary: "#d0bcff"
     })
 
+    readonly property var labels: ({
+        "default": "default_theme", "amoled": "amoled_black", "gruvbox": "gruvbox_material",
+        "catppuccin": "catppuccin_mocha", "onedarkpro": "one_dark_pro", "gruvbox-light": "gruvbox_light_soft"
+    })
+
+    function label(name) {
+        const saved = (Store.config.customThemes || {})[name]
+        if (saved)
+            return saved.name || name
+        return name === "kettek16" ? name : Api.t(labels[name] || name.replace(/-/g, "_"))
+    }
     function merge(vars) {
         const valid = value => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value || "")
         const light = vars && valid(vars.bg) && Qt.color(vars.bg).hslLightness >= 0.5

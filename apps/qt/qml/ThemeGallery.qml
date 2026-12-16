@@ -8,17 +8,7 @@ Dialog {
     title: Api.t("settings_group_theme")
     width: Math.min(1080, (parent ? parent.width : 760) - 48)
     readonly property var names: Palettes.order.concat(Object.keys(Store.config.customThemes || {}).sort((a, b) => label(a).localeCompare(label(b))))
-    readonly property var labels: ({
-        "default": "default_theme", "amoled": "amoled_black", "gruvbox": "gruvbox_material",
-        "catppuccin": "catppuccin_mocha", "onedarkpro": "one_dark_pro", "gruvbox-light": "gruvbox_light_soft"
-    })
-
-    function label(name) {
-        const saved = (Store.config.customThemes || {})[name]
-        if (saved)
-            return saved.name || name
-        return name === "kettek16" ? name : Api.t(labels[name] || name.replace(/-/g, "_"))
-    }
+    function label(name) { return Palettes.label(name) }
     signal picked()
     function choose(index) {
         if (index >= 0 && index < names.length && !Store.lockFor("theme")) {

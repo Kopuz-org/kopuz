@@ -1,169 +1,286 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Controls
+import QtQuick.Dialogs as Native
 
 Dialog {
     id: editor
-    icon: "edit"
-    title: qsTr("Theme editor")
-    width: Math.min(720, (parent ? parent.width : 760) - 48)
+    objectName: "themeEditor"
+    title: Api.t("theme_editor") + (draft.dirty ? " •" : "")
+    width: Math.min(Theme.font.normal * 76, (parent?.width || 0) - Theme.spacing.extraLarge * 2)
+    closePolicy: draft.dirty || ThemeLibrary.busy ? Controls.Popup.NoAutoClose
+                                                : Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutside
+    readonly property alias model: draft
+    readonly property bool split: availableWidth >= Theme.font.normal * 58
 
-    property var vars: ({})
-    property string base: "default"
-    readonly property var keys: Object.keys(Palettes.named["default"])
-    readonly property bool valid: name.text.trim().length > 0 && keys.every(key => /^#[0-9a-fA-F]{6}$/.test(vars[key] || ""))
-
-    property string editingId: ""
-
-    function start(from) {
-        base = from || Store.config.theme || "default"
-        const custom = (Store.config.customThemes || {})[base]
-        editingId = custom ? base : ""
-        vars = Object.assign({}, Palettes.named["default"], Palettes.named[base] || {}, custom ? custom.vars : {})
-        name.text = custom ? custom.name || base : ""
+    function start(id) {
+        draft.preview = false
+        draft.load(id || (ThemeLibrary.saved[Theme.themeName] ? Theme.themeName : ""))
         author.text = ""
         about.text = ""
         open()
+        Qt.callLater(() => editor.reveal(top))
     }
-
-    function set(key, value) {
-        const next = Object.assign({}, vars)
-        next[key] = value
-        vars = next
+    function leave() {
+        if (!ThemeLibrary.busy) draft.discardThen(() => editor.close())
     }
-
-    function slug() {
-        const clean = name.text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-        if (clean)
-            return "custom-" + clean
-        let hash = 0
-        const raw = name.text.trim()
-        for (let i = 0; i < raw.length; i++)
-            hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0
-        return "custom-" + (hash >>> 0).toString(36)
+    function choose(token) {
+        picker.token = token
+        picker.selectedColor = token === "seed" ? draft.seed : draft.vars[token]
+        picker.open()
     }
-
-    function save(share) {
-        const id = slug()
-        const edits = [{ customThemes: { put: { name: id, theme: { name: name.text.trim(), vars: vars } } } }, { theme: id }]
-        if (editingId && editingId !== id)
-            edits.unshift({ customThemes: { remove: editingId } })
-        Api.call("EditConfig", { edits: edits }, report => {
-            if (report.view)
-                Store.configView = report.view
-            Store.raise(qsTr("Saved %1").arg(name.text.trim()))
-        })
-        if (share)
-            Api.call("SubmitCommunityTheme", { name: name.text.trim(), author: author.text.trim(), description: about.text.trim(), vars: vars }, () => Store.raise(qsTr("Shared with the community")))
-        close()
+    function publish() {
+        if (!author.text.trim() || !draft.name.trim()) return
+        Api.call("SubmitCommunityTheme",{name:draft.name.trim(),author:author.text.trim(),
+            description:about.text.trim(),vars:draft.vars}, () => Store.raise(Api.t("theme_share_published")))
     }
-
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.preferredHeight: 92
-        radius: Theme.rounding.normal
-        color: editor.vars.bg || "#000000"
-        border.width: 1
-        border.color: editor.vars.surface || "#444444"
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 14
-            spacing: 14
-            Rectangle {
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 64
-                radius: 8
-                color: editor.vars.raised || "#111111"
-                Rectangle { anchors.centerIn: parent; width: 28; height: 28; radius: 14; color: editor.vars.accent || "#ffffff" }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 4
-                AppText { text: name.text || qsTr("Your theme"); color: editor.vars.text || "#ffffff"; font.pixelSize: Theme.font.large; font.weight: Font.Bold }
-                AppText { text: qsTr("Muted text and a progress bar"); color: editor.vars["text-muted"] || "#999999"; font.pixelSize: Theme.font.normal }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 4
-                    radius: 2
-                    color: editor.vars.surface || "#444444"
-                    Rectangle { width: parent.width * 0.4; height: parent.height; radius: 2; color: editor.vars.progress || editor.vars.accent || "#ffffff" }
-                }
-            }
-            Rectangle {
-                implicitWidth: 72
-                implicitHeight: 32
-                radius: 16
-                color: editor.vars.highlight || "#888888"
-                AppText { anchors.centerIn: parent; text: Api.t("play"); color: editor.vars.bg || "#000000"; font.weight: Font.DemiBold }
-            }
-        }
+    ThemeDraft { id: draft; opened: editor.opened }
+    Binding {
+        target: Theme
+        property: "preview"
+        value: editor.opened && draft.preview ? draft.vars : null
     }
-
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 12
-        TextInputField { id: name; Layout.fillWidth: true; placeholder: Api.t("source_name") }
-        Dropdown {
-            id: from
-            text: qsTr("Start from: %1").arg(editor.base)
-            onClicked: Nav.menu(Palettes.order.map(theme => ({ label: theme, checked: theme === editor.base, action: () => {
-                editor.base = theme
-                editor.vars = Object.assign({}, Palettes.named["default"], Palettes.named[theme])
-            } })), from, 0, from.height + 4)
-        }
+    Shortcut {
+        sequence: "Escape"
+        enabled: editor.opened && draft.dirty && Nav.openPopups === 1 && !picker.visible
+        onActivated: editor.leave()
+    }
+    Native.ColorDialog {
+        id: picker
+        property string token
+        title: Api.t(token === "seed" ? "theme_seed_color" : token)
+        onAccepted: draft.change(token,selectedColor.toString())
     }
 
     GridLayout {
+        id: top
         Layout.fillWidth: true
-        columns: editor.width > 600 ? 2 : 1
-        columnSpacing: 16
-        rowSpacing: 6
-        Repeater {
-            model: editor.keys
-            delegate: RowLayout {
-                required property string modelData
+        enabled: !ThemeLibrary.busy
+        columns: editor.split ? 2 : 1
+        columnSpacing: Theme.spacing.extraLarge
+        rowSpacing: Theme.spacing.normal
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: editor.split ? Theme.font.normal * 15 : -1
+            Layout.fillWidth: !editor.split
+            spacing: Theme.spacing.small
+            TextButton {
                 Layout.fillWidth: true
-                spacing: 10
-                Rectangle {
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 28
-                    radius: 6
-                    color: /^#[0-9a-fA-F]{6}$/.test(editor.vars[modelData] || "") ? editor.vars[modelData] : "transparent"
-                    border.width: 1
-                    border.color: Theme.outlineVariant
-                }
-                AppText {
-                    Layout.preferredWidth: 110
-                    text: modelData
-                    color: Theme.m3onSurfaceVariant
-                    font.pixelSize: Theme.font.small
-                }
-                TextInputField {
+                kind: "tonal"
+                icon: "add"
+                text: Api.t("new_theme")
+                onClicked: draft.discardThen(() => draft.load(""))
+            }
+            Dropdown {
+                visible: !editor.split && draft.saved.length > 0
+                Layout.fillWidth: true
+                text: ThemeLibrary.saved[draft.selected]?.name || Api.t("theme_group_custom")
+                onClicked: Nav.menu(draft.saved.map(key => ({
+                    label: ThemeLibrary.saved[key].name || key, checked:key === draft.selected,
+                    action:() => draft.discardThen(() => draft.load(key))
+                })),this,0,height)
+            }
+            Repeater {
+                model: editor.split ? draft.saved : []
+                delegate: TextButton {
+                    required property string modelData
                     Layout.fillWidth: true
-                    implicitHeight: 34
-                    text: editor.vars[modelData] || ""
-                    onEdited: value => editor.set(modelData, value.trim())
+                    kind: modelData === draft.selected ? "tonal" : "text"
+                    text: ThemeLibrary.saved[modelData]?.name || modelData
+                    onClicked: draft.discardThen(() => draft.load(modelData))
                 }
             }
         }
-    }
+        ColumnLayout {
+            id: fields
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.alignment: Qt.AlignTop
+            spacing: Theme.spacing.normal
 
-    AppText {
-        Layout.topMargin: 8
-        text: qsTr("To share it")
-        color: Theme.m3onSurfaceVariant
-        font.pixelSize: Theme.font.smaller
-        font.weight: Font.DemiBold
+            Heading { text: Api.t("theme_name") + (draft.dirty ? " •" : "") }
+            TextInputField {
+                id: titleField
+                objectName: "themeName"
+                Layout.fillWidth: true
+                text: draft.name
+                placeholder: Api.t("my_custom_theme")
+                onEdited: value => draft.name = value
+            }
+            AppText { visible: draft.missingName; text: Api.t("theme_name_required"); color: Theme.error }
+            Heading { text: Api.t("theme_quick_start") }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: fields.width > Theme.font.normal * 39 ? 3 : 1
+                columnSpacing: Theme.spacing.normal
+                ThemeColor {
+                    draft: editor.model
+                    token: "seed"
+                    onPick: editor.choose(token)
+                }
+                Row {
+                    Layout.alignment: Qt.AlignBottom
+                    spacing: Theme.unit
+                    Chip { text: Api.t("theme_group_dark"); selected: draft.dark; onClicked: draft.dark = true }
+                    Chip { text: Api.t("theme_group_light"); selected: !draft.dark; onClicked: draft.dark = false }
+                }
+                TextButton {
+                    Layout.alignment: Qt.AlignBottom
+                    text: Api.t("theme_generate")
+                    onClicked: draft.generate(draft.seed,false)
+                }
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.small
+                Dropdown {
+                    id: presets
+                    text: Api.t("theme_from_preset")
+                    onClicked: Nav.menu(Palettes.order.map(key => ({
+                        label:Palettes.label(key), action:() => draft.colors(Palettes.named[key])
+                    })),presets,0,height)
+                }
+                TextButton {
+                    kind: "tonal"
+                    text: Api.t("theme_from_image")
+                    onClicked: Nav.fileRequested({title:text, nameFilters:[Api.t("choose_image") + " (*.png *.jpg *.jpeg *.webp *.bmp)"],
+                                                  done:path => draft.image(path)})
+                }
+                TextButton {
+                    kind: "tonal"
+                    text: Api.t("theme_from_cover")
+                    disabled: !draft.cover?.source
+                    onClicked: draft.generate(draft.cover.source,true)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Heading { text: Api.t("preview") + (draft.dirty ? " •" : "") }
+                AppText { text: Api.t("theme_live_preview"); color: Theme.m3onSurfaceVariant }
+                Switch {
+                    label: Api.t("theme_live_preview")
+                    checked: draft.preview
+                    onToggled: value => draft.preview = value
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: sample.implicitHeight + Theme.spacing.large * 2
+                radius: Theme.rounding.large
+                color: draft.vars.bg
+                border.width: 1
+                border.color: draft.vars.surface
+                RowLayout {
+                    id: sample
+                    anchors.fill: parent
+                    anchors.margins: Theme.spacing.large
+                    spacing: Theme.spacing.larger
+                    Rectangle {
+                        implicitWidth: Theme.toolbarButton
+                        implicitHeight: implicitWidth
+                        radius: Theme.rounding.small
+                        color: draft.vars.raised
+                        Icon { anchors.centerIn: parent; name: "note"; color: draft.vars.accent }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        AppText {
+                            Layout.fillWidth: true
+                            text: draft.name || Api.t("my_custom_theme")
+                            color: draft.vars.text
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        AppText { text: Api.t("text-muted"); color: draft.vars["text-muted"] }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: Theme.unit
+                            radius: height / 2
+                            color: draft.vars.surface
+                            Rectangle { width: parent.width * 0.4; height: parent.height; radius: parent.radius; color: draft.vars.progress }
+                        }
+                    }
+                    Icon { name: "play"; color: draft.vars.highlight; size: Theme.spacing.extraLarge }
+                }
+            }
+            AppText {
+                objectName: "contrastWarning"
+                Layout.fillWidth: true
+                visible: draft.ratio < 4.5
+                text: Api.t("theme_contrast_low",{ratio:draft.ratio.toFixed(1)})
+                color: Theme.warning
+                wrapMode: Text.Wrap
+            }
+            Heading { text: Api.t("colors") }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: fields.width >= Theme.font.normal * 39 ? 2 : 1
+                columnSpacing: Theme.spacing.large
+                rowSpacing: Theme.spacing.normal
+                Repeater {
+                    model: draft.keys
+                    delegate: ThemeColor {
+                        required property string modelData
+                        draft: editor.model
+                        token: modelData
+                        onPick: editor.choose(token)
+                    }
+                }
+            }
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.unit
+                TextButton { kind: "tonal"; text: Api.t("duplicate"); onClicked: draft.duplicate() }
+                TextButton {
+                    kind: "tonal"
+                    text: Api.t("export")
+                    onClicked: Nav.fileRequested({title:text,name:draft.fileName,save:true,
+                        nameFilters:["Kopuz (*.kopuz-theme.json)"],done:path => draft.exportTo(path)})
+                }
+                TextButton {
+                    kind: "tonal"
+                    text: Api.t("import")
+                    onClicked: Nav.fileRequested({title:text,nameFilters:["JSON (*.json)"],done:path => draft.importFrom(path)})
+                }
+                TextButton {
+                    kind: "text"
+                    visible: !!draft.selected
+                    disabled: ThemeLibrary.locked
+                    text: Api.t("delete")
+                    onClicked: draft.remove()
+                }
+            }
+            Heading { text: Api.t("theme_share_marketplace") }
+            TextInputField { id: author; Layout.fillWidth: true; placeholder: Api.t("theme_share_author_placeholder") }
+            TextInputField { id: about; Layout.fillWidth: true; placeholder: Api.t("theme_share_description_placeholder") }
+            TextButton {
+                text: Api.t("theme_share_publish")
+                disabled: !draft.name.trim() || !author.text.trim()
+                onClicked: editor.publish()
+            }
+        }
     }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 12
-        TextInputField { id: author; Layout.fillWidth: true; Layout.preferredWidth: 1; placeholder: qsTr("Your name") }
-        TextInputField { id: about; Layout.fillWidth: true; Layout.preferredWidth: 2; placeholder: qsTr("A line about it") }
-    }
-
     actions: [
-        TextButton { kind: "text"; text: Api.t("cancel"); onClicked: editor.close() },
-        TextButton { kind: "outlined"; text: qsTr("Save and Share"); disabled: !editor.valid || !author.text.trim(); onClicked: editor.save(true) },
-        TextButton { text: Api.t("save"); disabled: !editor.valid; onClicked: editor.save(false) }
+        TextButton { kind: "text"; text: Api.t("close"); disabled: ThemeLibrary.busy; onClicked: editor.leave() },
+        TextButton { kind: "tonal"; text: Api.t("theme_reset"); visible: draft.dirty; onClicked: draft.reset() },
+        TextButton {
+            text: Api.t("save_theme")
+            disabled: ThemeLibrary.busy || ThemeLibrary.locked
+            onClicked: {
+                draft.save()
+                if (draft.missingName) {
+                    editor.reveal(titleField)
+                    titleField.focusInput()
+                }
+            }
+        }
     ]
+    component Heading: AppText {
+        color: Theme.m3onSurface
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.spacing.small
+        font.weight: Font.DemiBold
+        font.pixelSize: Theme.font.larger
+    }
 }

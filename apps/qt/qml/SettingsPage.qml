@@ -17,6 +17,10 @@ Item {
     }
     Component.onDestruction: Store.flushConfig()
     ThemeEditor { id: editor }
+    Component.onCompleted: {
+        if ((Daemon.page || "").split(",").includes("theme-editor"))
+            Qt.callLater(() => editor.start(""))
+    }
     Connections {
         target: ThemeLibrary
         function onEditRequested(themeId) {
