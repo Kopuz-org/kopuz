@@ -165,7 +165,7 @@ struct SelectionBar<More: View>: View {
             action(tracks)
             clear()
         } catch {
-            if !Task.isCancelled { Daemon.shared.raise(Notice(level: .error, text: Daemon.describe(error))) }
+            if !Task.isCancelled { Daemon.shared.raise(.failure(error)) }
         }
     }
 }

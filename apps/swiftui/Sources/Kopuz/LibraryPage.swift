@@ -368,7 +368,7 @@ struct SongsTable: View {
                 if songs.isEmpty { return }
                 action(songs)
                 selection.removeAll()
-            } catch { daemon.raise(.init(level: .error, text: Daemon.describe(error))) }
+            } catch { daemon.raise(.failure(error)) }
         }
     }
 
@@ -499,7 +499,7 @@ private struct SongValue: View {
                     if song.rating > 0 { Label(String(song.rating), systemImage: "star.fill").monospacedDigit() }
                 case .duration: Text(track.durationText).monospacedDigit()
                 case .format: Text(track.format)
-                case .sampleRate: if track.khz > 0 { Text(String(format: "%.1f kHz", Double(track.khz) / 1000)) }
+                case .sampleRate: if track.khz > 0 { Text(sampleRateText(track.khz)) }
                 case .depth: if track.bitDepth > 0 { Text(fluent("mac_arg1_bit", ["v1": "\(track.bitDepth)"])) }
                 case .bitrate: if track.bitrate > 0 { Text("\(track.bitrate) kbps") }
                 default: EmptyView()

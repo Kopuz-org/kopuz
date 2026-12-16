@@ -461,7 +461,7 @@ struct LibraryGridPage: View {
                 guard !songs.isEmpty else { return }
                 action(songs)
                 selection.clear()
-            } catch { daemon.raise(.init(level: .error, text: Daemon.describe(error))) }
+            } catch { daemon.raise(.failure(error)) }
         }
     }
 

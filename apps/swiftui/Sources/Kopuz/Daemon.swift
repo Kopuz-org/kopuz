@@ -299,7 +299,8 @@ final class Daemon {
             let text = notice.hasMessage && !notice.message.isEmpty
                 ? "\(fluent(notice.code)): \(notice.message)"
                 : fluent(notice.code)
-            raise(.init(level: notice.level, text: text))
+            let gone = notice.code == "daemon_gone" || notice.code == "daemon_unreachable"
+            raise(.init(level: notice.level, text: gone ? fluent("daemon_unreachable") : text, daemonGone: gone))
         case .networkStatus(let status):
             network = status
         case .update(let status):
@@ -322,6 +323,7 @@ final class Daemon {
             if let job = jobs.values.first(where: { $0.kind == .download }) { Downloads.shared.refresh(id: job.id) }
             await Pins.shared.load()
             attempts = 0
+            notices.reconnected()
             connected = true
         default:
             break
@@ -465,7 +467,7 @@ final class Daemon {
             return try await call(api)
         } catch {
             if !Task.isCancelled, !Self.cancelled(error) {
-                raise(.init(level: .error, text: Self.describe(error)))
+                raise(.failure(error))
             }
             return nil
         }
@@ -879,10 +881,17 @@ struct Notice: Identifiable, Equatable {
     var level: Kopuz_V1_NoticeLevel
     var text: String
     var job: Kopuz_V1_JobKind?
+    var daemonGone = false
     var song = false
     var repeats = 1
     var actionLabel: String?
     var undo: (@MainActor () -> Void)?
+
+    static func failure(_ error: any Error) -> Self {
+        let rpc = error as? RPCError
+        return Notice(level: .error, text: Daemon.describe(error),
+                      daemonGone: rpc?.code == .unavailable && rpc?.cause != nil)
+    }
 
     static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
 }

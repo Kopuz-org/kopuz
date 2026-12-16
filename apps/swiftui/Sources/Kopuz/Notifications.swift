@@ -7,10 +7,17 @@ struct NoticeHistory {
     var visible: [Notice] = []
     var unseen = 0
 
+    mutating func reconnected() {
+        unseen -= history.prefix(unseen).filter(\.daemonGone).count
+        history.removeAll(where: \.daemonGone)
+        visible.removeAll(where: \.daemonGone)
+    }
+
     mutating func record(_ notice: Notice, show: Bool) {
         var entry = notice
         entry.undo = nil
         if let index = history.firstIndex(where: { $0.text == entry.text }) {
+            if index < unseen { unseen -= 1 }
             entry.repeats += history.remove(at: index).repeats
         }
         history.insert(entry, at: 0)
@@ -123,7 +130,7 @@ struct NotificationBell: View {
     var body: some View {
         let unseen = daemon.notices.unseen
         Button(fluent("notifications"), systemImage: "bell") { open.toggle() }
-            .badge(unseen > 99 ? Text("99+") : unseen > 0 ? Text("\(unseen)") : nil)
+            .badge(activityBadge(unseen))
             .accessibilityValue(Text(fluent("mac_arg1_unread", ["v1": "\(unseen)"])))
             .help(fluent("notifications"))
             .popover(isPresented: $open) {

@@ -453,7 +453,7 @@ struct DownloadsPage: View {
                 daemon.raise(Notice(level: .info, text: fluent("mac_download_started")))
             } catch {
                 if addingURL { failure = Daemon.describe(error) }
-                else { daemon.raise(Notice(level: .error, text: Daemon.describe(error))) }
+                else { daemon.raise(.failure(error)) }
             }
         }
     }

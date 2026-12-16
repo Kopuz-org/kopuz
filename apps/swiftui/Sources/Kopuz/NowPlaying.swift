@@ -596,7 +596,7 @@ struct PlaylistNamePrompt: View {
                 }
                 daemon.createPlaylist(url.lastPathComponent, with: songs)
             } catch {
-                daemon.raise(.init(level: .error, text: Daemon.describe(error)))
+                daemon.raise(.failure(error))
             }
         }
     }

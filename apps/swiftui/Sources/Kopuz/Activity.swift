@@ -28,6 +28,10 @@ struct JobOutcome: Identifiable {
     }
 }
 
+func activityBadge(_ count: Int) -> Text? {
+    count > 0 ? Text(count > 9 ? "9+" : String(count)) : nil
+}
+
 struct ActivityButtons: View {
     private var daemon: Daemon { .shared }
     private var batch: DownloadBatch { Downloads.shared.batch }
@@ -39,12 +43,12 @@ struct ActivityButtons: View {
         let pending = batch.pending
         let failed = batch.failed.count
         Button(fluent("activity"), systemImage: "waveform.path.ecg") { open.toggle() }
-            .badge(count)
+            .badge(activityBadge(count))
             .help(fluent("activity"))
             .accessibilityValue(Text(fluent("mac_arg1_running", ["v1": "\(count)"])))
             .popover(isPresented: $open) { ActivityList() }
         Button(fluent("downloader"), systemImage: "arrow.down.circle") { downloads.toggle() }
-            .badge(failed > 0 ? Text("!") : pending > 0 ? Text("\(pending)") : nil)
+            .badge(failed > 0 ? Text("!") : activityBadge(pending))
             .popover(isPresented: $downloads) {
                 DownloadQueue {
                     downloads = false

@@ -643,6 +643,13 @@ private struct SidebarStatus: View {
     private var daemon: Daemon { .shared }
     @Environment(\.openSettings) private var openSettings
 
+    @State private var dismissedSource: String?
+
+    private var returnSource: Source? {
+        guard !daemon.network.internetDown, daemon.network.hasLeftSource else { return nil }
+        return daemon.sources.first { $0.id == daemon.network.leftSource && !$0.active }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let job = daemon.runningJobs.first(where: { $0.kind != .scan }) {
@@ -652,9 +659,17 @@ private struct SidebarStatus: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
             }
-            if !daemon.network.internetDown, daemon.network.hasLeftSource,
-               let source = daemon.sources.first(where: { $0.id == daemon.network.leftSource && !$0.active }) {
-                Button(fluent("mac_return_to_arg1", ["v1": source.name]), systemImage: "wifi") { daemon.selectSource(source.id) }
+            if let source = returnSource {
+                if dismissedSource != source.id {
+                    HStack {
+                        Button(fluent("mac_return_to_arg1", ["v1": source.name]), systemImage: "wifi") {
+                            daemon.selectSource(source.id)
+                        }
+                        Spacer(minLength: 4)
+                        Button(fluent("mac_dismiss"), systemImage: "xmark") { dismissedSource = source.id }
+                            .labelStyle(.iconOnly)
+                    }
+                }
             } else if !daemon.network.internetDown, daemon.network.offlineMode == .automatic {
                 Button(fluent("mac_go_back_online"), systemImage: "wifi") { daemon.setOffline(false) }
             } else if daemon.network.offlineMode != .off || daemon.network.internetDown {
@@ -675,6 +690,7 @@ private struct SidebarStatus: View {
             }
             .help(fluent("settings") + " (⌘,)")
         }
+        .onChange(of: returnSource?.id) { dismissedSource = nil }
         .buttonStyle(.accessoryBar)
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -67,7 +67,7 @@ struct IntegrationControls: View {
                 error = nil
             } catch {
                 self.error = Daemon.describe(error)
-                daemon.raise(.init(level: .error, text: Daemon.describe(error)))
+                daemon.raise(.failure(error))
             }
             revision += 1
         }
