@@ -707,8 +707,9 @@ extension View {
             .modifier(PageToolbar())
             .background { ArtworkBackground().ignoresSafeArea(.container, edges: .top) }
             .overlay(alignment: top ? .top : .bottom) { PlayerBar() }
-            .modifier(SplitPage())
+            // Clip the document itself. A clip on the split changes its path every frame.
             .clipShape(TrailingEdge())
+            .modifier(SplitPage())
             // The split view sizes the detail column from the page's ideal width when the
             // inspector opens; a shelf or a table reports its full content width there and
             // pushes the inspector past the window's edge.

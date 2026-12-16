@@ -98,6 +98,13 @@ struct RedrawTests {
         #expect(defaults.string(forKey: "AppleShowScrollBars") == "Always")
     }
 
+    @Test func splitClipsTheStationaryPage() throws {
+        let bar = try Self.source("PlayerBar.swift")
+        let clip = try #require(bar.range(of: ".clipShape(TrailingEdge())"))
+        let split = try #require(bar.range(of: ".modifier(SplitPage())"))
+        #expect(clip.lowerBound < split.lowerBound)
+    }
+
     @Test func tableDefinesOneDragExclusion() throws {
         let bar = try Self.source("PlayerBar.swift")
         #expect(!bar.contains(".toolbarBackground("))

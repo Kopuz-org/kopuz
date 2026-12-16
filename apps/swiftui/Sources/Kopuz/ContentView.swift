@@ -186,6 +186,8 @@ private struct SidebarColumn: View {
         let shell = Shell.shared
         let layout = SidebarLayout.shared
         Sidebar(separate: room.separate)
+            // AppKit can exclude the list from window dragging without visiting every row.
+            .contentShape(.interaction, Rectangle())
             .toolbar(removing: shell.fullPlayer ? .sidebarToggle : nil)
             .themedColumn()
             .navigationSplitViewColumnWidth(min: 190, ideal: layout.right ? 220 : CGFloat(layout.width),
