@@ -14,7 +14,20 @@ ApplicationWindow {
     minimumWidth: 760
     minimumHeight: 560
     visible: true
-    color: Theme.backdrop ? "black" : Theme.material ? Theme.surfaceContainer : Theme.surface
+    color: Theme.chrome
+    palette.window: Theme.chrome
+    palette.windowText: Theme.m3onSurface
+    palette.base: Theme.surface
+    palette.alternateBase: Theme.surfaceContainerLow
+    palette.text: Theme.m3onSurface
+    palette.placeholderText: Theme.m3onSurfaceVariant
+    palette.button: Theme.surfaceContainer
+    palette.buttonText: Theme.m3onSurface
+    palette.highlight: Theme.primary
+    palette.highlightedText: Theme.m3onPrimary
+    palette.link: Theme.primary
+    palette.toolTipBase: Theme.inverseSurface
+    palette.toolTipText: Theme.inverseOnSurface
     title: Store.track ? Store.track.title + " · " + Store.track.artist : "Kopuz"
 
     readonly property bool customTitle: Desktop.titlebar === "custom" && visibility !== Window.FullScreen
@@ -27,7 +40,11 @@ ApplicationWindow {
     font.family: Theme.interfaceFont
 
     StageWindow { id: stage; hostScreen: window.screen }
-    Tray { id: tray; window: window }
+    Loader {
+        id: tray
+        active: !!Store.config.minimizeToTray || UiPrefs.values.trackToast !== "off"
+        sourceComponent: Tray { window: window }
+    }
     HyprlandIntegration { window: window }
     Loader {
         active: Hyprland.available && UiPrefs.values.hyprLyrics && !!Store.track
@@ -36,7 +53,7 @@ ApplicationWindow {
     onClosing: close => {
         if (stage.visible)
             stage.close()
-        if (tray.visible) {
+        if (tray.item?.visible) {
             close.accepted = false
             window.hide()
         }
@@ -130,6 +147,8 @@ ApplicationWindow {
                 Nav.nowPlaying = true
             else if (part.startsWith("style:"))
                 Theme.forced = part.slice(6)
+            else if (part === "system:dark" || part === "system:light")
+                Desktop.colorScheme = part === "system:dark" ? Qt.ColorScheme.Dark : Qt.ColorScheme.Light
             else if (part.startsWith("nav:")) {
                 Nav.position = part.slice(4)
                 window.navPinned = true
@@ -228,7 +247,13 @@ ApplicationWindow {
             showMaximized()
     }
 
-    Backdrop { anchors.fill: parent }
+    // Item grabs exclude the native window clear color. Paint the gaps between panes too.
+    Rectangle {
+        id: scene
+        objectName: "scene"
+        anchors.fill: parent
+        color: window.color
+    }
 
     Repeater {
         model: window.framelessDrag && window.visibility === Window.Windowed
@@ -252,6 +277,7 @@ ApplicationWindow {
 
     GridLayout {
         id: frame
+        parent: scene
         width: parent.width / window.uiScale
         height: parent.height / window.uiScale
         transformOrigin: Item.TopLeft
@@ -268,6 +294,7 @@ ApplicationWindow {
             visible: window.customTitle || !Theme.material || Store.materialTopBar
 
             TopBar {
+                objectName: "kopuzToolbar"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: !Theme.material
@@ -276,6 +303,7 @@ ApplicationWindow {
                 dragWindow: window.framelessDrag || window.customTitle
             }
             MaterialTopBar {
+                objectName: "materialToolbar"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: Theme.material && Store.materialTopBar
@@ -283,7 +311,8 @@ ApplicationWindow {
                 LayoutMirroring.childrenInherit: true
                 dragWindow: window.framelessDrag || window.customTitle
             }
-            Item {
+            Rectangle {
+                color: Theme.chrome
                 visible: window.customTitle && Theme.material && !Store.materialTopBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: 44
@@ -339,6 +368,7 @@ ApplicationWindow {
 
             NavRail {
                 id: rail
+                objectName: "navigationRail"
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !playlists.visible || !contentArea.merged
@@ -348,6 +378,7 @@ ApplicationWindow {
             }
             KopuzSidebar {
                 id: sidebar
+                objectName: "navigationSidebar"
                 Layout.row: 0
                 Layout.column: contentArea.railRight ? 2 : 0
                 Layout.fillHeight: !playlists.visible
@@ -357,6 +388,7 @@ ApplicationWindow {
             }
             PlaylistsPanel {
                 id: playlists
+                objectName: "playlistPanel"
                 merged: contentArea.merged
                 onRight: contentArea.rightPanel
                 visible: UiPrefs.values.panel && (UiPrefs.values.pins || UiPrefs.values.playlists)
@@ -384,8 +416,11 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     Layout.topMargin: Theme.material ? 10 : 0
                     radius: Theme.corner(Theme.material ? 24 : 0)
-                    color: Theme.backdrop ? "transparent" : Theme.surface
+                    objectName: "pageSurface"
+                    color: Theme.surface
                     clip: true
+
+                    Backdrop { anchors.fill: parent }
 
                     Rectangle {
                         anchors.fill: parent
@@ -482,6 +517,7 @@ ApplicationWindow {
 
         Loader {
             Layout.fillWidth: true
+            objectName: "playerLoader"
             Layout.preferredHeight: window.playerHeight
             Layout.column: 0
             Layout.row: window.topPlayer ? 1 : 2
@@ -491,6 +527,7 @@ ApplicationWindow {
 
     Loader {
         id: full
+        parent: scene
         anchors.fill: parent
         anchors.topMargin: Store.config.fullscreenUsePlayerBar && window.topPlayer ? (frame.height - contentArea.height) * window.uiScale : 0
         anchors.bottomMargin: Store.config.fullscreenUsePlayerBar ? window.bottomInset : 0
@@ -634,7 +671,7 @@ ApplicationWindow {
         interval: 7000
         running: path.length > 0
         onTriggered: {
-            const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : frame
+            const target = Nav.mini && miniLoader.item ? miniLoader.item.contentItem.children[0] : scene
             const overlay = frame.Overlay.overlay
             function saveFrame() {
                 target.grabToImage(result => {

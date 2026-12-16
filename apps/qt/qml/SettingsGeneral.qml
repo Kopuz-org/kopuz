@@ -68,6 +68,17 @@ SettingsPane {
             onChosen: value => Nav.setPosition(value)
         }
         SettingChoice {
+            title: Api.t("appearance")
+            preference: "appearance"
+            lockKey: "theme"
+            options: [
+                { value: "style", label: Api.t("default_theme") },
+                { value: "system", label: Api.t("sample_rate_mode_system") },
+                { value: "light", label: Api.t("theme_group_light") },
+                { value: "dark", label: Api.t("theme_group_dark") }
+            ]
+        }
+        SettingChoice {
             objectName: "themeSource"
             title: qsTr("Theme source")
             preference: "themeSource"

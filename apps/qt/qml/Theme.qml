@@ -82,25 +82,32 @@ Item {
     }
     readonly property var artwork: (gradient || followsCover) && Store.track ? Store.track.artwork || null : null
     property var coverPalette: null
-    readonly property var coverScheme: coverPalette ? (Desktop.dark ? coverPalette.dark : coverPalette.light) : null
+    readonly property string appearance: Store.lockFor("theme") ? "style" : UiPrefs.values.appearance
+    readonly property bool dark: appearance === "dark" || (appearance !== "light" && Desktop.dark)
+    readonly property var coverScheme: coverPalette ? (dark ? coverPalette.dark : coverPalette.light) : null
     readonly property var copper: JSON.parse(Daemon.copperPalette())
     readonly property var scheme: {
         if (source === "cover") {
             if (coverScheme && legible(coverScheme))
                 return coverScheme
             if (themeName === "system" || UiPrefs.values.themeSource === "cover")
-                return Desktop.dark ? copper.dark : copper.light
-            return Desktop.dark ? ({}) : Palettes.materialLight
+                return dark ? copper.dark : copper.light
+            return dark ? ({}) : Palettes.materialLight
         }
         if (gradient) {
-            const base = Palettes.named["default"]
+            const base = Palettes.named[appearance === "style" || dark ? "default" : "default-light"]
             return kopuzScheme(wash.a ? Object.assign({}, base, {
                 bg: tint(base.bg, wash, 0.06), raised: tint(base.raised, wash, 0.1)
             }) : base)
         }
         if (system)
-            return desktopScheme(Desktop.colors, Desktop.dark)
-        return kopuzScheme(source === "live" ? Palettes.merge(liveColors) : Palettes.get(themeName))
+            return desktopScheme(Desktop.colors, dark)
+        const palette = source === "live" ? Palettes.merge(liveColors) : Palettes.get(themeName)
+        if (appearance === "style" || (Qt.color(palette.bg).hslLightness < 0.5) === dark)
+            return kopuzScheme(palette)
+        // Keep a named palette's accent when the listener requests its opposite brightness.
+        const base = Palettes.named[dark ? "default" : "default-light"]
+        return kopuzScheme(Object.assign({}, base, { accent: palette.accent, highlight: palette.highlight }))
     }
     onArtworkChanged: {
         if (artwork)
@@ -129,7 +136,7 @@ Item {
         const base = Palettes.named[dark ? "default" : "default-light"]
         const bg = matched ? palette.window : base.bg
         const ink = matched ? palette.windowText : base.text
-        const raised = matched ? palette.base : base.raised
+        const raised = matched && (palette.base.hslLightness < 0.5) === dark ? palette.base : base.raised
         const accent = palette.accent.a ? palette.accent : palette.highlight
         const selection = mix(bg, accent, dark ? 0.30 : 0.16)
         const result = kopuzScheme({
@@ -190,7 +197,7 @@ Item {
 
     function kopuzScheme(c) {
         const bg = c.bg
-        const raised = c.raised
+        const raised = (Qt.color(bg).hslLightness < 0.5) === (Qt.color(c.raised).hslLightness < 0.5) ? c.raised : bg
         const text = c.text
         return {
             primary: c.accent, onPrimary: inkOn(c.accent, c),
@@ -219,7 +226,8 @@ Item {
     readonly property bool useArtworkAccent: followsCover && source !== "cover" && artworkAccent.a
         && contrast(artworkAccent, surface) >= 3
     readonly property color accent: hyprAccent || (useArtworkAccent ? artworkAccent : scheme.primary || "#d0bcff")
-    property color primary: readable(accent, textGround)
+    property color animatedAccent: accent
+    property color primary: readable(animatedAccent, textGround)
     property color m3onPrimary: readable(scheme.onPrimary || "#381e72", primary)
     property color primaryContainer: useArtworkAccent ? mix(surface, primary, 0.26) : scheme.primaryContainer || "#4f378b"
     property color m3onPrimaryContainer: readable(scheme.onPrimaryContainer || "#eaddff", primaryContainer)
@@ -236,6 +244,7 @@ Item {
     property color m3onError: readable(scheme.onError || "#601410", error)
     property color errorContainer: scheme.errorContainer || "#8c1d18"
     property color m3onErrorContainer: readable(scheme.onErrorContainer || "#f9dedc", errorContainer)
+    readonly property color chrome: material ? surfaceContainer : surface
     property color surface: scheme.surface || "#141218"
     property color surfaceDim: scheme.surfaceDim || "#141218"
     property color surfaceBright: scheme.surfaceBright || "#3b383e"
@@ -262,7 +271,7 @@ Item {
         return Qt.tint(base, alpha(over, opacity))
     }
 
-    Behavior on primary {
+    Behavior on animatedAccent {
         enabled: theme.easing && theme.spatial && theme.followsCover
         ColorAnimation { duration: 600; easing.type: Easing.BezierSpline; easing.bezierCurve: theme.curve.standard }
     }

@@ -31,7 +31,8 @@ Item {
         anchors.bottom: parent.bottom
         anchors.topMargin: Theme.material ? 10 : 0
         radius: Theme.corner(Theme.material ? 24 : 0)
-        color: Theme.alpha(Theme.material ? Theme.surface : Theme.surfaceContainerLow, Theme.backdrop ? 0.6 : 1)
+        objectName: "dockSurface." + side.kind
+        color: Theme.material ? Theme.surface : Theme.surfaceContainerLow
         border.width: Theme.material ? 0 : 1
         border.color: Theme.outlineVariant
         clip: true

@@ -1,0 +1,94 @@
+import QtQuick
+import QtTest
+import Kopuz
+
+TestCase {
+    id: test
+    name: "WindowTheme"
+    when: windowShown
+    Component { id: shell; Main { visible: false } }
+    Component { id: dialog; Dialog {} }
+    Component { id: menu; Menu {} }
+
+    function test_surfaces_data() {
+        const cases = []
+        for (const style of ["kopuz", "material"])
+            for (const mode of ["light", "dark", "system"])
+                for (const system of ["light", "dark"])
+                    cases.push({ tag: [style, mode, system].join("-"), style, mode, system })
+        return cases
+    }
+
+    function checkSurface(surface, dark) {
+        verify(!!surface)
+        const fill = surface.color
+        verify(!!fill && fill.a === 1, surface.objectName + " must paint its own background")
+        const luminance = Theme.contrast(fill, "black") * 0.05 - 0.05
+        compare(luminance < 0.5, dark, surface.objectName + " " + fill)
+        verify(Theme.contrast(Theme.m3onSurface, fill) >= 4.5)
+        verify(Theme.contrast(Theme.m3onSurfaceVariant, fill) >= 4.5)
+    }
+
+    function checkControls(item, fill, counts) {
+        if (item instanceof Text && item.text) {
+            verify(Theme.contrast(item.color, fill) >= 4.5, item.text + " on " + fill)
+            ++counts.text
+        } else if (item instanceof IconButton) {
+            const ground = item.connected ? (item.checked ? Theme.primary : Theme.surfaceContainerHighest)
+                : item.kind === "tonal" ? Theme.secondaryContainer : fill
+            verify(Theme.contrast(item.iconColor, ground) >= 3, item.icon + " on " + ground)
+            ++counts.icons
+        } else if (item instanceof PlayBlob) {
+            verify(Theme.contrast(item.ink, item.fill) >= 3)
+            verify(Theme.contrast(item.fill, fill) >= 3)
+            ++counts.icons
+        }
+        for (const child of item.children)
+            checkControls(child, fill, counts)
+    }
+
+    function test_surfaces(data) {
+        Theme.forced = ""
+        Desktop.colorScheme = data.system === "dark" ? Qt.ColorScheme.Dark : Qt.ColorScheme.Light
+        UiPrefs.load([{ key: "ui.appearance", value: JSON.stringify(data.mode) }])
+        Store.configView = { config: { reduceAnimations: true, uiStyle: data.style === "material" ? "UI_STYLE_MATERIAL3" : "UI_STYLE_NORMAL" } }
+        Store.track = { key: "music", title: "Test song", artist: "Test artist", durationMs: 180000 }
+        Daemon.page = "nosetup,nav:left,library:songs"
+        const view = createTemporaryObject(shell, test)
+        verify(!!view)
+        const root = view.contentItem
+        const dark = (data.mode === "system" ? data.system : data.mode) === "dark"
+        const material = data.style === "material"
+        checkSurface(view, dark)
+        compare(view.palette.window, view.color)
+        verify(Theme.contrast(view.palette.buttonText, view.palette.button) >= 4.5)
+        verify(Theme.contrast(view.palette.text, view.palette.base) >= 4.5)
+        verify(Theme.contrast(view.palette.highlightedText, view.palette.highlight) >= 4.5)
+        for (const name of ["scene", material ? "navigationRail" : "navigationSidebar", "pageSurface",
+                "playlistPanel", material ? "materialToolbar" : "kopuzToolbar", "dockSurface.queue"])
+            checkSurface(findChild(root, name), dark)
+        checkSurface(createTemporaryObject(dialog, root).background, dark)
+        checkSurface(createTemporaryObject(menu, root).background, dark)
+        const bar = findChild(root, "playerLoader").item
+        checkSurface(bar, dark)
+        const counts = { text: 0, icons: 0 }
+        checkControls(bar, bar.color, counts)
+        verify(counts.text >= 3 && counts.icons >= 5)
+        Desktop.colorScheme = data.system === "dark" ? Qt.ColorScheme.Light : Qt.ColorScheme.Dark
+        const after = data.mode === "system" ? !dark : dark
+        checkSurface(view, after)
+        checkSurface(bar, after)
+        checkSurface(findChild(root, "pageSurface"), after)
+        checkControls(bar, bar.color, { text: 0, icons: 0 })
+    }
+
+    function cleanup() {
+        Desktop.colorScheme = Qt.binding(() => Qt.styleHints.colorScheme)
+        UiPrefs.load([])
+        Store.track = null
+        Store.configView = {}
+        Api.waiting = []
+        Daemon.page = ""
+        Nav.position = "top"
+    }
+}

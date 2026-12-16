@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-Item {
+Rectangle {
+    color: Theme.chrome
     id: bar
     property bool dragWindow: false
     implicitHeight: 64

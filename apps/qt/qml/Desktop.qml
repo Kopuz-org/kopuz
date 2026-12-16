@@ -6,7 +6,8 @@ QtObject {
     id: desktop
     property var hints: ({})
     readonly property SystemPalette colors: SystemPalette { colorGroup: SystemPalette.Active }
-    readonly property bool dark: isDark(Qt.styleHints.colorScheme, colors.window)
+    property int colorScheme: Qt.styleHints.colorScheme
+    readonly property bool dark: isDark(colorScheme, colors.window)
     readonly property bool compact: hints.spacing >= 0 && hints.spacing < 6
     readonly property bool reducedMotion: hints.animations === false
     readonly property string family: hints.family || Qt.application.font.family

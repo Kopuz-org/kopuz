@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 
-Item {
+Rectangle {
+    color: Theme.chrome
     id: rail
     readonly property bool iconsOnly: height < 142 + 58 * (Nav.visibleDestinations.length + 1)
     readonly property bool expanded: UiPrefs.values.railExpanded

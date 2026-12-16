@@ -4,7 +4,7 @@ import QtQuick
 QtObject {
     id: prefs
     readonly property var defaults: ({
-        themeSource: "style", automaticFrame: true,
+        themeSource: "style", appearance: "style", automaticFrame: true,
         motion: "full", accent: "auto", ambient: "off", scale: 100, pageWidth: "full", font: "",
         start: "home", railExpanded: false, panel: true, panelWidth: 260, panelOrder: [], panelSide: "left",
         pins: true, playlists: true, playlistCovers: false,

@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 
-Item {
+Rectangle {
+    color: Theme.chrome
     id: bar
     implicitHeight: UiPrefs.barHeight
     readonly property bool narrow: width < 940
@@ -10,14 +11,9 @@ Item {
 
     Rectangle {
         visible: !Theme.material
-        anchors.fill: parent
-        color: Theme.surface
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.outlineVariant
-        }
+        width: parent.width
+        height: 1
+        color: Theme.outlineVariant
     }
 
     CoverGlow {}
